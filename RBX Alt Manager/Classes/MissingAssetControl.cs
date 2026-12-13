@@ -46,7 +46,7 @@ namespace RBX_Alt_Manager.Classes
             AssetNameLabel.LinkColor = ThemeEditor.LabelForeground;
             AssetNameLabel.VisitedLinkColor = ThemeEditor.LabelForeground;
             AssetNameLabel.Links.Add(0, AssetName.Length, $"https://www.roblox.com/catalog/{AssetId}/-");
-            AssetNameLabel.LinkClicked += (s, e) => Process.Start(e.Link.LinkData as string);
+            AssetNameLabel.LinkClicked += (s, e) => Utilities.OpenUrl(e.Link.LinkData as string);
             
             PriceLabel.Text = Cost == 0 ? "Price: Free" : (Cost > 0 ? $"Price: {Cost}" : "Price: N/A");
 

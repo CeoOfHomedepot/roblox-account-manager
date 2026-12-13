@@ -1,3 +1,15 @@
+> **This is a personal, modernized build** based on [ic3w0lf22/Roblox-Account-Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) 3.7.2 (GPL-3.0). The badges and download links below point at the original project.
+>
+> What is different here:
+> - Runs on **.NET 10** (64-bit) instead of .NET Framework 4.7.2 (32-bit).
+> - Browser windows use **WebView2**, the Edge engine built into Windows, so nothing is bundled or downloaded (the original fetched a ~500 MB copy of Chromium).
+> - Ships as **one ~6 MB exe**. It needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0); Windows offers to install it if it is missing.
+> - Accounts are always protected with Windows DPAPI. Password locking was removed; a file locked by the original is unlocked once and converted (the locked original is kept as `AccountData.json.password-locked`).
+> - Saving is debounced, done off the UI thread, and written atomically.
+> - The auto-updater, the silent VC++ redistributable install, the captcha-solver integration and the browser stealth plugin were removed.
+>
+> Build: `dotnet publish "RBX Alt Manager/RBX Alt Manager.csproj" -c Release -o publish`
+
 [![Download](https://img.shields.io/github/v/release/ic3w0lf22/Roblox-Account-Manager)](https://github.com/ic3w0lf22/Roblox-Account-Manager/releases/latest)
 [![Latest Downloads](https://img.shields.io/github/downloads/ic3w0lf22/Roblox-Account-Manager/latest/total)](https://github.com/ic3w0lf22/Roblox-Account-Manager/releases)
 [![Discord](https://img.shields.io/discord/871845273800957982?label=Discord)](https://discord.gg/MsEH7smXY8)

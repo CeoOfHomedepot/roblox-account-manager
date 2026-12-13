@@ -83,8 +83,6 @@ namespace RBX_Alt_Manager
             this.SaveToAccount = new System.Windows.Forms.Button();
             this.SaveTooltip = new System.Windows.Forms.ToolTip(this.components);
             this.ShuffleIcon = new System.Windows.Forms.PictureBox();
-            this.DefaultEncryptionButton = new System.Windows.Forms.Button();
-            this.PasswordEncryptionButton = new System.Windows.Forms.Button();
             this.JobID = new RBX_Alt_Manager.Classes.BorderedTextBox();
             this.DonateButton = new System.Windows.Forms.Button();
             this.AccountsView = new BrightIdeasSoftware.ObjectListView();
@@ -103,15 +101,7 @@ namespace RBX_Alt_Manager
             this.PasswordTextBox = new System.Windows.Forms.TextBox();
             this.AccessLabel = new System.Windows.Forms.Label();
             this.PasswordRequiredLabel = new System.Windows.Forms.Label();
-            this.PasswordSelectionPanel = new System.Windows.Forms.TableLayoutPanel();
-            this.SetPasswordButton = new System.Windows.Forms.Button();
-            this.PasswordSelectionTB = new System.Windows.Forms.TextBox();
-            this.Password2Label = new System.Windows.Forms.Label();
-            this.EncryptionSelectionPanel = new System.Windows.Forms.TableLayoutPanel();
-            this.EncSelectionLabel = new System.Windows.Forms.Label();
-            this.DownloadProgressBar = new System.Windows.Forms.ProgressBar();
             this.PresenceUpdateTimer = new System.Windows.Forms.Timer(this.components);
-            this.DLChromiumLabel = new System.Windows.Forms.Label();
             this.Add = new RBX_Alt_Manager.Classes.MenuButton();
             this.OpenBrowser = new RBX_Alt_Manager.Classes.MenuButton();
             this.UserID = new RBX_Alt_Manager.Classes.BorderedTextBox();
@@ -126,8 +116,6 @@ namespace RBX_Alt_Manager
             ((System.ComponentModel.ISupportInitialize)(this.HistoryIcon)).BeginInit();
             this.PasswordPanel.SuspendLayout();
             this.PasswordLayoutPanel.SuspendLayout();
-            this.PasswordSelectionPanel.SuspendLayout();
-            this.EncryptionSelectionPanel.SuspendLayout();
             this.SuspendLayout();
             // 
             // LabelJobID
@@ -583,43 +571,6 @@ namespace RBX_Alt_Manager
         "ll be ignored if you have a JobId set");
             this.ShuffleIcon.Click += new System.EventHandler(this.ShuffleIcon_Click);
             // 
-            // DefaultEncryptionButton
-            // 
-            this.DefaultEncryptionButton.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.DefaultEncryptionButton.Cursor = System.Windows.Forms.Cursors.Help;
-            this.DefaultEncryptionButton.Font = new System.Drawing.Font("Microsoft Sans Serif", 14.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.DefaultEncryptionButton.Location = new System.Drawing.Point(3, 59);
-            this.DefaultEncryptionButton.Name = "DefaultEncryptionButton";
-            this.DefaultEncryptionButton.Size = new System.Drawing.Size(474, 50);
-            this.DefaultEncryptionButton.TabIndex = 3;
-            this.DefaultEncryptionButton.Tag = "UseControlFont";
-            this.DefaultEncryptionButton.Text = "Default Encryption";
-            this.SaveTooltip.SetToolTip(this.DefaultEncryptionButton, "This encryption method doesn\'t allow sharing\r\nyour account data across multiple d" +
-        "evices\r\nunless you manually decrypt the data");
-            this.DefaultEncryptionButton.UseVisualStyleBackColor = true;
-            this.DefaultEncryptionButton.Click += new System.EventHandler(this.DefaultEncryptionButton_Click);
-            // 
-            // PasswordEncryptionButton
-            // 
-            this.PasswordEncryptionButton.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.PasswordEncryptionButton.Cursor = System.Windows.Forms.Cursors.Help;
-            this.PasswordEncryptionButton.Font = new System.Drawing.Font("Microsoft Sans Serif", 14.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.PasswordEncryptionButton.Location = new System.Drawing.Point(3, 115);
-            this.PasswordEncryptionButton.Name = "PasswordEncryptionButton";
-            this.PasswordEncryptionButton.Size = new System.Drawing.Size(474, 51);
-            this.PasswordEncryptionButton.TabIndex = 5;
-            this.PasswordEncryptionButton.Tag = "UseControlFont";
-            this.PasswordEncryptionButton.Text = "Password Locked (Recommended)";
-            this.SaveTooltip.SetToolTip(this.PasswordEncryptionButton, "This encryption method allows sharing\r\nyour account data across multiple devices\r" +
-        "\nand is recommended in order to prevent loss\r\nof data which can also be easily s" +
-        "tored securely");
-            this.PasswordEncryptionButton.UseVisualStyleBackColor = true;
-            this.PasswordEncryptionButton.Click += new System.EventHandler(this.PasswordEncryptionButton_Click);
-            // 
             // JobID
             // 
             this.JobID.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
@@ -770,8 +721,6 @@ namespace RBX_Alt_Manager
             // PasswordPanel
             // 
             this.PasswordPanel.Controls.Add(this.PasswordLayoutPanel);
-            this.PasswordPanel.Controls.Add(this.PasswordSelectionPanel);
-            this.PasswordPanel.Controls.Add(this.EncryptionSelectionPanel);
             this.PasswordPanel.Location = new System.Drawing.Point(1200, 0);
             this.PasswordPanel.Name = "PasswordPanel";
             this.PasswordPanel.Size = new System.Drawing.Size(784, 301);
@@ -857,131 +806,9 @@ namespace RBX_Alt_Manager
             this.PasswordRequiredLabel.Text = "Please enter your password to continue";
             this.PasswordRequiredLabel.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
             // 
-            // PasswordSelectionPanel
-            // 
-            this.PasswordSelectionPanel.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.PasswordSelectionPanel.ColumnCount = 1;
-            this.PasswordSelectionPanel.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 100F));
-            this.PasswordSelectionPanel.Controls.Add(this.SetPasswordButton, 0, 2);
-            this.PasswordSelectionPanel.Controls.Add(this.PasswordSelectionTB, 0, 1);
-            this.PasswordSelectionPanel.Controls.Add(this.Password2Label, 0, 0);
-            this.PasswordSelectionPanel.Location = new System.Drawing.Point(242, 80);
-            this.PasswordSelectionPanel.Name = "PasswordSelectionPanel";
-            this.PasswordSelectionPanel.RowCount = 3;
-            this.PasswordSelectionPanel.RowStyles.Add(new System.Windows.Forms.RowStyle());
-            this.PasswordSelectionPanel.RowStyles.Add(new System.Windows.Forms.RowStyle());
-            this.PasswordSelectionPanel.RowStyles.Add(new System.Windows.Forms.RowStyle());
-            this.PasswordSelectionPanel.Size = new System.Drawing.Size(300, 88);
-            this.PasswordSelectionPanel.TabIndex = 6;
-            // 
-            // SetPasswordButton
-            // 
-            this.SetPasswordButton.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.SetPasswordButton.Enabled = false;
-            this.SetPasswordButton.Font = new System.Drawing.Font("Microsoft Sans Serif", 14.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.SetPasswordButton.Location = new System.Drawing.Point(3, 51);
-            this.SetPasswordButton.Name = "SetPasswordButton";
-            this.SetPasswordButton.Size = new System.Drawing.Size(294, 34);
-            this.SetPasswordButton.TabIndex = 3;
-            this.SetPasswordButton.Tag = "UseControlFont";
-            this.SetPasswordButton.Text = "Continue";
-            this.SetPasswordButton.UseVisualStyleBackColor = true;
-            this.SetPasswordButton.Click += new System.EventHandler(this.SetPasswordButton_Click);
-            // 
-            // PasswordSelectionTB
-            // 
-            this.PasswordSelectionTB.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.PasswordSelectionTB.Location = new System.Drawing.Point(3, 25);
-            this.PasswordSelectionTB.Name = "PasswordSelectionTB";
-            this.PasswordSelectionTB.PasswordChar = '*';
-            this.PasswordSelectionTB.ShortcutsEnabled = false;
-            this.PasswordSelectionTB.Size = new System.Drawing.Size(294, 20);
-            this.PasswordSelectionTB.TabIndex = 2;
-            this.PasswordSelectionTB.TextChanged += new System.EventHandler(this.PasswordSelectionTB_TextChanged);
-            // 
-            // Password2Label
-            // 
-            this.Password2Label.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.Password2Label.AutoSize = true;
-            this.Password2Label.Font = new System.Drawing.Font("Microsoft Sans Serif", 13F);
-            this.Password2Label.Location = new System.Drawing.Point(3, 0);
-            this.Password2Label.Name = "Password2Label";
-            this.Password2Label.Size = new System.Drawing.Size(294, 22);
-            this.Password2Label.TabIndex = 0;
-            this.Password2Label.Tag = "UseControlFont";
-            this.Password2Label.Text = "Password";
-            this.Password2Label.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
-            // 
-            // EncryptionSelectionPanel
-            // 
-            this.EncryptionSelectionPanel.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.EncryptionSelectionPanel.ColumnCount = 1;
-            this.EncryptionSelectionPanel.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 100F));
-            this.EncryptionSelectionPanel.Controls.Add(this.PasswordEncryptionButton, 0, 2);
-            this.EncryptionSelectionPanel.Controls.Add(this.EncSelectionLabel, 0, 0);
-            this.EncryptionSelectionPanel.Controls.Add(this.DefaultEncryptionButton, 0, 1);
-            this.EncryptionSelectionPanel.Location = new System.Drawing.Point(152, 65);
-            this.EncryptionSelectionPanel.Name = "EncryptionSelectionPanel";
-            this.EncryptionSelectionPanel.RowCount = 3;
-            this.EncryptionSelectionPanel.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 33.33333F));
-            this.EncryptionSelectionPanel.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 33.33333F));
-            this.EncryptionSelectionPanel.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 33.33333F));
-            this.EncryptionSelectionPanel.Size = new System.Drawing.Size(480, 169);
-            this.EncryptionSelectionPanel.TabIndex = 6;
-            this.EncryptionSelectionPanel.Visible = false;
-            // 
-            // EncSelectionLabel
-            // 
-            this.EncSelectionLabel.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.EncSelectionLabel.AutoSize = true;
-            this.EncSelectionLabel.Font = new System.Drawing.Font("Microsoft Sans Serif", 13F);
-            this.EncSelectionLabel.Location = new System.Drawing.Point(3, 0);
-            this.EncSelectionLabel.Name = "EncSelectionLabel";
-            this.EncSelectionLabel.Size = new System.Drawing.Size(474, 56);
-            this.EncSelectionLabel.TabIndex = 4;
-            this.EncSelectionLabel.Tag = "UseControlFont";
-            this.EncSelectionLabel.Text = "Please select how you want your data to be secured";
-            this.EncSelectionLabel.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
-            // 
-            // DownloadProgressBar
-            // 
-            this.DownloadProgressBar.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left)));
-            this.DownloadProgressBar.BackColor = System.Drawing.SystemColors.MenuText;
-            this.DownloadProgressBar.Cursor = System.Windows.Forms.Cursors.Help;
-            this.DownloadProgressBar.Location = new System.Drawing.Point(13, 277);
-            this.DownloadProgressBar.Name = "DownloadProgressBar";
-            this.DownloadProgressBar.Size = new System.Drawing.Size(196, 11);
-            this.DownloadProgressBar.Style = System.Windows.Forms.ProgressBarStyle.Continuous;
-            this.DownloadProgressBar.TabIndex = 7;
-            this.DownloadProgressBar.Visible = false;
-            this.DownloadProgressBar.Click += new System.EventHandler(this.DownloadProgressBar_Click);
-            // 
             // PresenceUpdateTimer
             // 
             this.PresenceUpdateTimer.Interval = 60000;
-            // 
-            // DLChromiumLabel
-            // 
-            this.DLChromiumLabel.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left)));
-            this.DLChromiumLabel.AutoSize = true;
-            this.DLChromiumLabel.Cursor = System.Windows.Forms.Cursors.Help;
-            this.DLChromiumLabel.Location = new System.Drawing.Point(49, 261);
-            this.DLChromiumLabel.Name = "DLChromiumLabel";
-            this.DLChromiumLabel.Size = new System.Drawing.Size(127, 13);
-            this.DLChromiumLabel.TabIndex = 1006;
-            this.DLChromiumLabel.Text = "Downloading Chromium...";
-            this.DLChromiumLabel.Visible = false;
-            this.DLChromiumLabel.Click += new System.EventHandler(this.DLChromiumLabel_Click);
             // 
             // Add
             // 
@@ -1057,7 +884,6 @@ namespace RBX_Alt_Manager
             this.ClientSize = new System.Drawing.Size(784, 301);
             this.Controls.Add(this.Remove);
             this.Controls.Add(this.Add);
-            this.Controls.Add(this.DLChromiumLabel);
             this.Controls.Add(this.ShuffleIcon);
             this.Controls.Add(this.HistoryIcon);
             this.Controls.Add(this.ConfigButton);
@@ -1086,7 +912,6 @@ namespace RBX_Alt_Manager
             this.Controls.Add(this.PlaceID);
             this.Controls.Add(this.AccountsView);
             this.Controls.Add(this.PasswordPanel);
-            this.Controls.Add(this.DownloadProgressBar);
             this.HelpButton = true;
             this.Icon = ((System.Drawing.Icon)(resources.GetObject("$this.Icon")));
             this.MaximizeBox = false;
@@ -1105,10 +930,6 @@ namespace RBX_Alt_Manager
             this.PasswordPanel.ResumeLayout(false);
             this.PasswordLayoutPanel.ResumeLayout(false);
             this.PasswordLayoutPanel.PerformLayout();
-            this.PasswordSelectionPanel.ResumeLayout(false);
-            this.PasswordSelectionPanel.PerformLayout();
-            this.EncryptionSelectionPanel.ResumeLayout(false);
-            this.EncryptionSelectionPanel.PerformLayout();
             this.ResumeLayout(false);
             this.PerformLayout();
 
@@ -1188,18 +1009,8 @@ namespace RBX_Alt_Manager
         private System.Windows.Forms.Button UnlockButton;
         private System.Windows.Forms.TableLayoutPanel PasswordLayoutPanel;
         private System.Windows.Forms.Label PasswordRequiredLabel;
-        private System.Windows.Forms.TableLayoutPanel EncryptionSelectionPanel;
-        private System.Windows.Forms.Label EncSelectionLabel;
-        private System.Windows.Forms.Button DefaultEncryptionButton;
-        private System.Windows.Forms.Button PasswordEncryptionButton;
-        private System.Windows.Forms.TableLayoutPanel PasswordSelectionPanel;
-        private System.Windows.Forms.Button SetPasswordButton;
-        private System.Windows.Forms.TextBox PasswordSelectionTB;
-        private System.Windows.Forms.Label Password2Label;
         private System.Windows.Forms.Timer PresenceUpdateTimer;
         private System.Windows.Forms.ToolStripMenuItem quickLogInToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem customURLJSToolStripMenuItem;
-        private System.Windows.Forms.ProgressBar DownloadProgressBar;
-        private System.Windows.Forms.Label DLChromiumLabel;
     }
 }

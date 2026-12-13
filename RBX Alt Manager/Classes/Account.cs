@@ -646,7 +646,7 @@ namespace RBX_Alt_Manager
                     {
                         try
                         {
-                            ProcessStartInfo LaunchInfo = new ProcessStartInfo();
+                            ProcessStartInfo LaunchInfo = new ProcessStartInfo { UseShellExecute = true }; // roblox-player: is a protocol link, it has to go through the shell
 
                             if (JoinVIP)
                                 LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestPrivateGame&placeId={PlaceID}&accessCode={AccessCode}&linkCode={LinkCode}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
@@ -815,7 +815,7 @@ namespace RBX_Alt_Manager
             if (string.IsNullOrEmpty(Code) || Code.Length != 6) return false;
             if (!GetCSRFToken(out string Token)) return false;
 
-            using var API = new RestClient("https://apis.roblox.com/");
+            RestClient API = AccountManager.ApisClient;
             var Response = await API.PostAsync(MakeRequest("auth-token-service/v1/login/enterCode").AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { code = Code }));
 
             if (Response.IsSuccessful && Response.Content.TryParseJson(out dynamic Info))

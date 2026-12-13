@@ -1,5 +1,4 @@
 ﻿using BrightIdeasSoftware;
-using Microsoft.WindowsAPICodePack.Dialogs;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager;
@@ -60,7 +59,7 @@ public static class Utilities
         return success;
     }
 
-    public static void InvokeIfRequired(this Control _Control, MethodInvoker _Action)
+    public static void InvokeIfRequired(this Control _Control, System.Windows.Forms.MethodInvoker _Action)
     {
         if (_Control.InvokeRequired)
             _Control.Invoke(_Action);
@@ -219,27 +218,46 @@ public static Color Lerp(this Color s, Color t, float k)
         if (CanSave && AccountManager.Prompts.Exists(Hash))
             return AccountManager.Prompts.Get<bool>(Hash);
 
-        TaskDialog Dialog = TaskDialog.IsPlatformSupported == true ? new TaskDialog()
-        {
-            Caption = Caption,
-            InstructionText = Instruction,
-            Text = Text,
-            FooterCheckBoxText = CanSave ? "Don't show this again and remember my choice" : null,
-            StandardButtons = TaskDialogStandardButtons.Yes | TaskDialogStandardButtons.No,
-        } : null;
+        bool Yes, Remember = false;
 
-        var DR = Dialog?.Show();
-
-        if (CanSave && Dialog?.FooterCheckBoxChecked == true)
+        try
         {
-            if (SaveIfNo || (!SaveIfNo && DR == TaskDialogResult.Yes))
+            TaskDialogPage Page = new TaskDialogPage
             {
-                AccountManager.Prompts.Set(Hash, DR == TaskDialogResult.Yes ? "true" : "false");
-                AccountManager.IniSettings.Save("RAMSettings.ini");
-            }
+                Caption = Caption,
+                Heading = Instruction,
+                Text = Text,
+                Buttons = { TaskDialogButton.Yes, TaskDialogButton.No },
+                Verification = CanSave ? new TaskDialogVerificationCheckBox("Don't show this again and remember my choice") : null
+            };
+
+            Form Owner = Form.ActiveForm;
+
+            Yes = (Owner != null ? TaskDialog.ShowDialog(Owner, Page) : TaskDialog.ShowDialog(Page)) == TaskDialogButton.Yes;
+            Remember = Page.Verification?.Checked == true;
+        }
+        catch (Exception x) when (x is not OutOfMemoryException) // task dialogs need visual styles; fall back to a plain message box
+        {
+            Yes = MessageBox.Show($"{Instruction}\n{Text}", Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
         }
 
-        return DR != null ? DR == TaskDialogResult.Yes : MessageBox.Show($"{Instruction}\n{Text}", Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+        if (CanSave && Remember && (SaveIfNo || Yes))
+        {
+            AccountManager.Prompts.Set(Hash, Yes ? "true" : "false");
+            AccountManager.IniSettings.Save("RAMSettings.ini");
+        }
+
+        return Yes;
+    }
+
+    /// <summary>
+    /// Opens a link, file or folder with whatever Windows has registered for it.
+    /// (Modern .NET no longer goes through the shell by default, so a bare Process.Start on a URL throws.)
+    /// </summary>
+    public static void OpenUrl(string Target)
+    {
+        try { Process.Start(new ProcessStartInfo(Target) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception x) { Program.Logger.Error($"Failed to open {Target}: {x.Message}"); }
     }
 
     public static void ApplyTheme(this Control.ControlCollection Controls)

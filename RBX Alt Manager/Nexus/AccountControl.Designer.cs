@@ -314,7 +314,6 @@ namespace RBX_Alt_Manager.Forms
             this.ScriptBox.RightBracket = ')';
             this.ScriptBox.RightBracket2 = '}';
             this.ScriptBox.SelectionColor = System.Drawing.Color.FromArgb(((int)(((byte)(60)))), ((int)(((byte)(0)))), ((int)(((byte)(0)))), ((int)(((byte)(255)))));
-            this.ScriptBox.ServiceColors = ((FastColoredTextBoxNS.ServiceColors)(resources.GetObject("ScriptBox.ServiceColors")));
             this.ScriptBox.Size = new System.Drawing.Size(248, 136);
             this.ScriptBox.TabIndex = 8;
             this.ScriptBox.Tag = "UseControlFont";
@@ -392,7 +391,6 @@ namespace RBX_Alt_Manager.Forms
             this.AutoExecuteScriptBox.RightBracket = ')';
             this.AutoExecuteScriptBox.RightBracket2 = '}';
             this.AutoExecuteScriptBox.SelectionColor = System.Drawing.Color.FromArgb(((int)(((byte)(60)))), ((int)(((byte)(0)))), ((int)(((byte)(0)))), ((int)(((byte)(255)))));
-            this.AutoExecuteScriptBox.ServiceColors = ((FastColoredTextBoxNS.ServiceColors)(resources.GetObject("AutoExecuteScriptBox.ServiceColors")));
             this.AutoExecuteScriptBox.Size = new System.Drawing.Size(248, 136);
             this.AutoExecuteScriptBox.TabIndex = 12;
             this.AutoExecuteScriptBox.Text = " ";

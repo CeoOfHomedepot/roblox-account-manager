@@ -1,10 +1,7 @@
-using BrightIdeasSoftware;
-using ICSharpCode.SharpZipLib.Zip;
+﻿using BrightIdeasSoftware;
 using Microsoft.Win32;
-using Microsoft.WindowsAPICodePack.Dialogs;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using PuppeteerSharp;
 using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.Forms;
 using RBX_Alt_Manager.Properties;
@@ -50,6 +47,7 @@ namespace RBX_Alt_Manager
         public static RestClient AccountClient;
         public static RestClient GameJoinClient;
         public static RestClient Web13Client;
+        public static RestClient ApisClient;
         public static string CurrentPlaceId { get => Instance.PlaceID.Text; }
         public static string CurrentJobId { get => Instance.JobID.Text; }
         private ArgumentsForm afform;
@@ -65,7 +63,6 @@ namespace RBX_Alt_Manager
         public static bool IsTeleport = false;
         public static bool UseOldJoin = false;
         public static bool ShuffleJobID = false;
-        private static bool PuppeteerSupported;
         public static string CurrentVersion;
         public OLVListItem SelectedAccountItem { get; private set; }
         private WebServer AltManagerWS;
@@ -85,8 +82,6 @@ namespace RBX_Alt_Manager
         private readonly static object rgSaveLock = new object();
         public event EventHandler<GameArgs> RecentGameAdded;
 
-        private bool IsResettingPassword;
-        private bool IsDownloadingChromium;
         private bool LaunchNext;
         private CancellationTokenSource LauncherToken;
 
@@ -105,6 +100,8 @@ namespace RBX_Alt_Manager
         {
             Instance = this;
 
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => FlushAccounts(); // covers Environment.Exit paths that skip FormClosing
+
             ThemeEditor.LoadTheme();
 
             SetDarkBar(Handle);
@@ -118,7 +115,6 @@ namespace RBX_Alt_Manager
             Watcher = IniSettings.Section("Watcher");
             Prompts = IniSettings.Section("Prompts");
 
-            if (!General.Exists("CheckForUpdates")) General.Set("CheckForUpdates", "true");
             if (!General.Exists("AccountJoinDelay")) General.Set("AccountJoinDelay", "8");
             if (!General.Exists("AsyncJoin")) General.Set("AsyncJoin", "false");
             if (!General.Exists("DisableAgingAlert")) General.Set("DisableAgingAlert", "false");
@@ -145,7 +141,6 @@ namespace RBX_Alt_Manager
             if (!General.Exists("PresenceUpdateRate")) General.Set("PresenceUpdateRate", "5");
             if (!General.Exists("UnlockFPS")) General.Set("UnlockFPS", "false");
             if (!General.Exists("MaxFPSValue")) General.Set("MaxFPSValue", "120");
-            if (!General.Exists("UseCefSharpBrowser")) General.Set("UseCefSharpBrowser", "false");
 
             if (!Developer.Exists("DevMode")) Developer.Set("DevMode", "false");
             if (!Developer.Exists("EnableWebServer")) Developer.Set("EnableWebServer", "false");
@@ -204,21 +199,6 @@ namespace RBX_Alt_Manager
                     return GroupName;
             };
 
-            var VCKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\X86");
-
-            if (!Prompts.Exists("VCPrompted") && (VCKey == null || (VCKey is RegistryKey && VCKey.GetValue("Bld") is int VCVersion && VCVersion < 32532)))
-                Task.Run(async () => // Make sure the user has the latest 2015-2022 vcredist installed
-                {
-                    using HttpClient Client = new HttpClient();
-                    byte[] bs = await Client.GetByteArrayAsync("https://aka.ms/vs/17/release/vc_redist.x86.exe");
-                    string FN = Path.Combine(Path.GetTempPath(), "vcredist.tmp");
-
-                    File.WriteAllBytes(FN, bs);
-
-                    Process.Start(new ProcessStartInfo(FN) { UseShellExecute = false, Arguments = "/q /norestart" }).WaitForExit();
-
-                    Prompts.Set("VCPrompted", "1");
-                });
         }
 
         private void Sink_CanDrop(object sender, OlvDropEventArgs e)
@@ -258,8 +238,6 @@ namespace RBX_Alt_Manager
             });
         }
 
-        private static ReadOnlyMemory<byte> PasswordHash; // Store the hash after the data is successfully decrypted so we can encrypt again.
-
         private void LoadAccounts(byte[] Hash = null)
         {
             bool EnteredPassword = false;
@@ -267,14 +245,12 @@ namespace RBX_Alt_Manager
 
             if (Data.Length > 0)
             {
-                var Header = new ReadOnlySpan<byte>(Data, 0, Cryptography.RAMHeader.Length);
-
-                if (Header.SequenceEqual(Cryptography.RAMHeader))
+                if (Cryptography.IsPasswordLocked(Data))
                 {
+                    // Password locking was removed. A file locked by an older version is unlocked one last time and converted below.
                     if (Hash == null)
                     {
-                        EncryptionSelectionPanel.Visible = false;
-                        PasswordSelectionPanel.Visible = false;
+                        PasswordRequiredLabel.Text = "This account file is password-locked.\nEnter its password once to convert it.";
                         PasswordLayoutPanel.Visible = true;
                         PasswordPanel.Visible = true;
                         PasswordPanel.BringToFront();
@@ -285,7 +261,6 @@ namespace RBX_Alt_Manager
 
                     Data = Cryptography.Decrypt(Data, Hash);
                     AccountsList = JsonConvert.DeserializeObject<List<Account>>(Encoding.UTF8.GetString(Data));
-                    PasswordHash = new ReadOnlyMemory<byte>(ProtectedData.Protect(Hash, Array.Empty<byte>(), DataProtectionScope.CurrentUser));
 
                     PasswordPanel.Visible = false;
                     EnteredPassword = true;
@@ -308,9 +283,7 @@ namespace RBX_Alt_Manager
 
             if (!EnteredPassword && AccountsList.Count == 0 && File.Exists($"{SaveFilePath}.backup") && File.ReadAllBytes($"{SaveFilePath}.backup") is byte[] BackupData && BackupData.Length > 0)
             {
-                var Header = new ReadOnlySpan<byte>(BackupData, 0, Cryptography.RAMHeader.Length);
-
-                if (Header.SequenceEqual(Cryptography.RAMHeader) && MessageBox.Show("The existing backup file is password-locked, would you like to attempt to load it?", "Roblox Account Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                if (Cryptography.IsPasswordLocked(BackupData) && MessageBox.Show("The existing backup file is password-locked, would you like to attempt to load it?", "Roblox Account Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 {
                     if (File.Exists(SaveFilePath))
                     {
@@ -345,6 +318,15 @@ namespace RBX_Alt_Manager
             AccountsView.SetObjects(AccountsList);
             RefreshView();
 
+            if (EnteredPassword)
+            {
+                // Keep the locked original, then rewrite the file with the standard Windows (DPAPI) protection.
+                try { File.Copy(SaveFilePath, $"{SaveFilePath}.password-locked", true); } catch (Exception x) { Program.Logger.Error($"Could not keep a copy of the password-locked file: {x.Message}"); }
+
+                SaveAccounts(true, true);
+                FlushAccounts();
+            }
+
             if (AccountsList.Count > 0)
             {
                 LastValidAccount = AccountsList[0];
@@ -355,47 +337,73 @@ namespace RBX_Alt_Manager
             }
         }
 
+        private static System.Threading.Timer SaveTimer;
+        private static int SavePending;
+        private const int SaveDelayMs = 250;
+
+        /// <summary>
+        /// Asks for the accounts to be saved. This returns immediately: the write happens on a background
+        /// thread a moment later, and a burst of requests (importing 50 cookies, editing several fields)
+        /// collapses into a single write. Call <see cref="FlushAccounts"/> when the file must be on disk now.
+        /// </summary>
         public static void SaveAccounts(bool BypassRateLimit = false, bool BypassCountCheck = false)
         {
-            if ((!BypassRateLimit && (DateTime.Now - startTime).Seconds < 2) || (!BypassCountCheck && AccountsList.Count == 0)) return;
+            if ((!BypassRateLimit && (DateTime.Now - startTime).TotalSeconds < 2) || (!BypassCountCheck && (AccountsList == null || AccountsList.Count == 0))) return;
+
+            Interlocked.Exchange(ref SavePending, 1);
 
             lock (saveLock)
             {
-                byte[] OldInfo = File.Exists(SaveFilePath) ? File.ReadAllBytes(SaveFilePath) : Array.Empty<byte>();
-                string SaveData = JsonConvert.SerializeObject(AccountsList);
-
-                FileInfo OldFile = new FileInfo(SaveFilePath);
-                FileInfo Backup = new FileInfo($"{SaveFilePath}.backup");
-
-                if (!Backup.Exists || (Backup.Exists && (DateTime.Now - Backup.LastWriteTime).TotalMinutes > 60 * 8))
-                    File.WriteAllBytes(Backup.FullName, OldInfo);
-
-                if (!PasswordHash.IsEmpty)
-                    File.WriteAllBytes(SaveFilePath, Cryptography.Encrypt(SaveData, ProtectedData.Unprotect(PasswordHash.ToArray(), Array.Empty<byte>(), DataProtectionScope.CurrentUser)));
-                else
-                {
-                    if (File.Exists(Path.Combine(Environment.CurrentDirectory, "NoEncryption.IUnderstandTheRisks.iautamor")))
-                        File.WriteAllBytes(SaveFilePath, Encoding.UTF8.GetBytes(SaveData));
-                    else
-                        File.WriteAllBytes(SaveFilePath, ProtectedData.Protect(Encoding.UTF8.GetBytes(SaveData), Entropy, DataProtectionScope.LocalMachine));
-                }
+                SaveTimer ??= new System.Threading.Timer(_ => FlushAccounts(), null, Timeout.Infinite, Timeout.Infinite);
+                SaveTimer.Change(SaveDelayMs, Timeout.Infinite);
             }
         }
 
-        public void ResetEncryption(bool ManualReset = false)
+        /// <summary>Writes any pending changes to disk right now, on the calling thread.</summary>
+        public static void FlushAccounts()
         {
-            foreach (var Form in Application.OpenForms.OfType<Form>())
-                if (Form != this)
-                    Form.Hide();
+            if (Interlocked.Exchange(ref SavePending, 0) == 0) return;
 
-            IsResettingPassword = true;
+            try { WriteAccounts(); }
+            catch (Exception x)
+            {
+                Interlocked.Exchange(ref SavePending, 1); // keep it pending so the next save or exit retries
 
-            PasswordLayoutPanel.Visible = !PasswordHash.IsEmpty && ManualReset;
-            PasswordSelectionPanel.Visible = false;
-            EncryptionSelectionPanel.Visible = PasswordHash.IsEmpty || !ManualReset;
+                Program.Logger.Error($"Failed to save accounts: {x}");
+            }
+        }
 
-            PasswordPanel.Visible = true;
-            PasswordPanel.BringToFront();
+        private static void WriteAccounts()
+        {
+            lock (saveLock)
+            {
+                string SaveData = null;
+
+                for (int Attempt = 0; SaveData == null; Attempt++) // the list can be edited by the UI while we serialize; just take another snapshot
+                    try { SaveData = JsonConvert.SerializeObject(AccountsList.ToArray()); }
+                    catch (Exception x) when ((x is InvalidOperationException || x is ArgumentException) && Attempt < 5) { Thread.Sleep(15); }
+
+                byte[] Output;
+
+                if (File.Exists(Path.Combine(Environment.CurrentDirectory, "NoEncryption.IUnderstandTheRisks.iautamor")))
+                    Output = Encoding.UTF8.GetBytes(SaveData);
+                else
+                    Output = ProtectedData.Protect(Encoding.UTF8.GetBytes(SaveData), Entropy, DataProtectionScope.LocalMachine);
+
+                FileInfo Current = new FileInfo(SaveFilePath);
+                FileInfo Backup = new FileInfo($"{SaveFilePath}.backup");
+
+                if (Current.Exists && Current.Length > 0 && (!Backup.Exists || (DateTime.Now - Backup.LastWriteTime).TotalHours > 8))
+                    File.Copy(Current.FullName, Backup.FullName, true);
+
+                // Write to a temporary file and swap it in, so a crash or power cut mid-write can never leave a half-written account file.
+                string TempPath = $"{SaveFilePath}.tmp";
+
+                using (var Stream = new FileStream(TempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                    Stream.Write(Output, 0, Output.Length);
+
+                File.Move(TempPath, SaveFilePath, true);
+            }
         }
 
         private void PasswordTextBox_KeyPress(object sender, KeyPressEventArgs e)
@@ -419,122 +427,16 @@ namespace RBX_Alt_Manager
         {
             try
             {
-                byte[] Hash = CryptoHash.Hash(PasswordTextBox.Text);
-
                 if (PasswordTextBox.Text.Length < 4)
                     Error("Invalid password, your password must contain 4 or more characters");
 
-                if (IsResettingPassword)
-                {
-                    byte[] Data = File.Exists(SaveFilePath) ? File.ReadAllBytes(SaveFilePath) : Array.Empty<byte>();
-
-                    if (Data.Length > 0)
-                    {
-                        var Header = new ReadOnlySpan<byte>(Data, 0, Cryptography.RAMHeader.Length);
-
-                        if (Header.SequenceEqual(Cryptography.RAMHeader))
-                        {
-                            if (Hash == null)
-                            {
-                                EncryptionSelectionPanel.Visible = false;
-                                PasswordSelectionPanel.Visible = false;
-                                PasswordLayoutPanel.Visible = true;
-                                PasswordPanel.Visible = true;
-                                PasswordPanel.BringToFront();
-                                PasswordTextBox.Focus();
-
-                                return;
-                            }
-
-                            Cryptography.Decrypt(Data, Hash);
-
-                            PasswordLayoutPanel.Visible = false;
-                            EncryptionSelectionPanel.Visible = true;
-                            IsResettingPassword = false;
-                        }
-                    }
-                }
-                else
-                    LoadAccounts(Hash);
+                LoadAccounts(CryptoHash.Hash(PasswordTextBox.Text));
             }
             catch (Exception exception)
             {
                 MessageBox.Show($"Incorrect Password!\n\n{exception.Message}", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally { PasswordTextBox.Text = string.Empty; PasswordTextBox.Focus(); }
-        }
-
-        private void DefaultEncryptionButton_Click(object sender, EventArgs e)
-        {
-            PasswordHash = Array.Empty<byte>();
-            SaveAccounts(true, true);
-
-            PasswordPanel.Visible = false;
-        }
-
-        private void PasswordEncryptionButton_Click(object sender, EventArgs e)
-        {
-            EncryptionSelectionPanel.Visible = false;
-            PasswordLayoutPanel.Visible = false;
-            PasswordSelectionPanel.Visible = true;
-        }
-
-        private ReadOnlyMemory<byte> LastHash = null;
-
-        private void SetPasswordButton_Click(object sender, EventArgs e)
-        {
-            if (PasswordSelectionTB.Text.Length < 4)
-            {
-                MessageBox.Show("Invalid password, your password must contain 4 or more characters", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            byte[] Hash = CryptoHash.Hash(PasswordSelectionTB.Text);
-
-            PasswordHash = new ReadOnlyMemory<byte>(ProtectedData.Protect(Hash, Array.Empty<byte>(), DataProtectionScope.CurrentUser));
-
-            if (LastHash.IsEmpty)
-            {
-                LastHash = new ReadOnlyMemory<byte>(PasswordHash.ToArray());
-                PasswordSelectionTB.Text = string.Empty;
-                MessageBox.Show("Please confirm your password.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
-            }
-            else
-            {
-                if (ProtectedData.Unprotect(LastHash.ToArray(), Array.Empty<byte>(), DataProtectionScope.CurrentUser).SequenceEqual(Hash.ToArray()))
-                {
-                    SaveAccounts(true, true);
-
-                    PasswordSelectionTB.Text = string.Empty;
-                    PasswordPanel.Visible = false;
-
-                    LastHash = null;
-                }
-                else
-                    MessageBox.Show("You have entered the wrong password, please try again.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        CancellationTokenSource PasswordSelectionCancellationToken;
-
-        private void PasswordSelectionTB_TextChanged(object sender, EventArgs e)
-        {
-            PasswordSelectionCancellationToken?.Cancel();
-
-            SetPasswordButton.Enabled = false;
-
-            PasswordSelectionCancellationToken = new CancellationTokenSource();
-            var Token = PasswordSelectionCancellationToken.Token;
-
-            Task.Run(async () =>
-            {
-                await Task.Delay(500); // Wait until the user has stopped typing to enable the continue button
-
-                if (Token.IsCancellationRequested)
-                    return;
-
-                AccountsView.InvokeIfRequired(() => SetPasswordButton.Enabled = true);
-            }, PasswordSelectionCancellationToken.Token);
         }
 
         private void PasswordPanel_VisibleChanged(object sender, EventArgs e)
@@ -635,17 +537,6 @@ namespace RBX_Alt_Manager
         {
             PasswordPanel.Dock = DockStyle.Fill;
 
-            string AFN = Path.Combine(Directory.GetCurrentDirectory(), "Auto Update.exe");
-            string AU2FN = Path.Combine(Directory.GetCurrentDirectory(), "AU.exe");
-
-            if (File.Exists(AFN)) File.Delete(AFN);
-            if (File.Exists(AU2FN)) File.Delete(AU2FN);
-
-            DirectoryInfo UpdateDir = new DirectoryInfo(Path.Combine(Environment.CurrentDirectory, "Update"));
-
-            if (UpdateDir.Exists)
-                UpdateDir.RecursiveDelete();
-
             afform = new ArgumentsForm();
             ServerListForm = new ServerList();
             UtilsForm = new AccountUtils();
@@ -663,11 +554,10 @@ namespace RBX_Alt_Manager
             UsersClient = new RestClient("https://users.roblox.com");
             FriendsClient = new RestClient("https://friends.roblox.com");
             Web13Client = new RestClient("https://web.roblox.com/");
+            ApisClient = new RestClient("https://apis.roblox.com/");
 
             if (File.Exists(SaveFilePath))
                 LoadAccounts();
-            else
-                ResetEncryption();
 
             ApplyTheme();
 
@@ -690,59 +580,6 @@ namespace RBX_Alt_Manager
             if (General.Get<bool>("HideUsernames"))
                 HideUsernamesCheckbox.Checked = true;
 
-            if (General.Get<bool>("CheckForUpdates"))
-            {
-                Task.Run(() =>
-                {
-                    try
-                    {
-                        ServicePointManager.Expect100Continue = true;
-                        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls12 | SecurityProtocolType.Ssl3;
-
-                        WebClient WC = new WebClient();
-                        Assembly assembly = Assembly.GetExecutingAssembly();
-                        FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(assembly.Location);
-                        WC.Headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/95.0.4638.54 Safari/537.36";
-                        string Releases = WC.DownloadString("https://api.github.com/repos/ic3w0lf22/Roblox-Account-Manager/releases/latest");
-                        Match match = Regex.Match(Releases, @"""tag_name"":\s*""?([^""]+)");
-
-                        if (match.Success)
-                        {
-                            string Current = fvi.FileVersion.TrimEnd('.', '0').Replace(".", string.Empty);
-                            string New = match.Groups[1].Value.TrimEnd('.', '0').Replace(".", string.Empty);
-
-                            if (Current.Length > New.Length)
-                                New = New.PadRight(Current.Length, '0');
-                            else if (New.Length > Current.Length)
-                                Current = Current.PadRight(New.Length, '0');
-
-                            if (double.TryParse(New, out double NV) && double.TryParse(Current, out double CV) && NV > CV)
-                            {
-                                bool ShouldUpdate = Utilities.YesNoPrompt("Roblox Account Manager", "An update is available", "Would you like to update now?");
-
-                                if (ShouldUpdate)
-                                {
-                                    File.WriteAllBytes(AFN, File.ReadAllBytes(Application.ExecutablePath));
-                                    Process.Start(AFN, "-update");
-                                    Environment.Exit(1);
-                                    //if (File.Exists(AFN))
-                                    //{
-                                    //    Process.Start(AFN, "skip");
-                                    //    Environment.Exit(1);
-                                    //}
-                                    //else
-                                    //{
-                                    //    MessageBox.Show("You do not have the auto updater downloaded, go to the github page and download the latest release.");
-                                    //    Process.Start("https://github.com/ic3w0lf22/Roblox-Account-Manager/releases");
-                                    //}
-                                }
-                            }
-                        }
-                    }
-                    catch { }
-                });
-            }
-
             if (!General.Get<bool>("DisableAgingAlert"))
                 Username.Renderer = new AccountRenderer();
 
@@ -758,7 +595,7 @@ namespace RBX_Alt_Manager
                         if (Program.Elevated)
                             Prefixes.Add($"http://*:{Port}/");
                         else
-                            using (Process proc = new Process() { StartInfo = new ProcessStartInfo(AppDomain.CurrentDomain.FriendlyName, "-adminRequested") { Verb = "runas" } })
+                            using (Process proc = new Process() { StartInfo = new ProcessStartInfo(Environment.ProcessPath, "-adminRequested") { Verb = "runas", UseShellExecute = true } })
                                 try
                                 {
                                     proc.Start();
@@ -773,13 +610,16 @@ namespace RBX_Alt_Manager
             }
             catch (Exception x) { MessageBox.Show($"Failed to start webserver!\n\n{x}", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error); }
 
-            Task.Run(() =>
+            Task.Run(async () =>
             {
-                WebClient WC = new WebClient();
-                string VersionJSON = WC.DownloadString("https://clientsettings.roblox.com/v1/client-version/WindowsPlayer");
+                try
+                {
+                    string VersionJSON = await Http.Client.GetStringAsync("https://clientsettings.roblox.com/v1/client-version/WindowsPlayer");
 
-                if (JObject.Parse(VersionJSON).TryGetValue("clientVersionUpload", out JToken token))
-                    CurrentVersion = token.Value<string>();
+                    if (JObject.Parse(VersionJSON).TryGetValue("clientVersionUpload", out JToken token))
+                        CurrentVersion = token.Value<string>();
+                }
+                catch (Exception x) { Program.Logger.Error($"Failed to fetch the current Roblox version: {x.Message}"); }
             });
 
             IniSettings.Save("RAMSettings.ini");
@@ -1151,102 +991,6 @@ namespace RBX_Alt_Manager
             if (!UpdateMultiRoblox() && !General.Get<bool>("HideRbxAlert"))
                 MessageBox.Show("WARNING: Roblox is currently running, multi roblox will not work until you restart the account manager with roblox closed.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
-            int Major = Environment.OSVersion.Version.Major, Minor = Environment.OSVersion.Version.Minor;
-
-            PuppeteerSupported = !(Major < 6 || (Major == 6 && Minor <= 1));
-
-            if (General.Get<bool>("UseCefSharpBrowser")) PuppeteerSupported = false;
-
-            if (!PuppeteerSupported)
-            {
-                AddAccountsStrip.Items.Remove(bulkUserPassToolStripMenuItem);
-                AddAccountsStrip.Items.Remove(customURLJSToolStripMenuItem);
-                OpenBrowserStrip.Items.Remove(URLJSToolStripMenuItem);
-                OpenBrowserStrip.Items.Remove(joinGroupToolStripMenuItem);
-            }
-
-            if (PuppeteerSupported && (!Directory.Exists(AccountBrowser.Fetcher.DownloadsFolder) || Directory.GetDirectories(AccountBrowser.Fetcher.DownloadsFolder).Length == 0))
-            {
-                Add.Visible = false;
-                Remove.Visible = false;
-                DownloadProgressBar.Visible = true;
-                DLChromiumLabel.Visible = true;
-
-                Task.Run(async () =>
-                {
-                    IsDownloadingChromium = true;
-
-                    void DownloadProgressChanged(object s, DownloadProgressChangedEventArgs e) => DownloadProgressBar.InvokeIfRequired(() => { DownloadProgressBar.Value = e.ProgressPercentage; });
-
-                    AccountBrowser.Fetcher.DownloadProgressChanged += DownloadProgressChanged;
-                    await AccountBrowser.Fetcher.DownloadAsync(BrowserFetcher.DefaultChromiumRevision);
-                    AccountBrowser.Fetcher.DownloadProgressChanged -= DownloadProgressChanged;
-
-                    IsDownloadingChromium = false;
-
-                    this.InvokeIfRequired(() =>
-                    {
-                        Add.Visible = true;
-                        Remove.Visible = true;
-                        DownloadProgressBar.Visible = false;
-                        DLChromiumLabel.Visible = false;
-                    });
-                });
-            }
-            else if (!PuppeteerSupported)
-            {
-                FileInfo Cef = new FileInfo(Path.Combine(Environment.CurrentDirectory, "x86", "CefSharp.dll"));
-
-                if (Cef.Exists)
-                {
-                    FileVersionInfo Info = FileVersionInfo.GetVersionInfo(Cef.FullName);
-
-                    if (Info.ProductMajorPart != 109)
-                        try { Directory.GetParent(Cef.FullName).RecursiveDelete(); } catch { }
-                }
-
-                if (!Directory.Exists(Path.Combine(Environment.CurrentDirectory, "x86")))
-                {
-                    var Existing = new DirectoryInfo(Path.Combine(Environment.CurrentDirectory, "x86"));
-
-                    DLChromiumLabel.Text = "Downloading CefSharp...";
-
-                    Add.Visible = false;
-                    Remove.Visible = false;
-                    DownloadProgressBar.Visible = true;
-                    DLChromiumLabel.Visible = true;
-
-                    Task.Run(async () =>
-                    {
-                        IsDownloadingChromium = true;
-
-                        using HttpClient client = new HttpClient();
-
-                        string FileName = Path.GetTempFileName(), DownloadUrl = Resources.CefSharpDownload;
-
-                        var TotalDownloadSize = (await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, DownloadUrl))).Content.Headers.ContentLength.Value;
-                        Progress<float> progress = new Progress<float>(progress => DownloadProgressBar.InvokeIfRequired(() => DownloadProgressBar.Value = (int)(progress * 100)));
-
-                        using (var file = new FileStream(FileName, FileMode.Create, FileAccess.Write, FileShare.None))
-                            await client.DownloadAsync(DownloadUrl, file, progress);
-
-                        if (Existing.Exists) Existing.RecursiveDelete();
-
-                        System.IO.Compression.ZipFile.ExtractToDirectory(FileName, Environment.CurrentDirectory);
-
-                        IsDownloadingChromium = false;
-
-                        this.InvokeIfRequired(() =>
-                        {
-                            Add.Visible = true;
-                            Remove.Visible = true;
-                            DownloadProgressBar.Visible = false;
-                            DLChromiumLabel.Visible = false;
-                        });
-                    });
-                }
-            }
-
             if (AccountControl.Get<bool>("StartOnLaunch"))
                 LaunchNexus.PerformClick();
         }
@@ -1306,81 +1050,18 @@ namespace RBX_Alt_Manager
 
         private async void Add_Click(object sender, EventArgs e)
         {
-            if (PuppeteerSupported)
+            Add.Enabled = false;
+
+            try { await new AccountBrowser().Login(); }
+            catch (Exception x)
             {
-                Add.Enabled = false;
+                Program.Logger.Error($"[Add_Click] An error was encountered attempting to login: {x}");
 
-                try { await new AccountBrowser().Login(); }
-                catch (Exception x)
-                {
-                    Program.Logger.Error($"[Add_Click] An error was encountered attempting to login: {x}");
-
-                    if (Utilities.YesNoPrompt($"An error was encountered attempting to login", "You may have a corrupted chromium installation", "Would you like to re-install chromium?", false))
-                    {
-                        MessageBox.Show("Roblox Account Manager will now close since it can't delete the folder while it's in use.", "", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                        if (Directory.GetFiles(AccountBrowser.Fetcher.DownloadsFolder).Length <= 1 && Directory.GetDirectories(AccountBrowser.Fetcher.DownloadsFolder).Length <= 1)
-                            Process.Start("cmd.exe", $"/c rmdir /s /q \"{AccountBrowser.Fetcher.DownloadsFolder}\"");
-                        else
-                            Process.Start("explorer.exe", "/select, " + AccountBrowser.Fetcher.DownloadsFolder);
-
-                        Environment.Exit(0);
-                    }
-                }
-
-                Add.Enabled = true;
+                MessageBox.Show($"The login browser could not be opened.\n\n{x.Message}", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-            else
-                CefBrowser.Instance.Login();
+
+            Add.Enabled = true;
         }
-
-        private void DownloadProgressBar_Click(object sender, EventArgs e)
-        {
-            static void ShowManualInstallInstructions()
-            {
-                string Temp = Path.Combine(Path.GetTempPath(), "manual install instructions.html");
-
-                string DownloadLink = PuppeteerSupported ? (string)typeof(BrowserFetcher).GetMethod("GetDownloadURL", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { AccountBrowser.Fetcher.Product, AccountBrowser.Fetcher.Platform, AccountBrowser.Fetcher.DownloadHost, BrowserFetcher.DefaultChromiumRevision }) : Resources.CefSharpDownload;
-                string Directory = PuppeteerSupported ? Path.Combine(AccountBrowser.Fetcher.DownloadsFolder, $"{AccountBrowser.Fetcher.Platform}-{BrowserFetcher.DefaultChromiumRevision}") : Path.Combine(Environment.CurrentDirectory);
-
-                File.WriteAllText(Temp, string.Format(Resources.ManualInstallHTML, PuppeteerSupported ? "Chromium" : "CefSharp", DownloadLink, PuppeteerSupported ? "chrome-win" : "x86", Directory));
-
-                Process.Start(new ProcessStartInfo(Temp) { UseShellExecute = true });
-                Process.Start(new ProcessStartInfo("cmd") { Arguments = $"/c mkdir \"{Directory}\"", CreateNoWindow = true });
-            }
-
-            if (TaskDialog.IsPlatformSupported)
-            {
-                TaskDialog Dialog = new TaskDialog()
-                {
-                    Caption = "Add Account",
-                    InstructionText = $"{(PuppeteerSupported ? "Chromium" : "CefSharp")} is still being downloaded",
-                    Text = "If this is not working for you, you can choose to manually install",
-                    Icon = TaskDialogStandardIcon.Information
-                };
-
-                TaskDialogButton Manual = new TaskDialogButton("Manual", "Download Manually");
-                TaskDialogButton Wait = new TaskDialogButton("Wait", "Wait");
-
-                Wait.Click += (s, e) => Dialog.Close();
-                Manual.Click += (s, e) =>
-                {
-                    Dialog.Close();
-
-                    ShowManualInstallInstructions();
-                };
-
-                Dialog.Controls.Add(Manual);
-                Dialog.Controls.Add(Wait);
-                Wait.Default = true;
-
-                Dialog.Show();
-            }
-            else if (MessageBox.Show($"{(PuppeteerSupported ? "Chromium" : "CefSharp")} is still downloading, you may have to wait a while before adding an account.\n\nNot working? You can choose to manually install by pressing \"Yes\"", "Roblox Account Manager", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information) == DialogResult.Yes)
-                ShowManualInstallInstructions();
-        }
-
-        private void DLChromiumLabel_Click(object sender, EventArgs e) => DownloadProgressBar_Click(sender, e);
 
         private void manualToolStripMenuItem_Click(object sender, EventArgs e) => Add.PerformClick();
 
@@ -1592,12 +1273,7 @@ namespace RBX_Alt_Manager
 
         private void AccountManager_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (IsDownloadingChromium && !Utilities.YesNoPrompt("Roblox Account Manager", $"{(PuppeteerSupported ? "Chromium" : "CefSharp")} is still being downloaded, exiting may corrupt your chromium installation and prevent account manager from working", "Exit anyways?", false))
-            {
-                e.Cancel = true;
-
-                return;
-            }
+            FlushAccounts();
 
             AltManagerWS?.Stop();
 
@@ -1774,25 +1450,19 @@ namespace RBX_Alt_Manager
             }
         }
 
-        private void JoinDiscord_Click(object sender, EventArgs e) => Process.Start("https://discord.gg/MsEH7smXY8");
+        private void JoinDiscord_Click(object sender, EventArgs e) => Utilities.OpenUrl("https://discord.gg/MsEH7smXY8");
 
         private void OpenBrowser_Click(object sender, EventArgs e)
         {
-            if (PuppeteerSupported)
-                foreach (Account account in AccountsView.SelectedObjects)
-                    new AccountBrowser(account);
-            else if (!PuppeteerSupported && SelectedAccount != null)
-                CefBrowser.Instance.EnterBrowserMode(SelectedAccount);
+            foreach (Account account in AccountsView.SelectedObjects)
+                new AccountBrowser(account);
         }
 
         private void customURLToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (Uri.TryCreate(ShowDialog("URL", "Open Browser"), UriKind.Absolute, out Uri Link))
-                if (PuppeteerSupported)
-                    foreach (Account account in AccountsView.SelectedObjects)
-                        new AccountBrowser(account, Link.ToString(), string.Empty);
-                else if (!PuppeteerSupported && SelectedAccount != null)
-                    CefBrowser.Instance.EnterBrowserMode(SelectedAccount, Link.ToString());
+                foreach (Account account in AccountsView.SelectedObjects)
+                    new AccountBrowser(account, Link.ToString(), string.Empty);
         }
 
         private void URLJSToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1813,10 +1483,7 @@ namespace RBX_Alt_Manager
             if (Uri.TryCreate(ShowDialog("Group Link", "Open Browser"), UriKind.Absolute, out Uri Link))
             {
                 foreach (Account account in AccountsView.SelectedObjects)
-                    new AccountBrowser(account, Link.ToString(), PostNavigation: async (page) =>
-                    {
-                        await (await page.WaitForSelectorAsync("#group-join-button", new WaitForSelectorOptions() { Timeout = 12000 })).ClickAsync();
-                    });
+                    new AccountBrowser(account, Link.ToString(), PostNavigation: Browser => Browser.WaitAndClick("#group-join-button", 12000));
             }
         }
 
@@ -1837,7 +1504,7 @@ namespace RBX_Alt_Manager
                 for (int i = 0; i < Math.Min(Count, 15); i++) {
                     var Browser = new AccountBrowser() { Size = Size, Index = i };
 
-                    _ = Browser.LaunchBrowser(Url: Link.ToString(), Script: Script, PostNavigation: async (p) => await Browser.LoginTask(p));
+                    _ = Browser.LaunchBrowser(Url: Link.ToString(), Script: Script, PostNavigation: b => b.LoginTask());
                 }
             }
         }
@@ -2049,7 +1716,7 @@ namespace RBX_Alt_Manager
             MessageBox.Show("Groups can be sorted by naming them a number then whatever you want.\nFor example: You can put Group Apple on top by naming it '001 Apple' or '1Apple'.\nThe numbers will be hidden from the name but will be correctly sorted depending on the number.\nAccounts can also be dragged into groups.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void DonateButton_Click(object sender, EventArgs e) =>
-            Process.Start("https://ic3w0lf22.github.io/donate.html");
+            Utilities.OpenUrl("https://ic3w0lf22.github.io/donate.html");
 
         private void ConfigButton_Click(object sender, EventArgs e)
         {
@@ -2124,7 +1791,7 @@ namespace RBX_Alt_Manager
 
                     File.WriteAllText(FileName, builder.ToString());
 
-                    Process.Start(FileName);
+                    Utilities.OpenUrl(FileName);
                 });
             }
         }

@@ -1,49 +1,41 @@
-﻿using Sodium;
+using Sodium;
 using System;
-using System.IO;
-using System.Linq;
+using System.Security.Cryptography;
 
 namespace RBX_Alt_Manager.Classes
 {
-    internal class Cryptography
+    /// <summary>
+    /// Reads account files that an older version locked with a password.
+    ///
+    /// Password locking itself has been removed: accounts are now always protected with Windows DPAPI.
+    /// This class only exists so a locked AccountData.json can be opened one last time and converted.
+    ///
+    /// File layout: header | 16-byte salt | 24-byte nonce | ciphertext, where the key is
+    /// Argon2i(SHA-512(password), salt) and the payload is sealed with XSalsa20-Poly1305 (libsodium secretbox).
+    /// </summary>
+    internal static class Cryptography
     {
-        public static byte[] RAMHeader = new byte[] { 82, 111, 98, 108, 111, 120, 32, 65, 99, 99, 111, 117, 110, 116, 32, 77, 97, 110, 97, 103, 101, 114, 32, 99, 114, 101, 97, 116, 101, 100, 32, 98, 121, 32, 105, 99, 51, 119, 48, 108, 102, 50, 50, 32, 64, 32, 103, 105, 116, 104, 117, 98, 46, 99, 111, 109, 32, 46, 46, 46, 46, 46, 46, 46 };
+        public static readonly byte[] RAMHeader = new byte[] { 82, 111, 98, 108, 111, 120, 32, 65, 99, 99, 111, 117, 110, 116, 32, 77, 97, 110, 97, 103, 101, 114, 32, 99, 114, 101, 97, 116, 101, 100, 32, 98, 121, 32, 105, 99, 51, 119, 48, 108, 102, 50, 50, 32, 64, 32, 103, 105, 116, 104, 117, 98, 46, 99, 111, 109, 32, 46, 46, 46, 46, 46, 46, 46 };
 
-        public static byte[] Encrypt(string Content, byte[] Password)
-        {
-            if (string.IsNullOrEmpty(Content)) throw new ArgumentNullException("Missing Content");
+        private const int SaltLength = 16, NonceLength = 24, KeyLength = 32;
 
-            var Salt = PasswordHash.ArgonGenerateSalt();
-            var DerivedKey = PasswordHash.ArgonHashBinary(Password, Salt, PasswordHash.StrengthArgon.Moderate, 32);
-            var Nonce = SecretBox.GenerateNonce();
-            var Encrypted = SecretBox.Create(Content, Nonce, DerivedKey);
+        public static bool IsPasswordLocked(byte[] Data) => Data != null && Data.Length >= RAMHeader.Length && Data.AsSpan(0, RAMHeader.Length).SequenceEqual(RAMHeader);
 
-            var OutputStream = new MemoryStream();
-            var OutputWriter = new BinaryWriter(OutputStream);
-
-            OutputWriter.Write(RAMHeader);
-
-            OutputWriter.Write(Salt);
-            OutputStream.Write(Nonce, 0, Nonce.Length);
-            OutputStream.Write(Encrypted, 0, Encrypted.Length);
-
-            return OutputStream.ToArray();
-        }
-
+        /// <summary>Decrypts a password-locked save file. Throws if the password is wrong or the file was altered.</summary>
         public static byte[] Decrypt(byte[] Encrypted, byte[] Password)
         {
-            var InputStream = new MemoryStream(Encrypted);
-            var InputReader = new BinaryReader(InputStream);
+            int HeaderLength = RAMHeader.Length;
 
-            if (!RAMHeader.SequenceEqual(InputReader.ReadBytes(RAMHeader.Length))) throw new ArgumentNullException("Missing RAMHeader");
+            if (!IsPasswordLocked(Encrypted) || Encrypted.Length < HeaderLength + SaltLength + NonceLength)
+                throw new ArgumentException("Missing RAMHeader");
 
-            var Salt = InputReader.ReadBytes(16);
-            var Nonce = InputReader.ReadBytes(24);
-            var CipherText = InputReader.ReadBytes(Encrypted.Length);
+            byte[] Salt = Encrypted.AsSpan(HeaderLength, SaltLength).ToArray();
+            byte[] Nonce = Encrypted.AsSpan(HeaderLength + SaltLength, NonceLength).ToArray();
+            byte[] CipherText = Encrypted.AsSpan(HeaderLength + SaltLength + NonceLength).ToArray();
+            byte[] Key = PasswordHash.ArgonHashBinary(Password, Salt, PasswordHash.StrengthArgon.Moderate, KeyLength);
 
-            var derivedKey = PasswordHash.ArgonHashBinary(Password, Salt, PasswordHash.StrengthArgon.Moderate, 32);
-
-            return SecretBox.Open(CipherText, Nonce, derivedKey);
+            try { return SecretBox.Open(CipherText, Nonce, Key); }
+            finally { CryptographicOperations.ZeroMemory(Key); }
         }
     }
 }

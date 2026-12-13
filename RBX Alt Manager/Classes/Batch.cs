@@ -126,7 +126,7 @@ namespace RBX_Alt_Manager.Classes
                 var Response = await ThumbnailAPI.ExecuteAsync(Request);
 
                 if (!Response.IsSuccessful)
-                    throw new HttpException($"{Response.StatusCode} Batch request failed\nBody: {Pending.ToArray()}\nError: {Response.ErrorMessage}");
+                    throw new System.Net.Http.HttpRequestException($"{Response.StatusCode} Batch request failed\nBody: {Pending.ToArray()}\nError: {Response.ErrorMessage}");
 
                 JArray Data = JObject.Parse(Response.Content)?["data"]?.Value<JArray>();
 
@@ -195,7 +195,7 @@ namespace RBX_Alt_Manager.Classes
 
             if (!Response.IsSuccessful) {
                 Program.Logger.Error($"{Response.StatusCode} Asset Image request failed\nError: {Response.ErrorMessage}\nContent: {Response.Content}");
-                return "UNK"; // throw new HttpException($"{Response.StatusCode} Asset Image request failed\nError: {Response.ErrorMessage}");
+                return "UNK"; // throw new System.Net.Http.HttpRequestException($"{Response.StatusCode} Asset Image request failed\nError: {Response.ErrorMessage}");
                               }
 
             JArray Data = JObject.Parse(Response.Content)?["data"]?.Value<JArray>();
