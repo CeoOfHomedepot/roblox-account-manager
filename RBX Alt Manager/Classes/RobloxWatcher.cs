@@ -68,10 +68,9 @@ namespace RBX_Alt_Manager.Classes
 
                 string CommandLine = process.GetCommandLine();
 
-                // This ignores the second roblox process which would cause 268 (Unexpected client behavior) kicks if it were closed.
-                if (string.IsNullOrEmpty(CommandLine)) continue; // Roblox's second process
-                if (CommandLine.StartsWith("\\??\\")) continue; // Roblox's second process
-                if (!CommandLine.Contains("-t ") && !CommandLine.Contains("-j ")) continue; // Check if this process was ran with an authentcation token and a joinScript
+                // This ignores the second roblox process which would cause 268 (Unexpected client behavior) kicks if it were closed,
+                // and anything that was not launched with a login ticket and a place to join.
+                if (!RobloxCommandLine.IsGameClient(CommandLine)) continue;
 
                 try
                 {
@@ -88,10 +87,9 @@ namespace RBX_Alt_Manager.Classes
 
                 if (RememberWindowPositions && (DateTime.Now - process.StartTime).TotalSeconds > 30)
                 {
-                    var TrackerMatch = Regex.Match(CommandLine, @"\-b (\d+)");
-                    string TrackerID = TrackerMatch.Success ? TrackerMatch.Groups[1].Value : string.Empty;
+                    string TrackerID = RobloxCommandLine.GetTrackerId(CommandLine) ?? string.Empty;
 
-                    if (AccountManager.AccountsList.FirstOrDefault(Account => Account.BrowserTrackerID == TrackerID) is Account account)
+                    if (TrackerID.Length > 0 && AccountManager.AccountsList.FirstOrDefault(Account => Account.BrowserTrackerID == TrackerID) is Account account)
                         try
                         {
                             GetWindowRect(process.MainWindowHandle, out RECT rect);

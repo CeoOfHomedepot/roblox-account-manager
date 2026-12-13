@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Linq;
 using System.Management;
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -87,7 +86,6 @@ namespace RBX_Alt_Manager.Classes
         private static readonly ConcurrentDictionary<long, JoinInfo> LastJoins = new ConcurrentDictionary<long, JoinInfo>();
         private static readonly ConcurrentDictionary<long, DateTime> LastRestarts = new ConcurrentDictionary<long, DateTime>();
         private static readonly object Sync = new object();
-        private static readonly Regex TrackerPattern = new Regex(@"browsertrackerid:(\d+)|(?:^|\s)-b (\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static Timer TickTimer;
         private static int Busy;
@@ -171,17 +169,6 @@ namespace RBX_Alt_Manager.Classes
                     CommittedMB = Running.CommittedMB,
                     Status = Running.Status
                 }).ToList();
-        }
-
-        public static string GetTrackerId(string CommandLine)
-        {
-            if (string.IsNullOrEmpty(CommandLine)) return null;
-
-            Match Found = TrackerPattern.Match(CommandLine);
-
-            if (!Found.Success) return null;
-
-            return Found.Groups[1].Success ? Found.Groups[1].Value : Found.Groups[2].Value;
         }
 
         private static void Tick()
@@ -324,7 +311,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Accounts == null || !CommandLines.TryGetValue(Running.Pid, out string CommandLine)) continue;
 
-                string TrackerID = GetTrackerId(CommandLine);
+                string TrackerID = RobloxCommandLine.GetTrackerId(CommandLine);
 
                 if (string.IsNullOrEmpty(TrackerID)) continue;
 

@@ -527,8 +527,7 @@ namespace RBX_Alt_Manager
                     {
                         foreach(Process proc in Process.GetProcessesByName("RobloxPlayerBeta"))
                         {
-                            var TrackerMatch = Regex.Match(proc.GetCommandLine(), @"\-b (\d+)");
-                            string TrackerID = TrackerMatch.Success ? TrackerMatch.Groups[1].Value : string.Empty;
+                            string TrackerID = RobloxCommandLine.GetTrackerId(proc.GetCommandLine()) ?? string.Empty;
 
                             if (TrackerID == BrowserTrackerID)
                             {
@@ -697,10 +696,7 @@ namespace RBX_Alt_Manager
                 {
                     if (process.MainWindowHandle == IntPtr.Zero) continue;
 
-                    string CommandLine = process.GetCommandLine();
-
-                    var TrackerMatch = Regex.Match(CommandLine, @"\-b (\d+)");
-                    string TrackerID = TrackerMatch.Success ? TrackerMatch.Groups[1].Value : string.Empty;
+                    string TrackerID = RobloxCommandLine.GetTrackerId(process.GetCommandLine()) ?? string.Empty;
 
                     if (TrackerID != BrowserTrackerID) continue;
 
