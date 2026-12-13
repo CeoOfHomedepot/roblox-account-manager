@@ -512,6 +512,7 @@ namespace RBX_Alt_Manager
             }
 
             try { ClientSettingsPatcher.PatchSettings(); } catch (Exception Ex) { Program.Logger.Error($"Failed to patch ClientAppSettings: {Ex}"); }
+            try { PerformanceManager.BeforeLaunch(this, PlaceID, JobID, FollowUser, JoinVIP); } catch (Exception Ex) { Program.Logger.Error($"Failed to prepare Performance Mode for launch: {Ex}"); }
 
             if (!GetCSRFToken(out string Token)) return $"ERROR: Account Session Expired, re-add the account or try again. (Invalid X-CSRF-Token)\n{Token}";
 

@@ -160,6 +160,7 @@ namespace RBX_Alt_Manager
             if (!AccountControl.Exists("NexusPort")) AccountControl.Set("NexusPort", "5242");
 
             InitializeComponent();
+            InitializePerformanceMode();
             this.Rescale();
 
             AccountsList = new List<Account>();
@@ -689,6 +690,7 @@ namespace RBX_Alt_Manager
 
             ControlForm?.ApplyTheme();
             SettingsForm?.ApplyTheme();
+            PerformanceWindow?.ApplyTheme();
         }
 
         private async void LoadRecentGames()
@@ -1274,6 +1276,8 @@ namespace RBX_Alt_Manager
         private void AccountManager_FormClosing(object sender, FormClosingEventArgs e)
         {
             FlushAccounts();
+
+            PerformanceManager.Shutdown();
 
             AltManagerWS?.Stop();
 
