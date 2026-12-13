@@ -1459,8 +1459,6 @@ namespace RBX_Alt_Manager
             }
         }
 
-        private void JoinDiscord_Click(object sender, EventArgs e) => Utilities.OpenUrl("https://discord.gg/MsEH7smXY8");
-
         private void OpenBrowser_Click(object sender, EventArgs e)
         {
             foreach (Account account in AccountsView.SelectedObjects)
@@ -1723,9 +1721,6 @@ namespace RBX_Alt_Manager
 
         private void groupsToolStripMenuItem_Click(object sender, EventArgs e) =>
             MessageBox.Show("Groups can be sorted by naming them a number then whatever you want.\nFor example: You can put Group Apple on top by naming it '001 Apple' or '1Apple'.\nThe numbers will be hidden from the name but will be correctly sorted depending on the number.\nAccounts can also be dragged into groups.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-        private void DonateButton_Click(object sender, EventArgs e) =>
-            Utilities.OpenUrl("https://ic3w0lf22.github.io/donate.html");
 
         private void ConfigButton_Click(object sender, EventArgs e)
         {
