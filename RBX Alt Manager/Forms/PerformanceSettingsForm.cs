@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace RBX_Alt_Manager.Forms
@@ -32,12 +33,11 @@ namespace RBX_Alt_Manager.Forms
         };
 
         private readonly ToolTip Tips = new ToolTip { AutoPopDelay = 20000, InitialDelay = 400 };
-        private readonly List<CheckBox> CoreBoxes = new List<CheckBox>();
 
         private ComboBox PriorityCombo, WindowCombo;
         private CheckBox CapCB, EcoCB, CoresCB, TrimCB, MemPriorityCB, RestartCB, HardCB, IoCB, GpuCB, MuteCB, LowGraphicsCB, FpsCB, PauseCB;
         private NumericUpDown CapNum, TrimNum, RestartNum, HardNum, WidthNum, HeightNum, FpsNum, DelayNum;
-        private FlowLayoutPanel CoresPanel;
+        private CoresDropDown CoresPicker;
         private Button SaveButton, CancelEditButton, RecommendedButton, UseDefaultButton;
 
         /// <param name="Title">Shown in the title bar, names what is being edited.</param>
@@ -64,7 +64,7 @@ namespace RBX_Alt_Manager.Forms
             // declaring that lets Windows Forms scale everything for other fonts and DPI settings.
             AutoScaleDimensions = new SizeF(7F, 15F);
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(680, 418);
+            ClientSize = new Size(680, 392);
 
             ResumeLayout(false);
             PerformLayout();
@@ -76,7 +76,7 @@ namespace RBX_Alt_Manager.Forms
         private void BuildControls(bool CanUseDefault)
         {
             // CPU
-            GroupBox Cpu = Group("CPU", 10, 10, 325, 226);
+            GroupBox Cpu = Group("CPU", 10, 10, 325, 174);
 
             Cpu.Controls.Add(Caption("Priority:", 10, 25, 95));
             PriorityCombo = Combo(Cpu, 110, 21, 200);
@@ -89,21 +89,14 @@ namespace RBX_Alt_Manager.Forms
 
             EcoCB = Check(Cpu, "Efficiency mode (Windows power saving)", 10, 77, 305, "Tells Windows this instance is background work: lower clock speeds and efficiency cores where the CPU has them.");
 
-            CoresCB = Check(Cpu, "Only run on these cores:", 10, 103, 305, "Keeps this instance on the ticked cores, leaving the others free for your main account and other programs.");
+            CoresCB = Check(Cpu, "Only run on these cores:", 10, 105, 305, "Keeps this instance on the chosen cores, leaving the others free for your main account and other programs.");
 
-            CoresPanel = new FlowLayoutPanel { Location = new Point(26, 124), Size = new Size(290, 94), AutoScroll = true };
-            Cpu.Controls.Add(CoresPanel);
-
-            for (int Core = 0; Core < Math.Min(Environment.ProcessorCount, 64); Core++)
-            {
-                CheckBox Box = new CheckBox { Text = Core.ToString(), Size = new Size(44, 19), Margin = new Padding(0, 0, 0, 2), Tag = Core };
-
-                CoreBoxes.Add(Box);
-                CoresPanel.Controls.Add(Box);
-            }
+            CoresPicker = new CoresDropDown(Math.Min(Environment.ProcessorCount, 64)) { Location = new Point(26, 130), Size = new Size(290, 23) };
+            Cpu.Controls.Add(CoresPicker);
+            Tips.SetToolTip(CoresPicker, "Click to tick the cores this instance may use.");
 
             // Memory
-            GroupBox Memory = Group("Memory", 10, 242, 325, 128);
+            GroupBox Memory = Group("Memory", 345, 10, 325, 128);
 
             TrimCB = Check(Memory, "Free unused RAM every", 10, 22, 166, "Regularly moves memory the instance is not using out of RAM.\nIt is read back when needed, so very short intervals cause stutter.");
             TrimNum = Number(Memory, 178, 20, 55, 5, 3600);
@@ -120,13 +113,13 @@ namespace RBX_Alt_Manager.Forms
             Memory.Controls.Add(Caption("MB", 284, 101, 34));
 
             // Disk and GPU
-            GroupBox Devices = Group("Disk and graphics card", 345, 10, 325, 74);
+            GroupBox Devices = Group("Disk and graphics card", 10, 190, 325, 74);
 
             IoCB = Check(Devices, "Low disk priority", 10, 22, 305, "Lets other programs read and write the disk first.");
             GpuCB = Check(Devices, "Low graphics card (GPU) priority", 10, 46, 305, "Lets other programs use the graphics card first.");
 
             // Window and sound
-            GroupBox Window = Group("Window and sound", 345, 90, 325, 100);
+            GroupBox Window = Group("Window and sound", 345, 144, 325, 100);
 
             Window.Controls.Add(Caption("Window:", 10, 25, 52));
             WindowCombo = Combo(Window, 65, 21, 115);
@@ -140,7 +133,7 @@ namespace RBX_Alt_Manager.Forms
             Window.Controls.Add(Caption("The window is changed once, when limits first apply.", 10, 76, 305));
 
             // Launch
-            GroupBox Launch = Group("Set when Roblox launches", 345, 196, 325, 94);
+            GroupBox Launch = Group("Set when Roblox launches", 345, 250, 325, 94);
 
             LowGraphicsCB = Check(Launch, "Lowest graphics quality", 10, 22, 305, "Roblox reads its graphics settings once, while starting.\nThe manager writes the lowest quality just before launching this account,\nand puts your own setting back before launching an account without this option.");
             FpsCB = Check(Launch, "Limit frame rate to", 10, 46, 136, "Sets Roblox's own frame rate cap just before launching this account.");
@@ -149,7 +142,7 @@ namespace RBX_Alt_Manager.Forms
             Launch.Controls.Add(Caption("Takes effect the next time the account launches.", 10, 70, 305));
 
             // Behaviour
-            GroupBox Behaviour = Group("Behaviour", 345, 296, 325, 74);
+            GroupBox Behaviour = Group("Behaviour", 10, 270, 325, 74);
 
             PauseCB = Check(Behaviour, "Pause limits while the window is in use", 10, 22, 305, "Lifts the limits while this instance's window is the one you are using, and puts them back when you switch away.");
             Behaviour.Controls.Add(Caption("Wait", 10, 49, 32));
@@ -158,10 +151,16 @@ namespace RBX_Alt_Manager.Forms
             Tips.SetToolTip(DelayNum, "Gives a new instance time to load and join the game at full speed.");
 
             // Buttons
-            SaveButton = MakeButton("Save", 10, 382, 100);
-            CancelEditButton = MakeButton("Cancel", 116, 382, 100);
-            RecommendedButton = MakeButton("Recommended values", 345, 382, 150);
-            UseDefaultButton = MakeButton("Use default settings", 501, 382, 169);
+            SaveButton = MakeButton("Save", 10, 356, 100);
+            CancelEditButton = MakeButton("Cancel", 116, 356, 100);
+            RecommendedButton = MakeButton("Recommended values", 345, 356, 150);
+            UseDefaultButton = MakeButton("Use default settings", 501, 356, 169);
+
+            // Tab through the left column, then the right, then the buttons.
+            int Order = 0;
+
+            foreach (Control Stop in new Control[] { Cpu, Devices, Behaviour, Memory, Window, Launch, SaveButton, CancelEditButton, RecommendedButton, UseDefaultButton })
+                Stop.TabIndex = Order++;
 
             UseDefaultButton.Visible = CanUseDefault;
 
@@ -193,8 +192,7 @@ namespace RBX_Alt_Manager.Forms
             EcoCB.Checked = Source.EfficiencyMode;
             CoresCB.Checked = Source.LimitCores;
 
-            foreach (CheckBox Box in CoreBoxes)
-                Box.Checked = !Source.LimitCores || (Source.CoreMask & (1UL << (int)Box.Tag)) != 0;
+            CoresPicker.Mask = Source.LimitCores ? Source.CoreMask : ulong.MaxValue;
 
             TrimCB.Checked = Source.TrimRam;
             Set(TrimNum, Source.TrimIntervalSeconds);
@@ -224,10 +222,7 @@ namespace RBX_Alt_Manager.Forms
 
         private PerformanceSettings ReadSettings()
         {
-            ulong Mask = 0;
-
-            foreach (CheckBox Box in CoreBoxes)
-                if (Box.Checked) Mask |= 1UL << (int)Box.Tag;
+            ulong Mask = CoresPicker.Mask;
 
             PerformanceSettings Edited = new PerformanceSettings
             {
@@ -235,7 +230,7 @@ namespace RBX_Alt_Manager.Forms
                 CpuCapEnabled = CapCB.Checked,
                 CpuCapPercent = (int)CapNum.Value,
                 EfficiencyMode = EcoCB.Checked,
-                LimitCores = CoresCB.Checked && Mask != 0, // no cores ticked would leave nothing to run on
+                LimitCores = CoresCB.Checked && Mask != 0, // no cores chosen would leave nothing to run on
                 CoreMask = Mask,
                 TrimRam = TrimCB.Checked,
                 TrimIntervalSeconds = (int)TrimNum.Value,
@@ -265,7 +260,7 @@ namespace RBX_Alt_Manager.Forms
         private void UpdateEnabledStates()
         {
             CapNum.Enabled = CapCB.Checked;
-            CoresPanel.Enabled = CoresCB.Checked;
+            CoresPicker.Enabled = CoresCB.Checked;
             TrimNum.Enabled = TrimCB.Checked;
             RestartNum.Enabled = RestartCB.Checked;
             HardNum.Enabled = HardCB.Checked;
@@ -343,6 +338,161 @@ namespace RBX_Alt_Manager.Forms
         }
     }
 
+    /// <summary>
+    /// A dropdown bar for choosing CPU cores: shows a summary such as "Cores 0-3 (4 of 16)" and opens a tick list when clicked.
+    /// </summary>
+    internal sealed class CoresDropDown : Button
+    {
+        private const int MaxVisibleRows = 12;
+
+        private readonly bool[] Selected;
+        private DateTime LastClosed = DateTime.MinValue;
+        private bool Syncing;
+
+        public CoresDropDown(int CoreCount)
+        {
+            Selected = new bool[CoreCount];
+
+            TextAlign = ContentAlignment.MiddleLeft;
+            AutoEllipsis = true;
+            UseVisualStyleBackColor = true;
+
+            Mask = ulong.MaxValue;
+        }
+
+        /// <summary>One bit per core (bit 0 = core 0).</summary>
+        public ulong Mask
+        {
+            get
+            {
+                ulong Value = 0;
+
+                for (int Core = 0; Core < Selected.Length; Core++)
+                    if (Selected[Core]) Value |= 1UL << Core;
+
+                return Value;
+            }
+            set
+            {
+                for (int Core = 0; Core < Selected.Length; Core++)
+                    Selected[Core] = (value & (1UL << Core)) != 0;
+
+                UpdateSummary();
+            }
+        }
+
+        private void UpdateSummary()
+        {
+            int Count = Selected.Count(Chosen => Chosen);
+
+            if (Count == Selected.Length) { Text = "All cores"; return; }
+            if (Count == 0) { Text = "No cores chosen"; return; }
+
+            // Runs of neighbouring cores collapse into ranges: 0-3, 6, 8-11
+            List<string> Ranges = new List<string>();
+
+            for (int Core = 0; Core < Selected.Length; Core++)
+            {
+                if (!Selected[Core]) continue;
+
+                int First = Core;
+
+                while (Core + 1 < Selected.Length && Selected[Core + 1]) Core++;
+
+                Ranges.Add(First == Core ? First.ToString() : $"{First}-{Core}");
+            }
+
+            Text = $"{(Count == 1 ? "Core" : "Cores")} {string.Join(", ", Ranges)}  ({Count} of {Selected.Length})";
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+
+            // A click on the bar while the list is open closes the list first; don't reopen it straight away.
+            if ((DateTime.UtcNow - LastClosed).TotalMilliseconds < 250) return;
+
+            ShowList();
+        }
+
+        private void ShowList()
+        {
+            CheckedListBox List = new CheckedListBox
+            {
+                CheckOnClick = true,
+                BorderStyle = BorderStyle.None,
+                IntegralHeight = false,
+                Font = Font,
+                BackColor = BackColor,
+                ForeColor = ForeColor
+            };
+
+            List.Items.Add("All cores", Selected.All(Chosen => Chosen));
+
+            for (int Core = 0; Core < Selected.Length; Core++)
+                List.Items.Add($"Core {Core}", Selected[Core]);
+
+            List.Size = new Size(Width - 2, Math.Min(List.Items.Count, MaxVisibleRows) * List.ItemHeight + 4);
+
+            List.ItemCheck += (s, e) =>
+            {
+                if (Syncing) return;
+
+                Syncing = true;
+
+                bool Chosen = e.NewValue == CheckState.Checked;
+
+                if (e.Index == 0) // "All cores" ticks or clears every core
+                {
+                    for (int Core = 0; Core < Selected.Length; Core++)
+                    {
+                        Selected[Core] = Chosen;
+                        List.SetItemChecked(Core + 1, Chosen);
+                    }
+                }
+                else
+                {
+                    Selected[e.Index - 1] = Chosen;
+                    List.SetItemChecked(0, Selected.All(Each => Each));
+                }
+
+                Syncing = false;
+
+                UpdateSummary();
+            };
+
+            ToolStripControlHost Host = new ToolStripControlHost(List) { AutoSize = false, Size = List.Size, Margin = System.Windows.Forms.Padding.Empty, Padding = System.Windows.Forms.Padding.Empty };
+            ToolStripDropDown Popup = new ToolStripDropDown { Padding = new Padding(1), Margin = System.Windows.Forms.Padding.Empty, BackColor = BackColor, DropShadowEnabled = true };
+
+            Popup.Items.Add(Host);
+            Popup.Closed += (s, e) =>
+            {
+                LastClosed = DateTime.UtcNow;
+
+                if (IsHandleCreated) BeginInvoke(new Action(Popup.Dispose));
+            };
+
+            Popup.Show(this, new Point(0, Height));
+            List.Focus();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+
+            // The little arrow that marks this as a dropdown.
+            float Half = Math.Max(3f, Height / 7f);
+            float CenterX = Width - Height / 2f - 1;
+            float CenterY = Height / 2f;
+
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+            using Pen Stroke = new Pen(Enabled ? ForeColor : SystemColors.GrayText, Math.Max(1.4f, Height / 16f));
+
+            e.Graphics.DrawLines(Stroke, new[] { new PointF(CenterX - Half, CenterY - Half / 2), new PointF(CenterX, CenterY + Half / 2), new PointF(CenterX + Half, CenterY - Half / 2) });
+        }
+    }
+
     /// <summary>Applies the manager's theme to the Performance Mode windows, including the control types the shared helper skips.</summary>
     internal static class PerformanceTheme
     {
@@ -352,6 +502,13 @@ namespace RBX_Alt_Manager.Forms
             {
                 switch (Child)
                 {
+                    case CoresDropDown Picker: // styled like the other dropdowns, not like a push button
+                        Picker.FlatStyle = FlatStyle.Flat;
+                        Picker.FlatAppearance.BorderColor = ThemeEditor.TextBoxesBorder;
+                        Picker.BackColor = ThemeEditor.TextBoxesBackground;
+                        Picker.ForeColor = ThemeEditor.TextBoxesForeground;
+                        break;
+
                     case Button Pressable:
                         Pressable.FlatStyle = ThemeEditor.ButtonStyle;
                         Pressable.FlatAppearance.BorderColor = ThemeEditor.ButtonsBorder;
