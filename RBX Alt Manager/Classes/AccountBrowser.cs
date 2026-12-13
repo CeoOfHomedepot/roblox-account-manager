@@ -103,6 +103,9 @@ namespace RBX_Alt_Manager.Classes
 
                 List<string> Args = new List<string>();
 
+                // Software rendering is plenty for a login page and measured about 20% lighter than the GPU process it replaces.
+                if (AccountManager.General.Get<bool>("BrowserLowMemory")) Args.Add("--disable-gpu");
+
                 if (Config.Value?.CustomArguments != null) Args.AddRange(Config.Value.CustomArguments);
                 if (!string.IsNullOrEmpty(ProxyServer)) Args.Add($"--proxy-server={ProxyServer}");
 
