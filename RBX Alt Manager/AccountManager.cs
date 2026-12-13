@@ -141,6 +141,8 @@ namespace RBX_Alt_Manager
             if (!General.Exists("PresenceUpdateRate")) General.Set("PresenceUpdateRate", "5");
             if (!General.Exists("UnlockFPS")) General.Set("UnlockFPS", "false");
             if (!General.Exists("MaxFPSValue")) General.Set("MaxFPSValue", "120");
+            if (!General.Exists("TrimMemoryWhenIdle")) General.Set("TrimMemoryWhenIdle", "true", "Release memory back to Windows while the account manager is in the background");
+            if (!General.Exists("BrowserLowMemory")) General.Set("BrowserLowMemory", "true", "Run browser windows without GPU acceleration, which uses roughly 20% less memory");
 
             if (!Developer.Exists("DevMode")) Developer.Set("DevMode", "false");
             if (!Developer.Exists("EnableWebServer")) Developer.Set("EnableWebServer", "false");
@@ -992,6 +994,9 @@ namespace RBX_Alt_Manager
         {
             if (!UpdateMultiRoblox() && !General.Get<bool>("HideRbxAlert"))
                 MessageBox.Show("WARNING: Roblox is currently running, multi roblox will not work until you restart the account manager with roblox closed.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+            if (General.Get<bool>("TrimMemoryWhenIdle"))
+                MemoryTrimmer.Start();
 
             if (AccountControl.Get<bool>("StartOnLaunch"))
                 LaunchNexus.PerformClick();
