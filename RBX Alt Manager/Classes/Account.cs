@@ -32,6 +32,10 @@ namespace RBX_Alt_Manager
         public string SecurityToken;
         public string Username { get; set; }
         public DateTime LastUse { get => _LastUse; set { _LastUse = value; NotifyChanged(nameof(LastUse)); } }
+        private string _DisplayName;
+        /// <summary>The name Roblox shows for the account, which its owner can change. Looked up for the account cards; empty until then.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string DisplayName { get => _DisplayName; set { if (_DisplayName == value) return; _DisplayName = value; NotifyChanged(nameof(DisplayName)); } }
         private string _Alias = "";
         private string _Description = "";
         private string _Password = "";
@@ -116,6 +120,7 @@ namespace RBX_Alt_Manager
             {
                 Username = Data.Name;
                 UserID = Data.UserId;
+                DisplayName = Data.DisplayName;
 
                 Valid = true;
 
