@@ -1,0 +1,795 @@
+using Newtonsoft.Json.Linq;
+using RBX_Alt_Manager.UI;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace RBX_Alt_Manager.Classes
+{
+    /// <summary>One published version of the app: an entry in the update log, and what the updater downloads.</summary>
+    public sealed class ReleaseInfo
+    {
+        public Version Version;
+        public string Title;
+        public DateTime Published;
+        public string Notes;
+
+        // Only known for a release that was just read from GitHub (not for one read back from the saved update log).
+        public string DownloadUrl;
+        public long Size;
+        public string Sha256;
+    }
+
+    /// <summary>The update log, and why it may be out of date.</summary>
+    public sealed class UpdateLog
+    {
+        public IReadOnlyList<ReleaseInfo> Releases;
+
+        /// <summary>Set when GitHub could not be reached and <see cref="Releases"/> is the copy saved earlier (or empty).</summary>
+        public string Problem;
+    }
+
+    public enum UpdateState
+    {
+        Idle,
+        Checking,
+        UpToDate,
+
+        /// <summary>A newer version exists but is not being installed: updates are set to manual, or this build does not replace itself.</summary>
+        Available,
+        Downloading,
+
+        /// <summary>The new version is downloaded and checked. It is installed when the app closes.</summary>
+        Ready,
+        Failed
+    }
+
+    /// <summary>A problem worth showing to the user as it is.</summary>
+    public sealed class UpdateException : Exception
+    {
+        public UpdateException(string Message, Exception Inner = null) : base(Message, Inner) { }
+    }
+
+    /// <summary>
+    /// Keeps the app up to date with the releases published from the repository's master branch.
+    ///
+    /// Every push to master is built and published as a GitHub release by .github/workflows/release.yml, with a version
+    /// number that counts up. The app asks GitHub for the newest release, downloads its exe next to its own
+    /// ("Roblox Account Manager.update.exe") and checks it against the checksum GitHub reports.
+    ///
+    /// Installing takes two steps, because the app is a single-file exe that keeps reading from its own file while it
+    /// runs, so that file must never be swapped under a running copy:
+    ///   1. When the app closes (or the next time it starts), it starts the downloaded copy with -apply-update and exits.
+    ///   2. The downloaded copy waits for the old one to exit, copies itself over it, and starts it again if asked to.
+    /// The version it replaced is kept as "Roblox Account Manager.backup.exe" until the new one has started.
+    ///
+    /// Only builds made by the release workflow replace themselves. A build made on a PC can check and show the
+    /// update log, but is never overwritten.
+    /// </summary>
+    public static class Updater
+    {
+        /// <summary>The GitHub repository whose releases are installed. Its releases must be readable without signing in.</summary>
+        public const string Repository = "CeoOfHomedepot/roblox-account-manager";
+
+        private const string InstallFlag = "-apply-update";
+        private const string RelaunchFlag = "-relaunch";
+        private const string FailedFlag = "-updatefailed";
+
+        private static readonly TimeSpan FirstCheckDelay = TimeSpan.FromSeconds(8); // start-up comes first
+        private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(3);
+
+        private const long MaxDownloadBytes = 300L * 1024 * 1024;
+
+        #region What the interface shows
+
+        /// <summary>Raised (on any thread) whenever something below changes.</summary>
+        public static event Action Changed;
+
+        public static UpdateState State { get; private set; }
+
+        /// <summary>One sentence about where things stand, for the interface.</summary>
+        public static string StatusText { get; private set; } = string.Empty;
+
+        /// <summary>The newest release GitHub reported, when it is newer than this build.</summary>
+        public static ReleaseInfo Latest { get; private set; }
+
+        /// <summary>True the first time the app runs after it was updated, until the update log has been opened.</summary>
+        public static bool JustUpdated { get; private set; }
+
+        public static Version CurrentVersion { get; } = Normalize(typeof(Updater).Assembly.GetName().Version);
+
+        /// <summary>Builds made by the release workflow are marked "release"; anything built on a PC is not.</summary>
+        public static bool IsReleaseBuild { get; } = typeof(Updater).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Any(Attribute => Attribute.Key == "UpdateChannel" && string.Equals(Attribute.Value, "release", StringComparison.OrdinalIgnoreCase));
+
+#pragma warning disable IL3000 // an empty Location is exactly how a single-file build is recognised
+        private static bool IsSingleFile { get; } = string.IsNullOrEmpty(typeof(Updater).Assembly.Location);
+#pragma warning restore IL3000
+
+        /// <summary>Whether this build can replace itself with a newer one.</summary>
+        public static bool CanInstall => IsReleaseBuild && IsSingleFile && !string.IsNullOrEmpty(Environment.ProcessPath);
+
+        /// <summary>Whether new versions are downloaded and installed without being asked (Settings).</summary>
+        public static bool Automatic => AccountManager.General == null || !AccountManager.General.Exists("AutoUpdate") || AccountManager.General.Get<bool>("AutoUpdate");
+
+        /// <summary>"4.0.12" for a version (the fourth number only when it is used).</summary>
+        public static string Display(Version Version) => Version == null ? string.Empty : Version.Revision > 0 ? Version.ToString(4) : Version.ToString(3);
+
+        private static void Set(UpdateState NewState, string Text)
+        {
+            State = NewState;
+            StatusText = Text ?? string.Empty;
+
+            try { Changed?.Invoke(); } catch (Exception x) { Program.Logger.Error($"Updater: a listener failed: {x.Message}"); }
+        }
+
+        private static void SetReady() => Set(UpdateState.Ready, $"Version {Display(Staged.Version)} is ready. It installs when you close the app.");
+
+        #endregion
+
+        #region Checking and downloading
+
+        private static ReleaseInfo Staged; // downloaded, checked and waiting next to the exe
+        private static Timer CheckTimer;
+        private static int Busy;
+        private static bool InstallFailed;
+        private static string LatestETag;
+        private static ReleaseInfo LatestSeen;
+
+        /// <summary>Call once the main window is on screen: tidies up after an update and starts checking in the background.</summary>
+        public static void Start()
+        {
+            InstallFailed = Array.IndexOf(Environment.GetCommandLineArgs(), FailedFlag) >= 0;
+
+            NoteVersionSeen();
+
+            Task.Run(() =>
+            {
+                CleanUp();
+
+                if (InstallFailed)
+                {
+                    Program.Logger.Error("Updater: the downloaded update could not be installed (the app's file could not be replaced).");
+
+                    Set(UpdateState.Failed, "The last update could not be installed. Check for updates to try again.");
+                }
+                else if (Staged != null)
+                    SetReady();
+                else if (!CanInstall)
+                    Set(UpdateState.Idle, IsReleaseBuild ? string.Empty : "This is a local build, so it does not replace itself.");
+
+                // After a failed install the next try waits for the next start or a manual check, so a PC where it cannot work is not asked every few hours.
+                if (Automatic && !InstallFailed) SetAutomatic(true);
+            });
+        }
+
+        /// <summary>Turns the background checks on or off (Settings).</summary>
+        public static void SetAutomatic(bool On)
+        {
+            Timer Old = Interlocked.Exchange(ref CheckTimer, On ? new Timer(_ => { _ = CheckAsync(false); }, null, FirstCheckDelay, CheckInterval) : null);
+
+            Old?.Dispose();
+        }
+
+        /// <summary>
+        /// Asks GitHub for the newest release. A newer one is downloaded straight away when updates are automatic or
+        /// <paramref name="Install"/> is set; otherwise it is only reported. Never throws: the outcome is in <see cref="State"/>.
+        /// </summary>
+        public static async Task CheckAsync(bool Install)
+        {
+            if (Interlocked.Exchange(ref Busy, 1) == 1) return;
+
+            try
+            {
+                if (Staged == null) Set(UpdateState.Checking, "Checking for updates...");
+
+                ReleaseInfo Newest = await FetchLatestAsync().ConfigureAwait(false);
+
+                if (Newest == null || Newest.Version <= CurrentVersion)
+                {
+                    Latest = null;
+
+                    if (Staged != null) SetReady(); // cannot be older than what is staged in practice, but never drop a checked download
+                    else Set(UpdateState.UpToDate, Newest == null ? "No updates have been published yet." : "You have the latest version.");
+
+                    return;
+                }
+
+                Latest = Newest;
+
+                if (Staged != null && Staged.Version >= Newest.Version)
+                {
+                    SetReady();
+                    return;
+                }
+
+                if (!CanInstall)
+                {
+                    Set(UpdateState.Available, $"Version {Display(Newest.Version)} has been released. This is a local build, so it does not replace itself.");
+                    return;
+                }
+
+                if (!Install && !Automatic)
+                {
+                    Set(UpdateState.Available, $"Version {Display(Newest.Version)} is available.");
+                    return;
+                }
+
+                await DownloadAsync(Newest).ConfigureAwait(false);
+
+                InstallFailed = false;
+
+                SetReady();
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Updater: {x}");
+
+                if (Staged != null) SetReady();
+                else Set(UpdateState.Failed, x is UpdateException ? x.Message : $"The update could not be downloaded: {x.Message}");
+            }
+            finally { Volatile.Write(ref Busy, 0); }
+        }
+
+        private static async Task<ReleaseInfo> FetchLatestAsync()
+        {
+            (HttpStatusCode Status, string Body, string ETag) = await GetAsync("/releases/latest", LatestETag).ConfigureAwait(false);
+
+            if (Status == HttpStatusCode.NotModified) return LatestSeen;
+
+            LatestETag = ETag;
+
+            return LatestSeen = Status == HttpStatusCode.NotFound ? null : Parse(JObject.Parse(Body)); // "not found" is how GitHub says there is no release yet
+        }
+
+        private static async Task DownloadAsync(ReleaseInfo Release)
+        {
+            if (string.IsNullOrEmpty(Release.DownloadUrl)) throw new UpdateException($"Version {Display(Release.Version)} has no download attached to it yet.");
+
+            string Target = StagedPath(Environment.ProcessPath);
+            string Part = Target + ".part";
+
+            Set(UpdateState.Downloading, $"Downloading version {Display(Release.Version)}...");
+
+            try
+            {
+                string Hash;
+                long Received = 0;
+
+                using (CancellationTokenSource Limit = new CancellationTokenSource(TimeSpan.FromMinutes(15)))
+                using (HttpResponseMessage Response = await SendAsync(new HttpRequestMessage(HttpMethod.Get, Release.DownloadUrl), HttpCompletionOption.ResponseHeadersRead, Limit.Token).ConfigureAwait(false))
+                {
+                    if (!Response.IsSuccessStatusCode) throw new UpdateException($"The download failed (GitHub answered {(int)Response.StatusCode}).");
+
+                    FileStream Output;
+
+                    try { Output = new FileStream(Part, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true); }
+                    catch (Exception x) when (x is UnauthorizedAccessException || x is IOException)
+                    {
+                        throw new UpdateException("The update could not be saved: the app's folder cannot be written to. Move the app to a folder of your own, such as one on the desktop.", x);
+                    }
+
+                    using (Output)
+                    using (Stream Input = await Response.Content.ReadAsStreamAsync(Limit.Token).ConfigureAwait(false))
+                    using (IncrementalHash Hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+                    {
+                        byte[] Buffer = new byte[81920];
+                        int Read, LastPercent = -1;
+
+                        while ((Read = await Input.ReadAsync(Buffer.AsMemory(), Limit.Token).ConfigureAwait(false)) > 0)
+                        {
+                            if ((Received += Read) > MaxDownloadBytes) throw new UpdateException("The download is far larger than the app should be, so it was stopped.");
+
+                            Hasher.AppendData(Buffer, 0, Read);
+
+                            await Output.WriteAsync(Buffer.AsMemory(0, Read), Limit.Token).ConfigureAwait(false);
+
+                            int Percent = Release.Size > 0 ? (int)(Received * 100 / Release.Size) / 10 * 10 : -1;
+
+                            if (Percent != LastPercent && Percent >= 0)
+                                Set(UpdateState.Downloading, $"Downloading version {Display(Release.Version)}... {LastPercent = Percent}%");
+                        }
+
+                        Hash = Convert.ToHexString(Hasher.GetHashAndReset());
+                    }
+                }
+
+                // Three independent checks that what arrived is the release GitHub described, whole and unaltered.
+                if (Release.Size > 0 && Received != Release.Size)
+                    throw new UpdateException("The download was incomplete. It will be tried again.");
+
+                if (!string.IsNullOrEmpty(Release.Sha256) && !string.Equals(Hash, Release.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new UpdateException("The download did not match the checksum GitHub lists for it, so it was thrown away.");
+
+                if (VersionOf(Part) != Release.Version)
+                    throw new UpdateException($"The download is not version {Display(Release.Version)} of this app, so it was thrown away.");
+
+                File.Move(Part, Target, true);
+
+                Staged = Release;
+
+                Program.Logger.Info($"Updater: version {Display(Release.Version)} is downloaded and will be installed when the app closes.");
+            }
+            catch (OperationCanceledException x) { throw new UpdateException("The download took too long and was stopped. It will be tried again.", x); }
+            finally { TryDelete(Part); }
+        }
+
+        #endregion
+
+        #region The update log
+
+        private static readonly string LogCachePath = Path.Combine(Environment.CurrentDirectory, "UpdateLog.json");
+        private static readonly SemaphoreSlim LogLock = new SemaphoreSlim(1, 1);
+
+        private static List<ReleaseInfo> LogReleases;
+        private static string LogETag;
+
+        /// <summary>
+        /// Every published version, newest first, with what changed in it. The list is saved next to the app, so it still
+        /// opens without a connection and GitHub is only asked for it again when it has actually changed.
+        /// </summary>
+        public static async Task<UpdateLog> GetLogAsync()
+        {
+            await LogLock.WaitAsync().ConfigureAwait(false);
+
+            try
+            {
+                if (LogReleases == null) LoadLogCache();
+
+                try
+                {
+                    (HttpStatusCode Status, string Body, string ETag) = await GetAsync("/releases?per_page=50", LogETag).ConfigureAwait(false);
+
+                    if (Status == HttpStatusCode.NotFound)
+                        return new UpdateLog { Releases = LogReleases ?? new List<ReleaseInfo>(), Problem = LogReleases == null ? "No updates have been published yet." : null };
+
+                    if (Status != HttpStatusCode.NotModified)
+                    {
+                        LogReleases = JArray.Parse(Body).OfType<JObject>().Select(Parse).Where(Release => Release != null).OrderByDescending(Release => Release.Version).ToList();
+                        LogETag = ETag;
+
+                        SaveLogCache();
+                    }
+
+                    return new UpdateLog { Releases = LogReleases ?? new List<ReleaseInfo>() };
+                }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Updater: could not load the update log: {x.Message}");
+
+                    return new UpdateLog { Releases = LogReleases ?? new List<ReleaseInfo>(), Problem = x is UpdateException ? x.Message : "The update log could not be loaded." };
+                }
+            }
+            finally { LogLock.Release(); }
+        }
+
+        private static void LoadLogCache()
+        {
+            try
+            {
+                if (!File.Exists(LogCachePath)) return;
+
+                JObject Saved = JObject.Parse(File.ReadAllText(LogCachePath));
+                List<ReleaseInfo> Releases = new List<ReleaseInfo>();
+
+                foreach (JObject Entry in ((JArray)Saved["Releases"]).OfType<JObject>())
+                    if (TryParseVersion(Entry.Value<string>("Version"), out Version Parsed))
+                        Releases.Add(new ReleaseInfo { Version = Parsed, Title = Entry.Value<string>("Title"), Published = Entry.Value<DateTime>("Published"), Notes = Entry.Value<string>("Notes") });
+
+                LogReleases = Releases;
+                LogETag = Saved.Value<string>("ETag");
+            }
+            catch (Exception x) { Program.Logger.Error($"Updater: the saved update log could not be read: {x.Message}"); }
+        }
+
+        private static void SaveLogCache()
+        {
+            try
+            {
+                JObject Saved = new JObject
+                {
+                    ["ETag"] = LogETag,
+                    ["Releases"] = new JArray(LogReleases.Select(Release => new JObject
+                    {
+                        ["Version"] = Release.Version.ToString(),
+                        ["Title"] = Release.Title,
+                        ["Published"] = Release.Published,
+                        ["Notes"] = Release.Notes
+                    }))
+                };
+
+                File.WriteAllText(LogCachePath, Saved.ToString());
+            }
+            catch (Exception x) { Program.Logger.Error($"Updater: the update log could not be saved: {x.Message}"); }
+        }
+
+        // The first run after an update is the one where the version on record is older than the one running.
+        private static void NoteVersionSeen()
+        {
+            IniSection General = AccountManager.General;
+
+            if (General == null) return;
+
+            if (General.Exists("LastSeenVersion") && TryParseVersion(General.Get("LastSeenVersion"), out Version Seen))
+            {
+                JustUpdated = Seen < CurrentVersion;
+
+                if (Seen <= CurrentVersion) return;
+            }
+
+            General.Set("LastSeenVersion", CurrentVersion.ToString(), "The version whose update log has been seen");
+            AccountManager.SaveSettings();
+        }
+
+        /// <summary>The update log was opened, so the "updated to version X" notice has done its job.</summary>
+        public static void MarkLogSeen()
+        {
+            if (!JustUpdated) return;
+
+            JustUpdated = false;
+
+            AccountManager.General.Set("LastSeenVersion", CurrentVersion.ToString(), "The version whose update log has been seen");
+            AccountManager.SaveSettings();
+
+            Set(State, StatusText);
+        }
+
+        #endregion
+
+        #region Talking to GitHub
+
+        // A build made with -p:UpdateTestFeed=true can be pointed at a stand-in for GitHub on this PC, to test updating end to end.
+        private static string TestFeed
+        {
+            get
+            {
+#if UPDATE_TEST_FEED
+                string Address = Environment.GetEnvironmentVariable("RAM_UPDATE_FEED");
+
+                if (!string.IsNullOrEmpty(Address) && Uri.TryCreate(Address, UriKind.Absolute, out Uri Parsed) && Parsed.IsLoopback) return Address.TrimEnd('/');
+#endif
+                return null;
+            }
+        }
+
+        private static string ApiBase => TestFeed ?? "https://api.github.com/repos/" + Repository;
+
+        /// <summary>Downloads are only ever taken from this repository's own release files.</summary>
+        private static string DownloadPrefix => TestFeed != null ? TestFeed + "/" : "https://github.com/" + Repository + "/releases/download/";
+
+        private static async Task<HttpResponseMessage> SendAsync(HttpRequestMessage Request, HttpCompletionOption Completion, CancellationToken Token)
+        {
+            using (Request)
+                try { return await Http.Client.SendAsync(Request, Completion, Token).ConfigureAwait(false); }
+                catch (Exception x) when (x is HttpRequestException || (x is OperationCanceledException && !Token.IsCancellationRequested))
+                {
+                    throw new UpdateException("GitHub could not be reached. Check your internet connection.", x);
+                }
+        }
+
+        private static async Task<(HttpStatusCode Status, string Body, string ETag)> GetAsync(string Path, string KnownETag)
+        {
+            HttpRequestMessage Request = new HttpRequestMessage(HttpMethod.Get, ApiBase + Path);
+
+            Request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            Request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
+
+            // Asking "has it changed since this copy?" is answered with "no" most of the time, and those answers do not count towards GitHub's hourly limit.
+            if (!string.IsNullOrEmpty(KnownETag)) Request.Headers.TryAddWithoutValidation("If-None-Match", KnownETag);
+
+            using (CancellationTokenSource Limit = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                try
+                {
+                    using (HttpResponseMessage Response = await SendAsync(Request, HttpCompletionOption.ResponseContentRead, Limit.Token).ConfigureAwait(false))
+                    {
+                        if (Response.StatusCode == HttpStatusCode.NotModified || Response.StatusCode == HttpStatusCode.NotFound)
+                            return (Response.StatusCode, null, KnownETag);
+
+                        if (Response.StatusCode == HttpStatusCode.Forbidden || Response.StatusCode == HttpStatusCode.TooManyRequests)
+                            throw new UpdateException("GitHub is limiting requests from this network right now. Try again in a little while.");
+
+                        if (!Response.IsSuccessStatusCode)
+                            throw new UpdateException($"GitHub answered with an error ({(int)Response.StatusCode}).");
+
+                        return (Response.StatusCode, await Response.Content.ReadAsStringAsync(Limit.Token).ConfigureAwait(false), Response.Headers.ETag?.ToString());
+                    }
+                }
+                catch (OperationCanceledException x) { throw new UpdateException("GitHub took too long to answer. Check your internet connection.", x); }
+        }
+
+        /// <summary>Reads one release from GitHub's answer. Drafts, pre-releases and anything without a version number as its tag are skipped.</summary>
+        private static ReleaseInfo Parse(JObject Release)
+        {
+            if (Release.Value<bool?>("draft") == true || Release.Value<bool?>("prerelease") == true) return null;
+            if (!TryParseVersion(Release.Value<string>("tag_name"), out Version Parsed)) return null;
+
+            ReleaseInfo Info = new ReleaseInfo
+            {
+                Version = Parsed,
+                Title = Release.Value<string>("name"),
+                Notes = Release.Value<string>("body") ?? string.Empty,
+                Published = Release.Value<DateTime?>("published_at")?.ToLocalTime() ?? DateTime.MinValue
+            };
+
+            if (Release["assets"] is JArray Assets)
+                foreach (JObject Asset in Assets.OfType<JObject>())
+                {
+                    string Name = Asset.Value<string>("name") ?? string.Empty, Url = Asset.Value<string>("browser_download_url") ?? string.Empty;
+
+                    if (!Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !Url.StartsWith(DownloadPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    string Digest = Asset.Value<string>("digest") ?? string.Empty; // "sha256:<hex>"
+
+                    Info.DownloadUrl = Url;
+                    Info.Size = Asset.Value<long?>("size") ?? 0;
+                    Info.Sha256 = Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? Digest.Substring(7) : null;
+
+                    break;
+                }
+
+            return Info;
+        }
+
+        private static bool TryParseVersion(string Text, out Version Parsed)
+        {
+            Parsed = null;
+
+            if (string.IsNullOrWhiteSpace(Text) || !Version.TryParse(Text.Trim().TrimStart('v', 'V'), out Version Raw)) return false;
+
+            Parsed = Normalize(Raw);
+
+            return true;
+        }
+
+        // "4.0.12" and "4.0.12.0" must compare as equal, which they only do once every part is filled in.
+        private static Version Normalize(Version Raw) => new Version(Raw.Major, Raw.Minor, Math.Max(Raw.Build, 0), Math.Max(Raw.Revision, 0));
+
+        #endregion
+
+        #region Installing
+
+        private static bool RestartRequested;
+
+        private static string Sibling(string Exe, string Ending) => Path.Combine(Path.GetDirectoryName(Exe), Path.GetFileNameWithoutExtension(Exe) + Ending);
+
+        private static string StagedPath(string Exe) => Sibling(Exe, ".update.exe");
+
+        private static string BackupPath(string Exe) => Sibling(Exe, ".backup.exe");
+
+        private static Version VersionOf(string Exe)
+        {
+            try
+            {
+                FileVersionInfo Info = FileVersionInfo.GetVersionInfo(Exe);
+
+                return new Version(Info.FileMajorPart, Info.FileMinorPart, Info.FileBuildPart, Info.FilePrivatePart);
+            }
+            catch { return new Version(0, 0, 0, 0); }
+        }
+
+        private static void TryDelete(string File)
+        {
+            try { System.IO.File.Delete(File); } catch { }
+        }
+
+        /// <summary>Closes the app; the downloaded version is installed and started in its place.</summary>
+        public static void RestartToInstall()
+        {
+            if (Staged == null || MainWindow.Instance == null) return;
+
+            RestartRequested = true;
+
+            MainWindow.Instance.Close();
+
+            if (MainWindow.Instance.IsVisible) RestartRequested = false; // closing was refused, so a later, ordinary close must not restart
+        }
+
+        /// <summary>
+        /// Step 1, on the way out: hands over to the downloaded copy, which installs itself once this process is gone.
+        /// Call as the very last thing in Main.
+        /// </summary>
+        public static void InstallOnExit()
+        {
+            try
+            {
+                if (!CanInstall || Staged == null || !File.Exists(StagedPath(Environment.ProcessPath))) return;
+
+                if (StartInstaller(RestartRequested, ForwardedArguments()))
+                    Environment.Exit(0); // nothing may keep this process alive now: the installer is waiting for it to end
+            }
+            catch (Exception x) { Program.Logger.Error($"Updater: could not start the installer: {x.Message}"); }
+        }
+
+        /// <summary>
+        /// Step 1, at start-up: if a downloaded update is still waiting (the app was not closed normally last time), it is
+        /// installed first and the app starts again as the new version. Returns true when this process should exit at once.
+        /// Runs before anything else in Main, so it must not touch settings, logging or the interface.
+        /// </summary>
+        public static bool InstallDownloadedUpdate(string[] Arguments)
+        {
+            try
+            {
+                if (!CanInstall || Array.IndexOf(Arguments, FailedFlag) >= 0) return false;
+
+                string Download = StagedPath(Environment.ProcessPath);
+
+                if (!File.Exists(Download) || VersionOf(Download) <= CurrentVersion) return false; // a stale download is deleted by Start()
+
+                // Another copy of the app is open and still reading from this exe, so it must not be replaced now.
+                using (Mutex Instance = new Mutex(false, Program.InstanceMutexName))
+                {
+                    try { if (!Instance.WaitOne(TimeSpan.Zero)) return false; }
+                    catch (AbandonedMutexException) { }
+
+                    Instance.ReleaseMutex();
+                }
+
+                return StartInstaller(true, Arguments);
+            }
+            catch { return false; }
+        }
+
+        private static string[] ForwardedArguments() => Environment.GetCommandLineArgs().Skip(1).Where(Argument => Argument != FailedFlag).ToArray();
+
+        private static bool StartInstaller(bool Relaunch, string[] Forward)
+        {
+            ProcessStartInfo Info = new ProcessStartInfo(StagedPath(Environment.ProcessPath))
+            {
+                UseShellExecute = false,
+                WorkingDirectory = Environment.CurrentDirectory // the data files live in the working directory, and the new version must find them
+            };
+
+            Info.ArgumentList.Add(InstallFlag);
+            Info.ArgumentList.Add(Environment.ProcessPath);
+            Info.ArgumentList.Add(Environment.ProcessId.ToString());
+
+            if (Relaunch)
+            {
+                Info.ArgumentList.Add(RelaunchFlag);
+
+                foreach (string Argument in Forward) Info.ArgumentList.Add(Argument);
+            }
+
+            using (Process Installer = Process.Start(Info))
+                return Installer != null;
+        }
+
+        /// <summary>
+        /// Step 2, in the downloaded copy: "-apply-update &lt;exe to replace&gt; &lt;its process id&gt; [-relaunch [arguments...]]".
+        /// Returns true when this process was started to install an update, and so should do nothing else.
+        /// </summary>
+        public static bool RunInstaller(string[] Arguments)
+        {
+            int Flag = Array.IndexOf(Arguments, InstallFlag);
+
+            if (Flag < 0) return false;
+
+            try
+            {
+                if (Arguments.Length < Flag + 3 || !int.TryParse(Arguments[Flag + 2], out int OldProcessId)) return true;
+
+                string Target = Path.GetFullPath(Arguments[Flag + 1]);
+
+                // Only ever replace the exe this copy was downloaded for: "X.exe" from "X.update.exe" in the same folder.
+                if (!string.Equals(StagedPath(Target), Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) return true;
+
+                int Relaunch = Array.IndexOf(Arguments, RelaunchFlag, Flag + 3);
+                bool Installed = false;
+
+                try
+                {
+                    if (WaitForExit(OldProcessId, TimeSpan.FromSeconds(30)))
+                        using (Mutex Instance = new Mutex(false, Program.InstanceMutexName)) // while this is held, a copy the user starts by hand says "already running" instead of getting in the way
+                        {
+                            bool Held;
+
+                            try { Held = Instance.WaitOne(TimeSpan.FromSeconds(15)); }
+                            catch (AbandonedMutexException) { Held = true; }
+
+                            if (Held)
+                                try { Installed = Replace(Environment.ProcessPath, Target); }
+                                finally { Instance.ReleaseMutex(); }
+                        }
+                }
+                catch { }
+
+                if (Relaunch >= 0 && File.Exists(Target))
+                {
+                    ProcessStartInfo Info = new ProcessStartInfo(Target) { UseShellExecute = false, WorkingDirectory = Environment.CurrentDirectory };
+
+                    if (!Installed) Info.ArgumentList.Add(FailedFlag); // tells the old version not to try the same download again straight away
+
+                    foreach (string Argument in Arguments.Skip(Relaunch + 1)) Info.ArgumentList.Add(Argument);
+
+                    Process.Start(Info)?.Dispose();
+                }
+            }
+            catch { }
+
+            return true;
+        }
+
+        private static bool WaitForExit(int ProcessId, TimeSpan Limit)
+        {
+            try
+            {
+                using (Process Old = Process.GetProcessById(ProcessId))
+                    return Old.WaitForExit((int)Limit.TotalMilliseconds);
+            }
+            catch (ArgumentException) { return true; } // already gone
+            catch { return false; }
+        }
+
+        /// <summary>Puts the new exe in the old one's place, keeping the old one as the backup. Puts the old one back if that fails.</summary>
+        private static bool Replace(string NewExe, string Target)
+        {
+            string Backup = BackupPath(Target);
+            bool Moved = false;
+
+            for (int Attempt = 0; Attempt < 20; Attempt++) // antivirus scanners tend to hold a freshly written exe for a moment
+                try
+                {
+                    if (!Moved)
+                    {
+                        File.Move(Target, Backup, true);
+
+                        Moved = true;
+                    }
+
+                    File.Copy(NewExe, Target, true);
+
+                    return true;
+                }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Thread.Sleep(250); }
+
+            if (Moved)
+                try { File.Move(Backup, Target, true); } catch { }
+
+            return false;
+        }
+
+        // Leftovers next to the exe: the backup of the version before, a download that was cut short, and a download that is no longer newer.
+        private static void CleanUp()
+        {
+            string Exe = Environment.ProcessPath;
+
+            if (string.IsNullOrEmpty(Exe) || !IsSingleFile) return;
+
+            string Download = StagedPath(Exe);
+
+            TryDelete(Download + ".part");
+
+            if (!File.Exists(Download) && !File.Exists(BackupPath(Exe))) return;
+
+            Version Downloaded = File.Exists(Download) ? VersionOf(Download) : null;
+
+            if (Downloaded != null && Downloaded > CurrentVersion && CanInstall && !InstallFailed)
+            {
+                Staged = new ReleaseInfo { Version = Downloaded }; // still waiting; it goes in when the app closes
+                Downloaded = null;
+            }
+
+            // The copy that did the installing may still be on its way out, and its file cannot be deleted until it is.
+            for (int Attempt = 0; Attempt < 20; Attempt++)
+            {
+                if (Downloaded != null) TryDelete(Download);
+
+                TryDelete(BackupPath(Exe));
+
+                if ((Downloaded == null || !File.Exists(Download)) && !File.Exists(BackupPath(Exe))) return;
+
+                Thread.Sleep(500);
+            }
+        }
+
+        #endregion
+    }
+}

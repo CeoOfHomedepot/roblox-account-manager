@@ -1,0 +1,97 @@
+# Publishes every change that reaches master as a release, which is what the app's updater installs
+# (RBX Alt Manager/Classes/Updater.cs) and what its update log shows.
+#
+# Each release gets the version <major>.<minor>.<run number>: the first two numbers come from <VersionPrefix> in the
+# project file, the third counts up by itself. The release notes are the titles of the commits since the release before,
+# so a commit title is what users read in the update log. Write it for them.
+#
+# A push that only touches documentation does not make a release. To skip one on purpose, put [skip ci] in the commit message.
+name: Release
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'Images/**'
+      - 'LICENSE'
+      - '.gitignore'
+      - '.editorconfig'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One release at a time, in order, so version numbers and "commits since the last release" stay right.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PROJECT: RBX Alt Manager/RBX Alt Manager.csproj
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the notes are written from the commit history
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Work out the version
+        id: version
+        run: |
+          series=$(sed -n 's:.*<VersionPrefix>\([0-9][0-9]*\.[0-9][0-9]*\)\..*</VersionPrefix>.*:\1:p' "$PROJECT" | head -n 1)
+
+          if [ -z "$series" ]; then
+            echo "::error::Could not read <VersionPrefix> from the project file."
+            exit 1
+          fi
+
+          version="$series.${{ github.run_number }}"
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing version $version"
+
+      - name: Write the release notes
+        run: |
+          previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+
+          if [ -n "$previous" ] && git rev-parse --verify --quiet "refs/tags/$previous" > /dev/null; then
+            git log --no-merges --reverse --pretty='- %s' "$previous..HEAD" > notes.md
+          else
+            # The first release: the whole history is not news, so only the newest change is listed.
+            git log --no-merges -1 --pretty='- %s' > notes.md
+          fi
+
+          if [ ! -s notes.md ]; then
+            echo "- Maintenance release, nothing you would notice." > notes.md
+          fi
+
+          cat notes.md
+
+      - name: Build
+        run: dotnet publish "$PROJECT" -c Release -o publish -p:Version=${{ steps.version.outputs.version }} -p:UpdateChannel=release
+
+      - name: Publish the release
+        run: |
+          if gh release view "${{ steps.version.outputs.tag }}" > /dev/null 2>&1; then
+            echo "${{ steps.version.outputs.tag }} is already published (this run was started again), nothing to do."
+            exit 0
+          fi
+
+          # The updater downloads the first .exe attached to the release and checks it against the checksum GitHub records for it.
+          gh release create "${{ steps.version.outputs.tag }}" "publish/Roblox Account Manager.exe" \
+            --target "$GITHUB_SHA" \
+            --title "Version ${{ steps.version.outputs.version }}" \
+            --notes-file notes.md \
+            --latest

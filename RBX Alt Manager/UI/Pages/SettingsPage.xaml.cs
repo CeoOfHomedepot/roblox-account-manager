@@ -100,6 +100,46 @@ namespace RBX_Alt_Manager.UI
                 On => { if (On) MemoryTrimmer.Start(); else MemoryTrimmer.Stop(); });
             Toggle(App, "Draw the interface with the graphics card", "Smoother scrolling and animation, but uses roughly 25 MB more memory. Takes effect the next time the app starts.", General, "HardwareRendering");
             Toggle(App, "Low-memory browser windows", "Browser windows run without GPU acceleration, which uses roughly 20% less memory.", General, "BrowserLowMemory");
+
+            BuildUpdates(Section(Body, "Updates"));
+        }
+
+        private void BuildUpdates(StackPanel Updates)
+        {
+            Toggle(Updates, "Update automatically", "New versions are downloaded in the background and installed when you close the app. Your accounts and settings are not touched.", General, "AutoUpdate",
+                On => Updater.SetAutomatic(On));
+
+            StackPanel Buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            Button Check = new Button();
+            Button Log = new Button { Content = "Update log", Margin = new Thickness(8, 0, 0, 0) };
+            Buttons.Children.Add(Check);
+            Buttons.Children.Add(Log);
+
+            TextBlock State = Row(Updates, $"Version {Updater.Display(Updater.CurrentVersion)}", string.Empty, Buttons);
+
+            // The first button is whatever the next step is: look for an update, install the one that was found, or restart into the one that is ready.
+            void Show()
+            {
+                bool Working = Updater.State == UpdateState.Checking || Updater.State == UpdateState.Downloading;
+
+                State.Text = Updater.StatusText;
+                State.Visibility = State.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+                Check.IsEnabled = !Working;
+                Check.Content = Updater.State == UpdateState.Ready ? "Restart now" : Updater.State == UpdateState.Available && Updater.CanInstall ? "Install update" : "Check for updates";
+            }
+
+            Check.Click += async (s, e) =>
+            {
+                if (Updater.State == UpdateState.Ready) Updater.RestartToInstall();
+                else await Updater.CheckAsync(Updater.State == UpdateState.Available);
+            };
+
+            Log.Click += (s, e) => UpdateLogDialog.Open();
+
+            Updater.Changed += () => Ui.Post(Show); // the page is built once and kept, so this is subscribed once
+
+            Show();
         }
 
         /// <summary>The theme list, the most-used adjustments for the theme in use, and the way into the full editor.</summary>
