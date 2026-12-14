@@ -467,6 +467,8 @@ namespace RBX_Alt_Manager.UI
         private void ShowSelection()
         {
             SelectionTitle.Text = Selected.Count == 0 ? "No account selected" : Selected.Count == 1 ? DisplayName(Selected[0]) : $"{Selected.Count} accounts selected";
+
+            PerformanceCard.Show(Selected);
         }
 
         private bool NeedSelection()

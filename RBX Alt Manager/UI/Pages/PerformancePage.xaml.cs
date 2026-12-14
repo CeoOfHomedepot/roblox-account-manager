@@ -40,6 +40,8 @@ namespace RBX_Alt_Manager.UI
 
             CrashHandlersBox.IsChecked = PerformanceManager.Store?.CloseLeftoverCrashHandlers == true;
 
+            ShowCoreShare();
+
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
         }
@@ -48,7 +50,10 @@ namespace RBX_Alt_Manager.UI
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
             PerformanceManager.Updated += QueueRefresh;
+            PerformanceManager.Changed += QueueRefresh; // a preset picked in the Accounts page's sidebar shows here straight away
             AccountManager.AccountsChanged += QueueRefresh;
+
+            ShowCoreShare();
 
             Host = Window.GetWindow(this);
 
@@ -62,6 +67,7 @@ namespace RBX_Alt_Manager.UI
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
             PerformanceManager.Updated -= QueueRefresh;
+            PerformanceManager.Changed -= QueueRefresh;
             AccountManager.AccountsChanged -= QueueRefresh;
 
             if (Host != null) Host.StateChanged -= Host_StateChanged;
@@ -318,6 +324,40 @@ namespace RBX_Alt_Manager.UI
 
         private void RunningOnly_Click(object sender, RoutedEventArgs e) => RefreshRows();
 
+        // The box reports a change while the page is still being built (its minimum moves the value), which must not be saved as the user's choice.
+        private bool ShowingCoreShare = true;
+
+        private void ShowCoreShare()
+        {
+            PerformanceStore Store = PerformanceManager.Store;
+
+            if (Store == null) return;
+
+            ShowingCoreShare = true;
+            CoreShareNumber.Value = Store.MainCoreShare;
+            ShowingCoreShare = false;
+
+            int Cores = PerformancePresets.CoreCount, Main = PerformancePresets.MainCoreCount(Store.MainCoreShare);
+
+            CoreShareNumber.IsEnabled = Cores >= 2;
+            CoreShareText.Text = Cores < 2
+                ? "This PC has one core, so there is nothing to split."
+                : $"{Main} of {Cores} cores for the main account, {Cores - Main} shared by background accounts";
+        }
+
+        private void CoreShare_ValueChanged(object sender, EventArgs e)
+        {
+            PerformanceStore Store = PerformanceManager.Store;
+
+            if (ShowingCoreShare || Store == null || Store.MainCoreShare == (int)CoreShareNumber.Value) return;
+
+            Store.MainCoreShare = (int)CoreShareNumber.Value;
+
+            ShowCoreShare();
+
+            PerformanceManager.SettingsChanged(); // running clients move to the new cores on the next pass
+        }
+
         private void CrashHandlers_Click(object sender, RoutedEventArgs e)
         {
             if (PerformanceManager.Store == null) return;
@@ -393,7 +433,14 @@ namespace RBX_Alt_Manager.UI
                 PropertyChanged?.Invoke(this, EnabledChanged);
             }
 
-            Set(ref _Profile, Store.HasCustom(Owner.UserID) ? "Custom" : "Default", ProfileChanged);
+            PerformancePreset Preset = Store.GetPreset(Owner.UserID);
+
+            // An account that is off still says which settings it would use once ticked.
+            Set(ref _Profile,
+                Preset == PerformancePreset.Off ? (Store.HasCustom(Owner.UserID) ? "Custom" : "Default")
+                : Store.IsMain(Owner.UserID) && Preset == PerformancePreset.Main ? "Main account"
+                : (Preset == PerformancePreset.Main || Preset == PerformancePreset.Background) && Store.IsAutomatic(Owner.UserID) ? PerformancePresets.Name(Preset) + " (auto)"
+                : PerformancePresets.Name(Preset), ProfileChanged);
 
             if (!IsRunning)
             {

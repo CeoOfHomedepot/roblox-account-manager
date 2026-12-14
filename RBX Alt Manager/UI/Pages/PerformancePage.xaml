@@ -1,6 +1,7 @@
 <UserControl x:Class="RBX_Alt_Manager.UI.PerformancePage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:RBX_Alt_Manager.UI">
     <Grid Margin="24,18,24,18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -23,7 +24,7 @@
         </DockPanel>
 
         <TextBlock Grid.Row="1" Style="{StaticResource Hint}" Margin="0,4,0,14"
-                   Text="Tick an account to turn Performance Mode on for it. The limits apply to its Roblox window whenever it is running." />
+                   Text="Tick an account to turn Performance Mode on for it. The limits apply to its Roblox window whenever it is running. Presets and the main account are chosen in the Accounts page's sidebar; changing an account's Advanced settings here switches it to Custom." />
 
         <!-- Actions on the selected rows -->
         <DockPanel Grid.Row="2" Margin="0,0,0,10">
@@ -53,10 +54,10 @@
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
                             <GridViewColumn Header="PID (Username)" Width="210" DisplayMemberBinding="{Binding Label}" />
-                            <GridViewColumn Header="Settings" Width="84">
+                            <GridViewColumn Header="Preset" Width="124">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding Profile}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="{Binding Profile}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </DataTemplate>
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
@@ -123,6 +124,14 @@
 
         <!-- Footer -->
         <WrapPanel Grid.Row="4" Margin="4,10,0,0">
+            <StackPanel Orientation="Horizontal" Margin="0,0,24,6" ToolTipService.ShowDuration="30000"
+                        ToolTip="How the CPU's cores are split while a main account is marked.&#x0a;The main account's Roblox keeps this share for itself and background accounts share the rest.&#x0a;While no background account is running, the main account uses every core.">
+                <TextBlock x:Name="CoreShareLabel" Text="Cores kept for the main account" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ui:NumberBox x:Name="CoreShareNumber" Width="64" Minimum="10" Maximum="90" Increment="5" ValueChanged="CoreShare_ValueChanged"
+                              AutomationProperties.Name="Percent of CPU cores kept for the main account" />
+                <TextBlock Text="%" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="4,0,8,0" />
+                <TextBlock x:Name="CoreShareText" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+            </StackPanel>
             <CheckBox x:Name="RunningOnlyBox" Content="Only show running accounts" Margin="0,0,24,0" Click="RunningOnly_Click" />
             <CheckBox x:Name="CrashHandlersBox" Content="Close leftover Roblox crash handler processes" Click="CrashHandlers_Click"
                       ToolTip="Roblox can leave its crash handler running after the game has closed.&#x0a;With this on, handlers whose Roblox instance has gone are closed, checked every 30 seconds&#x0a;while Performance Mode is on for an account or this page is open." />

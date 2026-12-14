@@ -86,8 +86,11 @@ namespace RBX_Alt_Manager.Classes
 
     public class AccountPerformance
     {
+        /// <summary>The tick box on the Performance page, for an account that has no preset and no main account to follow.</summary>
         public bool Enabled;
-        /// <summary>Null means "use the default settings".</summary>
+        /// <summary>The preset chosen for this account by hand. Null means "automatic": Main for the main account, Background for the others while there is a main account.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public PerformancePreset? Preset;
+        /// <summary>The values behind the Custom preset. Null means "use the default settings".</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public PerformanceSettings Custom;
     }
 
@@ -111,6 +114,10 @@ namespace RBX_Alt_Manager.Classes
     {
         public PerformanceSettings Default = new PerformanceSettings();
         public Dictionary<long, AccountPerformance> Accounts = new Dictionary<long, AccountPerformance>();
+        /// <summary>The one account that gets the Main preset. While it is set, every other account defaults to Background.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? MainUserID;
+        /// <summary>Percent of the CPU's cores kept for the main account; background accounts share the rest.</summary>
+        public int MainCoreShare = PerformancePresets.DefaultMainShare;
         public bool CloseLeftoverCrashHandlers;
         /// <summary>Set once the mute option has been used, see PerformanceManager.UpdateMute.</summary>
         public bool MuteUsed;
@@ -141,8 +148,16 @@ namespace RBX_Alt_Manager.Classes
 
             Store.Default.Sanitize();
 
+            Store.MainCoreShare = Math.Max(10, Math.Min(90, Store.MainCoreShare));
+
             foreach (AccountPerformance Entry in Store.Accounts.Values)
-                Entry?.Custom?.Sanitize();
+            {
+                if (Entry == null) continue;
+
+                Entry.Custom?.Sanitize();
+
+                if (Entry.Preset != null && !Enum.IsDefined(typeof(PerformancePreset), Entry.Preset.Value)) Entry.Preset = null;
+            }
 
             return Store;
         }
@@ -166,54 +181,154 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        public bool AnyEnabled { get { lock (this) return Accounts.Values.Any(Entry => Entry != null && Entry.Enabled); } }
-
-        public bool IsEnabled(long UserID) { lock (this) return Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry != null && Entry.Enabled; }
-
-        public bool HasCustom(long UserID) { lock (this) return Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry?.Custom != null; }
-
-        /// <summary>The settings an account would use (its own, or the default), whether or not it is enabled.</summary>
-        public PerformanceSettings GetSettings(long UserID)
+        public bool AnyEnabled
         {
-            lock (this)
-                return Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry?.Custom != null ? Entry.Custom : Default;
-        }
-
-        /// <summary>The settings to apply right now, or null when Performance Mode is off for the account.</summary>
-        public PerformanceSettings GetEffective(long UserID)
-        {
-            lock (this)
+            get
             {
-                if (!Accounts.TryGetValue(UserID, out AccountPerformance Entry) || Entry == null || !Entry.Enabled) return null;
-
-                return Entry.Custom ?? Default;
+                lock (this)
+                    return MainUserID != null || Accounts.Values.Any(Entry => Entry != null && (Entry.Preset != null ? Entry.Preset != PerformancePreset.Off : Entry.Enabled));
             }
         }
 
+        public bool IsEnabled(long UserID) => GetPreset(UserID) != PerformancePreset.Off;
+
+        public bool HasCustom(long UserID) { lock (this) return Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry?.Custom != null; }
+
+        public bool IsMain(long UserID) { lock (this) return MainUserID == UserID; }
+
+        /// <summary>True while the account has no preset of its own and follows the main-account rule (or the tick box) instead.</summary>
+        public bool IsAutomatic(long UserID) { lock (this) return !Accounts.TryGetValue(UserID, out AccountPerformance Entry) || Entry?.Preset == null; }
+
+        /// <summary>The preset the account uses right now, whether it was chosen by hand or follows from the main account.</summary>
+        public PerformancePreset GetPreset(long UserID)
+        {
+            lock (this)
+            {
+                Accounts.TryGetValue(UserID, out AccountPerformance Entry);
+
+                if (Entry?.Preset != null) return Entry.Preset.Value;
+                if (MainUserID == UserID) return PerformancePreset.Main;
+                if (MainUserID != null) return PerformancePreset.Background;
+                if (Entry == null || !Entry.Enabled) return PerformancePreset.Off;
+
+                return Entry.Custom != null ? PerformancePreset.Custom : PerformancePreset.Default;
+            }
+        }
+
+        /// <summary>The values to start from when editing an account by hand: its own, or else the ones it is using now.</summary>
+        public PerformanceSettings GetSettings(long UserID)
+        {
+            lock (this)
+            {
+                if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry?.Custom != null) return Entry.Custom;
+
+                return GetEffective(UserID) ?? Default;
+            }
+        }
+
+        /// <summary>The settings to apply right now, or null when Performance Mode is off for the account.</summary>
+        /// <param name="ReserveCores">False lets the Main preset use every core, for while no background account is running.</param>
+        public PerformanceSettings GetEffective(long UserID, bool ReserveCores = true)
+        {
+            lock (this)
+            {
+                PerformancePreset Preset = GetPreset(UserID);
+
+                switch (Preset)
+                {
+                    case PerformancePreset.Off: return null;
+                    case PerformancePreset.Default: return Default;
+                    case PerformancePreset.Custom: return Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry?.Custom != null ? Entry.Custom : Default;
+                    default: return PerformancePresets.Build(Preset, MainCoreShare, ReserveCores);
+                }
+            }
+        }
+
+        private AccountPerformance EntryFor(long UserID)
+        {
+            if (!Accounts.TryGetValue(UserID, out AccountPerformance Entry) || Entry == null)
+                Accounts[UserID] = Entry = new AccountPerformance();
+
+            return Entry;
+        }
+
+        private void Tidy(long UserID)
+        {
+            if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && (Entry == null || (!Entry.Enabled && Entry.Custom == null && Entry.Preset == null)))
+                Accounts.Remove(UserID);
+        }
+
+        /// <summary>The tick box: on gives the account limits again (its automatic preset, or the default settings), off removes them all.</summary>
         public void SetEnabled(long UserID, bool Enabled)
         {
             lock (this)
             {
-                if (!Accounts.TryGetValue(UserID, out AccountPerformance Entry) || Entry == null)
-                    Accounts[UserID] = Entry = new AccountPerformance();
+                AccountPerformance Entry = EntryFor(UserID);
 
-                Entry.Enabled = Enabled;
+                if (Enabled)
+                {
+                    if (Entry.Preset == PerformancePreset.Off) Entry.Preset = null;
 
-                if (!Entry.Enabled && Entry.Custom == null) Accounts.Remove(UserID);
+                    if (GetPreset(UserID) == PerformancePreset.Off) Entry.Enabled = true;
+                }
+                else
+                {
+                    Entry.Enabled = false;
+                    Entry.Preset = null;
+
+                    if (GetPreset(UserID) != PerformancePreset.Off) Entry.Preset = PerformancePreset.Off; // a main account would otherwise put it straight back on Background
+                }
+
+                Tidy(UserID);
             }
         }
 
-        /// <summary>Pass null to send the account back to the default settings.</summary>
+        /// <summary>Pass null to go back to automatic. Choosing Custom for an account with no values of its own starts it from the default settings.</summary>
+        public void SetPreset(long UserID, PerformancePreset? Preset)
+        {
+            lock (this)
+            {
+                AccountPerformance Entry = EntryFor(UserID);
+
+                Entry.Preset = Preset;
+
+                if (Preset == PerformancePreset.Custom && Entry.Custom == null) Entry.Custom = Default.Clone();
+                if (Preset == PerformancePreset.Default) Entry.Enabled = true;
+
+                Tidy(UserID);
+            }
+        }
+
+        /// <summary>Only one account is the main one, so marking a new one takes the mark off the last.</summary>
+        public void SetMain(long UserID, bool Main)
+        {
+            lock (this)
+            {
+                if (Main)
+                {
+                    MainUserID = UserID;
+
+                    if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry != null) Entry.Preset = null; // so it takes the Main preset
+
+                    Tidy(UserID);
+                }
+                else if (MainUserID == UserID)
+                    MainUserID = null;
+            }
+        }
+
+        /// <summary>Pass null to drop the account's own values.</summary>
         public void SetCustom(long UserID, PerformanceSettings Custom)
         {
             lock (this)
             {
-                if (!Accounts.TryGetValue(UserID, out AccountPerformance Entry) || Entry == null)
-                    Accounts[UserID] = Entry = new AccountPerformance();
+                AccountPerformance Entry = EntryFor(UserID);
 
                 Entry.Custom = Custom;
 
-                if (!Entry.Enabled && Entry.Custom == null) Accounts.Remove(UserID);
+                if (Custom == null && Entry.Preset == PerformancePreset.Custom) Entry.Preset = null;
+
+                Tidy(UserID);
             }
         }
     }

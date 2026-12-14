@@ -290,6 +290,8 @@
                         </Grid>
                     </StackPanel>
                 </Border>
+
+                <ui:PerformanceCard x:Name="PerformanceCard" Margin="0,12,0,0" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

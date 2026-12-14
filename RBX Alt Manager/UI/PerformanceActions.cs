@@ -42,8 +42,9 @@ namespace RBX_Alt_Manager.UI
             PerformanceManager.SettingsChanged();
         }
 
-        /// <summary>Opens Advanced Settings for the given accounts. Saving gives them their own settings.</summary>
-        public static void EditAccounts(List<Account> Accounts, Window Owner)
+        /// <summary>Opens Advanced Settings for the given accounts. Saving gives them their own settings and switches them to the Custom preset.</summary>
+        /// <param name="TurnOn">Also switch accounts that have Performance Mode off. Without it they keep the new values for when they are ticked.</param>
+        public static void EditAccounts(List<Account> Accounts, Window Owner, bool TurnOn = false)
         {
             PerformanceStore Store = PerformanceManager.Store;
 
@@ -62,7 +63,16 @@ namespace RBX_Alt_Manager.UI
             if (Editor.Outcome == PerformanceEditOutcome.Cancelled) return;
 
             foreach (Account Selected in Accounts)
-                Store.SetCustom(Selected.UserID, Editor.Outcome == PerformanceEditOutcome.Saved ? Editor.Settings.Clone() : null);
+            {
+                if (Editor.Outcome != PerformanceEditOutcome.Saved) { Store.SetCustom(Selected.UserID, null); continue; }
+
+                bool WasOn = Store.IsEnabled(Selected.UserID);
+
+                Store.SetCustom(Selected.UserID, Editor.Settings.Clone());
+
+                // Values edited by hand are no longer any of the fixed presets.
+                if (TurnOn || WasOn) Store.SetPreset(Selected.UserID, PerformancePreset.Custom);
+            }
 
             PerformanceManager.SettingsChanged();
         }

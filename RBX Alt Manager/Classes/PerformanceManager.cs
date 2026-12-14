@@ -36,6 +36,9 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Raised (on a background thread) after every pass over the running instances.</summary>
         public static event Action Updated;
 
+        /// <summary>Raised (on the calling thread) whenever a setting, a preset or the main account changes, so every view of them stays in step.</summary>
+        public static event Action Changed;
+
         /// <summary>While the Performance page is on screen, instances are tracked even if nothing is enabled.</summary>
         public static bool UiOpen;
 
@@ -92,6 +95,9 @@ namespace RBX_Alt_Manager.Classes
         private static bool Stopped;
         private static DateTime NextCrashHandlerSweep;
 
+        /// <summary>True while a client pinned to the background cores is running, which is when the main account stays off them.</summary>
+        public static bool BackgroundRunning { get; private set; }
+
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
@@ -112,6 +118,8 @@ namespace RBX_Alt_Manager.Classes
             Store?.Save();
 
             Wake();
+
+            try { Changed?.Invoke(); } catch (Exception x) { Program.Logger.Error($"Performance Mode change handler failed: {x.Message}"); }
         }
 
         /// <summary>Runs a pass now instead of waiting for the next one. The Performance page calls this when it opens so PIDs show up straight away.</summary>
@@ -258,6 +266,10 @@ namespace RBX_Alt_Manager.Classes
 
             ResolveAccounts(Current, Now);
 
+            ForgetRemovedMain();
+
+            BackgroundRunning = Current.Any(Running => Running.Account != null && Store.GetPreset(Running.Account.UserID) == PerformancePreset.Background);
+
             IntPtr Focused = GetForegroundWindow();
 
             foreach (Instance Running in Current)
@@ -276,6 +288,29 @@ namespace RBX_Alt_Manager.Classes
 
                 CloseLeftoverCrashHandlers(Alive);
             }
+        }
+
+        /// <summary>A main account that was removed from the manager would leave every other account on Background with nothing to make room for.</summary>
+        private static void ForgetRemovedMain()
+        {
+            long? Main = Store.MainUserID;
+
+            if (Main == null) return;
+
+            try
+            {
+                List<Account> Accounts = AccountManager.AccountsList;
+
+                if (Accounts == null || Accounts.Count == 0 || Accounts.Any(Candidate => Candidate.UserID == Main.Value)) return; // an empty list is one that has not loaded yet
+            }
+            catch (InvalidOperationException) { return; } // list changed while reading; check again next pass
+
+            Store.SetMain(Main.Value, false);
+            Store.Save();
+
+            Program.Logger.Info("The main account is no longer in the manager, so no account is marked as main");
+
+            try { Changed?.Invoke(); } catch (Exception x) { Program.Logger.Error($"Performance Mode change handler failed: {x.Message}"); }
         }
 
         private static void Forget(Instance Gone)
@@ -350,7 +385,7 @@ namespace RBX_Alt_Manager.Classes
 
         private static void Evaluate(Instance Running, DateTime Now, IntPtr Focused)
         {
-            PerformanceSettings Wanted = Running.Account == null ? null : Store.GetEffective(Running.Account.UserID);
+            PerformanceSettings Wanted = Running.Account == null ? null : Store.GetEffective(Running.Account.UserID, BackgroundRunning);
 
             UpdateMute(Running, Wanted != null && Wanted.Mute, Now);
 
