@@ -365,22 +365,65 @@
     </Style>
 
 
-    <!-- Group header for grouped lists (account groups): the group's name and size, then a line out to the edge so groups read as separate blocks. -->
-    <Style x:Key="ListGroupItem" TargetType="GroupItem">
+    <!--
+        Group header for grouped lists (account groups): an arrow, the group's name and size, then a line out to the edge so groups
+        read as separate blocks. The whole header is one button that collapses the group to just this header and back.
+        The data behind it is a CollectionViewGroup whose Name is a ui:AccountGroup; checked means collapsed.
+    -->
+    <Style x:Key="GroupHeaderToggle" TargetType="ToggleButton">
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="ToolTip" Value="Collapse this group" />
         <Setter Property="Template">
             <Setter.Value>
-                <ControlTemplate TargetType="GroupItem">
-                    <StackPanel>
-                        <DockPanel Margin="12,14,10,6">
-                            <TextBlock DockPanel.Dock="Left" Text="{Binding Name, Converter={x:Static ui:GroupTitleConverter.Instance}}"
-                                       Style="{StaticResource SectionTitle}" Margin="0" />
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Back" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource Ram.Control.CornerRadius}" Padding="6,4,4,4" SnapsToDevicePixels="True">
+                        <DockPanel>
+                            <TextBlock x:Name="Arrow" DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE70D;" FontSize="10" Width="12" Margin="0,1,6,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock DockPanel.Dock="Left" Text="{Binding Name.Title}" Style="{StaticResource SectionTitle}" Margin="0" />
                             <TextBlock DockPanel.Dock="Left" Text="{Binding ItemCount}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" Margin="8,1,0,0"
                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                             <Border Height="1" Margin="12,1,0,0" VerticalAlignment="Center" SnapsToDevicePixels="True" Opacity="0.45"
                                     Background="{DynamicResource ControlStrongStrokeColorDefaultBrush}" />
                         </DockPanel>
-                        <ItemsPresenter />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Arrow" Property="Text" Value="&#xE76C;" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.List.Hover}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.List.SelectedHover}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="ToolTip" Value="Show this group's accounts" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="ListGroupItem" TargetType="GroupItem">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="GroupItem">
+                    <StackPanel>
+                        <ToggleButton x:Name="PART_Header" Style="{StaticResource GroupHeaderToggle}" Margin="6,10,6,2"
+                                      IsChecked="{Binding Name.IsCollapsed, Mode=TwoWay}" AutomationProperties.Name="{Binding Name.Title}" />
+                        <ItemsPresenter x:Name="Rows" />
                     </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Name.IsCollapsed}" Value="True">
+                            <Setter TargetName="Rows" Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
