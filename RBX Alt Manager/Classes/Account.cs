@@ -127,24 +127,64 @@ namespace RBX_Alt_Manager
 
         public RestRequest MakeRequest(string url, Method method = Method.Get) => NeedsLogin ? new RestRequest(url, method) : new RestRequest(url, method).AddCookie(".ROBLOSECURITY", SecurityToken, "/", ".roblox.com");
 
-        public bool GetAuthTicket(out string Ticket)
+        public bool GetAuthTicket(out string Ticket) => GetAuthTicket(out Ticket, out _);
+
+        /// <summary>Asks Roblox for a one-time launch ticket. On failure, Failure holds Roblox's reply so the user sees why.</summary>
+        public bool GetAuthTicket(out string Ticket, out string Failure)
         {
             Ticket = string.Empty;
 
-            if (!GetCSRFToken(out string Token)) return false;
-
-            RestRequest request = MakeRequest("/v1/authentication-ticket/", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddHeader("Referer", "https://www.roblox.com/games/4924922222/Brookhaven-RP");
-
-            RestResponse response = AccountManager.AuthClient.Execute(request);
-
-            Parameter TicketHeader = response.Headers.FirstOrDefault(x => x.Name == "rbx-authentication-ticket");
-
-            if (TicketHeader != null)
+            if (!GetCSRFToken(out string Token))
             {
-                Ticket = (string)TicketHeader.Value;
-
-                return true;
+                Failure = Token;
+                return false;
             }
+
+            Failure = string.Empty;
+
+            for (int Attempt = 0; Attempt < 2; Attempt++)
+            {
+                // Sent the way the Roblox website sends it when you press Play
+                RestRequest request = MakeRequest("v1/authentication-ticket/", Method.Post)
+                    .AddHeader("X-CSRF-TOKEN", Token)
+                    .AddHeader("Referer", "https://www.roblox.com/")
+                    .AddHeader("Origin", "https://www.roblox.com")
+                    .AddHeader("RBXAuthenticationNegotiation", "1")
+                    .AddHeader("User-Agent", Http.UserAgent)
+                    .AddStringBody("{}", ContentType.Json);
+
+                RestResponse response = AccountManager.AuthClient.Execute(request);
+
+                string Header(string Name) => response.Headers?.FirstOrDefault(x => string.Equals(x.Name, Name, StringComparison.OrdinalIgnoreCase))?.Value as string;
+
+                string Fetched = Header("rbx-authentication-ticket");
+
+                if (!string.IsNullOrEmpty(Fetched))
+                {
+                    Ticket = Fetched;
+                    LastUse = DateTime.Now;
+
+                    return true;
+                }
+
+                Failure = response.ErrorException != null
+                    ? response.ErrorException.Message
+                    : $"[{(int)response.StatusCode} {response.StatusCode}] {response.Content}";
+
+                // Roblox rejects a token it has since replaced and hands back the new one with the 403: try once more with it
+                string NewToken = Header("x-csrf-token");
+
+                if (response.StatusCode == HttpStatusCode.Forbidden && !string.IsNullOrEmpty(NewToken) && NewToken != Token)
+                {
+                    Token = CSRFToken = NewToken;
+                    TokenSet = DateTime.Now;
+                    continue;
+                }
+
+                break;
+            }
+
+            Program.Logger.Error($"Failed to get an authentication ticket for {Username}: {Failure}");
 
             return false;
         }
@@ -545,7 +585,7 @@ namespace RBX_Alt_Manager
             if (AccountManager.ShuffleJobID && string.IsNullOrEmpty(JobID))
                 JobID = await Utilities.GetRandomJobId(PlaceID);
 
-            if (GetAuthTicket(out string Ticket))
+            if (GetAuthTicket(out string Ticket, out string TicketFailure))
             {
                 if (AccountManager.General.Get<bool>("AutoCloseLastProcess"))
                 {
@@ -700,7 +740,7 @@ namespace RBX_Alt_Manager
                 }
             }
             else
-                return "ERROR: Invalid Authentication Ticket, re-add the account or try again\n(Failed to get Authentication Ticket, Roblox has probably signed you out)";
+                return $"ERROR: Roblox would not give {Username} a launch ticket, so the game could not start.\n\nRoblox replied: {TicketFailure}";
         }
 
         public async void AdjustWindowPosition()
