@@ -33,6 +33,8 @@ namespace RAM.NetRouting.Cli
       including ones started later. Needs an elevated console. Ctrl+C stops it and restores normal routing.
         --force   Force IP isolation: always use the relay and block the traffic if the relay is down.
                   Without it both routes are measured for every connection and the faster one is used.
+        --for <seconds>      Stop by itself after that long.
+        --stop-file <path>   Stop when that file appears: a way to end it from a console that is not elevated.
 
   ram-netroute probe <address:port> [relay] [--payload-hex <bytes>]
       Measures the ISP route and the relay to a server and says which one the router would pick.
@@ -266,6 +268,15 @@ namespace RAM.NetRouting.Cli
                 stop.Cancel();
             };
 
+            if (options.TryGetValue("for", out string? duration))
+            {
+                if (!int.TryParse(duration, out int seconds) || seconds <= 0) throw new FormatException("--for needs a number of seconds.");
+
+                stop.CancelAfter(TimeSpan.FromSeconds(seconds));
+            }
+
+            options.TryGetValue("stop-file", out string? stopFile);
+
             PidRouter router = new PidRouter();
 
             router.Log += (level, message) => Print(level == RouterLogLevel.Info ? ConsoleColor.Gray : level == RouterLogLevel.Warning ? ConsoleColor.Yellow : ConsoleColor.Red, message);
@@ -286,6 +297,13 @@ namespace RAM.NetRouting.Cli
 
                 while (!stop.IsCancellationRequested)
                 {
+                    if (stopFile != null && File.Exists(stopFile))
+                    {
+                        Console.WriteLine("The stop file appeared.");
+
+                        break;
+                    }
+
                     if (byPid && router.AssignedProcesses.Count == 0)
                     {
                         Console.WriteLine("The process has exited.");
@@ -309,6 +327,11 @@ namespace RAM.NetRouting.Cli
             }
             finally
             {
+                // What happened in all, for whoever reads this afterwards.
+                Print(ConsoleColor.Gray, "Stopping. " + router.Statistics);
+
+                if (relays != null) Print(ConsoleColor.Gray, relays.GetStatistics().ToString());
+
                 await router.DisposeAsync().ConfigureAwait(false);
 
                 if (relay != null) await relay.DisposeAsync().ConfigureAwait(false);

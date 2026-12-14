@@ -22,7 +22,7 @@ single-hop relay (`ram-relay`, C#), which is still here until it is removed.
 | Relay backend (`RelayBackend`) for `ram-relayd` | Tested against the real relay program on loopback: two hops, two entries at once, lossy and failing paths, a restarting exit, wrong and withdrawn tokens. Its frames are checked byte for byte against vectors computed independently of both programs. **Not run against a relay on another machine** |
 | Capture scope: Roblox's addresses and processes only | The filter is evaluated by WinDivert's own code in the tests (what it would and would not capture). Routing by process name is tested with a real second process |
 | Multipath: client, wire format, exit relay (`ram-relay`) | Built and tested on loopback: routes that lose packets, die, break and come back, a relay that restarts, wrong keys, replayed traffic. The relay's self-test also runs on Linux in CI. **Not run across a real network**, and the second-adapter route has only been exercised on the loopback adapter |
-| **Capturing real traffic with the driver loaded** | **Not tested.** It needs an elevated process and loads a kernel driver, which was not done unattended. Try it with the [console tool](#trying-it) |
+| **Capturing real traffic with the driver loaded** | **Run once**, on 2026-12-14: one real Roblox session through an exit relay on the same PC (`relay-server/tools/local-test.ps1`). In about 100 seconds 10,787 packets went out through the relay and 15,950 came back and were injected; none was dropped or blocked, and every connection's first packet was already attributed to the Roblox process. Not yet tried: a relay on another machine, several clients at once, a long session |
 
 ## How it works
 
@@ -358,6 +358,20 @@ dotnet run --project RAM.NetRouting.Cli -c Release -- route --process RobloxPlay
 At run time the native files are written to `%ProgramData%\RAM.NetRouting\` when elevated. That folder is made
 administrators-only on every start and each file is hash-checked and held open while it is loaded, because an
 elevated process must not load a DLL that an unelevated one could have replaced.
+
+## What the first real session showed
+
+One Roblox client, one game, routed with `--force` through a local exit (2026-12-14):
+
+* The client was picked up by name about seven seconds before its first game packet, and the driver's socket
+  reports were always there before the packets: nothing waited for an owner and nothing was attributed late.
+* A connection's route was settled with two packets held, in total, across two connections.
+* Joining is a burst: about 430 packets a second up and 910 down for the first ten seconds. In play it was about
+  70 a second each way. A relay's default limit of 4000 packets a second per user leaves room for that with two
+  paths, but not for many clients on one token.
+* No frame was too large for a 1500-byte network (the relay's `large` counter stayed at 0), so on this evidence
+  the 48 bytes a frame adds do not cause packets to be split.
+* Stopping the router ended the game's connection, as expected: the server knew the client by the relay's port.
 
 ## What is not done
 
