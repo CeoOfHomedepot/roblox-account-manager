@@ -171,7 +171,7 @@ namespace RAM.NetRouting.Tests
 
             using (FakeSocks5Server gone = new FakeSocks5Server()) proxyPort = gone.Port;
 
-            RouterOptions options = new RouterOptions { SeedExistingSockets = false, RelayRetryInterval = TimeSpan.FromMilliseconds(500) };
+            RouterOptions options = new RouterOptions { Destinations = AddressRanges.Any, SeedExistingSockets = false, RelayRetryInterval = TimeSpan.FromMilliseconds(500) };
 
             await using RouterHarness h = new RouterHarness(options);
 
@@ -486,7 +486,7 @@ namespace RAM.NetRouting.Tests
         [Fact]
         public void The_capture_filter_is_outbound_udp_to_the_game_ports_only()
         {
-            RouterOptions options = new RouterOptions();
+            RouterOptions options = new RouterOptions { Destinations = AddressRanges.Any };
 
             Assert.Equal("outbound and !loopback and udp and udp.DstPort >= 49152 and udp.DstPort <= 65535", options.NetworkFilter);
             Assert.DoesNotContain("tcp", options.NetworkFilter);

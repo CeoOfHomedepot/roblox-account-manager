@@ -14,6 +14,9 @@ namespace RAM.NetRouting.Backends
 
         /// <summary>Every packet over several routes at once, to a relay that removes the duplicates.</summary>
         Multipath,
+
+        /// <summary>Through the user's own entry and exit relays (ram-relayd), over one or more paths at once.</summary>
+        Relay,
     }
 
     /// <summary>

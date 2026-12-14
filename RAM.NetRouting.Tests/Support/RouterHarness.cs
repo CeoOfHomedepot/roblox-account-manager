@@ -45,6 +45,8 @@ namespace RAM.NetRouting.Tests.Support
 
         public static RouterOptions FastOptions => new RouterOptions
         {
+            // The game servers of these tests are on loopback, not in Roblox's networks.
+            Destinations = AddressRanges.Any,
             SeedExistingSockets = false,
             OwnerLookupTimeout = TimeSpan.FromMilliseconds(2),
             RelayRetryInterval = TimeSpan.FromMilliseconds(100),

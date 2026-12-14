@@ -80,6 +80,12 @@ namespace RAM.NetRouting.Routing
         /// </summary>
         public event Action<RouterException>? Faulted;
 
+        // Processes routed by name: the rules, and which process IDs were looked at lately (so that the name of a
+        // process is asked for once, not for every socket it opens).
+        private readonly ConcurrentDictionary<string, RoutePolicy> _nameRules = new ConcurrentDictionary<string, RoutePolicy>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<uint, long> _lookedAt = new ConcurrentDictionary<uint, long>();
+        private int _nameRuleCount;
+
         public PidRouter(RouterOptions? options = null, IDivertFactory? factory = null)
         {
             _options = options ?? new RouterOptions();
@@ -195,6 +201,96 @@ namespace RAM.NetRouting.Routing
             RaiseLog(RouterLogLevel.Info, $"Process {processId}: {(policy.IsDirect ? "direct" : policy.Backend.Name)}{(policy.Isolated ? ", isolation forced" : string.Empty)}");
         }
 
+        /// <summary>
+        /// Routes every process with this name (e.g. "RobloxPlayerBeta"): the ones running now, and each one started
+        /// later from the moment it opens its first socket, which is before it can send anything.
+        /// </summary>
+        public void AssignByName(string processName, RoutePolicy policy)
+        {
+            if (policy == null) throw new ArgumentNullException(nameof(policy));
+            if (!IsRunning) throw new RouterException(RouterError.NotRunning, "The router is not running.");
+
+            string name = NormalizeProcessName(processName);
+
+            if (name.Length == 0) throw new ArgumentException("A process name is required.", nameof(processName));
+
+            _nameRules[name] = policy;
+
+            Volatile.Write(ref _nameRuleCount, _nameRules.Count);
+
+            // Processes that were looked at under the old rules get another look.
+            _lookedAt.Clear();
+
+            RaiseLog(RouterLogLevel.Info, $"Processes named {name}, now and from now on: {(policy.IsDirect ? "direct" : policy.Backend.Name)}{(policy.Isolated ? ", isolation forced" : string.Empty)}");
+
+            foreach (Process process in Process.GetProcessesByName(name))
+            {
+                using (process)
+                {
+                    try { Assign(process.Id, policy); }
+                    catch (RouterException x) when (x.Error == RouterError.ProcessNotFound) { } // gone again already
+                }
+            }
+        }
+
+        /// <summary>
+        /// Stops routing new processes with this name. Ones that are already routed keep their route until they
+        /// exit or are unassigned: moving a running game to another route would end it.
+        /// </summary>
+        public bool UnassignByName(string processName)
+        {
+            bool removed = _nameRules.TryRemove(NormalizeProcessName(processName), out _);
+
+            Volatile.Write(ref _nameRuleCount, _nameRules.Count);
+
+            return removed;
+        }
+
+        private static string NormalizeProcessName(string? name)
+        {
+            string trimmed = (name ?? string.Empty).Trim();
+
+            return trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? trimmed.Substring(0, trimmed.Length - 4) : trimmed;
+        }
+
+        /// <summary>
+        /// A process was seen opening or using a socket. If it has no route and its name has a rule, it gets one now.
+        /// Called from the event threads, never from the capture loop.
+        /// </summary>
+        private void RouteByName(uint pid)
+        {
+            // 0 and 4 are the idle and System processes, which own the sockets of drivers.
+            if (Volatile.Read(ref _nameRuleCount) == 0 || pid <= 4 || _routes.ContainsKey(pid)) return;
+
+            long now = Environment.TickCount64;
+
+            // A process ID is looked up at most every two seconds: often enough to notice an ID being reused by a
+            // new process, rare enough not to matter for a program that opens sockets all the time.
+            if (_lookedAt.TryGetValue(pid, out long lookedAt) && now - lookedAt < 2000) return;
+
+            if (_lookedAt.Count > 4096) _lookedAt.Clear();
+
+            _lookedAt[pid] = now;
+
+            string name;
+
+            try
+            {
+                using Process process = Process.GetProcessById((int)pid);
+
+                name = process.ProcessName;
+            }
+            catch (Exception x) when (x is ArgumentException || x is InvalidOperationException || x is Win32Exception)
+            {
+                return; // gone already, or not ours to look at
+            }
+
+            if (!_nameRules.TryGetValue(name, out RoutePolicy? policy)) return;
+
+            try { Assign((int)pid, policy); }
+            catch (RouterException) { }
+        }
+
         /// <summary>Puts a process back on the normal route and closes its relays. False if it had no route.</summary>
         public bool Unassign(int processId)
         {
@@ -218,6 +314,7 @@ namespace RAM.NetRouting.Routing
 
             // Its ports are free again, and the ID will be reused by some other process eventually.
             _owners.Forget(route.ProcessId);
+            _lookedAt.TryRemove(route.ProcessId, out _);
 
             RaiseLog(RouterLogLevel.Info, $"Process {route.ProcessId} exited; its route was removed");
         }

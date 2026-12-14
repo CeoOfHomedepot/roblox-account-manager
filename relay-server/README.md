@@ -20,9 +20,9 @@ of your own in one of two roles:
   exit forwards the first copy and drops the rest by sequence number, and sends each answer back over every path.
   A packet is lost only if it is lost on both paths.
 
-**This is phase 1 of the relay work: the server.** The manager's routing engine (`RAM.NetRouting`) still speaks
-the earlier single-hop format to the earlier C# relay (`RAM.NetRouting.Relay`); it moves to this relay and its
-format in a later phase. Nothing here has carried real Roblox traffic yet.
+The client side is the manager's routing engine: `RelayBackend` in [RAM.NetRouting](../RAM.NetRouting/README.md#your-own-relays),
+whose tests run against this program. Nothing here has carried real Roblox traffic yet; `tools/local-test.ps1`
+sets up an exit on your own PC for a first try without any server.
 
 ## What it can and cannot do for ping
 
@@ -178,8 +178,8 @@ server for the number that matters there.
 
 ## Not done yet
 
-* The client side. The routing engine has to learn this format, open sessions through entries, probe paths and
-  pick the best two before a session; that is the next phases.
+* Choosing paths. The client uses the paths its configuration lists; measuring every entry and exit and picking
+  the best two before a session is the next phase.
 * Nothing has been run on a real server or carried real game traffic. CI runs `install.sh` on a GitHub runner
   with real systemd (first install, reload, withdrawing a token, installing again, refreshing the ranges); the
   firewall step found no ufw or firewalld there, so opening the port is untested. `deploy.ps1` has only been

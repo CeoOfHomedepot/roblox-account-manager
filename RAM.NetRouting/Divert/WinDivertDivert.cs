@@ -89,6 +89,20 @@ namespace RAM.NetRouting.Divert
 
             return $"{Marshal.PtrToStringUTF8((nint)error) ?? "invalid filter"} (at character {position})";
         }
+
+        /// <summary>
+        /// Whether the driver would hand a packet to a handle opened with this filter. Evaluated by WinDivert's own
+        /// code, without the driver: the way to know what a filter captures on a machine where it cannot be loaded.
+        /// </summary>
+        public static unsafe bool WouldCapture(string filter, ReadOnlySpan<byte> packet, in WinDivertAddress address)
+        {
+            NativeAssets.EnsureWinDivert();
+
+            WinDivertAddress copy = address;
+
+            fixed (byte* data = packet)
+                return WinDivertNative.WinDivertHelperEvalFilter(filter, data, (uint)packet.Length, &copy);
+        }
     }
 
     internal abstract class WinDivertHandle : IDisposable

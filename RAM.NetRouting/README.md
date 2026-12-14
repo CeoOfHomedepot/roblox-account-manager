@@ -7,9 +7,10 @@ asset downloads and API calls over 443 always take the normal route.
 
 This is the engine only. It has no UI and the manager does not call it yet; see [What is not done](#what-is-not-done).
 
-The relay servers are being rebuilt in Rust with entry and exit roles, per-user tokens and a Roblox-only allowlist:
-see [relay-server](../relay-server/README.md). Until this engine is moved over to that relay's format, the
-[Multipath](#multipath) section below describes the earlier single-hop relay (`ram-relay`, C#) that it still speaks to.
+The relays themselves are [relay-server](../relay-server/README.md) (`ram-relayd`, Rust): entry and exit roles,
+per-user tokens, a Roblox-only allowlist. This engine reaches them with `RelayBackend`; see
+[Your own relays](#your-own-relays). The [Multipath](#multipath) section further down describes the earlier
+single-hop relay (`ram-relay`, C#), which is still here until it is removed.
 
 ## Status
 
@@ -17,7 +18,9 @@ see [relay-server](../relay-server/README.md). Until this engine is moved over t
 | --- | --- |
 | Router, forwarding loop, SOCKS5 backend, prober | Built and covered by over 100 automated tests that run the real code against a scripted driver, a real SOCKS5 proxy and a game server on loopback |
 | WinDivert binding | Struct layout, filter strings and checksum helper verified against the real `WinDivert.dll`; opening a handle unelevated returns the expected "needs administrator" error |
-| WireGuard backend | Compiled and tested by CI only (this needs Rust, see [Building](#building)) |
+| WireGuard backend | Compiled and tested where Rust is installed, and always by CI (see [Building](#building)) |
+| Relay backend (`RelayBackend`) for `ram-relayd` | Tested against the real relay program on loopback: two hops, two entries at once, lossy and failing paths, a restarting exit, wrong and withdrawn tokens. Its frames are checked byte for byte against vectors computed independently of both programs. **Not run against a relay on another machine** |
+| Capture scope: Roblox's addresses and processes only | The filter is evaluated by WinDivert's own code in the tests (what it would and would not capture). Routing by process name is tested with a real second process |
 | Multipath: client, wire format, exit relay (`ram-relay`) | Built and tested on loopback: routes that lose packets, die, break and come back, a relay that restarts, wrong keys, replayed traffic. The relay's self-test also runs on Linux in CI. **Not run across a real network**, and the second-adapter route has only been exercised on the loopback adapter |
 | **Capturing real traffic with the driver loaded** | **Not tested.** It needs an elevated process and loads a kernel driver, which was not done unattended. Try it with the [console tool](#trying-it) |
 
@@ -31,7 +34,16 @@ router opens three WinDivert handles:
 SOCKET  (sniff)   bind / connect / close     ->  local UDP port 51234 belongs to PID 4120
 FLOW    (sniff)   flow established / deleted ->  the same, confirmed per connection
 NETWORK (divert)  outbound and !loopback and udp and udp.DstPort >= 49152 and udp.DstPort <= 65535
+                  and (ipv6 or (ip.DstAddr >= 128.116.0.0 and ip.DstAddr <= 128.116.127.255) or ...)
 ```
+
+The address part is Roblox's announced networks (`AddressRanges.Roblox`, the same list an exit relay is allowed to
+send to). A packet to anywhere else never reaches the router, whichever program sends it: the driver does not hand
+it over. `RouterOptions.Destinations` changes the list.
+
+Which processes are routed is set per process ID (`Assign`) or by name (`AssignByName("RobloxPlayerBeta", policy)`).
+By name, a process that starts later is picked up when the driver reports its first socket, which is before it can
+have sent anything.
 
 A captured packet is looked up by its local port (one array read) and then:
 
@@ -94,7 +106,73 @@ for 60 seconds per server and relay.
 leaked. The router retries the relay every 2 seconds for as long as the client keeps sending. IPv6 game packets of an
 isolated process are dropped so the client falls back to IPv4 (only IPv4 is relayed).
 
+## Your own relays
+
+`RelayBackend` sends a process's game traffic through relays you run yourself (`ram-relayd`, see
+[relay-server](../relay-server/README.md) for the servers, the security model and how to deploy them).
+
+```
+                    path 1
+ Roblox client  ->  entry relay A  -+
+   (this engine)                    +->  exit relay  ->  Roblox game server
+                    entry relay B  -+
+                    path 2
+```
+
+Every packet is sent once on each path. A path is a relay to send through: an entry, which passes it on, or the
+exit itself. The exit forwards the first copy and drops the rest; answers come back over every path and the
+duplicates are dropped here. A session keeps the exit it started with for as long as it lives, because the game
+server knows the client by the exit's address.
+
+The configuration is a small JSON file. It holds your token, which is a password, so it belongs in
+`relay-secrets/` (ignored by git) and never in source:
+
+```json
+{
+  "token": "the output of: ram-relayd token --key-file master.key --user 1",
+  "exit": 1,
+  "paths": [
+    "198.51.100.4:41820",
+    { "relay": "203.0.113.9:41820", "via": "adapter:192.168.43.12" }
+  ]
+}
+```
+
+`"exit"` is the exit relay's number. A path may say how to reach its relay with `"via"`: `direct` (the default),
+`adapter:<IPv4>`, `socks5://...` or `wireguard:<file>`. `"token_file"` may name a file holding the token instead.
+
+```csharp
+var relays = new RelayBackend(RelayOptions.Load(@"relay-secrets\client.json"));
+
+relays.Log += message => logger.Info(message);
+
+foreach (RelayPathMeasurement path in await relays.MeasurePathsAsync())   // round trip, jitter, loss per path
+    logger.Info(path.ToString());
+
+router.AssignByName("RobloxPlayerBeta", new RoutePolicy(relays) { ForceIpIsolation = true });
+```
+
+What happens when things go wrong:
+
+* **A path stops answering**: it is reported, traffic continues on the others, and packets are still sent on it so
+  it is back the moment it works.
+* **Every path is silent for 10 seconds**: the relay counts as lost. With `ForceIpIsolation` the process's game
+  traffic is blocked until a relay answers again; without it, new connections go out the normal way. A game that
+  was running through the relay ends either way, because the game server only knows it by the exit's address.
+* **The relays cannot be reached when a connection starts**: without `ForceIpIsolation` it simply uses the normal
+  route.
+
+**No waiting at the start of a connection.** Once the exit has answered (a measurement counts), new connections
+send their first packet at once instead of waiting for the exit to answer first (`RelayOptions.TrustFor`, 30
+seconds). If the exit turns out to be gone, that connection is declared lost about two seconds later.
+
+Not there yet: choosing the best two paths from measurements instead of using the ones listed, and measuring
+through each entry to each exit. Those are the next phases.
+
 ## Multipath
+
+This section describes the earlier relay: `MultipathBackend` and the C# `ram-relay`, one hop, one shared key.
+[Your own relays](#your-own-relays) above replaces it.
 
 A game packet that is lost has to be noticed and sent again, and that is what shows up as lag. Multipath sends
 every packet twice instead, over two different routes, so that one route losing it does not matter:
@@ -246,6 +324,26 @@ Then join a game. Each connection prints its decision; Ctrl+C stops and restores
 both routes are probed and the faster one is used. `--wireguard file.conf` uses a tunnel instead of a proxy, and
 `--multipath` is described under [Multipath](#multipath).
 
+With relays of your own (`--relay <file>`, see [Your own relays](#your-own-relays)), measure the paths first; this
+needs no administrator rights:
+
+```powershell
+dotnet run --project RAM.NetRouting.Cli -c Release -- paths --relay relay-secrets\client.json
+```
+
+**Without any server**, the whole chain can be tried on real Roblox traffic with an exit relay on this PC. Roblox
+sees the address it always sees; what is exercised is capture, the relay and putting the answers back:
+
+```powershell
+.\relay-server\tools\local-test.ps1
+```
+
+and, in an elevated console:
+
+```powershell
+dotnet run --project RAM.NetRouting.Cli -c Release -- route --process RobloxPlayerBeta --relay relay-secrets\local.json --force
+```
+
 ## Building
 
 `dotnet build` is enough. Two native pieces are embedded in the assembly:
@@ -270,8 +368,13 @@ elevated process must not load a DLL that an unelevated one could have replaced.
   clients included, goes out directly. `Faulted` is raised so the caller can close those clients.
 * **Start the router before the clients it should isolate.** Sockets that already exist are picked up from Windows'
   socket table once at start-up; anything missed there is only held back for the 250 ms grace period. While a
-  process is isolated, every program's new game-port connections can lose their first packets for up to that long
-  when the driver's report is late.
+  process is isolated, a new connection to a Roblox address on a game port can lose its first packets for up to
+  that long when the driver's report about its socket is late. Other destinations are never captured.
+* **The list of Roblox's networks is built in** (as of the date in `relay-server/deploy/roblox-ranges.txt`). If
+  Roblox starts using a network that is not on it, traffic to that network is not routed: it goes out the normal
+  way, also for an isolated process. Refreshing the list means a new build for now.
+* **Relays on other machines have not been tried.** `RelayBackend` is tested against the real relay program, but
+  on loopback.
 * **Multipath has only been run on one machine.** Its tests use real sockets and a real relay, but over loopback:
   real loss, real latency differences between routes, home routers and a relay on a rented server have not been
   tried. Sending from a second adapter relies on Windows keeping a packet on the adapter that owns its source

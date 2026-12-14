@@ -24,6 +24,11 @@
     <InternalsVisibleTo Include="RAM.NetRouting.Tests" />
   </ItemGroup>
 
+  <!-- Roblox's networks: the same list an exit relay is allowed to send to (see the file for where it comes from). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\relay-server\deploy\roblox-ranges.txt" LogicalName="roblox-ranges.txt" Link="Routing\roblox-ranges.txt" />
+  </ItemGroup>
+
   <!-- The multipath wire format, shared with the exit relay (which also runs on Linux, hence its own project). -->
   <ItemGroup>
     <ProjectReference Include="..\RAM.NetRouting.Multipath\RAM.NetRouting.Multipath.csproj" />

@@ -223,5 +223,10 @@ namespace RAM.NetRouting.Interop
         [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static partial bool WinDivertHelperCompileFilter(string filter, WinDivertLayer layer, byte* obj, uint objLen, byte** errorStr, uint* errorPos);
+
+        /// <summary>Whether a packet would match a filter; needs neither the driver nor elevation.</summary>
+        [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool WinDivertHelperEvalFilter(string filter, byte* packet, uint packetLen, WinDivertAddress* address);
     }
 }

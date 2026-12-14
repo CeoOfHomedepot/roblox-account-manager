@@ -17,9 +17,11 @@ const USAGE: &str = "ram-relayd: entry and exit relay for multipath routing of R
       Makes the token for one user (1 to 4294967295). The token lets that user, and only that user, send
       through your relays. To withdraw it, add the number to revoked_users and reload the relays.
 
-  ram-relayd run --config <file> [--quiet]
+  ram-relayd run --config <file> [--quiet] [--stats-every <milliseconds>]
       Runs the relay until it is stopped. On Linux, SIGHUP reads the configuration again without
       disturbing running sessions (revoked users, limits, allowlist, exits).
+      --stats-every prints every counter as a line of name=value pairs at that interval, for programs
+      that watch the relay (the manager's tests do).
 
   ram-relayd check --config <file>
       Reads the configuration and says what the relay would do, without starting it.
@@ -218,6 +220,25 @@ fn run(options: &HashMap<String, Option<String>>) -> Result<ExitCode, Failure> {
 
     eprintln!("ram-relayd {}: {summary}", env!("CARGO_PKG_VERSION"));
     eprintln!("datagram handling: {}", diagnostics::batching());
+
+    // The port actually bound, which is not the configured one when that was 0 ("any free port").
+    eprintln!("listening on {}", handle.address);
+
+    let stats_every: u64 = number(options, "stats-every", 0)?;
+
+    if stats_every > 0 {
+        let stats = handle.stats.clone();
+
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(stats_every.max(10)));
+
+                let line: Vec<String> = stats.snapshot().pairs().iter().map(|(name, value)| format!("{name}={value}")).collect();
+
+                eprintln!("stats {}", line.join(" "));
+            }
+        });
+    }
 
     // Once an hour, if anything happened, what the relay has done. Off the relay's own thread.
     let stats = handle.stats.clone();

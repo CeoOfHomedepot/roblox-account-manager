@@ -102,7 +102,9 @@ namespace RAM.NetRouting.Routing
             }
 
             // Anything that is not a readable UDP packet (a later fragment, mostly) cannot be tied to a socket.
-            if (!Ipv4Udp.TryParse(packet, out UdpPacketInfo info) || OwnSockets.Contains(info.SourcePort))
+            // And only Roblox's addresses are this router's business. The driver's filter already says so; this is
+            // the same rule again for a filter that was widened or a driver that hands over more than it was asked.
+            if (!Ipv4Udp.TryParse(packet, out UdpPacketInfo info) || OwnSockets.Contains(info.SourcePort) || !_options.Destinations.Contains(info.DestinationAddress))
             {
                 Pass(network, packet, in address);
 
@@ -346,11 +348,14 @@ namespace RAM.NetRouting.Routing
             switch (address.Event)
             {
                 case WinDivertEvent.SocketBind:
+                    // Before the owner is recorded: when the first packet finds the owner, the route must be there.
+                    RouteByName(pid);
                     OnOwnerReported(ipv6, port, pid, address.EndpointId);
                     break;
 
                 case WinDivertEvent.SocketConnect:
                 case WinDivertEvent.FlowEstablished:
+                    RouteByName(pid);
                     OnOwnerReported(ipv6, port, pid, bindEndpoint: 0);
                     break;
 

@@ -161,6 +161,7 @@ namespace RAM.NetRouting.Tests
 
         private static RouterOptions Options(int graceMs) => new RouterOptions
         {
+            Destinations = AddressRanges.Any,
             SeedExistingSockets = false,
             OwnerLookupTimeout = TimeSpan.FromMilliseconds(2),
             OwnerGracePeriod = TimeSpan.FromMilliseconds(graceMs),

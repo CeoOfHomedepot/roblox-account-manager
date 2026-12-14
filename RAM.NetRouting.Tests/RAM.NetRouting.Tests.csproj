@@ -27,4 +27,30 @@
     <ProjectReference Include="..\RAM.NetRouting\RAM.NetRouting.csproj" />
   </ItemGroup>
 
+  <!-- Frames and keys computed independently of both the relay and this client; both are tested against them. -->
+  <ItemGroup>
+    <None Include="..\relay-server\protocol-vectors.txt" Link="protocol-vectors.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!--
+    The relay the client is tested against is the real one: relay-server (Rust), built here when cargo is installed.
+    Without cargo the tests that need it are skipped. -p:RequireRelay=true turns its absence into an error (CI does,
+    together with the environment variable RAM_REQUIRE_RELAY=1 that makes the tests themselves insist on it).
+  -->
+  <PropertyGroup>
+    <RelayServerDir>$(MSBuildThisFileDirectory)..\relay-server\</RelayServerDir>
+    <RelayServerExe>$(RelayServerDir)target\release\ram-relayd.exe</RelayServerExe>
+  </PropertyGroup>
+
+  <Target Name="BuildRelayServer" BeforeTargets="BeforeBuild" Condition="'$(SkipRelay)' != 'true'">
+    <Exec Command="where cargo" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="RelayCargoLookupExitCode" />
+    </Exec>
+
+    <Error Condition="'$(RelayCargoLookupExitCode)' != '0' And '$(RequireRelay)' == 'true'" Text="cargo was not found, and this build requires the relay server (RequireRelay=true)." />
+    <Warning Condition="'$(RelayCargoLookupExitCode)' != '0' And !Exists('$(RelayServerExe)')" Text="cargo (Rust) is not installed, so relay-server was not built: the tests that run the client against the real relay will be skipped." />
+
+    <Exec Condition="'$(RelayCargoLookupExitCode)' == '0'" Command="cargo build --release --locked --manifest-path &quot;$(RelayServerDir)Cargo.toml&quot;" StandardOutputImportance="low" />
+  </Target>
+
 </Project>

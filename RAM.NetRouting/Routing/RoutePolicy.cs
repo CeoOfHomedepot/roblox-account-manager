@@ -37,6 +37,13 @@ namespace RAM.NetRouting.Routing
         public ushort GamePortStart { get; init; } = 49152;
         public ushort GamePortEnd { get; init; } = 65535;
 
+        /// <summary>
+        /// The destination addresses that count as Roblox: by default the networks Roblox announces. Packets to
+        /// anywhere else never reach the router, whichever process sends them, so nothing else on the machine is
+        /// touched or delayed. <see cref="AddressRanges.Any"/> removes the restriction.
+        /// </summary>
+        public AddressRanges Destinations { get; init; } = AddressRanges.Roblox;
+
         public ProbeOptions Probe { get; init; } = new ProbeOptions();
 
         /// <summary>
@@ -65,8 +72,22 @@ namespace RAM.NetRouting.Routing
         /// <summary>Learn the owners of sockets that were already open when the router started. Off in tests.</summary>
         public bool SeedExistingSockets { get; init; } = true;
 
-        /// <summary>The network-layer filter: outbound UDP to the game port range and nothing else, so TCP (asset downloads over 443 included) is never touched.</summary>
-        public string NetworkFilter => $"outbound and !loopback and udp and udp.DstPort >= {GamePortStart} and udp.DstPort <= {GamePortEnd}";
+        /// <summary>
+        /// The network-layer filter: outbound UDP to the game port range and to Roblox's addresses, and nothing else,
+        /// so TCP (asset downloads over 443 included) and other programs' traffic are never touched.
+        /// IPv6 is not narrowed by address: it is not relayed, only held back for isolated processes so that their
+        /// clients fall back to IPv4, and that has to work for whatever IPv6 address a game server has.
+        /// </summary>
+        public string NetworkFilter
+        {
+            get
+            {
+                string filter = $"outbound and !loopback and udp and udp.DstPort >= {GamePortStart} and udp.DstPort <= {GamePortEnd}";
+                string? addresses = Destinations.ToFilter();
+
+                return addresses == null ? filter : $"{filter} and (ipv6 or {addresses})";
+            }
+        }
 
         /// <summary>Socket and flow events are only wanted for UDP; which socket matters is decided in code.</summary>
         public string EventFilter => "udp";

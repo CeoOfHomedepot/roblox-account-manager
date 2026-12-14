@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using RAM.NetRouting.Backends;
 using RAM.NetRouting.Backends.Multipath;
+using RAM.NetRouting.Backends.Relay;
 using RAM.NetRouting.Backends.Socks5;
 using RAM.NetRouting.Backends.WireGuard;
 using RAM.NetRouting.Divert;
@@ -37,7 +38,17 @@ namespace RAM.NetRouting.Cli
       Measures the ISP route and the relay to a server and says which one the router would pick.
       A game server only answers a real connection request, so without --payload-hex expect no replies.
 
+  ram-netroute paths --relay <file>
+      Measures each path of a relay configuration to its relay: round trip, jitter and loss.
+      Needs no administrator rights and sends no game traffic. Try this first with new relays.
+
   relay is one of:
+        --relay <file>     Your own relays (ram-relayd, see relay-server/README.md). The file is JSON and
+                           holds your token, so keep it in relay-secrets/ (which git ignores):
+                             { ""token"": ""..."", ""exit"": 1, ""paths"": [""198.51.100.4:41820"", ""203.0.113.9:41820""] }
+                           Every packet is sent on each path (an entry relay, or the exit itself) and the
+                           exit drops the duplicates. A path can also say how to reach its relay:
+                             { ""relay"": ""203.0.113.9:41820"", ""via"": ""adapter:192.168.43.12"" }
         --socks5 <host:port | socks5://user:password@host:port>     (the proxy must support UDP ASSOCIATE)
         --wireguard <path to a .conf file>
         --multipath <relay host[:port]> (--key-file <file> | --key <key>) --via <route> [--via <route>]
@@ -66,6 +77,7 @@ namespace RAM.NetRouting.Cli
                 {
                     case "check": return Check();
                     case "probe": return await ProbeAsync(options, positional).ConfigureAwait(false);
+                    case "paths": return await PathsAsync(options).ConfigureAwait(false);
                     case "route": return await RouteAsync(options).ConfigureAwait(false);
                     default:
                         Console.Error.WriteLine($"Unknown command '{args[0]}'.\n\n{Usage}");
@@ -161,7 +173,7 @@ namespace RAM.NetRouting.Cli
             if (positional.Count != 1 || !IPEndPoint.TryParse(positional[0], out IPEndPoint? target) || target.Port == 0)
                 throw new FormatException("probe needs the server as address:port, e.g. 128.116.1.2:55000.");
 
-            IRouteBackend relay = CreateBackend(options) ?? throw new FormatException("probe needs a relay to compare against: --socks5, --wireguard or --multipath.");
+            IRouteBackend relay = CreateBackend(options) ?? throw new FormatException("probe needs a relay to compare against: --relay, --socks5, --wireguard or --multipath.");
 
             byte[] payload = options.TryGetValue("payload-hex", out string? hex) && hex != null
                 ? Convert.FromHexString(hex.Replace(" ", string.Empty).Replace("-", string.Empty))
@@ -184,6 +196,32 @@ namespace RAM.NetRouting.Cli
             return 0;
         }
 
+        // ---- paths ---------------------------------------------------------------------------------------------
+
+        private static async Task<int> PathsAsync(Dictionary<string, string?> options)
+        {
+            if (CreateBackend(options) is not RelayBackend relay) throw new FormatException("paths needs a relay configuration: --relay <file>.");
+
+            await using (relay.ConfigureAwait(false))
+            {
+                Console.WriteLine($"Measuring {relay.Name} ...");
+
+                IReadOnlyList<RelayPathMeasurement> measured = await relay.MeasurePathsAsync(10).ConfigureAwait(false);
+
+                foreach (RelayPathMeasurement path in measured) Console.WriteLine($"  {path}");
+
+                if (measured.All(path => path.Received == 0))
+                {
+                    Console.WriteLine("No relay answered. Check the addresses, that the relays are running and their UDP port is open,");
+                    Console.WriteLine("and the token: a relay stays silent to a token it does not know.");
+
+                    return 1;
+                }
+            }
+
+            return 0;
+        }
+
         // ---- route ---------------------------------------------------------------------------------------------
 
         private static async Task<int> RouteAsync(Dictionary<string, string?> options)
@@ -201,11 +239,21 @@ namespace RAM.NetRouting.Cli
             IRouteBackend? relay = CreateBackend(options);
             bool force = options.ContainsKey("force");
 
-            if (force && relay == null) throw new FormatException("--force needs a relay to force: --socks5, --wireguard or --multipath.");
+            if (force && relay == null) throw new FormatException("--force needs a relay to force: --relay, --socks5, --wireguard or --multipath.");
 
             MultipathBackend? multipath = relay as MultipathBackend;
+            RelayBackend? relays = relay as RelayBackend;
 
             if (multipath != null) multipath.Log += message => Print(ConsoleColor.Gray, message);
+
+            if (relays != null)
+            {
+                relays.Log += message => Print(ConsoleColor.Gray, message);
+
+                // Says at once whether the relays can be reached, and lets the first connection start without
+                // waiting for them: they have just answered.
+                foreach (RelayPathMeasurement path in await relays.MeasurePathsAsync(5).ConfigureAwait(false)) Print(ConsoleColor.Gray, $"path {path}");
+            }
 
             RoutePolicy policy = relay == null ? RoutePolicy.Direct : new RoutePolicy(relay) { ForceIpIsolation = force };
 
@@ -228,17 +276,16 @@ namespace RAM.NetRouting.Cli
             {
                 router.Start();
 
+                // By name, the router itself picks each process up when it opens its first socket.
                 if (byPid) router.Assign(pid, policy);
+                else router.AssignByName(processName!, policy);
 
-                HashSet<int> assigned = new HashSet<int>();
                 long nextStatistics = Environment.TickCount64 + 10000;
 
                 Console.WriteLine("Routing. Press Ctrl+C to stop.");
 
                 while (!stop.IsCancellationRequested)
                 {
-                    if (byName) AssignByName(router, StripExe(processName!), policy, assigned);
-
                     if (byPid && router.AssignedProcesses.Count == 0)
                     {
                         Console.WriteLine("The process has exited.");
@@ -251,6 +298,7 @@ namespace RAM.NetRouting.Cli
                         Print(ConsoleColor.DarkGray, router.Statistics.ToString());
 
                         if (multipath != null) Print(ConsoleColor.DarkGray, multipath.GetStatistics().ToString());
+                        if (relays != null) Print(ConsoleColor.DarkGray, relays.GetStatistics().ToString());
 
                         nextStatistics = Environment.TickCount64 + 10000;
                     }
@@ -269,25 +317,6 @@ namespace RAM.NetRouting.Cli
             return 0;
         }
 
-        private static void AssignByName(PidRouter router, string name, RoutePolicy policy, HashSet<int> assigned)
-        {
-            foreach (Process process in Process.GetProcessesByName(name))
-            {
-                using (process)
-                {
-                    if (!assigned.Add(process.Id)) continue;
-
-                    try { router.Assign(process.Id, policy); }
-                    catch (RouterException x) when (x.Error == RouterError.ProcessNotFound) { assigned.Remove(process.Id); } // gone again already
-                }
-            }
-
-            // IDs are reused; forget the ones whose process is gone so a new process with the same ID is picked up.
-            assigned.IntersectWith(router.AssignedProcesses);
-        }
-
-        private static string StripExe(string name) => name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 4) : name;
-
         // ---- shared --------------------------------------------------------------------------------------------
 
         private static IRouteBackend? CreateBackend(Dictionary<string, string?> options)
@@ -296,8 +325,16 @@ namespace RAM.NetRouting.Cli
             bool wireGuard = options.TryGetValue("wireguard", out string? configurationPath);
 
             bool multipath = options.TryGetValue("multipath", out string? multipathRelay);
+            bool ownRelays = options.TryGetValue("relay", out string? relayConfiguration);
 
-            if ((socks ? 1 : 0) + (wireGuard ? 1 : 0) + (multipath ? 1 : 0) > 1) throw new FormatException("Choose one relay: --socks5, --wireguard or --multipath.");
+            if ((socks ? 1 : 0) + (wireGuard ? 1 : 0) + (multipath ? 1 : 0) + (ownRelays ? 1 : 0) > 1) throw new FormatException("Choose one relay: --relay, --socks5, --wireguard or --multipath.");
+
+            if (ownRelays)
+            {
+                if (string.IsNullOrEmpty(relayConfiguration) || !File.Exists(relayConfiguration)) throw new FormatException($"Relay configuration file not found: {relayConfiguration}");
+
+                return new RelayBackend(RelayOptions.Load(relayConfiguration));
+            }
 
             if (multipath) return CreateMultipath(options, multipathRelay);
 
