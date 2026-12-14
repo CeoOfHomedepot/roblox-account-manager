@@ -16,7 +16,7 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,14" LastChildFill="False">
+        <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,14" LastChildFill="True">
             <TextBlock DockPanel.Dock="Left" Text="Accounts" Style="{StaticResource PageTitle}" />
 
             <Button DockPanel.Dock="Right" Content="Remove" Margin="8,0,0,0" Click="Remove_Click" />
@@ -40,10 +40,18 @@
                 </StackPanel>
             </Button>
 
-            <Grid DockPanel.Dock="Right" Width="220" Margin="0,0,12,0">
-                <TextBox x:Name="SearchBox" TextChanged="SearchBox_TextChanged" />
-                <TextBlock x:Name="SearchHint" Text="Search accounts" IsHitTestVisible="False" Margin="12,0,0,0" VerticalAlignment="Center"
-                           Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+            <ComboBox x:Name="GroupFilter" DockPanel.Dock="Right" Width="160" Margin="0,0,12,0" DisplayMemberPath="Title"
+                      SelectionChanged="GroupFilter_SelectionChanged" ToolTip="Show only the accounts in one group" />
+
+            <!-- The search box takes the space that is left, up to 220px, so the header still fits when the window is narrow. -->
+            <Grid Margin="16,0,8,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="1000*" MinWidth="90" MaxWidth="220" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="SearchBox" Grid.Column="1" TextChanged="SearchBox_TextChanged" />
+                <TextBlock x:Name="SearchHint" Grid.Column="1" Text="Search accounts" IsHitTestVisible="False" Margin="12,0,0,0" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
             </Grid>
         </DockPanel>
 

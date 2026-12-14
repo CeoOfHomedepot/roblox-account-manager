@@ -28,6 +28,8 @@ namespace RBX_Alt_Manager.UI
         private ListCollectionView View;
         private List<Account> ViewSource; // the list instance View was built over; the manager swaps it when loading or sorting
         private bool ShowGroups;
+        private string GroupShown; // the group picked in the filter; null shows every group
+        private bool FillingGroupFilter;
         private int RefreshPending, RecentPending;
 
         private Point? DragOrigin;
@@ -111,6 +113,7 @@ namespace RBX_Alt_Manager.UI
                 }
                 catch (InvalidOperationException) { QueueRefresh(); } // the list changed on another thread mid-read; go again
 
+            UpdateGroupFilter();
             UpdateSummary();
         }
 
@@ -126,6 +129,7 @@ namespace RBX_Alt_Manager.UI
 
             AccountsView.ItemsSource = View;
 
+            UpdateGroupFilter();
             UpdateSummary();
         }
 
@@ -142,9 +146,77 @@ namespace RBX_Alt_Manager.UI
                 Order.GroupFirst = ShowGroups;
 
                 View.CustomSort = Order;
-                View.Filter = Search.Length == 0 ? null : new Predicate<object>(Row => Matches((Account)Row, Search));
+
+                string Group = GroupShown;
+
+                if (Search.Length == 0 && Group == null) View.Filter = null;
+                else View.Filter = Row => (Group == null || GroupOf((Account)Row) == Group) && (Search.Length == 0 || Matches((Account)Row, Search));
             }
         }
+
+        #region Group filter
+
+        /// <summary>An entry in the group filter. Name is the group as stored on the accounts; null stands for "All groups".</summary>
+        private sealed class GroupChoice
+        {
+            public string Name { get; set; }
+            public string Title { get; set; }
+        }
+
+        private static string GroupOf(Account Row) => Row.Group ?? string.Empty;
+
+        // Keeps the filter's list in step with the groups that exist. It is only rebuilt when a group appears, disappears or is renamed.
+        private void UpdateGroupFilter()
+        {
+            List<string> Names;
+
+            try { Names = ViewSource.Where(Row => Row != null).Select(GroupOf).Distinct().OrderBy(Name => Name, StringComparer.CurrentCulture).ToList(); } // same order as the list
+            catch (InvalidOperationException) { return; } // the list changed on another thread mid-read; the refresh that follows comes back here
+
+            bool Vanished = GroupShown != null && !Names.Contains(GroupShown); // the group being shown was emptied, renamed or removed
+
+            if (Vanished) GroupShown = null;
+
+            bool Same = GroupFilter.Items.Count == Names.Count + 1;
+
+            for (int i = 0; Same && i < Names.Count; i++)
+                Same = ((GroupChoice)GroupFilter.Items[i + 1]).Name == Names[i];
+
+            FillingGroupFilter = true;
+
+            try
+            {
+                if (!Same)
+                {
+                    GroupFilter.Items.Clear();
+                    GroupFilter.Items.Add(new GroupChoice { Name = null, Title = "All groups" });
+
+                    foreach (string Name in Names)
+                        GroupFilter.Items.Add(new GroupChoice { Name = Name, Title = GroupTitleConverter.Title(Name) });
+                }
+
+                int Wanted = GroupShown == null ? 0 : Names.IndexOf(GroupShown) + 1;
+
+                if (GroupFilter.SelectedIndex != Wanted) GroupFilter.SelectedIndex = Wanted;
+            }
+            finally { FillingGroupFilter = false; }
+
+            GroupFilter.Visibility = Names.Count > 1 ? Visibility.Visible : Visibility.Collapsed; // nothing to choose between with a single group
+
+            if (Vanished) ApplyViewSettings(); // back to showing every group
+        }
+
+        private void GroupFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (FillingGroupFilter || View == null) return;
+
+            GroupShown = (GroupFilter.SelectedItem as GroupChoice)?.Name;
+
+            ApplyViewSettings();
+            UpdateSummary();
+        }
+
+        #endregion
 
         private static bool Matches(Account Row, string Search) =>
             Contains(Row.Username, Search) || Contains(Row.Alias, Search) || Contains(Row.Description, Search) || Contains(Row.Group, Search);
@@ -159,7 +231,7 @@ namespace RBX_Alt_Manager.UI
 
             EmptyState.Visibility = Shown == 0 ? Visibility.Visible : Visibility.Collapsed;
             EmptyTitle.Text = Total == 0 ? "No accounts yet" : "No matching accounts";
-            EmptyHint.Text = Total == 0 ? "Add one with the button above, or drop a cookie here." : "Nothing matches the search.";
+            EmptyHint.Text = Total == 0 ? "Add one with the button above, or drop a cookie here." : GroupShown != null && SearchBox.Text.Trim().Length == 0 ? "This group is empty." : "Nothing matches the search.";
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
