@@ -19,6 +19,9 @@
         <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,14" LastChildFill="True">
             <TextBlock DockPanel.Dock="Left" Text="Accounts" Style="{StaticResource PageTitle}" />
 
+            <Button DockPanel.Dock="Right" Content="Export" Margin="8,0,0,0" Click="Export_Click"
+                    ToolTip="Save every account, with its cookie, to a file" />
+
             <Button DockPanel.Dock="Right" Content="Remove" Margin="8,0,0,0" Click="Remove_Click" />
 
             <Button x:Name="AddMenuButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Margin="4,0,0,0"

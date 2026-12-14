@@ -734,6 +734,55 @@ namespace RBX_Alt_Manager.UI
                 AccountManager.RemoveAccounts(Removing);
         }
 
+        // Every account in the list, the Hidden tab's included: the file is a copy of the whole list, not of what is on screen.
+        private void Export_Click(object sender, RoutedEventArgs e)
+        {
+            const string Caption = "Export Accounts";
+
+            if (AccountManager.AccountsList.Count == 0)
+            {
+                MessageBox.Show("There are no accounts to export yet.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (!MessageBox.Ask("The file holds each account's cookie as plain text. Anyone who gets the file can use those accounts without a password.\n\nKeep it somewhere safe, never send it to anyone, and delete it once you are done with it.",
+                    Caption, "Export every account with its cookie?", "Choose where to save", "Cancel", MessageBoxIcon.Warning))
+                return;
+
+            Microsoft.Win32.SaveFileDialog Dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = Caption,
+                FileName = "Accounts",
+                DefaultExt = ".json",
+                AddExtension = true,
+                OverwritePrompt = true,
+                Filter = "Accounts with their details and cookies (*.json)|*.json|Cookies only, one per line (*.txt)|*.txt"
+            };
+
+            if (Dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+
+            bool CookiesOnly = string.Equals(System.IO.Path.GetExtension(Dialog.FileName), ".txt", StringComparison.OrdinalIgnoreCase);
+
+            try
+            {
+                int Written = AccountManager.ExportAccounts(Dialog.FileName, CookiesOnly, out int WithoutCookie);
+
+                string Result = $"Saved {Written} account{(Written == 1 ? "" : "s")} to {System.IO.Path.GetFileName(Dialog.FileName)}.";
+
+                if (WithoutCookie > 0)
+                    Result += $"\n\n{WithoutCookie} account{(WithoutCookie == 1 ? " is" : "s are")} not signed in and {(WithoutCookie == 1 ? "has" : "have")} no cookie, so "
+                        + (CookiesOnly ? $"{(WithoutCookie == 1 ? "it was" : "they were")} left out." : $"{(WithoutCookie == 1 ? "it is" : "they are")} in the file without one.");
+
+                MessageBox.Show(Result, Caption, MessageBoxButtons.OK, WithoutCookie > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+            }
+            catch (Exception x) when (x is System.IO.IOException || x is UnauthorizedAccessException)
+            {
+                Program.Logger.Error($"Could not export the accounts: {x.Message}"); // the message names the file, never what was in it
+
+                MessageBox.Show($"The file could not be saved.\n\n{x.Message}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void SortAlphabetically_Click(object sender, RoutedEventArgs e)
         {
             if (MessageBox.Show("Are you sure you want to sort every account alphabetically?\nThis replaces the order you arranged them in.", MessageBox.DefaultCaption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)

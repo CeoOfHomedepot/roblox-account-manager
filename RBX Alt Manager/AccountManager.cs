@@ -447,6 +447,43 @@ namespace RBX_Alt_Manager
             SaveAccounts();
         }
 
+        /// <summary>
+        /// Writes every account in the list, with its cookie, to a file the user chose. Only ever called from the Export button.
+        /// CookiesOnly writes one cookie per line (what "From cookies..." takes back) and leaves out accounts that have none;
+        /// otherwise the file is JSON with what identifies each account next to its cookie.
+        /// Returns how many accounts were written. WithoutCookie is how many in the list are not signed in.
+        /// </summary>
+        public static int ExportAccounts(string FileName, bool CookiesOnly, out int WithoutCookie)
+        {
+            Account[] Accounts;
+
+            lock (ListLock)
+                Accounts = AccountsList.Where(Account => Account != null).ToArray();
+
+            WithoutCookie = Accounts.Count(Account => Account.NeedsLogin);
+
+            if (CookiesOnly)
+            {
+                string[] Cookies = Accounts.Where(Account => !Account.NeedsLogin).Select(Account => Account.SecurityToken).ToArray();
+
+                File.WriteAllLines(FileName, Cookies);
+
+                return Cookies.Length;
+            }
+
+            File.WriteAllText(FileName, JsonConvert.SerializeObject(Accounts.Select(Account => new
+            {
+                Account.Username,
+                Account.UserID,
+                Account.Alias,
+                Account.Description,
+                Account.Group,
+                Cookie = Account.SecurityToken
+            }), Newtonsoft.Json.Formatting.Indented));
+
+            return Accounts.Length;
+        }
+
         /// <summary>Writes a text file with everything known about each account into AccountDumps and opens it.</summary>
         public static void DumpDetails(IEnumerable<Account> Accounts)
         {
