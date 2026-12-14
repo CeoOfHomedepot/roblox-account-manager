@@ -612,7 +612,7 @@ namespace RBX_Alt_Manager
                     catch (Exception x) { Program.Logger.Error($"An error occured attempting to close {Username}'s last process(es): {x}"); }
                 }
 
-                string LinkCode = string.IsNullOrEmpty(JobID) ? string.Empty : Regex.Match(JobID, "privateServerLinkCode=(.+)")?.Groups[1]?.Value;
+                string LinkCode = string.IsNullOrEmpty(JobID) ? string.Empty : Regex.Match(JobID, @"privateServerLinkCode=([^&\s]+)")?.Groups[1]?.Value;
                 string AccessCode = JobID;
 
                 if (!string.IsNullOrEmpty(LinkCode))
@@ -643,6 +643,14 @@ namespace RBX_Alt_Manager
                                 AccessCode = Code;
                             }
                         }
+                    }
+
+                    // When the page did not spell the access code out, the link code alone is what Roblox's own Play button sends.
+                    // Without this the whole link would be passed on as if it were a public server's job id.
+                    if (!JoinVIP)
+                    {
+                        JoinVIP = true;
+                        AccessCode = string.Empty;
                     }
                 }
 

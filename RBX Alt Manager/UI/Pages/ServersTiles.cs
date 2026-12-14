@@ -13,10 +13,13 @@ using System.Windows.Media.Imaging;
 
 namespace RBX_Alt_Manager.UI
 {
-    /// <summary>One picture-and-name entry on the Servers page: a game, a favourite, a place of a universe or an outfit.</summary>
+    /// <summary>
+    /// One picture-and-name entry: a game, a favourite, a place of a universe or an outfit on the Servers page,
+    /// a favourite or a preset in the launch panel, or a friend in the Join friend window.
+    /// </summary>
     public sealed class ThumbTile : INotifyPropertyChanged
     {
-        private string _Name;
+        private string _Name, _Detail;
         private ImageSource _Image;
 
         public event PropertyChangedEventHandler PropertyChanged;
@@ -30,7 +33,7 @@ namespace RBX_Alt_Manager.UI
         public string Name { get => _Name; set { _Name = value; Changed(nameof(Name)); } }
 
         /// <summary>The small grey line under the name.</summary>
-        public string Detail { get; set; }
+        public string Detail { get => _Detail; set { _Detail = value; Changed(nameof(Detail)); } }
 
         public long Playing { get; set; }
         public int LikeRatio { get; set; }
@@ -38,8 +41,17 @@ namespace RBX_Alt_Manager.UI
         public string PlayingText => Playing > 0 ? Playing.ToString("N0") : string.Empty;
         public string LikesText => LikeRatio > 0 ? $"{LikeRatio}%" : string.Empty;
 
+        /// <summary>The tooltip of the row's button, where the row has one.</summary>
+        public string Tip { get; set; }
+
         /// <summary>Set for favourites only.</summary>
         public FavoriteGame Favorite { get; set; }
+
+        /// <summary>Set for launch presets only.</summary>
+        public Classes.LaunchPreset Preset { get; set; }
+
+        /// <summary>Set for friends only.</summary>
+        public Classes.OnlineFriend Friend { get; set; }
 
         /// <summary>Filled in from another thread once the thumbnail has been downloaded.</summary>
         public ImageSource Image { get => _Image; set { _Image = value; Changed(nameof(Image)); } }
@@ -57,6 +69,7 @@ namespace RBX_Alt_Manager.UI
         public const string GameIcons = "v1/games/icons?universeIds=";
         public const string PlaceIcons = "v1/places/gameicons?placeIds=";
         public const string Outfits = "v1/users/outfits?userOutfitIds=";
+        public const string Headshots = "v1/users/avatar-headshot?userIds=";
 
         private static readonly SemaphoreSlim Downloads = new SemaphoreSlim(6);
 

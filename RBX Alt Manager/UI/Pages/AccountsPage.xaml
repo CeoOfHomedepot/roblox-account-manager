@@ -3,6 +3,35 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:app="clr-namespace:RBX_Alt_Manager"
              xmlns:ui="clr-namespace:RBX_Alt_Manager.UI">
+    <UserControl.Resources>
+
+        <!-- Screen readers are told the row's name, not the type of the object behind it. -->
+        <Style x:Key="LaunchRowItem" TargetType="ListViewItem" BasedOn="{StaticResource DenseRow}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+        </Style>
+
+        <!-- A favorite game or a preset in the launch panel: its picture, its name, and a button that launches it. -->
+        <DataTemplate x:Key="LaunchRow">
+            <DockPanel Height="48" Background="Transparent">
+                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE768;" Margin="6,0,0,0" Click="LaunchRow_Click"
+                        AutomationProperties.Name="Launch" ToolTip="{Binding Tip}" />
+                <Grid DockPanel.Dock="Left" Width="36" Height="36" Margin="2,0,10,0">
+                    <Border CornerRadius="6" Background="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                    <Image Source="{Binding Image}" Stretch="UniformToFill">
+                        <Image.Clip>
+                            <RectangleGeometry Rect="0,0,36,36" RadiusX="6" RadiusY="6" />
+                        </Image.Clip>
+                    </Image>
+                </Grid>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                    <TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                               Visibility="{Binding Detail, Converter={StaticResource NullToCollapsed}}" />
+                </StackPanel>
+            </DockPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+
     <Grid Margin="24,18,24,18">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" MinWidth="320" />
@@ -225,39 +254,162 @@
         <!-- Launch and selection -->
         <ScrollViewer Grid.Column="2" Grid.Row="1" Grid.RowSpan="2" VerticalScrollBarVisibility="Auto" Focusable="False">
             <StackPanel>
-                <Border Style="{StaticResource Card}">
-                    <StackPanel DataContext="{x:Static app:AccountManager.State}">
-                        <TextBlock Text="Launch" Style="{StaticResource SectionTitle}" />
-
-                        <DockPanel Margin="0,0,0,4">
-                            <TextBlock DockPanel.Dock="Left" Text="Place" Style="{StaticResource Hint}" />
-                            <TextBlock Text="{Binding PlaceName}" Style="{StaticResource Hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                       HorizontalAlignment="Right" Margin="12,0,0,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                        </DockPanel>
-                        <ComboBox x:Name="PlaceBox" IsEditable="True" HorizontalAlignment="Stretch" IsTextSearchEnabled="False"
-                                  Text="{Binding PlaceId, UpdateSourceTrigger=PropertyChanged}"
-                                  ToolTip="A place ID or a game link. The list holds your recent games." />
-
-                        <TextBlock Text="Job ID" Style="{StaticResource Hint}" Margin="0,12,0,4" />
+                <!-- A launch that is running, or how the last one went. Only there while there is something to say. -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,12" DataContext="{x:Static app:AccountManager.Progress}"
+                        Visibility="{Binding Visible, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
                         <DockPanel>
-                            <ToggleButton DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8B1;" Margin="4,0,0,0"
-                                          IsChecked="{Binding ShuffleJobId}"
-                                          ToolTip="Shuffle: join a random server every time, while the Job ID is empty" />
-                            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE74E;" Margin="6,0,0,0" Click="SaveToAccount_Click"
-                                    ToolTip="Save this place and job to the selected accounts.&#x0a;Clear both boxes and press again to remove them. Hold Shift to clear them from every account." />
-                            <TextBox Text="{Binding JobId, UpdateSourceTrigger=PropertyChanged}" GotKeyboardFocus="SelectAllOnFocus"
-                                     ToolTip="Job ID is a unique ID assigned to every Roblox server.&#x0a;A private server link also works here." />
+                            <Button DockPanel.Dock="Right" Content="{Binding ActionLabel}" Margin="8,0,0,0" VerticalAlignment="Top" Click="LaunchProgressAction_Click" />
+                            <TextBlock Text="{Binding Title}" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
                         </DockPanel>
+                        <ProgressBar Minimum="0" Maximum="{Binding Total}" Value="{Binding Value, Mode=OneWay}" Height="4" Margin="0,12,0,8"
+                                     AutomationProperties.Name="Launch progress" />
+                        <TextBlock Text="{Binding Status}" Style="{StaticResource Hint}" />
+                        <TextBlock Text="{Binding Problems}" Style="{StaticResource Hint}" Margin="0,8,0,0" ToolTip="{Binding ProblemDetails}"
+                                   Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                   Visibility="{Binding Problems, Converter={StaticResource NullToCollapsed}}" />
+                    </StackPanel>
+                </Border>
 
-                        <Button Content="Join server" Style="{StaticResource AccentWideButton}" Margin="0,14,0,0" Click="Join_Click" />
+                <Border Style="{StaticResource Card}" Padding="16,8,16,16">
+                    <StackPanel>
+                        <!-- Three ways to choose where to go: type or paste it, pick a saved game, or run a saved setup -->
+                        <StackPanel Orientation="Horizontal" Margin="-12,0,0,12">
+                            <RadioButton x:Name="LaunchTab" Style="{StaticResource ViewTab}" Content="Launch" IsChecked="True" Checked="LaunchTab_Checked" />
+                            <RadioButton x:Name="FavoritesTab" Style="{StaticResource ViewTab}" Content="Favorites" Checked="LaunchTab_Checked"
+                                         ToolTip="Your saved games. One click launches the selected accounts into one." />
+                            <RadioButton x:Name="PresetsTab" Style="{StaticResource ViewTab}" Content="Presets" Checked="LaunchTab_Checked"
+                                         ToolTip="Saved setups: a set of accounts, a game and a server, launched together with one click." />
+                        </StackPanel>
 
-                        <Border Style="{StaticResource Divider}" Margin="0,14,0,12" />
+                        <StackPanel x:Name="LaunchPanel" DataContext="{x:Static app:AccountManager.State}">
+                            <!-- The game that is set: its picture and name rather than a bare number -->
+                            <DockPanel x:Name="CurrentGamePanel" Margin="0,0,0,12">
+                                <Button x:Name="FavoriteStar" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE734;" Margin="4,0,0,0"
+                                        AutomationProperties.Name="Favorite this game" Click="FavoriteStar_Click" />
+                                <Grid DockPanel.Dock="Left" Width="48" Height="48" Margin="0,0,12,0">
+                                    <Border CornerRadius="6" Background="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                    <TextBlock Text="&#xE7FC;" FontSize="18" Foreground="{DynamicResource TextFillColorDisabledBrush}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Image}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <Image Source="{Binding Image}" Stretch="UniformToFill">
+                                        <Image.Clip>
+                                            <RectangleGeometry Rect="0,0,48,48" RadiusX="6" RadiusY="6" />
+                                        </Image.Clip>
+                                    </Image>
+                                </Grid>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Name}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DockPanel>
 
-                        <TextBlock Text="Follow a user" Style="{StaticResource Hint}" Margin="0,0,0,4" />
-                        <DockPanel>
-                            <Button x:Name="FollowButton" DockPanel.Dock="Right" Content="Follow" Margin="8,0,0,0" Click="Follow_Click" ToolTip="Follows a user into their game." />
-                            <TextBox Text="{Binding FollowUser, UpdateSourceTrigger=PropertyChanged}" />
-                        </DockPanel>
+                            <TextBlock Text="Place" Style="{StaticResource Hint}" Margin="0,0,0,4" />
+                            <ComboBox x:Name="PlaceBox" IsEditable="True" HorizontalAlignment="Stretch" IsTextSearchEnabled="False"
+                                      Text="{Binding PlaceId, UpdateSourceTrigger=PropertyChanged}"
+                                      DataObject.Pasting="LaunchBox_Pasting"
+                                      ToolTip="A place ID or any Roblox link: paste one and the rest is filled in. The list holds your recent games." />
+
+                            <TextBlock Text="Job ID" Style="{StaticResource Hint}" Margin="0,12,0,4" />
+                            <DockPanel>
+                                <ToggleButton DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8B1;" Margin="4,0,0,0"
+                                              IsChecked="{Binding ShuffleJobId}"
+                                              ToolTip="Shuffle: join a random server every time, while the Job ID is empty" />
+                                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE74E;" Margin="6,0,0,0" Click="SaveToAccount_Click"
+                                        ToolTip="Save this place and job to the selected accounts.&#x0a;Clear both boxes and press again to remove them. Hold Shift to clear them from every account." />
+                                <TextBox Text="{Binding JobId, UpdateSourceTrigger=PropertyChanged}" GotKeyboardFocus="SelectAllOnFocus"
+                                         DataObject.Pasting="LaunchBox_Pasting"
+                                         ToolTip="Job ID is a unique ID assigned to every Roblox server.&#x0a;A private server link also works here." />
+                            </DockPanel>
+
+                            <CheckBox Content="Keep accounts in the same server" IsChecked="{Binding SameServer}" Margin="0,10,0,0"
+                                      ToolTip="When several accounts are launched and the Job ID is empty, one public server with room for all of them is picked first.&#x0a;Without this each account lands wherever Roblox puts it." />
+
+                            <Button x:Name="JoinButton" Content="Join server" Style="{StaticResource AccentWideButton}" Margin="0,12,0,0" Click="Join_Click"
+                                    ToolTip="Launches every selected account, one after another" />
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="PasteLinkButton" Content="Paste link" Style="{StaticResource WideButton}" Click="PasteLink_Click"
+                                        ToolTip="Takes a Roblox link from the clipboard and works out what it is:&#x0a;a game, a server, a private server, a share link or a profile." />
+                                <Button Grid.Column="2" Content="Join friend" Style="{StaticResource WideButton}" Click="JoinFriend_Click"
+                                        ToolTip="Shows which friends of the selected account are online, and joins one" />
+                            </Grid>
+                            <TextBlock x:Name="LinkNote" Style="{StaticResource Hint}" Margin="0,8,0,0" Visibility="Collapsed" />
+
+                            <Border Style="{StaticResource Divider}" Margin="0,14,0,12" />
+
+                            <TextBlock Text="Follow a user" Style="{StaticResource Hint}" Margin="0,0,0,4" />
+                            <DockPanel>
+                                <Button x:Name="FollowButton" DockPanel.Dock="Right" Content="Follow" Margin="8,0,0,0" Click="Follow_Click" ToolTip="Follows a user into their game." />
+                                <TextBox Text="{Binding FollowUser, UpdateSourceTrigger=PropertyChanged}" />
+                            </DockPanel>
+                        </StackPanel>
+
+                        <!-- Favorite games -->
+                        <StackPanel x:Name="FavoritesPanel" Visibility="Collapsed">
+                            <ListView x:Name="FavoritesList" Style="{StaticResource CardList}" ItemTemplate="{StaticResource LaunchRow}" ItemContainerStyle="{StaticResource LaunchRowItem}" SelectionMode="Single"
+                                      MaxHeight="336" Margin="-8,0,-8,0" AutomationProperties.Name="Favorite games"
+                                      PreviewMouseLeftButtonUp="FavoritesList_Click" MouseDoubleClick="LaunchList_DoubleClick" ContextMenuOpening="LaunchList_ContextMenuOpening">
+                                <ListView.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Launch Selected Accounts" Click="FavoriteLaunch_Click" />
+                                        <MenuItem Header="Rename..." Click="FavoriteRename_Click" />
+                                        <MenuItem Header="Remove" Click="FavoriteRemove_Click" />
+                                        <Separator />
+                                        <MenuItem Header="Copy Link" Click="FavoriteCopyLink_Click" />
+                                        <MenuItem Header="Copy Place ID" Click="FavoriteCopyId_Click" />
+                                    </ContextMenu>
+                                </ListView.ContextMenu>
+                            </ListView>
+                            <TextBlock x:Name="FavoritesNote" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                            <Button Style="{StaticResource WideButton}" Margin="0,12,0,0" Click="FavoriteAddCurrent_Click"
+                                    ToolTip="Saves the game on the Launch tab. If its Job ID is a private server link, the private server is saved with it.">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE734;" FontSize="13" Margin="0,0,8,0" />
+                                    <TextBlock x:Name="FavoriteAddText" Text="Favorite the current game" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Launch presets -->
+                        <StackPanel x:Name="PresetsPanel" Visibility="Collapsed">
+                            <ListView x:Name="PresetsList" Style="{StaticResource CardList}" ItemTemplate="{StaticResource LaunchRow}" ItemContainerStyle="{StaticResource LaunchRowItem}" SelectionMode="Single"
+                                      MaxHeight="336" Margin="-8,0,-8,0" AutomationProperties.Name="Launch presets"
+                                      MouseDoubleClick="LaunchList_DoubleClick" ContextMenuOpening="LaunchList_ContextMenuOpening">
+                                <ListView.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Launch Preset" Click="PresetLaunch_Click" />
+                                        <MenuItem Header="Select Its Accounts" Click="PresetSelect_Click" ToolTip="Selects the preset's accounts in the list and puts its game on the Launch tab" />
+                                        <Separator />
+                                        <MenuItem Header="Rename..." Click="PresetRename_Click" />
+                                        <MenuItem Header="Replace with Current Selection" Click="PresetReplace_Click" ToolTip="Keeps the name, and saves the selected accounts and the game on the Launch tab in its place" />
+                                        <MenuItem Header="Remove" Click="PresetRemove_Click" />
+                                    </ContextMenu>
+                                </ListView.ContextMenu>
+                            </ListView>
+                            <TextBlock x:Name="PresetsNote" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                            <Button Style="{StaticResource WideButton}" Margin="0,12,0,0" Click="PresetSave_Click"
+                                    ToolTip="Saves the selected accounts together with the game and server on the Launch tab">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE74E;" FontSize="13" Margin="0,0,8,0" />
+                                    <TextBlock x:Name="PresetSaveText" Text="Save selection as a preset" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 

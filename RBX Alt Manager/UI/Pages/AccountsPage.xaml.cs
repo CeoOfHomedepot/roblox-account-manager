@@ -58,6 +58,7 @@ namespace RBX_Alt_Manager.UI
             PresenceSettle.Tick += async (s, e) => { PresenceSettle.Stop(); await UpdatePresence(); };
 
             RebuildView();
+            InitializeLaunchCard();
 
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
@@ -72,6 +73,7 @@ namespace RBX_Alt_Manager.UI
 
             RefreshView();
             ShowRecentGames();
+            LaunchCardLoaded();
 
             PresenceTimer.Interval = TimeSpan.FromMinutes(Math.Max(1, AccountManager.General.Get<int>("PresenceUpdateRate")));
             PresenceTimer.Start();
@@ -85,6 +87,8 @@ namespace RBX_Alt_Manager.UI
             AccountManager.AccountsChanged -= QueueRefresh;
             AccountManager.RecentGamesChanged -= QueueRecentGames;
             AccountGroups.Changed -= GroupCollapseChanged;
+
+            LaunchCardUnloaded();
 
             PresenceTimer.Stop();
             PresenceSettle.Stop();
@@ -415,13 +419,7 @@ namespace RBX_Alt_Manager.UI
         }
 
         /// <summary>What to call an account on screen: its username, or its alias (or a masked name) while usernames are hidden.</summary>
-        private static string DisplayName(Account Named)
-        {
-            if (!AccountManager.State.HideUsernames) return Named.Username;
-            if (!string.IsNullOrEmpty(Named.Alias)) return Named.Alias;
-
-            return (Named.Username.Length > 2 ? Named.Username.Substring(0, 2) : "") + "****";
-        }
+        private static string DisplayName(Account Named) => AccountManager.DisplayName(Named);
 
         #endregion
 
@@ -467,6 +465,7 @@ namespace RBX_Alt_Manager.UI
         private void ShowSelection()
         {
             SelectionTitle.Text = Selected.Count == 0 ? "No account selected" : Selected.Count == 1 ? DisplayName(Selected[0]) : $"{Selected.Count} accounts selected";
+            JoinButton.Content = Selected.Count > 1 ? $"Launch {Selected.Count} accounts" : "Join server";
 
             PerformanceCard.Show(Selected);
         }
