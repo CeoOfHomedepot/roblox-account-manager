@@ -28,6 +28,7 @@ namespace RBX_Alt_Manager.UI
         private ListCollectionView View;
         private List<Account> ViewSource; // the list instance View was built over; the manager swaps it when loading or sorting
         private bool ShowGroups;
+        private bool ShowCards; // the list is drawn as cards, or as the table
         private string GroupShown; // the group picked in the filter; null shows every group
         private bool ShowingHidden; // the tab that is open: the accounts that were hidden (see HiddenAccounts), or all the others
         private AccountGroup MenuGroup; // the group whose header the context menu was opened on, if it was opened on one
@@ -44,6 +45,7 @@ namespace RBX_Alt_Manager.UI
             IniSection General = AccountManager.General;
 
             ShowGroups = !General.Exists("ShowGroups") || General.Get<bool>("ShowGroups");
+            ShowCards = !General.Exists(LayoutSetting) || General.Get(LayoutSetting) != "Table";
 
             HideUsernamesBox.IsChecked = AccountManager.State.HideUsernames;
             ApplyHideUsernames();
@@ -56,6 +58,10 @@ namespace RBX_Alt_Manager.UI
             // Presence is only fetched for the rows on screen, a moment after scrolling stops.
             PresenceSettle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3.5) };
             PresenceSettle.Tick += async (s, e) => { PresenceSettle.Stop(); await UpdatePresence(); };
+
+            (ShowCards ? CardsButton : TableButton).IsChecked = true;
+
+            if (ShowCards) ApplyLayout(); // the page is written as the table
 
             RebuildView();
 
@@ -158,6 +164,96 @@ namespace RBX_Alt_Manager.UI
                 View.Filter = Row => HiddenAccounts.IsHidden((Account)Row) == Hidden && (Group == null || GroupOf((Account)Row) == Group) && (Search.Length == 0 || Matches((Account)Row, Search));
             }
         }
+
+        #region Cards or table
+
+        // The same list is drawn two ways: as cards (the templates are in the page's resources), or as the table (its GridView).
+        // Everything else about it stays as it is: the selection, groups, tabs, dragging and the right-click menu work in both.
+
+        private const string LayoutSetting = "AccountLayout"; // in [General]: "Cards" or "Table"
+
+        private void Layout_Checked(object sender, RoutedEventArgs e)
+        {
+            bool Cards = ReferenceEquals(sender, CardsButton);
+
+            if (View == null || Cards == ShowCards) return; // ticked while the page is still being built
+
+            ShowCards = Cards;
+
+            AccountManager.General.Set(LayoutSetting, Cards ? "Cards" : "Table");
+            AccountManager.SaveSettings();
+
+            ApplyLayout();
+        }
+
+        private void ApplyLayout()
+        {
+            List<Account> Kept = AccountsView.SelectedItems.OfType<Account>().ToList();
+
+            DeselectingUnseen = true; // the same accounts are selected afterwards, so nothing needs telling in between
+
+            try
+            {
+                AccountsView.ItemsSource = null; // the rows are built again from nothing, in the other layout
+
+                if (ShowCards)
+                {
+                    AccountsView.View = null;
+                    AccountsView.ItemContainerStyle = (Style)FindResource("AccountCardItem");
+                    AccountsView.ItemTemplate = (DataTemplate)FindResource("AccountCard");
+                    AccountsView.ItemsPanel = (ItemsPanelTemplate)FindResource("AccountCardPanel");
+                }
+                else
+                {
+                    AccountsView.ItemTemplate = null;
+                    AccountsView.ClearValue(ItemsControl.ItemsPanelProperty);
+                    AccountsView.ItemContainerStyle = (Style)FindResource("GridRow");
+                    AccountsView.View = Columns;
+                }
+
+                // The card panel leaves out the cards that are off screen by itself, and needs the list to scroll by pixel around it.
+                VirtualizingPanel.SetIsVirtualizingWhenGrouping(AccountsView, !ShowCards);
+                ScrollViewer.SetCanContentScroll(AccountsView, !ShowCards);
+
+                AccountsView.ItemsSource = View;
+
+                if (View != null)
+                    foreach (Account Row in Kept)
+                        if (View.Contains(Row)) AccountsView.SelectedItems.Add(Row);
+            }
+            finally { DeselectingUnseen = false; }
+
+            if (!ShowCards && IsLoaded) FitColumns();
+        }
+
+        // The button on a card: join with that account alone, or sign in to it when it has no cookie yet.
+        private void CardAction_Click(object sender, RoutedEventArgs e)
+        {
+            if (!((sender as FrameworkElement)?.DataContext is Account Target)) return;
+
+            // Selecting it first is what clicking its card would do: the Launch panel takes the place saved on the account, if it has one.
+            if (AccountsView.SelectedItems.Count != 1 || !ReferenceEquals(AccountsView.SelectedItem, Target))
+            {
+                AccountsView.SelectedItems.Clear();
+                AccountsView.SelectedItem = Target;
+            }
+
+            if (Target.NeedsLogin) ReloginDialog.Open(new List<Account> { Target });
+            else if (ReferenceEquals(AccountManager.SelectedAccount, Target)) AccountManager.Instance.JoinServer();
+        }
+
+        // A click on a card's button is the button's alone: it must not start a drag, hold back the selection or count as a double-click on the card.
+        private static bool OnButton(object Source, ListViewItem Row)
+        {
+            DependencyObject Current = Source as DependencyObject;
+
+            while (Current != null && !ReferenceEquals(Current, Row) && !(Current is System.Windows.Controls.Primitives.ButtonBase))
+                Current = Current is Visual ? VisualTreeHelper.GetParent(Current) : LogicalTreeHelper.GetParent(Current);
+
+            return Current is System.Windows.Controls.Primitives.ButtonBase;
+        }
+
+        #endregion
 
         #region Tabs
 
@@ -389,6 +485,8 @@ namespace RBX_Alt_Manager.UI
 
         private void FitColumns()
         {
+            if (ShowCards) return; // the table is not on screen
+
             double Others = Columns.Columns.Where(Each => Each != DescriptionColumn).Sum(Each => Each.ActualWidth);
             double Free = AccountsView.ActualWidth - Others - SystemParameters.VerticalScrollBarWidth - 14;
 
@@ -482,7 +580,9 @@ namespace RBX_Alt_Manager.UI
 
         private void AccountsView_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
-            if (RowAt(e.OriginalSource) == null) return;
+            ListViewItem Row = RowAt(e.OriginalSource);
+
+            if (Row == null || OnButton(e.OriginalSource, Row)) return;
 
             AliasBox.Focus(); // double-click a row to edit it
             AliasBox.SelectAll();
@@ -555,7 +655,7 @@ namespace RBX_Alt_Manager.UI
 
             ListViewItem Row = RowAt(e.OriginalSource);
 
-            if (Row == null) return; // a header, the scroll bar or empty space
+            if (Row == null || OnButton(e.OriginalSource, Row)) return; // a header, the scroll bar, empty space or a card's button
 
             DragOrigin = e.GetPosition(AccountsView);
 
