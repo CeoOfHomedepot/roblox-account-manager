@@ -67,10 +67,13 @@
         <Setter Property="HorizontalAlignment" Value="Stretch" />
     </Style>
 
-    <!-- A square, borderless button that holds a single glyph. Put the glyph character in Content. -->
+    <!--
+        A square, borderless button that holds a single glyph. Put the glyph character in Content.
+        The icon font and size are applied inside the template, not on the button: a button's own font is inherited by its
+        tooltip and context menu, which would then draw their text in the icon font (as empty boxes).
+        For a different glyph size, use a TextBlock with the Glyph style and its own FontSize as the Content.
+    -->
     <Style x:Key="IconButton" TargetType="ButtonBase">
-        <Setter Property="FontFamily" Value="{DynamicResource SymbolThemeFontFamily}" />
-        <Setter Property="FontSize" Value="15" />
         <Setter Property="Width" Value="32" />
         <Setter Property="Height" Value="32" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -80,7 +83,8 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ButtonBase">
                     <Border x:Name="Back" Background="{TemplateBinding Background}" CornerRadius="4" SnapsToDevicePixels="True">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"
+                                          TextElement.FontFamily="{DynamicResource SymbolThemeFontFamily}" TextElement.FontSize="15" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">

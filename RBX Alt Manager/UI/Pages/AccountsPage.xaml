@@ -21,8 +21,9 @@
 
             <Button DockPanel.Dock="Right" Content="Remove" Margin="8,0,0,0" Click="Remove_Click" />
 
-            <Button x:Name="AddMenuButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE70D;" FontSize="11" Margin="4,0,0,0"
-                    ToolTip="More ways to add accounts" Click="AddMenu_Click">
+            <Button x:Name="AddMenuButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Margin="4,0,0,0"
+                    AutomationProperties.Name="More ways to add accounts" ToolTip="More ways to add accounts" Click="AddMenu_Click">
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE70D;" FontSize="11" />
                 <Button.ContextMenu>
                     <ContextMenu>
                         <MenuItem Header="Log in with the browser" Click="Add_Click" />
