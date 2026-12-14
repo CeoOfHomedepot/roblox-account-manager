@@ -226,13 +226,16 @@ namespace RBX_Alt_Manager.UI
 
         private List<Account> SelectedAccounts() => InstanceList.SelectedItems.Cast<PerformanceRow>().Select(Row => Row.Account).ToList();
 
+        /// <summary>The accounts on screen whose tick box is on.</summary>
+        private List<Account> TickedAccounts() => Shown.Where(Row => Row.Enabled).Select(Row => Row.Account).ToList();
+
         private List<Account> NeedSelection()
         {
             List<Account> Selected = SelectedAccounts();
 
             if (Selected.Count > 0) return Selected;
 
-            MessageBox.Show("Select one or more accounts in the list first.", PerformanceActions.Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Click one or more accounts in the list to highlight them first.", PerformanceActions.Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
             return null;
         }
@@ -250,9 +253,17 @@ namespace RBX_Alt_Manager.UI
 
         private void EditSelected()
         {
-            List<Account> Selected = NeedSelection();
+            // A ticked account reads as "selected" too, so with no row highlighted the ticked accounts are the ones edited.
+            List<Account> Selected = SelectedAccounts();
 
-            if (Selected == null) return;
+            if (Selected.Count == 0) Selected = TickedAccounts();
+
+            if (Selected.Count == 0)
+            {
+                MessageBox.Show("Tick or highlight one or more accounts in the list first.", PerformanceActions.Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                return;
+            }
 
             PerformanceActions.EditAccounts(Selected, Window.GetWindow(this));
 
