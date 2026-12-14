@@ -113,21 +113,10 @@ namespace RBX_Alt_Manager.UI
             long TotalRam = 0;
             int InstanceCount = 0;
 
-            // Hidden accounts are only named on the Accounts page's Hidden tab (Performance Mode is set for them from there),
-            // so they get no row here and their instances are left out of the totals, which would otherwise give them away.
-            HashSet<long> Concealed = null;
-
-            try
-            {
-                foreach (Account Owner in AccountManager.AccountsList)
-                    if (HiddenAccounts.IsHidden(Owner)) (Concealed ??= new HashSet<long>()).Add(Owner.UserID);
-            }
-            catch (InvalidOperationException) { QueueRefresh(); return; } // the account list changed on another thread mid-read; go again
-
+            // Hidden accounts are listed here like any other: hiding only takes an account off the Accounts page's main list,
+            // and its Roblox instances still need watching and limiting from this page.
             foreach (PerformanceInstanceInfo Instance in PerformanceManager.Snapshot())
             {
-                if (Concealed != null && Concealed.Contains(Instance.UserID)) continue;
-
                 if (!RunningNow.TryGetValue(Instance.UserID, out List<PerformanceInstanceInfo> Owned))
                     RunningNow[Instance.UserID] = Owned = new List<PerformanceInstanceInfo>(1);
 
@@ -151,8 +140,6 @@ namespace RBX_Alt_Manager.UI
                 if (Accounts != null)
                     foreach (Account Owner in Accounts)
                     {
-                        if (Concealed != null && Concealed.Contains(Owner.UserID)) continue;
-
                         if (!Present.Add(Owner.UserID)) continue;
 
                         if (!Rows.TryGetValue(Owner.UserID, out PerformanceRow Row))
