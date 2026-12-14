@@ -30,7 +30,7 @@
             <Button Content="Enable selected" Style="{StaticResource AccentButtonStyle}" Click="Enable_Click" />
             <Button Content="Disable selected" Margin="8,0,0,0" Click="Disable_Click" />
             <Button Content="Advanced settings" Margin="8,0,0,0" Click="Advanced_Click"
-                    ToolTip="Give the selected accounts their own limits instead of the default settings" />
+                    ToolTip="Give the highlighted accounts their own limits instead of the default settings.&#x0a;With no account highlighted, this edits the ticked ones." />
 
             <TextBlock x:Name="SummaryText" Style="{StaticResource Hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                        HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,0,4,0" />
