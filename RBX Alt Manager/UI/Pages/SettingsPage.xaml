@@ -12,6 +12,7 @@
         <!-- Each tab's rows are built in code the first time the tab is opened (see SettingsPage.xaml.cs). -->
         <TabControl x:Name="Tabs" Grid.Row="1" SelectionChanged="Tabs_SelectionChanged">
             <TabItem Header="General" Tag="General" />
+            <TabItem Header="Appearance" Tag="Appearance" />
             <TabItem Header="Launching" Tag="Launching" />
             <TabItem Header="Watcher" Tag="Watcher" />
             <TabItem Header="Developer" Tag="Developer" />

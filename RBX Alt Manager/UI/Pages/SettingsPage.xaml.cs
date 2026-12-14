@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using RBX_Alt_Manager.Classes;
+using RBX_Alt_Manager.UI.Theming;
 using System;
 using System.Diagnostics;
 using System.Globalization;
@@ -54,6 +55,7 @@ namespace RBX_Alt_Manager.UI
             switch (Tab.Tag as string)
             {
                 case "General": BuildGeneral(Body); break;
+                case "Appearance": BuildAppearance(Body); break;
                 case "Launching": BuildLaunching(Body); break;
                 case "Watcher": BuildWatcher(Body); break;
                 case "Developer": BuildDeveloper(Body); break;
@@ -71,11 +73,7 @@ namespace RBX_Alt_Manager.UI
 
         private void BuildGeneral(StackPanel Body)
         {
-            StackPanel Look = Section(Body, "Appearance");
-
-            ComboBox Theme = new ComboBox { Width = 150, ItemsSource = AppTheme.Modes, SelectedItem = AppTheme.Current };
-            Theme.SelectionChanged += (s, e) => { if (Theme.SelectedItem is string Mode) AppTheme.Set(Mode); };
-            Row(Look, "Theme", "Dark, light, or System to follow Windows.", Theme);
+            StackPanel Look = Section(Body, "Account list", "Themes, colours, fonts and background pictures are on the Appearance tab.");
 
             Toggle(Look, "Show account presence", "A dot next to each account shows whether it is online, in a game or in Studio.", General, "ShowPresence", On => AccountManager.RaiseAccountsChanged());
             Number(Look, "Presence refresh (minutes)", "How often presence is checked for the accounts on screen.", General, "PresenceUpdateRate", 1, 9999, 5);
@@ -98,6 +96,142 @@ namespace RBX_Alt_Manager.UI
                 On => { if (On) MemoryTrimmer.Start(); else MemoryTrimmer.Stop(); });
             Toggle(App, "Draw the interface with the graphics card", "Smoother scrolling and animation, but uses roughly 25 MB more memory. Takes effect the next time the app starts.", General, "HardwareRendering");
             Toggle(App, "Low-memory browser windows", "Browser windows run without GPU acceleration, which uses roughly 20% less memory.", General, "BrowserLowMemory");
+        }
+
+        /// <summary>The theme list, the most-used adjustments for the theme in use, and the way into the full editor.</summary>
+        private void BuildAppearance(StackPanel Body)
+        {
+            StackPanel Themes = Section(Body, "Theme", "Pick a look. Changing a built-in theme makes your own copy of it, so the originals are always here to go back to.");
+            WrapPanel Gallery = new WrapPanel { Margin = new Thickness(-4, 8, -4, 4) };
+
+            Themes.Children.Add(Gallery);
+
+            StackPanel Manage = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 10) };
+            Button Rename = null, Delete = null;
+
+            Button Tool(string Label, string Tip, Action Run)
+            {
+                Button Made = new Button { Content = Label, ToolTip = Tip, Margin = new Thickness(0, 0, 8, 0) };
+
+                Made.Click += (s, e) =>
+                {
+                    try { Run(); }
+                    catch (Exception x) when (x is IOException || x is UnauthorizedAccessException || x is Newtonsoft.Json.JsonException || x is InvalidDataException || x is FormatException)
+                    {
+                        MessageBox.Show($"That did not work.\n\n{x.Message}", "Themes", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                };
+
+                Manage.Children.Add(Made);
+
+                return Made;
+            }
+
+            Tool("New", "Make a new theme that starts as a copy of the one in use", () =>
+            {
+                string Name = InputDialog.Ask("Name for the new theme:", "New theme", ThemeStore.UniqueName(ThemeStore.Current.BuiltIn ? "My theme" : ThemeStore.Current.Name + " copy"));
+
+                if (!string.IsNullOrWhiteSpace(Name)) ThemeStore.Duplicate(ThemeStore.Current, Name);
+            });
+
+            Rename = Tool("Rename", "Rename the theme in use", () =>
+            {
+                string Name = InputDialog.Ask("New name:", "Rename theme", ThemeStore.Current.Name);
+
+                if (!string.IsNullOrWhiteSpace(Name) && Name.Trim() != ThemeStore.Current.Name && !ThemeStore.Rename(ThemeStore.Current, Name))
+                    MessageBox.Show("There is already a theme with that name.", "Rename theme", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            });
+
+            Delete = Tool("Delete", "Delete the theme in use", () =>
+            {
+                if (MessageBox.Show($"Delete the theme \"{ThemeStore.Current.Name}\"?\n\nThis cannot be undone.", "Delete theme", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                    ThemeStore.Delete(ThemeStore.Current);
+            });
+
+            Tool("Import...", "Add a theme from a file someone shared with you", () =>
+            {
+                OpenFileDialog Picker = new OpenFileDialog { Title = "Import a theme", Filter = "Themes (*.ramtheme;*.json)|*.ramtheme;*.json|All files (*.*)|*.*" };
+
+                if (Picker.ShowDialog(Window.GetWindow(this)) == true) ThemeStore.Import(Picker.FileName);
+            });
+
+            Tool("Export...", "Save the theme in use, with its pictures, as one file you can share", () =>
+            {
+                SaveFileDialog Picker = new SaveFileDialog { Title = "Export this theme", Filter = "Theme (*.ramtheme)|*.ramtheme", FileName = ThemeStore.Current.Name + ".ramtheme" };
+
+                if (Picker.ShowDialog(Window.GetWindow(this)) == true)
+                {
+                    ThemeStore.Flush();
+                    ThemeStore.Export(ThemeStore.Current, Picker.FileName);
+                }
+            });
+
+            Themes.Children.Add(Manage);
+
+            void ShowGallery()
+            {
+                Gallery.Children.Clear();
+
+                foreach (ThemeDefinition Theme in ThemeStore.All)
+                {
+                    bool InUse = ReferenceEquals(Theme, ThemeStore.Current);
+
+                    StackPanel Face = new StackPanel { Width = 112 };
+
+                    Face.Children.Add(new Border { Height = 64, Child = ThemeForms.Preview(Theme) });
+                    Face.Children.Add(new TextBlock { Text = Theme.Name, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+                        FontWeight = InUse ? FontWeights.SemiBold : FontWeights.Normal });
+
+                    Button Tile = new Button { Content = Face, Padding = new Thickness(6, 6, 6, 5), Margin = new Thickness(4), ToolTip = Theme.BuiltIn ? "Built-in theme" : "Your theme" };
+
+                    System.Windows.Automation.AutomationProperties.SetName(Tile, Theme.Name);
+
+                    if (InUse)
+                    {
+                        Tile.BorderThickness = new Thickness(2);
+                        Tile.SetResourceReference(BorderBrushProperty, "AccentFillColorDefaultBrush");
+                    }
+
+                    Tile.Click += (s, e) => ThemeStore.Select(Theme);
+
+                    Gallery.Children.Add(Tile);
+                }
+
+                Rename.IsEnabled = Delete.IsEnabled = !ThemeStore.Current.BuiltIn;
+            }
+
+            StackPanel Adjust = Section(Body, "Adjust this theme");
+            StackPanel Backdrop = Section(Body, "Window background", "A colour, gradient or picture behind the whole window.");
+
+            Button Advanced = new Button { Style = Shared("AccentButton"), Margin = new Thickness(0, 16, 0, 0), ToolTip = "Colours, pictures, borders and fonts for the sidebar, cards, buttons, lists, text, menus, widgets and more",
+                Content = "Customize every part..." };
+
+            Advanced.Click += (s, e) => ThemeEditorWindow.Open(Window.GetWindow(this));
+            Body.Children.Add(Advanced);
+
+            void ShowRows()
+            {
+                Adjust.Children.Clear();
+                Backdrop.Children.Clear();
+
+                ThemeForms.BuildGeneral(Adjust);
+                ThemeForms.BuildComponent(Backdrop, Array.Find(ThemeComponent.All, Part => Part.Key == ThemeComponent.Window));
+            }
+
+            StackPanel Board = Section(Body, "Dashboard");
+
+            Toggle(Board, "Open on the Dashboard", "Start on the widget dashboard instead of the account list.", General, "StartOnDashboard");
+
+            Button OpenBoard = new Button { Content = "Open the Dashboard" };
+
+            OpenBoard.Click += (s, e) => MainWindow.Instance.Navigate(AppPage.Dashboard);
+            Row(Board, "Widgets", "Add, remove and arrange widgets with the Customize button on the Dashboard.", OpenBoard);
+
+            ThemeStore.ListChanged += ShowGallery; // this page lives as long as the app, so these never need removing
+            ThemeStore.Switched += ShowRows;
+
+            ShowGallery();
+            ShowRows();
         }
 
         private void BuildLaunching(StackPanel Body)

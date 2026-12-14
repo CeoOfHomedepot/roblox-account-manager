@@ -7,6 +7,9 @@
         Everything here is keyed and shared: pages reference these instead of declaring their own brushes and templates,
         so each style and template exists once no matter how many controls use it.
         Theme colours are always DynamicResource so switching between dark and light works live.
+
+        Every colour, font and radius a custom theme can change is read through a "Ram.*" key. ThemeEngine defines all of
+        them each time a theme is applied: the theme's own value where it has one, otherwise the Windows look it replaces.
     -->
 
     <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
@@ -18,19 +21,32 @@
 
     <Style x:Key="PageTitle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
         <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{DynamicResource Ram.Title.Foreground}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Ram.Title.FontFamily}" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.Title.FontSize}" />
+        <Setter Property="FontWeight" Value="{DynamicResource Ram.Title.FontWeight}" />
     </Style>
 
     <Style x:Key="SectionTitle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
         <Setter Property="Margin" Value="0,0,0,8" />
+        <Setter Property="Foreground" Value="{DynamicResource Ram.Section.Foreground}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Ram.Section.FontFamily}" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.Section.FontSize}" />
+        <Setter Property="FontWeight" Value="{DynamicResource Ram.Section.FontWeight}" />
     </Style>
 
     <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
-        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource Ram.Hint.Foreground}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Ram.Hint.FontFamily}" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.Hint.FontSize}" />
+        <Setter Property="FontWeight" Value="{DynamicResource Ram.Hint.FontWeight}" />
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
 
     <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
         <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.Label.FontSize}" />
+        <Setter Property="FontWeight" Value="{DynamicResource Ram.Text.FontWeight}" />
     </Style>
 
     <!-- An icon from Segoe Fluent Icons (falls back to Segoe MDL2 Assets on Windows 10). -->
@@ -44,27 +60,118 @@
     <!-- Surfaces -->
 
     <Style x:Key="Card" TargetType="Border">
-        <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Background" Value="{DynamicResource Ram.Card.Background}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Ram.Card.Border}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Ram.Card.BorderThickness}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Ram.Card.CornerRadius}" />
         <Setter Property="Padding" Value="16" />
     </Style>
 
     <Style x:Key="Divider" TargetType="Border">
         <Setter Property="Height" Value="1" />
-        <Setter Property="Background" Value="{DynamicResource DividerStrokeColorDefaultBrush}" />
+        <Setter Property="Background" Value="{DynamicResource Ram.Divider}" />
         <Setter Property="Margin" Value="0,12" />
+    </Style>
+
+    <!-- A widget's tile: a card with its own colours, so widgets can be themed apart from the rest. -->
+    <Style x:Key="WidgetTile" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource Ram.Widget.Background}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Ram.Widget.Border}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Ram.Widget.BorderThickness}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Ram.Widget.CornerRadius}" />
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource Ram.Widget.Foreground}" />
+        <Setter Property="TextElement.FontFamily" Value="{DynamicResource Ram.Widget.FontFamily}" />
+        <Setter Property="TextElement.FontWeight" Value="{DynamicResource Ram.Widget.FontWeight}" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <!-- The small caption at the top of a widget. -->
+    <Style x:Key="WidgetTitle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource Ram.Widget.Secondary}" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.Widget.FontSize}" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- Quieter text inside a widget. -->
+    <Style x:Key="WidgetNote" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource Ram.Widget.Secondary}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <!-- The big number or word a widget exists to show. -->
+    <Style x:Key="WidgetFigure" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource Ram.Widget.Accent}" />
+        <Setter Property="FontSize" Value="30" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <!-- A full-width, borderless row in a widget that can be clicked (a recent game). -->
+    <Style x:Key="WidgetRow" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource Ram.Widget.Foreground}" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Back" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource Ram.Control.CornerRadius}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.List.Hover}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.List.SelectedHover}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- Buttons -->
 
-    <Style x:Key="WideButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+    <!-- The theme's button font. Every plain Button gets this without asking (the unnamed style below). -->
+    <Style x:Key="ThemedButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+        <Setter Property="FontFamily" Value="{DynamicResource Ram.Button.FontFamily}" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.Button.FontSize}" />
+        <Setter Property="FontWeight" Value="{DynamicResource Ram.Button.FontWeight}" />
+    </Style>
+
+    <Style TargetType="Button" BasedOn="{StaticResource ThemedButton}" />
+
+    <!-- The main action on a page. Use this rather than the Windows theme's AccentButtonStyle so it follows the theme's font. -->
+    <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+        <Setter Property="FontFamily" Value="{DynamicResource Ram.Button.FontFamily}" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.Button.FontSize}" />
+        <Setter Property="FontWeight" Value="{DynamicResource Ram.Button.FontWeight}" />
+    </Style>
+
+    <Style x:Key="WideButton" TargetType="Button" BasedOn="{StaticResource ThemedButton}">
         <Setter Property="HorizontalAlignment" Value="Stretch" />
     </Style>
 
-    <Style x:Key="AccentWideButton" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+    <Style x:Key="AccentWideButton" TargetType="Button" BasedOn="{StaticResource AccentButton}">
         <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+
+    <!-- Text and drop-down boxes in the theme's input font. -->
+    <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+        <Setter Property="FontFamily" Value="{DynamicResource Ram.Input.FontFamily}" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.Input.FontSize}" />
+        <Setter Property="FontWeight" Value="{DynamicResource Ram.Input.FontWeight}" />
+    </Style>
+
+    <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+        <Setter Property="FontFamily" Value="{DynamicResource Ram.Input.FontFamily}" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.Input.FontSize}" />
+        <Setter Property="FontWeight" Value="{DynamicResource Ram.Input.FontWeight}" />
     </Style>
 
     <!--
@@ -82,7 +189,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ButtonBase">
-                    <Border x:Name="Back" Background="{TemplateBinding Background}" CornerRadius="4" SnapsToDevicePixels="True">
+                    <Border x:Name="Back" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource Ram.Control.CornerRadius}" SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"
                                           TextElement.FontFamily="{DynamicResource SymbolThemeFontFamily}" TextElement.FontSize="15" />
                     </Border>
@@ -110,33 +217,37 @@
     <Style x:Key="NavItem" TargetType="RadioButton">
         <Setter Property="Height" Value="38" />
         <Setter Property="Margin" Value="0,2" />
-        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource Ram.Sidebar.Foreground}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Ram.Sidebar.FontFamily}" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.Sidebar.FontSize}" />
+        <Setter Property="FontWeight" Value="{DynamicResource Ram.Sidebar.FontWeight}" />
         <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Back" Background="Transparent" CornerRadius="5" SnapsToDevicePixels="True">
+                    <Border x:Name="Back" Background="Transparent" CornerRadius="{DynamicResource Ram.Nav.CornerRadius}" SnapsToDevicePixels="True">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="44" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <Border x:Name="Pill" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left"
-                                    Background="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed" />
+                                    Background="{DynamicResource Ram.Nav.Indicator}" Visibility="Collapsed" />
                             <TextBlock Style="{StaticResource Glyph}" Text="{TemplateBinding Tag}" />
                             <ContentPresenter Grid.Column="1" VerticalAlignment="Center" RecognizesAccessKey="False" />
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.Nav.Hover}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.Nav.Selected}" />
                             <Setter TargetName="Pill" Property="Visibility" Value="Visible" />
+                            <Setter Property="Foreground" Value="{DynamicResource Ram.Nav.SelectedForeground}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.Nav.Pressed}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -169,26 +280,26 @@
         <Setter Property="Margin" Value="2,1" />
         <Setter Property="Padding" Value="4,0" />
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource Ram.List.Foreground}" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListViewItem">
-                    <Border x:Name="Back" Background="{TemplateBinding Background}" CornerRadius="4" SnapsToDevicePixels="True">
+                    <Border x:Name="Back" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource Ram.Control.CornerRadius}" SnapsToDevicePixels="True">
                         <Grid>
                             <Border x:Name="Pill" Width="3" Height="14" CornerRadius="1.5" HorizontalAlignment="Left"
-                                    Background="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed" />
+                                    Background="{DynamicResource Ram.List.Indicator}" Visibility="Collapsed" />
                             <GridViewRowPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.List.Hover}" />
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.List.Selected}" />
                             <Setter TargetName="Pill" Property="Visibility" Value="Visible" />
                         </Trigger>
                         <MultiTrigger>
@@ -196,7 +307,7 @@
                                 <Condition Property="IsSelected" Value="True" />
                                 <Condition Property="IsMouseOver" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.List.SelectedHover}" />
                         </MultiTrigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Foreground" Value="{DynamicResource TextFillColorDisabledBrush}" />
@@ -211,6 +322,9 @@
     <Style x:Key="CardList" TargetType="ListView" BasedOn="{StaticResource DefaultListViewStyle}">
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Background" Value="Transparent" />
+        <Setter Property="FontFamily" Value="{DynamicResource Ram.List.FontFamily}" />
+        <Setter Property="FontSize" Value="{DynamicResource Ram.List.FontSize}" />
+        <Setter Property="FontWeight" Value="{DynamicResource Ram.List.FontWeight}" />
         <Setter Property="ItemContainerStyle" Value="{StaticResource DenseRow}" />
         <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
         <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
@@ -227,7 +341,7 @@
                     <StackPanel>
                         <DockPanel Margin="12,14,10,6">
                             <TextBlock DockPanel.Dock="Left" Text="{Binding Name, Converter={x:Static ui:GroupTitleConverter.Instance}}"
-                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                       Style="{StaticResource SectionTitle}" Margin="0" />
                             <TextBlock DockPanel.Dock="Left" Text="{Binding ItemCount}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" Margin="8,1,0,0"
                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                             <Border Height="1" Margin="12,1,0,0" VerticalAlignment="Center" SnapsToDevicePixels="True" Opacity="0.45"

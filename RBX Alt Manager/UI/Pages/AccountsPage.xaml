@@ -34,7 +34,7 @@
                 </Button.ContextMenu>
             </Button>
 
-            <Button x:Name="AddButton" DockPanel.Dock="Right" Style="{StaticResource AccentButtonStyle}" Click="Add_Click">
+            <Button x:Name="AddButton" DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Click="Add_Click">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Style="{StaticResource Glyph}" Text="&#xE710;" FontSize="12" Margin="0,0,8,0" />
                     <TextBlock Text="Add account" />

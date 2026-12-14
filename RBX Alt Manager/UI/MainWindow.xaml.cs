@@ -1,3 +1,5 @@
+using RBX_Alt_Manager.UI.Theming;
+using RBX_Alt_Manager.UI.Widgets;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -7,7 +9,7 @@ using System.Windows.Controls;
 
 namespace RBX_Alt_Manager.UI
 {
-    public enum AppPage { Accounts, Servers, Performance, Control, Settings }
+    public enum AppPage { Dashboard, Accounts, Servers, Performance, Control, Settings }
 
     /// <summary>
     /// The app's one window: a sidebar and the page it selects.
@@ -26,11 +28,16 @@ namespace RBX_Alt_Manager.UI
 
             InitializeComponent();
 
+            ThemeEngine.Attach(this); // every window is themed as it loads; doing the main one here as well means it never shows unthemed
+
             Icon = Ui.AppIcon;
             Logo.Source = Ui.AppIcon;
 
+            new WidgetZone(SidebarWidgets, true); // keeps the sidebar's widgets in step with the user's layout from here on
+
             NavItems = new Dictionary<AppPage, RadioButton>
             {
+                { AppPage.Dashboard, NavDashboard },
                 { AppPage.Accounts, NavAccounts },
                 { AppPage.Servers, NavServers },
                 { AppPage.Performance, NavPerformance },
@@ -53,12 +60,15 @@ namespace RBX_Alt_Manager.UI
         }
 
         // "-page Servers" on the command line opens straight to that page (handy for shortcuts).
+        // Otherwise the app opens on the account list, or on the Dashboard if that is chosen in Settings.
         private static AppPage StartPage()
         {
             string[] Arguments = Environment.GetCommandLineArgs();
             int Flag = Array.FindIndex(Arguments, Argument => string.Equals(Argument, "-page", StringComparison.OrdinalIgnoreCase));
 
-            return Flag >= 0 && Flag + 1 < Arguments.Length && Enum.TryParse(Arguments[Flag + 1], true, out AppPage Wanted) ? Wanted : AppPage.Accounts;
+            if (Flag >= 0 && Flag + 1 < Arguments.Length && Enum.TryParse(Arguments[Flag + 1], true, out AppPage Wanted)) return Wanted;
+
+            return AccountManager.General.Get<bool>("StartOnDashboard") ? AppPage.Dashboard : AppPage.Accounts;
         }
 
         /// <summary>Opens a page, as if its sidebar entry had been clicked.</summary>
@@ -86,6 +96,7 @@ namespace RBX_Alt_Manager.UI
         {
             switch (Page)
             {
+                case AppPage.Dashboard: return new DashboardPage();
                 case AppPage.Servers: return new ServersPage();
                 case AppPage.Performance: return new PerformancePage();
                 case AppPage.Control: return new ControlPage();
@@ -121,6 +132,9 @@ namespace RBX_Alt_Manager.UI
             General.Set("WindowMaximized", WindowState == WindowState.Maximized ? "true" : "false");
             General.Set("WindowWidth", RestoreBounds.Width.ToString("F0", CultureInfo.InvariantCulture));
             General.Set("WindowHeight", RestoreBounds.Height.ToString("F0", CultureInfo.InvariantCulture));
+
+            ThemeStore.Flush();
+            WidgetStore.Flush();
 
             AccountManager.Instance.Shutdown();
             AccountManager.SaveSettings();

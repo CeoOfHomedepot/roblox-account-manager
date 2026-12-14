@@ -7,6 +7,7 @@
 > - Accounts are always protected with Windows DPAPI. Password locking was removed; a file locked by the original is unlocked once and converted (the locked original is kept as `AccountData.json.password-locked`).
 > - Saving is debounced, done off the UI thread, and written atomically.
 > - The auto-updater, the silent VC++ redistributable install, the captcha-solver integration and the browser stealth plugin were removed.
+> - **Custom themes and widgets**: built-in and user-made themes with background pictures, colours and fonts for every part of the interface, plus a Dashboard of live widgets. See [Themes and widgets](#themes-and-widgets).
 >
 > Build: `dotnet publish "RBX Alt Manager/RBX Alt Manager.csproj" -c Release -o publish`
 
@@ -40,6 +41,39 @@ Extra features can be enabled by setting DevMode=false to DevMode=true in RAMSet
 Beware of the risks that you are taking if you accidentally send something to someone.
 
 If you ever want a friend to join a game using your account, make sure you have the PlaceId and JobId correctly entered, then right click an account, and click "Copy rbx-player link", DO NOT do this if someone asks you for it.
+
+# Themes and widgets
+
+## Themes
+**Settings > Appearance** lists the themes. Nine are built in (Default, Midnight, Crimson, Ocean, Sunset, Neon, Terminal, Sakura and Paper); click one to use it.
+
+Below the list are the adjustments most people want: dark or light mode, the accent colour, the font, the size of the whole interface, how rounded things are, and a colour, gradient or picture behind the window.
+
+**Customize every part...** opens the full editor, which stays open beside the main window so every change shows as you make it. Each of these parts has its own page of settings:
+
+| Part | What can be changed |
+|---|---|
+| Window, Sidebar, Page area, Cards, Widgets, Dialogs | Background as a colour, a gradient, or a picture (with strength, blur and fit), plus borders, roundness and fonts where they apply |
+| Sidebar buttons, Buttons, Highlighted buttons, Text and drop-down boxes, Lists, Tabs, Menus and pop-ups | Fill, text, border and marker colours, fonts |
+| Page titles, Section headings, Body text, Secondary text | Colour, font, size and weight |
+| Scroll bars, Divider lines | Colour |
+
+Things worth knowing:
+- Built-in themes are never changed. The first change you make to one creates your own copy (for example "Ocean (custom)") and switches to it.
+- Your themes are JSON files in the `Themes` folder next to the exe. Pictures you choose are copied to `Themes\Images`, so a theme keeps working if the original picture is moved or deleted.
+- **Export...** writes a theme and its pictures into a single `.ramtheme` file to share; **Import...** adds one.
+- A picture behind the window shows through the page area only if the page area is see-through. Give Page area or Cards a colour with some transparency (the colour picker's lower strip), or lower the picture's strength, to keep text readable.
+- Colours are `#RRGGBB`, or `#AARRGGBB` for a see-through colour.
+
+## Widgets
+The **Dashboard** page is a board of widgets: Clock, Accounts (totals, in a game, online), Roblox clients (how many are open and their memory), System (processor and memory), Quick launch, Recent games, Notes and Picture.
+
+Press **Customize** to change the board:
+- **Add widget** adds one to the board or to the sidebar.
+- Drag a widget onto another to move it there, or use its arrow buttons.
+- Each widget's other buttons set its size (Small, Wide, Tall, Large), its name and settings, send it to the sidebar or back, and remove it.
+
+Widgets in the sidebar show under the page list on every page. Widgets only do work while they are on screen. The layout is saved in `Widgets.json`; **Settings > Appearance > Open on the Dashboard** makes the Dashboard the first page.
 
 # Download
 To install this, head over to the [Releases](https://github.com/ic3w0lf22/Roblox-Account-Manager/releases) section and download the rar file at the very top, once downloaded, extract the files into a folder on your desktop and run RBX Alt Manager.exe.
