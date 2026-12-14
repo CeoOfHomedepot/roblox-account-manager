@@ -1,3 +1,4 @@
+using RBX_Alt_Manager.Classes;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -49,8 +50,61 @@ namespace RBX_Alt_Manager.UI
         {
             ContentRendered -= OnFirstRender;
 
+            NavUpdateLog.ToolTip = $"What was added or changed in each version (you have {Updater.Display(Updater.CurrentVersion)})";
+
+            Updater.Changed += () => Ui.Post(ShowUpdateNotice);
+
             AccountManager.Instance.OnWindowShown();
+
+            ShowUpdateNotice();
         }
+
+        #region Updates
+
+        private void UpdateLog_Click(object sender, RoutedEventArgs e) => UpdateLogDialog.Open();
+
+        /// <summary>The small card above the sidebar's bottom entries. It only appears when there is something to act on.</summary>
+        private void ShowUpdateNotice()
+        {
+            string Title = null, Text = null, Action = null;
+            string Version = Updater.Display(Updater.Latest?.Version);
+
+            if (Updater.State == UpdateState.Ready)
+            {
+                Title = "Update ready";
+                Text = "It installs when you close the app.";
+                Action = "Restart now";
+            }
+            else if (Updater.State == UpdateState.Available)
+            {
+                Title = "Update available";
+                Text = $"Version {Version} has been released.";
+                Action = Updater.CanInstall ? "Install" : "See what's new";
+            }
+            else if (Updater.JustUpdated)
+            {
+                Title = "Updated";
+                Text = $"You now have version {Updater.Display(Updater.CurrentVersion)}.";
+                Action = "See what's new";
+            }
+
+            UpdateNotice.Visibility = Title == null ? Visibility.Collapsed : Visibility.Visible;
+
+            if (Title == null) return;
+
+            UpdateNoticeTitle.Text = Title;
+            UpdateNoticeText.Text = Text;
+            UpdateNoticeAction.Content = Action;
+        }
+
+        private async void UpdateNoticeAction_Click(object sender, RoutedEventArgs e)
+        {
+            if (Updater.State == UpdateState.Ready) Updater.RestartToInstall();
+            else if (Updater.State == UpdateState.Available && Updater.CanInstall) await Updater.CheckAsync(true);
+            else UpdateLogDialog.Open();
+        }
+
+        #endregion
 
         // "-page Servers" on the command line opens straight to that page (handy for shortcuts).
         private static AppPage StartPage()

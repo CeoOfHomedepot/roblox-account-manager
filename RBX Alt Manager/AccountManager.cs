@@ -129,6 +129,7 @@ namespace RBX_Alt_Manager
             if (!General.Exists("BrowserLowMemory")) General.Set("BrowserLowMemory", "true", "Run browser windows without GPU acceleration, which uses roughly 20% less memory");
             if (!General.Exists("HardwareRendering")) General.Set("HardwareRendering", "false", "Draw the interface with the graphics card: smoother, but uses roughly 25 MB more memory");
             if (!General.Exists("Theme")) General.Set("Theme", "Dark", "Dark, Light or System (follow Windows)");
+            if (!General.Exists("AutoUpdate")) General.Set("AutoUpdate", "true", "Download new versions in the background and install them when the app closes");
 
             if (!Developer.Exists("DevMode")) Developer.Set("DevMode", "false");
             if (!Developer.Exists("EnableWebServer")) Developer.Set("EnableWebServer", "false");
@@ -273,6 +274,8 @@ namespace RBX_Alt_Manager
 
             if (AccountControl.Get<bool>("StartOnLaunch"))
                 NexusServer.Start();
+
+            Updater.Start();
         }
 
         /// <summary>Saves everything and stops the background services. Called when the main window closes.</summary>

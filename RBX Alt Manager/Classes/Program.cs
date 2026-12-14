@@ -1,4 +1,5 @@
 ﻿using log4net;
+using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.Properties;
 using RBX_Alt_Manager.UI;
 using System;
@@ -16,8 +17,15 @@ namespace RBX_Alt_Manager
         public static bool Closed = false; // RobloxProcess.cs would cause the program to chill in the background as long roblox was also running
         public static bool Elevated;
 
+        /// <summary>Held by the one running copy of the app (and briefly by the updater while it swaps the exe).</summary>
+#if UPDATE_TEST_FEED
+        public const string InstanceMutexName = "{93b3858f-3dac-4dc0-99cb-0476efc5adce}-updatetest"; // an updater test build runs next to the real app
+#else
+        public const string InstanceMutexName = "{93b3858f-3dac-4dc0-99cb-0476efc5adce}";
+#endif
+
 #if !DEBUG
-        private static readonly Mutex mutex = new Mutex(true, "{93b3858f-3dac-4dc0-99cb-0476efc5adce}");
+        private static Mutex mutex; // created in Main, not here: a copy that was only started to install an update must never hold it
 #endif
 
         /// <summary>
@@ -26,6 +34,9 @@ namespace RBX_Alt_Manager
         [STAThread]
         static void Main(params string[] Arguments)
         {
+            // Installing an update comes before everything else: either this copy was started to do it, or one is waiting and goes in now.
+            if (Updater.RunInstaller(Arguments) || Updater.InstallDownloadedUpdate(Arguments)) return;
+
             // Start-up can show prompts before the main window exists, so the app only ends when told to until that window is up.
             Application App = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
 
@@ -88,7 +99,14 @@ namespace RBX_Alt_Manager
             catch { }
 
 #if !DEBUG
-            if (mutex.WaitOne(TimeSpan.Zero, true))
+            bool OnlyInstance;
+
+            mutex = new Mutex(false, InstanceMutexName);
+
+            try { OnlyInstance = mutex.WaitOne(TimeSpan.Zero, true); }
+            catch (AbandonedMutexException) { OnlyInstance = true; } // the copy that held it was killed
+
+            if (OnlyInstance)
             {
 #endif
                 try
@@ -121,6 +139,8 @@ namespace RBX_Alt_Manager
 
                     mutex.ReleaseMutex();
                 }
+
+                Updater.InstallOnExit(); // a downloaded update goes in now that this copy is done
             }
             else
                 MessageBox.Show("Roblox Account Manager is already running!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);

@@ -6,9 +6,24 @@
 > - Ships as **one ~6 MB exe**. It needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0); Windows offers to install it if it is missing.
 > - Accounts are always protected with Windows DPAPI. Password locking was removed; a file locked by the original is unlocked once and converted (the locked original is kept as `AccountData.json.password-locked`).
 > - Saving is debounced, done off the UI thread, and written atomically.
-> - The auto-updater, the silent VC++ redistributable install, the captcha-solver integration and the browser stealth plugin were removed.
+> - The original auto-updater was replaced with one that follows this repository: every change that reaches `master` is published as a release, and the app downloads it in the background and installs it when it is closed. **Update log** in the sidebar lists what each version added or changed. See [Updates](#updates).
+> - The silent VC++ redistributable install, the captcha-solver integration and the browser stealth plugin were removed.
 >
 > Build: `dotnet publish "RBX Alt Manager/RBX Alt Manager.csproj" -c Release -o publish`
+
+## Updates
+
+**For users.** The app keeps itself up to date. A new version is downloaded in the background, checked against the checksum GitHub lists for it, and installed when the app is closed, or straight away with **Restart now**. Accounts and settings are not touched. **Update log** in the sidebar shows what was added or changed in each version. Automatic updates can be switched off under *Settings > General > Updates*, where there is also a button to check by hand.
+
+**For whoever maintains the repository.**
+
+- Every push to `master` (a merged pull request included) runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds the exe and publishes it as a GitHub release. Running copies of the app pick it up within a few hours, or the next time they start.
+- The version is `<major>.<minor>.<build>`. The first two numbers are `<VersionPrefix>` in the project file; the third counts up by itself with every release.
+- **The update log is written from commit titles**: each release lists the titles of the commits since the release before it. Write them for the people who use the app.
+- A push that only changes documentation does not make a release. Put `[skip ci]` in a commit message to skip one on purpose.
+- The app reads releases without signing in, so they have to be publicly readable: **the repository must be public** for updates and the update log to work.
+- Only builds made by the workflow replace themselves. A build made on a PC with `dotnet publish` can check for updates and show the update log, but is never overwritten.
+- The repository the app follows is `Updater.Repository` in [`Classes/Updater.cs`](RBX%20Alt%20Manager/Classes/Updater.cs); change it there if the repository is renamed or forked.
 
 [![Download](https://img.shields.io/github/v/release/ic3w0lf22/Roblox-Account-Manager)](https://github.com/ic3w0lf22/Roblox-Account-Manager/releases/latest)
 [![Latest Downloads](https://img.shields.io/github/downloads/ic3w0lf22/Roblox-Account-Manager/latest/total)](https://github.com/ic3w0lf22/Roblox-Account-Manager/releases)
