@@ -120,7 +120,47 @@ namespace RAM.NetRouting.Tests.Support
 
             _relays.Add(relay);
 
+            WaitUntilAnswering(relay);
+
             return relay;
+        }
+
+        /// <summary>
+        /// A relay that has printed its port is not necessarily answering yet: on a busy machine a program that was
+        /// just started can take some hundreds of milliseconds over its first packets. Tests are about what the relay
+        /// does, not about how fast it starts, so each one is asked until it answers.
+        /// </summary>
+        private void WaitUntilAnswering(RustRelay relay)
+        {
+            RelayToken token = Token(0xFFFFFF00);
+            byte[] frame = new byte[RelayFrame.Overhead];
+            byte[] answer = new byte[256];
+
+            using System.Net.Sockets.Socket socket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Dgram, System.Net.Sockets.ProtocolType.Udp);
+
+            TestSockets.IgnoreUnreachable(socket);
+
+            socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            socket.ReceiveTimeout = 100;
+
+            long deadline = Environment.TickCount64 + 15000;
+
+            for (uint sequence = 1; Environment.TickCount64 < deadline; sequence++)
+            {
+                RelayHeader header = new RelayHeader { Type = RelayFrameType.Probe, User = token.User, Session = 1, Sequence = sequence, Time = RelayFrame.UnixTime() };
+
+                socket.SendTo(frame, 0, RelayFrame.Write(frame, in header, token), System.Net.Sockets.SocketFlags.None, new IPEndPoint(IPAddress.Loopback, relay.Port));
+
+                try
+                {
+                    int received = socket.Receive(answer);
+
+                    if (RelayFrame.TryRead(answer.AsSpan(0, received), token, out RelayHeader reply) && reply.Type == RelayFrameType.ProbeReply) return;
+                }
+                catch (System.Net.Sockets.SocketException x) when (x.SocketErrorCode == System.Net.Sockets.SocketError.TimedOut) { }
+            }
+
+            throw new InvalidOperationException($"The relay on port {relay.Port} was started but did not answer within 15 seconds: " + string.Join(" | ", relay.Log));
         }
 
         public void Dispose()

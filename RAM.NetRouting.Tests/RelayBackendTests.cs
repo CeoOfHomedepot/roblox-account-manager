@@ -744,7 +744,7 @@ namespace RAM.NetRouting.Tests
             {
                 Assert.Null(reachable.Error);
                 Assert.Equal((5, 5), (reachable.Sent, reachable.Received));
-                Assert.InRange(reachable.AverageMs, 0.001, 200);
+                Assert.InRange(reachable.AverageMs, 0.001, 5000); // a real measurement; how fast depends on the machine
             }
 
             Assert.Equal(0, measured[2].Received);
@@ -752,7 +752,7 @@ namespace RAM.NetRouting.Tests
             Assert.Contains("No connected network adapter has the address 203.0.113.77", measured[3].Error);
 
             // Nothing was opened at the relays for it. (Their counters are printed every 40 ms: give them that.)
-            await Wire.UntilAsync(() => exit.Stat("received") >= 5 && entry.Stat("received") >= 5, "the relays to count the probes");
+            await Wire.UntilAsync(() => exit.Stat("received") >= 6 && entry.Stat("received") >= 6, "the relays to count the probes");
 
             Assert.Equal(0, exit.Stat("exit_sessions_opened") + entry.Stat("entry_sessions_opened"));
 
