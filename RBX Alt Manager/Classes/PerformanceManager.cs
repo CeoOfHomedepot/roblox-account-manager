@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace RBX_Alt_Manager.Classes
 {
-    /// <summary>What the Performance Mode window shows for one running Roblox instance.</summary>
+    /// <summary>What the Performance page shows for one running Roblox instance.</summary>
     public class PerformanceInstanceInfo
     {
         public int Pid;
@@ -36,7 +36,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Raised (on a background thread) after every pass over the running instances.</summary>
         public static event Action Updated;
 
-        /// <summary>While the Performance Mode window is open, instances are tracked even if nothing is enabled.</summary>
+        /// <summary>While the Performance page is on screen, instances are tracked even if nothing is enabled.</summary>
         public static bool UiOpen;
 
         private sealed class Instance
@@ -101,7 +101,7 @@ namespace RBX_Alt_Manager.Classes
 
             Store = PerformanceStore.Load();
 
-            AppDomain.CurrentDomain.ProcessExit += (s, e) => Shutdown(); // covers exits that skip FormClosing
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => Shutdown(); // covers exits that skip the main window closing
 
             TickTimer = new Timer(_ => Tick(), null, 3000, TickMs);
         }
@@ -111,6 +111,12 @@ namespace RBX_Alt_Manager.Classes
         {
             Store?.Save();
 
+            Wake();
+        }
+
+        /// <summary>Runs a pass now instead of waiting for the next one. The Performance page calls this when it opens so PIDs show up straight away.</summary>
+        public static void Wake()
+        {
             try { TickTimer?.Change(0, TickMs); } catch (ObjectDisposedException) { }
         }
 

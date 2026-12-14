@@ -1,0 +1,859 @@
+using RBX_Alt_Manager.Classes;
+using RBX_Alt_Manager.Nexus;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace RBX_Alt_Manager.UI
+{
+    /// <summary>The account list, the launch panel and everything that acts on the selected accounts.</summary>
+    public partial class AccountsPage : UserControl
+    {
+        private const string DragFormat = "RAM.Accounts";
+
+        private readonly AccountOrder Order = new AccountOrder();
+        private readonly DispatcherTimer PresenceTimer, PresenceSettle;
+
+        private ListCollectionView View;
+        private List<Account> ViewSource; // the list instance View was built over; the manager swaps it when loading or sorting
+        private bool ShowGroups;
+        private int RefreshPending, RecentPending;
+
+        private Point? DragOrigin;
+        private Account DeferredSelect;
+
+        public AccountsPage()
+        {
+            InitializeComponent();
+
+            IniSection General = AccountManager.General;
+
+            ShowGroups = !General.Exists("ShowGroups") || General.Get<bool>("ShowGroups");
+
+            HideUsernamesBox.IsChecked = AccountManager.State.HideUsernames;
+            ApplyHideUsernames();
+
+            DeveloperMenu.Visibility = AccountManager.Developer.Get<bool>("DevMode") ? Visibility.Visible : Visibility.Collapsed;
+
+            PresenceTimer = new DispatcherTimer(DispatcherPriority.Background);
+            PresenceTimer.Tick += async (s, e) => await UpdatePresence();
+
+            // Presence is only fetched for the rows on screen, a moment after scrolling stops.
+            PresenceSettle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3.5) };
+            PresenceSettle.Tick += async (s, e) => { PresenceSettle.Stop(); await UpdatePresence(); };
+
+            RebuildView();
+
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
+        }
+
+        // The page only listens to the manager while it is on screen; it catches up when it is shown again.
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            AccountManager.AccountsChanged += QueueRefresh;
+            AccountManager.RecentGamesChanged += QueueRecentGames;
+
+            RefreshView();
+            ShowRecentGames();
+
+            PresenceTimer.Interval = TimeSpan.FromMinutes(Math.Max(1, AccountManager.General.Get<int>("PresenceUpdateRate")));
+            PresenceTimer.Start();
+
+            PresenceSettle.Interval = TimeSpan.FromSeconds(1.5);
+            PresenceSettle.Start();
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs e)
+        {
+            AccountManager.AccountsChanged -= QueueRefresh;
+            AccountManager.RecentGamesChanged -= QueueRecentGames;
+
+            PresenceTimer.Stop();
+            PresenceSettle.Stop();
+        }
+
+        #region List
+
+        // The manager reports changes from any thread and often in bursts (importing 50 cookies); one redraw covers them all.
+        private void QueueRefresh()
+        {
+            if (Interlocked.Exchange(ref RefreshPending, 1) == 1) return;
+
+            Ui.Post(() =>
+            {
+                Interlocked.Exchange(ref RefreshPending, 0);
+
+                RefreshView();
+            });
+        }
+
+        private void RefreshView()
+        {
+            if (!ReferenceEquals(AccountManager.AccountsList, ViewSource))
+                RebuildView();
+            else
+                try
+                {
+                    Order.Rebuild(ViewSource);
+                    View.Refresh();
+                }
+                catch (InvalidOperationException) { QueueRefresh(); } // the list changed on another thread mid-read; go again
+
+            UpdateSummary();
+        }
+
+        private void RebuildView()
+        {
+            ViewSource = AccountManager.AccountsList;
+
+            Order.Rebuild(ViewSource);
+
+            View = new ListCollectionView(ViewSource);
+
+            ApplyViewSettings();
+
+            AccountsView.ItemsSource = View;
+
+            UpdateSummary();
+        }
+
+        private void ApplyViewSettings()
+        {
+            string Search = SearchBox.Text.Trim();
+
+            using (View.DeferRefresh())
+            {
+                View.GroupDescriptions.Clear();
+
+                if (ShowGroups) View.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Account.Group)));
+
+                Order.GroupFirst = ShowGroups;
+
+                View.CustomSort = Order;
+                View.Filter = Search.Length == 0 ? null : new Predicate<object>(Row => Matches((Account)Row, Search));
+            }
+        }
+
+        private static bool Matches(Account Row, string Search) =>
+            Contains(Row.Username, Search) || Contains(Row.Alias, Search) || Contains(Row.Description, Search) || Contains(Row.Group, Search);
+
+        private static bool Contains(string Text, string Search) => Text != null && Text.IndexOf(Search, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private void UpdateSummary()
+        {
+            int Total = ViewSource.Count, Shown = View.Count, Selected = AccountsView.SelectedItems.Count;
+
+            CountText.Text = (Shown == Total ? $"{Total} account{(Total == 1 ? "" : "s")}" : $"{Shown} of {Total} accounts") + (Selected > 1 ? $"  ·  {Selected} selected" : "");
+
+            EmptyState.Visibility = Shown == 0 ? Visibility.Visible : Visibility.Collapsed;
+            EmptyTitle.Text = Total == 0 ? "No accounts yet" : "No matching accounts";
+            EmptyHint.Text = Total == 0 ? "Add one with the button above, or drop a cookie here." : "Nothing matches the search.";
+        }
+
+        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            if (View == null) return;
+
+            ApplyViewSettings();
+            UpdateSummary();
+        }
+
+        private void Header_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is GridViewColumnHeader Header) || !(Header.Tag is string Column)) return;
+
+            // Click cycles a column through ascending, descending and back to the saved order.
+            if (Order.Column != Column) { Order.Column = Column; Order.Descending = false; }
+            else if (!Order.Descending) Order.Descending = true;
+            else Order.Column = null;
+
+            foreach (GridViewColumn Each in Columns.Columns)
+                if (Each.Header is GridViewColumnHeader Other && Other.Tag is string Name)
+                {
+                    string Title = ((string)Other.Content).TrimEnd(' ', '▲', '▼');
+
+                    Other.Content = Name == Order.Column ? $"{Title} {(Order.Descending ? '▼' : '▲')}" : Title;
+                }
+
+            View.Refresh();
+        }
+
+        // The description column takes whatever width the other columns leave.
+        private void AccountsView_SizeChanged(object sender, SizeChangedEventArgs e) => FitColumns();
+
+        private void FitColumns()
+        {
+            double Others = Columns.Columns.Where(Each => Each != DescriptionColumn).Sum(Each => Each.ActualWidth);
+            double Free = AccountsView.ActualWidth - Others - SystemParameters.VerticalScrollBarWidth - 14;
+
+            if (Free > 0) DescriptionColumn.Width = Math.Max(120, Free);
+        }
+
+        private void HideUsernames_Click(object sender, RoutedEventArgs e)
+        {
+            AccountManager.State.HideUsernames = HideUsernamesBox.IsChecked == true;
+            AccountManager.SaveSettings();
+
+            ApplyHideUsernames();
+            ShowSelection();
+        }
+
+        private void ApplyHideUsernames()
+        {
+            bool Hide = AccountManager.State.HideUsernames, Present = Columns.Columns.Contains(UsernameColumn);
+
+            if (Hide && Present) Columns.Columns.Remove(UsernameColumn);
+            else if (!Hide && !Present) Columns.Columns.Insert(0, UsernameColumn);
+
+            if (IsLoaded) FitColumns();
+        }
+
+        /// <summary>What to call an account on screen: its username, or its alias (or a masked name) while usernames are hidden.</summary>
+        private static string DisplayName(Account Named)
+        {
+            if (!AccountManager.State.HideUsernames) return Named.Username;
+            if (!string.IsNullOrEmpty(Named.Alias)) return Named.Alias;
+
+            return (Named.Username.Length > 2 ? Named.Username.Substring(0, 2) : "") + "****";
+        }
+
+        #endregion
+
+        #region Selection
+
+        private List<Account> Selected => AccountManager.SelectedAccounts;
+
+        private void AccountsView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            List<Account> Chosen = AccountsView.SelectedItems.Cast<Account>().ToList();
+
+            Chosen.Sort(Order.ByPosition); // keep list order no matter what order the rows were clicked in
+
+            AccountManager.SelectedAccounts = Chosen;
+            AccountManager.SelectedAccount = Chosen.Count == 1 ? Chosen[0] : null;
+
+            ShowSelection();
+            UpdateSummary();
+
+            Account Single = AccountManager.SelectedAccount;
+
+            if (Single == null) return;
+
+            AliasBox.Text = Single.Alias;
+            DescriptionBox.Text = Single.Description;
+
+            if (!string.IsNullOrEmpty(Single.GetField("SavedPlaceId"))) AccountManager.State.PlaceId = Single.GetField("SavedPlaceId");
+            if (!string.IsNullOrEmpty(Single.GetField("SavedJobId"))) AccountManager.State.JobId = Single.GetField("SavedJobId");
+        }
+
+        private void ShowSelection()
+        {
+            SelectionTitle.Text = Selected.Count == 0 ? "No account selected" : Selected.Count == 1 ? DisplayName(Selected[0]) : $"{Selected.Count} accounts selected";
+        }
+
+        private bool NeedSelection()
+        {
+            if (Selected.Count > 0) return true;
+
+            MessageBox.Show("Select an account first.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            return false;
+        }
+
+        private void AccountsView_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (RowAt(e.OriginalSource) == null) return;
+
+            AliasBox.Focus(); // double-click a row to edit it
+            AliasBox.SelectAll();
+        }
+
+        private void AccountsView_ContextMenuOpening(object sender, ContextMenuEventArgs e) => ToggleGroupsItem.IsChecked = ShowGroups;
+
+        #endregion
+
+        #region Presence
+
+        private void AccountsView_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (e.VerticalChange == 0) return;
+
+            PresenceSettle.Stop();
+            PresenceSettle.Interval = TimeSpan.FromSeconds(3.5);
+            PresenceSettle.Start();
+        }
+
+        private async Task UpdatePresence()
+        {
+            if (!AccountManager.General.Get<bool>("ShowPresence")) return;
+
+            long[] Visible = Ui.Descendants<ListViewItem>(AccountsView).Where(Row => Row.IsVisible).Select(Row => Row.DataContext).OfType<Account>().Select(Row => Row.UserID).Distinct().Take(100).ToArray();
+
+            if (Visible.Length == 0) return;
+
+            try { await Presence.UpdatePresence(Visible); }
+            catch (Exception x) { Program.Logger.Error($"Failed to update presence: {x.Message}"); }
+        }
+
+        #endregion
+
+        #region Drag and drop
+
+        private static ListViewItem RowAt(object Source)
+        {
+            DependencyObject Current = Source as DependencyObject;
+
+            while (Current != null && !(Current is ListViewItem))
+                Current = Current is Visual ? VisualTreeHelper.GetParent(Current) : LogicalTreeHelper.GetParent(Current);
+
+            return Current as ListViewItem;
+        }
+
+        private void AccountsView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            DragOrigin = null;
+            DeferredSelect = null;
+
+            ListViewItem Row = RowAt(e.OriginalSource);
+
+            if (Row == null) return; // a header, the scroll bar or empty space
+
+            DragOrigin = e.GetPosition(AccountsView);
+
+            // Pressing on one of several selected rows would normally drop the others straight away, which makes dragging a group impossible.
+            // Hold the selection until the button comes back up without a drag.
+            if (Row.IsSelected && AccountsView.SelectedItems.Count > 1 && Keyboard.Modifiers == ModifierKeys.None && e.ClickCount == 1)
+            {
+                DeferredSelect = Row.DataContext as Account;
+                e.Handled = true;
+            }
+        }
+
+        private void AccountsView_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (DeferredSelect != null)
+            {
+                Account Only = DeferredSelect;
+
+                AccountsView.SelectedItems.Clear();
+                AccountsView.SelectedItem = Only;
+            }
+
+            DragOrigin = null;
+            DeferredSelect = null;
+        }
+
+        private void AccountsView_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (DragOrigin == null || e.LeftButton != MouseButtonState.Pressed) return;
+
+            Vector Moved = e.GetPosition(AccountsView) - DragOrigin.Value;
+
+            if (Math.Abs(Moved.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(Moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+
+            List<Account> Dragged = Selected.ToList();
+
+            DragOrigin = null;
+            DeferredSelect = null;
+
+            if (Dragged.Count > 0)
+                DragDrop.DoDragDrop(AccountsView, new DataObject(DragFormat, Dragged), DragDropEffects.Move);
+        }
+
+        private void AccountsView_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(DragFormat) ? DragDropEffects.Move : e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void AccountsView_Drop(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+
+            if (e.Data.GetData(DragFormat) is List<Account> Dragged)
+            {
+                // Dropping on a row moves the accounts to its place and into its group.
+                if (RowAt(e.OriginalSource)?.DataContext is Account Target)
+                    AccountManager.MoveAccounts(Dragged, Target);
+
+                return;
+            }
+
+            string Text = (e.Data.GetData(DataFormats.UnicodeText) ?? e.Data.GetData(DataFormats.Text)) as string;
+
+            if (!string.IsNullOrEmpty(Text))
+                Task.Run(() => AccountManager.ImportCookies(Text)); // text dropped from elsewhere: import any cookies in it
+        }
+
+        #endregion
+
+        #region Adding and removing
+
+        private async void Add_Click(object sender, RoutedEventArgs e)
+        {
+            AddButton.IsEnabled = false;
+
+            try { await new AccountBrowser().Login(); }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"[Add_Click] An error was encountered attempting to login: {x}");
+
+                MessageBox.Show($"The login browser could not be opened.\n\n{x.Message}", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally { AddButton.IsEnabled = true; }
+        }
+
+        private void AddMenu_Click(object sender, RoutedEventArgs e)
+        {
+            ContextMenu Menu = AddMenuButton.ContextMenu;
+
+            Menu.PlacementTarget = AddMenuButton;
+            Menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            Menu.IsOpen = true;
+        }
+
+        private async void AddUserPass_Click(object sender, RoutedEventArgs e)
+        {
+            string Combos = InputDialog.Ask("Separate the accounts with new lines.\nEach line must be in user:pass form.", "Import by User:Pass", Kind: InputKind.Block, AcceptLabel: "Log in");
+
+            if (string.IsNullOrWhiteSpace(Combos)) return;
+
+            string[] ComboList = Combos.Split('\n').Select(Line => Line.Trim()).Where(Line => Line.Contains(':')).ToArray();
+
+            var Size = new System.Numerics.Vector2(455, 485);
+
+            AccountBrowser.CreateGrid(Size);
+
+            for (int i = 0; i < ComboList.Length; i++)
+            {
+                string Combo = ComboList[i];
+
+                Task LoginTask = new AccountBrowser() { Index = i, Size = Size }.Login(Combo.Substring(0, Combo.IndexOf(':')), Combo.Substring(Combo.IndexOf(':') + 1));
+
+                if ((i + 1) % 2 == 0) await LoginTask; // two browsers at a time
+            }
+        }
+
+        private async void AddCookies_Click(object sender, RoutedEventArgs e)
+        {
+            string Pasted = InputDialog.Ask("Paste one .ROBLOSECURITY cookie per line.", "Import Cookies", Kind: InputKind.Block, AcceptLabel: "Import");
+
+            if (string.IsNullOrWhiteSpace(Pasted)) return;
+
+            string[] Cookies = Pasted.Split('\n').Select(Line => Line.Trim()).Where(Line => Line.Length > 0).ToArray();
+            int Added = await Task.Run(() => Cookies.Count(Cookie => AccountManager.AddAccount(Cookie) != null)); // each one is a web request
+
+            MessageBox.Show(Added == Cookies.Length ? $"Added {Added} account{(Added == 1 ? "" : "s")}." : $"Added {Added} of {Cookies.Length}. The rest were rejected by Roblox: expired or incomplete cookies.",
+                "Import Cookies", MessageBoxButtons.OK, Added == Cookies.Length ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+
+        private void AddCustom_Click(object sender, RoutedEventArgs e)
+        {
+            int Count = 1;
+
+            if (Keyboard.Modifiers == ModifierKeys.Shift && !int.TryParse(InputDialog.Ask("Amount (limited to 15)", "Launch Browser", "1"), out Count))
+                return;
+
+            if (!Uri.TryCreate(InputDialog.Ask("URL", "Launch Browser", "https://roblox.com/"), UriKind.Absolute, out Uri Link)) return;
+
+            string Script = InputDialog.Ask("JavaScript to run once the page has loaded (optional)", "Launch Browser", Kind: InputKind.Block) ?? string.Empty;
+
+            var Size = new System.Numerics.Vector2(550, 440);
+
+            AccountBrowser.CreateGrid(Size);
+
+            for (int i = 0; i < Math.Min(Math.Max(Count, 1), 15); i++)
+            {
+                var Browser = new AccountBrowser() { Size = Size, Index = i };
+
+                _ = Browser.LaunchBrowser(Url: Link.ToString(), Script: Script, PostNavigation: b => b.LoginTask());
+            }
+        }
+
+        private void Remove_Click(object sender, RoutedEventArgs e)
+        {
+            List<Account> Removing = Selected.ToList();
+
+            if (Removing.Count == 0) return;
+
+            string Question = Removing.Count > 1 ? $"Are you sure you want to remove {Removing.Count} accounts?" : $"Are you sure you want to remove {DisplayName(Removing[0])}?";
+
+            if (MessageBox.Show(Question, Removing.Count > 1 ? "Remove Accounts" : "Remove Account", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                AccountManager.RemoveAccounts(Removing);
+        }
+
+        private void SortAlphabetically_Click(object sender, RoutedEventArgs e)
+        {
+            if (MessageBox.Show("Are you sure you want to sort every account alphabetically?\nThis replaces the order you arranged them in.", MessageBox.DefaultCaption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                AccountManager.SortAccountsAlphabetically();
+        }
+
+        #endregion
+
+        #region Launch panel
+
+        private void ShowRecentGames()
+        {
+            Game[] Recent;
+
+            lock (AccountManager.RecentGames) Recent = AccountManager.RecentGames.ToArray();
+
+            string Typed = AccountManager.State.PlaceId; // replacing the list must not wipe what is in the box
+
+            PlaceBox.ItemsSource = Recent.Reverse().Select(Each => Each?.Details?.filteredName).Where(Name => !string.IsNullOrEmpty(Name)).Distinct().ToList();
+
+            AccountManager.State.PlaceId = Typed;
+            PlaceBox.Text = Typed;
+        }
+
+        private void QueueRecentGames()
+        {
+            if (Interlocked.Exchange(ref RecentPending, 1) == 1) return;
+
+            Ui.Post(() =>
+            {
+                Interlocked.Exchange(ref RecentPending, 0);
+
+                ShowRecentGames();
+            });
+        }
+
+        private void SelectAllOnFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            // Lets a click followed by Ctrl+V replace the whole value. Deferred, because the click itself places the caret afterwards.
+            if (sender is TextBox Box) Dispatcher.BeginInvoke(new Action(Box.SelectAll), DispatcherPriority.Input);
+        }
+
+        private void Join_Click(object sender, RoutedEventArgs e)
+        {
+            if (NeedSelection()) AccountManager.Instance.JoinServer();
+        }
+
+        private async void Follow_Click(object sender, RoutedEventArgs e)
+        {
+            if (!NeedSelection()) return;
+
+            FollowButton.IsEnabled = false;
+
+            try { await AccountManager.Instance.FollowUser(); }
+            finally { FollowButton.IsEnabled = true; }
+        }
+
+        private void SaveToAccount_Click(object sender, RoutedEventArgs e)
+        {
+            if (Keyboard.Modifiers == ModifierKeys.Shift)
+            {
+                List<Account> HasSaved = AccountManager.AccountsList.Where(account => account.Fields.ContainsKey("SavedPlaceId") || account.Fields.ContainsKey("SavedJobId")).ToList();
+
+                if (HasSaved.Count > 0 && MessageBox.Show($"Are you sure you want to remove the saved place from {HasSaved.Count} account{(HasSaved.Count == 1 ? "" : "s")}?", MessageBox.DefaultCaption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                    foreach (Account account in HasSaved)
+                    {
+                        account.RemoveField("SavedPlaceId");
+                        account.RemoveField("SavedJobId");
+                    }
+
+                return;
+            }
+
+            if (!NeedSelection()) return;
+
+            string PlaceId = AccountManager.CurrentPlaceId, JobId = AccountManager.CurrentJobId;
+
+            foreach (Account account in Selected)
+            {
+                if (string.IsNullOrEmpty(PlaceId) && string.IsNullOrEmpty(JobId))
+                {
+                    account.RemoveField("SavedPlaceId");
+                    account.RemoveField("SavedJobId");
+
+                    continue;
+                }
+
+                string SavedPlace = PlaceId;
+
+                if (JobId.Contains("privateServerLinkCode") && Regex.IsMatch(JobId, @"\/games\/(\d+)\/"))
+                    SavedPlace = Regex.Match(JobId, @"\/games\/(\d+)\/").Groups[1].Value;
+
+                account.SetField("SavedPlaceId", SavedPlace);
+                account.SetField("SavedJobId", JobId);
+            }
+        }
+
+        #endregion
+
+        #region Selected accounts
+
+        private void SetAlias_Click(object sender, RoutedEventArgs e)
+        {
+            foreach (Account account in Selected)
+                account.Alias = AliasBox.Text;
+
+            ShowSelection();
+        }
+
+        private void SetDescription_Click(object sender, RoutedEventArgs e)
+        {
+            foreach (Account account in Selected)
+                account.Description = DescriptionBox.Text;
+        }
+
+        private void CopyLines(Func<Account, string> Line)
+        {
+            if (Selected.Count > 0) Ui.Copy(string.Join("\n", Selected.Select(Line)));
+        }
+
+        private void CopyUsername_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.Username);
+        private void CopyPassword_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.Password);
+        private void CopyCombo_Click(object sender, RoutedEventArgs e) => CopyLines(account => $"{account.Username}:{account.Password}");
+        private void CopyProfile_Click(object sender, RoutedEventArgs e) => CopyLines(account => $"https://www.roblox.com/users/{account.UserID}/profile");
+        private void CopyUserId_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.UserID.ToString());
+        private void CopySecurityToken_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.SecurityToken);
+        private void CopyGroup_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.Group);
+
+        private void MoveToGroup_Click(object sender, RoutedEventArgs e)
+        {
+            if (Selected.Count == 0) return;
+
+            string GroupName = InputDialog.Ask("Group name", "Move Account to Group", Selected[0].Group);
+
+            if (GroupName == null) return; // cancelled
+            if (string.IsNullOrWhiteSpace(GroupName)) GroupName = "Default";
+
+            foreach (Account account in Selected)
+                account.Group = GroupName.Trim();
+
+            AccountManager.RaiseAccountsChanged();
+            AccountManager.SaveAccounts();
+        }
+
+        private void ToggleGroups_Click(object sender, RoutedEventArgs e)
+        {
+            ShowGroups = !ShowGroups;
+
+            AccountManager.General.Set("ShowGroups", ShowGroups ? "true" : "false");
+            AccountManager.SaveSettings();
+
+            ApplyViewSettings();
+        }
+
+        private void GroupsHelp_Click(object sender, RoutedEventArgs e) =>
+            MessageBox.Show("Groups can be sorted by naming them a number then whatever you want.\nFor example: You can put Group Apple on top by naming it '001 Apple' or '1Apple'.\nThe numbers will be hidden from the name but will be correctly sorted depending on the number.\nAccounts can also be dragged into groups.", "Groups", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+        private void About_Click(object sender, RoutedEventArgs e) =>
+            MessageBox.Show("Roblox Account Manager created by ic3w0lf under the GNU GPLv3 license.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+        private void OpenBrowser_Click(object sender, RoutedEventArgs e)
+        {
+            if (!NeedSelection()) return;
+
+            foreach (Account account in Selected)
+                new AccountBrowser(account);
+        }
+
+        private void OpenBrowserUrl_Click(object sender, RoutedEventArgs e)
+        {
+            if (!NeedSelection()) return;
+
+            if (Uri.TryCreate(InputDialog.Ask("URL", "Open Browser"), UriKind.Absolute, out Uri Link))
+                foreach (Account account in Selected)
+                    new AccountBrowser(account, Link.ToString(), string.Empty);
+        }
+
+        private void OpenBrowserUrlScript_Click(object sender, RoutedEventArgs e)
+        {
+            if (!NeedSelection()) return;
+
+            if (!Utilities.YesNoPrompt("Warning", "Your accounts may be at risk using this feature", "Do not paste in javascript unless you know what it does, your account's cookies can easily be logged through javascript.\n\nPress Yes to continue", true)) return;
+
+            if (!Uri.TryCreate(InputDialog.Ask("URL", "Open Browser"), UriKind.Absolute, out Uri Link)) return;
+
+            string Script = InputDialog.Ask("JavaScript", "Open Browser", Kind: InputKind.Block);
+
+            if (Script == null) return;
+
+            foreach (Account account in Selected)
+                new AccountBrowser(account, Link.ToString(), Script);
+        }
+
+        private void OpenBrowserJoinGroup_Click(object sender, RoutedEventArgs e)
+        {
+            if (!NeedSelection()) return;
+
+            if (Uri.TryCreate(InputDialog.Ask("Group link", "Join Group"), UriKind.Absolute, out Uri Link))
+                foreach (Account account in Selected)
+                    new AccountBrowser(account, Link.ToString(), PostNavigation: Browser => Browser.WaitAndClick("#group-join-button", 12000));
+        }
+
+        private void Utilities_Click(object sender, RoutedEventArgs e)
+        {
+            if (AccountManager.SelectedAccount == null)
+            {
+                MessageBox.Show("Select a single account first.", "Account Utilities", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            AccountUtilitiesDialog.ShowFor(Window.GetWindow(this));
+        }
+
+        private async void QuickLogIn_Click(object sender, RoutedEventArgs e)
+        {
+            Account Target = AccountManager.SelectedAccount;
+
+            if (Target == null) return;
+
+            if (!Utilities.YesNoPrompt("Quick Log In", "Only enter codes that you requested\nNever enter another user's code", "Do you understand?", SaveIfNo: false))
+                return;
+
+            if (Ui.ClipboardText() is string ClipCode && ClipCode.Length == 6 && await Target.QuickLogIn(ClipCode))
+                return;
+
+            string Code = InputDialog.Ask("Code", "Quick Log In");
+
+            if (Code == null) return;
+
+            if (Code.Length != 6) { MessageBox.Show("Quick Log In codes requires 6 characters", "Quick Log In", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+
+            await Target.QuickLogIn(Code);
+        }
+
+        private void DumpDetails_Click(object sender, RoutedEventArgs e) => AccountManager.DumpDetails(Selected);
+
+        private void ViewFields_Click(object sender, RoutedEventArgs e)
+        {
+            if (AccountManager.SelectedAccount != null) AccountFieldsDialog.ShowFor(AccountManager.SelectedAccount, Window.GetWindow(this));
+        }
+
+        private async void CopyAuthTicket_Click(object sender, RoutedEventArgs e)
+        {
+            List<Account> Targets = Selected.ToList();
+
+            if (Targets.Count == 0) return;
+
+            // Fetching a ticket is a web request per account.
+            List<string> Tickets = await Task.Run(() => Targets.Select(account => account.GetAuthTicket(out string Ticket) ? (Targets.Count == 1 ? Ticket : $"{account.Username}:{Ticket}") : null).Where(Line => Line != null).ToList());
+
+            if (Tickets.Count > 0) Ui.Copy(string.Join("\n", Tickets));
+        }
+
+        private async void CopyPlayerLink_Click(object sender, RoutedEventArgs e)
+        {
+            Account Target = AccountManager.SelectedAccount;
+
+            if (Target == null) return;
+
+            string Ticket = await Task.Run(() => Target.GetAuthTicket(out string Fetched) ? Fetched : null);
+
+            if (Ticket == null) return;
+
+            string PlaceId = AccountManager.CurrentPlaceId, JobId = AccountManager.CurrentJobId;
+            bool NoJobId = string.IsNullOrEmpty(JobId);
+            double LaunchTime = Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
+
+            Random r = new Random();
+
+            Ui.Copy(string.Format("<roblox-player://1/1+launchmode:play+gameinfo:{0}+launchtime:{4}+browsertrackerid:{5}+placelauncherurl:https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{3}&placeId={1}{2}+robloxLocale:en_us+gameLocale:en_us>", Ticket, PlaceId, NoJobId ? "" : ("&gameId=" + JobId), NoJobId ? "" : "Job", LaunchTime, r.Next(100000, 130000).ToString() + r.Next(100000, 900000).ToString()));
+        }
+
+        private async void CopyAppLink_Click(object sender, RoutedEventArgs e)
+        {
+            Account Target = AccountManager.SelectedAccount;
+
+            if (Target == null) return;
+
+            string Ticket = await Task.Run(() => Target.GetAuthTicket(out string Fetched) ? Fetched : null);
+
+            if (Ticket == null) return;
+
+            double LaunchTime = Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
+
+            Random r = new Random();
+
+            Ui.Copy(string.Format("<roblox-player://1/1+launchmode:app+gameinfo:{0}+launchtime:{1}+browsertrackerid:{2}+robloxLocale:en_us+gameLocale:en_us>", Ticket, LaunchTime, r.Next(500000, 600000).ToString() + r.Next(10000, 90000).ToString()));
+        }
+
+        private void PerformanceEnable_Click(object sender, RoutedEventArgs e) => PerformanceActions.SetEnabled(Selected.ToList(), true);
+        private void PerformanceDisable_Click(object sender, RoutedEventArgs e) => PerformanceActions.SetEnabled(Selected.ToList(), false);
+        private void PerformanceAdvanced_Click(object sender, RoutedEventArgs e) => PerformanceActions.EditAccounts(Selected.ToList(), Window.GetWindow(this));
+        private void PerformanceOpen_Click(object sender, RoutedEventArgs e) => MainWindow.Instance.Navigate(AppPage.Performance);
+
+        private void AddToControl_Click(object sender, RoutedEventArgs e)
+        {
+            if (!NeedSelection()) return;
+
+            NexusServer.Start();
+
+            if (!NexusServer.Running) return;
+
+            NexusServer.AddAccounts(Selected.ToList());
+
+            MainWindow.Instance.Navigate(AppPage.Control);
+        }
+
+        #endregion
+
+        /// <summary>
+        /// Orders the list: by group when groups are shown, then by the clicked column if any, then by the saved order.
+        /// </summary>
+        private sealed class AccountOrder : IComparer
+        {
+            private readonly Dictionary<Account, int> Position = new Dictionary<Account, int>();
+
+            public bool GroupFirst, Descending;
+            public string Column;
+
+            public void Rebuild(List<Account> Source)
+            {
+                Position.Clear();
+
+                Account[] Snapshot = Source.ToArray();
+
+                for (int i = 0; i < Snapshot.Length; i++)
+                    if (Snapshot[i] != null) Position[Snapshot[i]] = i;
+            }
+
+            private int PositionOf(Account Row) => Row != null && Position.TryGetValue(Row, out int Index) ? Index : int.MaxValue;
+
+            public int ByPosition(Account Left, Account Right) => PositionOf(Left).CompareTo(PositionOf(Right));
+
+            public int Compare(object X, object Y)
+            {
+                Account Left = X as Account, Right = Y as Account;
+
+                if (Left == null || Right == null) return Left == Right ? 0 : Left == null ? -1 : 1;
+
+                int Result;
+
+                if (GroupFirst && (Result = string.Compare(Left.Group, Right.Group, StringComparison.CurrentCulture)) != 0) return Result;
+
+                if (Column != null)
+                {
+                    switch (Column)
+                    {
+                        case "Alias": Result = string.Compare(Left.Alias, Right.Alias, StringComparison.CurrentCultureIgnoreCase); break;
+                        case "Description": Result = string.Compare(Left.Description, Right.Description, StringComparison.CurrentCultureIgnoreCase); break;
+                        case "LastUse": Result = Left.LastUse.CompareTo(Right.LastUse); break;
+                        default: Result = string.Compare(Left.Username, Right.Username, StringComparison.CurrentCultureIgnoreCase); break;
+                    }
+
+                    if (Result != 0) return Descending ? -Result : Result;
+                }
+
+                return ByPosition(Left, Right);
+            }
+        }
+    }
+}

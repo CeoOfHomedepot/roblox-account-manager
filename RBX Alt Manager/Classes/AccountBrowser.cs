@@ -1,5 +1,5 @@
-﻿using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
@@ -13,7 +13,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using System.Windows;
+using RBX_Alt_Manager.UI;
 
 namespace RBX_Alt_Manager.Classes
 {
@@ -34,9 +35,12 @@ namespace RBX_Alt_Manager.Classes
 
         private const string ProfilePrefix = "ram";
 
+        private static readonly System.Windows.Media.Brush PageBackground = Ui.Frozen(25, 27, 29); // matches Roblox's dark pages while they load
+
         private static Dictionary<int, Vector2> ScreenGrid;
 
-        private Form Window;
+        private Window Window;
+        private bool WindowClosed;
         private WebView2 View;
         private NetworkCredential ProxyCredential;
         private string Password;
@@ -47,7 +51,7 @@ namespace RBX_Alt_Manager.Classes
         public Vector2 Size = new Vector2(880, 740), Position;
         public int Index = -1;
 
-        public bool IsOpen => Window != null && !Window.IsDisposed && View?.CoreWebView2 != null;
+        public bool IsOpen => Window != null && !WindowClosed && View?.CoreWebView2 != null;
 
         public AccountBrowser() { }
 
@@ -152,28 +156,28 @@ namespace RBX_Alt_Manager.Classes
             if (Index >= 0 && ScreenGrid != null && ScreenGrid.Count > 0)
                 Position = ScreenGrid[Index % ScreenGrid.Count];
             else
-                Position = new Vector2(Screen.PrimaryScreen.WorkingArea.Width / 2 - (Size.X / 2), Screen.PrimaryScreen.WorkingArea.Height / 2 - (Size.Y / 2));
+                Position = new Vector2((float)(SystemParameters.WorkArea.Left + SystemParameters.WorkArea.Width / 2 - Size.X / 2), (float)(SystemParameters.WorkArea.Top + SystemParameters.WorkArea.Height / 2 - Size.Y / 2));
 
             string ProxyServer = await PickProxy();
 
             UsingProxy = !string.IsNullOrEmpty(ProxyServer);
 
-            Window = new Form
+            Window = new Window
             {
-                Text = "Roblox Account Manager",
-                Icon = AccountManager.Instance?.Icon,
-                StartPosition = FormStartPosition.Manual,
-                Location = new System.Drawing.Point((int)Position.X, (int)Position.Y),
-                ClientSize = new System.Drawing.Size((int)Size.X, (int)Size.Y),
-                BackColor = System.Drawing.Color.FromArgb(25, 27, 29)
+                Title = "Roblox Account Manager",
+                Icon = Ui.AppIcon,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = Position.X,
+                Top = Position.Y,
+                Width = Size.X,
+                Height = Size.Y,
+                Background = PageBackground
             };
 
-            View = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Window.BackColor };
+            View = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(25, 27, 29) };
 
-            Window.Controls.Add(View);
-            Window.FormClosed += (s, e) => CleanUp();
-
-            AccountManager.SetDarkBar(Window.Handle);
+            Window.Content = View;
+            Window.Closed += (s, e) => { WindowClosed = true; CleanUp(); };
 
             Window.Show();
 
@@ -190,7 +194,7 @@ namespace RBX_Alt_Manager.Classes
 
             View.CoreWebView2.Settings.IsPasswordAutosaveEnabled = false;
             View.CoreWebView2.Settings.IsGeneralAutofillEnabled = false;
-            View.CoreWebView2.DocumentTitleChanged += (s, e) => { if (IsOpen) Window.Text = $"{View.CoreWebView2.DocumentTitle} - Roblox Account Manager"; };
+            View.CoreWebView2.DocumentTitleChanged += (s, e) => { if (IsOpen) Window.Title = $"{View.CoreWebView2.DocumentTitle} - Roblox Account Manager"; };
             View.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; if (IsOpen) View.CoreWebView2.Navigate(e.Uri); }; // keep popups inside the isolated profile
 
             if (ProxyCredential != null)
@@ -381,8 +385,8 @@ namespace RBX_Alt_Manager.Classes
 
         public void Close()
         {
-            if (Window != null && !Window.IsDisposed)
-                Window.InvokeIfRequired(() => Window.Close());
+            if (Window != null && !WindowClosed)
+                Ui.Invoke(() => { if (!WindowClosed) Window.Close(); });
         }
 
         private void CleanUp()
@@ -391,6 +395,8 @@ namespace RBX_Alt_Manager.Classes
             try { View?.Dispose(); } catch { }
 
             View = null;
+
+            if (Window != null) Window.Content = null;
         }
 
         /// <summary>
@@ -453,8 +459,8 @@ namespace RBX_Alt_Manager.Classes
         {
             ScreenGrid = new Dictionary<int, Vector2>();
 
-            for (int x = 0; x < SystemInformation.VirtualScreen.Width; x += (int)Size.X)
-                for (int y = 0; y < SystemInformation.VirtualScreen.Height - (Size.Y / 2); y += (int)Size.Y)
+            for (int x = 0; x < SystemParameters.VirtualScreenWidth; x += (int)Size.X)
+                for (int y = 0; y < SystemParameters.VirtualScreenHeight - (Size.Y / 2); y += (int)Size.Y)
                     ScreenGrid.Add(ScreenGrid.Count, new Vector2(x, y));
         }
     }

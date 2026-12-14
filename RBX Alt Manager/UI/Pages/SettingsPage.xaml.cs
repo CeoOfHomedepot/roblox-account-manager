@@ -1,0 +1,463 @@
+using Microsoft.Win32;
+using RBX_Alt_Manager.Classes;
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+
+namespace RBX_Alt_Manager.UI
+{
+    /// <summary>
+    /// Every setting, grouped into tabs. A setting is saved the moment it is changed.
+    /// The rows are built in code, one line per setting, and only for a tab that has actually been opened.
+    /// </summary>
+    public partial class SettingsPage : UserControl
+    {
+        private const string RunKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+        private const string RunValueName = "Roblox Account Manager";
+
+        private static IniSection General => AccountManager.General;
+        private static IniSection Developer => AccountManager.Developer;
+        private static IniSection WebServer => AccountManager.WebServer;
+        private static IniSection Watcher => AccountManager.Watcher;
+
+        public SettingsPage()
+        {
+            InitializeComponent();
+
+            string[] Arguments = Environment.GetCommandLineArgs(); // "-tab Watcher" opens straight to a tab
+            int Flag = Array.FindIndex(Arguments, Argument => string.Equals(Argument, "-tab", StringComparison.OrdinalIgnoreCase));
+
+            if (Flag >= 0 && Flag + 1 < Arguments.Length)
+                foreach (TabItem Tab in Tabs.Items)
+                    if (string.Equals(Tab.Tag as string, Arguments[Flag + 1], StringComparison.OrdinalIgnoreCase))
+                        Tabs.SelectedItem = Tab;
+
+            BuildSelected();
+        }
+
+        private void Tabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (e.OriginalSource is TabControl) BuildSelected(); // combo boxes inside a tab raise this event too
+        }
+
+        private void BuildSelected()
+        {
+            if (!(Tabs?.SelectedItem is TabItem Tab) || Tab.Content != null) return; // Tabs is still null while the XAML is being read
+
+            StackPanel Body = new StackPanel { Margin = new Thickness(0, 12, 16, 8) };
+
+            switch (Tab.Tag as string)
+            {
+                case "General": BuildGeneral(Body); break;
+                case "Launching": BuildLaunching(Body); break;
+                case "Watcher": BuildWatcher(Body); break;
+                case "Developer": BuildDeveloper(Body); break;
+            }
+
+            Grid Frame = new Grid(); // one column with a maximum width keeps every tab's cards the same width, against the left edge
+
+            Frame.ColumnDefinitions.Add(new ColumnDefinition { MaxWidth = 780 });
+            Frame.Children.Add(Body);
+
+            Tab.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = Frame };
+        }
+
+        #region Tabs
+
+        private void BuildGeneral(StackPanel Body)
+        {
+            StackPanel Look = Section(Body, "Appearance");
+
+            ComboBox Theme = new ComboBox { Width = 150, ItemsSource = AppTheme.Modes, SelectedItem = AppTheme.Current };
+            Theme.SelectionChanged += (s, e) => { if (Theme.SelectedItem is string Mode) AppTheme.Set(Mode); };
+            Row(Look, "Theme", "Dark, light, or System to follow Windows.", Theme);
+
+            Toggle(Look, "Show account presence", "A dot next to each account shows whether it is online, in a game or in Studio.", General, "ShowPresence", On => AccountManager.RaiseAccountsChanged());
+            Number(Look, "Presence refresh (minutes)", "How often presence is checked for the accounts on screen.", General, "PresenceUpdateRate", 1, 9999, 5);
+            Toggle(Look, "Hide the aging alert", "The yellow and red dots on accounts that have not been used for 20 days or more.", General, "DisableAgingAlert", On => AccountManager.RaiseAccountsChanged());
+            Toggle(Look, "Do not load images", "Game and avatar pictures are not downloaded, which uses less memory.", General, "DisableImages");
+
+            StackPanel Accounts = Section(Body, "Accounts");
+
+            Toggle(Accounts, "Save passwords", "Keep the password when an account is added by logging in.", General, "SavePasswords");
+            Toggle(Accounts, "Refresh cookies automatically", "Keeps accounts from expiring. Warning: this logs the account out of its other sessions.", General, "AutoCookieRefresh",
+                On => AccountManager.Instance.SetCookieRefresh(On));
+
+            StackPanel App = Section(Body, "This app");
+
+            CheckBox Startup = Switch(StartsWithWindows());
+            Startup.Click += (s, e) => Startup.IsChecked = SetStartsWithWindows(Startup.IsChecked == true);
+            Row(App, "Run when Windows starts", null, Startup);
+
+            Toggle(App, "Release memory while in the background", "Hands unused memory back to Windows shortly after you switch to another program.", General, "TrimMemoryWhenIdle",
+                On => { if (On) MemoryTrimmer.Start(); else MemoryTrimmer.Stop(); });
+            Toggle(App, "Draw the interface with the graphics card", "Smoother scrolling and animation, but uses roughly 25 MB more memory. Takes effect the next time the app starts.", General, "HardwareRendering");
+            Toggle(App, "Low-memory browser windows", "Browser windows run without GPU acceleration, which uses roughly 20% less memory.", General, "BrowserLowMemory");
+        }
+
+        private void BuildLaunching(StackPanel Body)
+        {
+            StackPanel Launch = Section(Body, "Launching accounts");
+
+            Toggle(Launch, "Multi Roblox", "Allows more than one Roblox client to be open at the same time.", General, "EnableMultiRbx", On =>
+            {
+                if (!AccountManager.Instance.UpdateMultiRoblox())
+                    MessageBox.Show("Roblox is currently running, multi roblox will not work if roblox is open.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            });
+            Toggle(Launch, "Hide the multi Roblox alert", "Do not warn at start-up when Roblox is already open.", General, "HideRbxAlert");
+
+            NumberBox Delay = null;
+
+            Toggle(Launch, "Async launching", "When several accounts are launched, wait until each one has opened before starting the next, instead of waiting a fixed time.", General, "AsyncJoin",
+                On => Delay.IsEnabled = !On);
+            Delay = Number(Launch, "Launch delay (seconds)", "The fixed wait between accounts when async launching is off.", General, "AccountJoinDelay", 0, 60, 8);
+            Delay.IsEnabled = !General.Get<bool>("AsyncJoin");
+
+            Toggle(Launch, "Close the account's old client first", "Launching an account that is already in a game closes its running Roblox client before the new one opens.", General, "AutoCloseLastProcess");
+
+            StackPanel Servers = Section(Body, "Servers");
+
+            Toggle(Servers, "Shuffle chooses the lowest server", "With shuffle on, join the emptiest server instead of a random one.", General, "ShuffleChoosesLowestServer");
+            Text(Servers, "Region format", "How a server's region is written in the Servers list. Fields such as <city> and <countryCode> come from ip-api.com.", General, "ServerRegionFormat", 220,
+                Comment: "Visit http://ip-api.com/json to see available format options");
+            Number(Servers, "Recent games to remember", null, General, "MaxRecentGames", 1, 30, 8);
+
+            StackPanel Client = Section(Body, "Roblox client");
+
+            CheckBox Unlock = Toggle(Client, "Unlock FPS", "Sets the frame rate limit below in Roblox's client settings when an account is launched.", General, "UnlockFPS");
+            Number(Client, "Max FPS", null, General, "MaxFPSValue", 5, 9999, 120);
+
+            StackPanel Buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            Button Choose = new Button { Content = "Choose file..." };
+            Button Clear = new Button { Content = "Clear", Margin = new Thickness(8, 0, 0, 0) };
+            Buttons.Children.Add(Choose);
+            Buttons.Children.Add(Clear);
+
+            TextBlock State = Row(Client, "Custom ClientAppSettings", null, Buttons);
+
+            void ShowCustom()
+            {
+                bool Active = General.Exists("CustomClientSettings") && File.Exists(General.Get("CustomClientSettings"));
+
+                State.Text = Active ? "In use: " + Path.GetFileName(General.Get("CustomClientSettings")) + ". This replaces the Unlock FPS setting." : "Use your own ClientAppSettings.json instead of the Unlock FPS setting.";
+                State.Visibility = Visibility.Visible;
+                Unlock.IsEnabled = !Active;
+                Clear.IsEnabled = Active;
+            }
+
+            Choose.Click += (s, e) =>
+            {
+                OpenFileDialog Picker = new OpenFileDialog { Title = "Choose a ClientAppSettings file", Filter = "JSON files (*.json)|*.json|All files (*.*)|*.*" };
+
+                if (Picker.ShowDialog(Window.GetWindow(this)) != true) return;
+
+                try
+                {
+                    if (!File.ReadAllText(Picker.FileName).TryParseJson<object>(out _))
+                    {
+                        MessageBox.Show("Invalid file selected, make sure it contains valid JSON", "Settings", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+
+                    string Copy = Path.Combine(Environment.CurrentDirectory, "CustomClientAppSettings.json");
+
+                    if (!string.Equals(Path.GetFullPath(Picker.FileName), Copy, StringComparison.OrdinalIgnoreCase))
+                        File.Copy(Picker.FileName, Copy, true);
+
+                    General.Set("CustomClientSettings", Copy);
+                    AccountManager.SaveSettings();
+                }
+                catch (Exception x) { MessageBox.Show($"Could not use that file.\n\n{x.Message}", "Settings", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+
+                ShowCustom();
+            };
+
+            Clear.Click += (s, e) =>
+            {
+                General.RemoveProperty("CustomClientSettings");
+                AccountManager.SaveSettings();
+
+                ShowCustom();
+            };
+
+            ShowCustom();
+        }
+
+        private void BuildWatcher(StackPanel Body)
+        {
+            StackPanel Main = Section(Body, "Roblox Watcher", "Keeps an eye on running Roblox clients through their log files and can close the ones that are stuck or misbehaving.");
+
+            CheckBox Enabled = Switch(WatcherControl.Enabled);
+            Enabled.Click += (s, e) =>
+            {
+                try { Enabled.IsChecked = WatcherControl.SetEnabled(Enabled.IsChecked == true); }
+                catch (Exception x)
+                {
+                    Enabled.IsChecked = WatcherControl.Enabled;
+
+                    MessageBox.Show($"Could not start the watcher.\n\n{x.Message}", "Roblox Watcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
+            Row(Main, "Enable Roblox Watcher", "Uses SysInternals Handle, which asks you to accept its licence the first time.", Enabled);
+
+            NumberBox Scan = NumberBoxFor(1, 600, WatcherControl.ScanIntervalSeconds);
+            Scan.ValueChanged += (s, e) => WatcherControl.SetScanInterval((int)Scan.Value);
+            Row(Main, "Scan interval (seconds)", "How often to look for new Roblox clients.", Scan);
+
+            NumberBox Read = NumberBoxFor(50, 3000, WatcherControl.ReadIntervalMs);
+            Read.ValueChanged += (s, e) => WatcherControl.SetReadInterval((int)Read.Value);
+            Row(Main, "Read interval (ms)", "How often each client's log is read.", Read);
+
+            StackPanel Close = Section(Body, "Close Roblox when");
+
+            Toggle(Close, "The beta home menu is detected", "Closes a client that has dropped out of the game to Roblox's home screen.", Watcher, "ExitOnBeta");
+            Toggle(Close, "Verify the closing signal", "Games can print anything to Roblox's logs, including the text used to detect the home menu. This checks that the signal is real.", Watcher, "VerifyDataModel",
+                On => RobloxWatcher.VerifyDataModel = On);
+
+            Toggle(Close, "There is no connection to the server", "Closes a client that has stayed disconnected for longer than the time below.", Watcher, "ExitIfNoConnection", On =>
+            {
+                if (On && !Watcher.Exists("NoConnectionTimeout")) // the timeout only counts once it has been saved
+                {
+                    Watcher.Set("NoConnectionTimeout", "60");
+                    AccountManager.SaveSettings();
+                }
+            });
+            Number(Close, "Disconnected for (seconds)", null, Watcher, "NoConnectionTimeout", 10, 3600, 60);
+
+            Toggle(Close, "Its memory is too low", "A client using very little memory has usually crashed or frozen.", Watcher, "CloseRbxMemory", On => RobloxWatcher.CloseIfMemoryLow = On);
+            Number(Close, "Less than (MB)", null, Watcher, "MemoryLowValue", 20, 1000, 200, Value => RobloxWatcher.MemoryLowValue = (int)Value);
+
+            Toggle(Close, "Its window title is wrong", "Closes a client whose window title is not the text below.", Watcher, "CloseRbxWindowTitle", On => RobloxWatcher.CloseIfWindowTitle = On);
+            Text(Close, "Expected window title", null, Watcher, "ExpectedWindowTitle", 180, Value => RobloxWatcher.ExpectedWindowTitle = Value);
+
+            StackPanel Other = Section(Body, "Other");
+
+            Toggle(Other, "Ignore clients that were already open", "Clients that were running before the account manager started are left alone.", Watcher, "IgnoreExistingProcesses",
+                On => RobloxWatcher.IgnoreExistingProcesses = On);
+            Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time.", Watcher, "SaveWindowPositions",
+                On => RobloxWatcher.RememberWindowPositions = On);
+
+            Button Logs = new Button { Content = "Open folder" };
+            Logs.Click += (s, e) =>
+            {
+                string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "logs");
+
+                if (Directory.Exists(Folder)) Process.Start("explorer.exe", $"\"{Folder}\"");
+                else MessageBox.Show("Roblox has not written any logs on this PC yet.", "Roblox Watcher", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+            Row(Other, "Roblox logs", "The log files the watcher reads.", Logs);
+        }
+
+        private void BuildDeveloper(StackPanel Body)
+        {
+            StackPanel Mode = Section(Body, "Developer");
+
+            Toggle(Mode, "Developer mode", "Adds a Developer menu to the account list's right-click menu.", Developer, "DevMode");
+
+            StackPanel Launch = Section(Body, "Launch options", "These last until the account manager is closed.");
+
+            CheckBox Teleport = Switch(AccountManager.IsTeleport);
+            Teleport.Click += (s, e) => AccountManager.IsTeleport = Teleport.IsChecked == true;
+            Row(Launch, "Launch as a teleport", "Tells Roblox the join is a teleport from another place.", Teleport);
+
+            CheckBox OldJoin = Switch(AccountManager.UseOldJoin);
+            OldJoin.Click += (s, e) => AccountManager.UseOldJoin = OldJoin.IsChecked == true;
+            Row(Launch, "Use the old join method", "Starts RobloxPlayerBeta directly from its version folder instead of through the roblox-player link.", OldJoin);
+
+            TextBox Version = new TextBox { Width = 220, Text = AccountManager.CurrentVersion ?? string.Empty };
+            Version.TextChanged += (s, e) => { if (Version.Text.Trim().Length > 0) AccountManager.CurrentVersion = Version.Text.Trim(); };
+            Row(Launch, "Roblox version", "The version folder the old join method starts, for example version-0123456789abcdef.", Version);
+
+            StackPanel Server = Section(Body, "Local web server", "Lets other programs on this PC control the account manager. The web server and its port need a restart to change.");
+
+            Toggle(Server, "Enable the web server", null, Developer, "EnableWebServer",
+                On => MessageBox.Show("Roblox Account Manager must be restarted to enable this setting", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
+            Number(Server, "Port", null, WebServer, "WebServerPort", 1, 65535, 7963);
+
+            TextBox Password = null;
+
+            Password = Text(Server, "Password", "At least 6 characters: letters, numbers and spaces only. Do not reuse a real password.", WebServer, "Password", 220, Value =>
+            {
+                string Cleaned = Regex.Replace(Value, "[^0-9a-zA-Z ]", string.Empty);
+
+                if (Cleaned == Value) return;
+
+                int Caret = Math.Max(0, Password.CaretIndex - (Value.Length - Cleaned.Length));
+
+                Password.Text = Cleaned; // comes straight back through here, clean, and is saved then
+                Password.CaretIndex = Math.Min(Caret, Cleaned.Length);
+            });
+
+            Toggle(Server, "Every request requires the password", null, WebServer, "EveryRequestRequiresPassword");
+            Toggle(Server, "Allow GetCookie", "Hands out account cookies. Anything that can reach the web server can then take over your accounts.", WebServer, "AllowGetCookie");
+            Toggle(Server, "Allow GetAccounts", null, WebServer, "AllowGetAccounts");
+            Toggle(Server, "Allow LaunchAccount", null, WebServer, "AllowLaunchAccount");
+            Toggle(Server, "Allow account modification methods", null, WebServer, "AllowAccountEditing");
+            Toggle(Server, "Allow external connections", "Accept requests from other devices on your network, not just this PC.", WebServer, "AllowExternalConnections",
+                On => MessageBox.Show("Roblox Account Manager must be restarted to enable this setting\n\nThis setting requires admin privileges", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
+        }
+
+        #endregion
+
+        #region Row builders
+
+        private Style Shared(string Key) => (Style)FindResource(Key);
+
+        /// <summary>Adds a titled card to a tab and returns the panel its rows go into.</summary>
+        private StackPanel Section(StackPanel Body, string Title, string About = null)
+        {
+            Body.Children.Add(new TextBlock { Text = Title, Style = Shared("SectionTitle"), Margin = new Thickness(2, Body.Children.Count == 0 ? 0 : 20, 0, About == null ? 8 : 2) });
+
+            if (About != null) Body.Children.Add(new TextBlock { Text = About, Style = Shared("Hint"), Margin = new Thickness(2, 0, 0, 8) });
+
+            StackPanel Rows = new StackPanel();
+
+            Body.Children.Add(new Border { Style = Shared("Card"), Padding = new Thickness(16, 4, 16, 4), Child = Rows });
+
+            return Rows;
+        }
+
+        /// <summary>Adds one setting: its name and explanation on the left, its control on the right. Returns the explanation's text block.</summary>
+        private TextBlock Row(StackPanel Rows, string Title, string About, FrameworkElement Control)
+        {
+            if (Rows.Children.Count > 0) Rows.Children.Add(new Border { Style = Shared("Divider"), Margin = new Thickness(0) });
+
+            DockPanel Line = new DockPanel { Style = Shared("SettingRow") };
+
+            Control.VerticalAlignment = VerticalAlignment.Center;
+            Control.Margin = new Thickness(20, 0, 0, 0);
+            DockPanel.SetDock(Control, Dock.Right);
+            Line.Children.Add(Control);
+
+            StackPanel Words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 9, 0, 9) };
+            TextBlock Hint = new TextBlock { Text = About ?? string.Empty, Style = Shared("Hint"), Margin = new Thickness(0, 1, 0, 0), Visibility = About == null ? Visibility.Collapsed : Visibility.Visible };
+
+            Words.Children.Add(new TextBlock { Text = Title, Style = Shared("FieldLabel"), TextWrapping = TextWrapping.Wrap });
+            Words.Children.Add(Hint);
+            Line.Children.Add(Words);
+
+            Rows.Children.Add(Line);
+
+            return Hint;
+        }
+
+        // The theme gives a check box room for a caption; a bare one in a row has none.
+        private static CheckBox Switch(bool On) => new CheckBox { IsChecked = On, MinWidth = 0, Padding = new Thickness(0) };
+
+        /// <summary>An on/off setting stored as true/false.</summary>
+        private CheckBox Toggle(StackPanel Rows, string Title, string About, IniSection Store, string Key, Action<bool> Changed = null)
+        {
+            CheckBox Box = Switch(Store.Get<bool>(Key));
+
+            Box.Click += (s, e) =>
+            {
+                bool On = Box.IsChecked == true;
+
+                Store.Set(Key, On ? "true" : "false");
+                AccountManager.SaveSettings();
+
+                Changed?.Invoke(On);
+            };
+
+            Row(Rows, Title, About, Box);
+
+            return Box;
+        }
+
+        private static NumberBox NumberBoxFor(decimal Minimum, decimal Maximum, decimal Value) => new NumberBox { Width = 96, Maximum = Maximum, Minimum = Minimum, Value = Value };
+
+        /// <summary>A whole-number setting. A saved value outside the range is shown clamped but only rewritten when it is changed here.</summary>
+        private NumberBox Number(StackPanel Rows, string Title, string About, IniSection Store, string Key, decimal Minimum, decimal Maximum, decimal Fallback, Action<decimal> Changed = null)
+        {
+            decimal Saved = decimal.TryParse(Store.Get(Key), NumberStyles.Float, CultureInfo.InvariantCulture, out decimal Parsed) ? Parsed : Fallback;
+
+            NumberBox Box = NumberBoxFor(Minimum, Maximum, Saved);
+
+            Box.ValueChanged += (s, e) =>
+            {
+                Store.Set(Key, Box.Value.ToString(CultureInfo.InvariantCulture));
+                AccountManager.SaveSettings();
+
+                Changed?.Invoke(Box.Value);
+            };
+
+            Row(Rows, Title, About, Box);
+
+            return Box;
+        }
+
+        /// <summary>A text setting. It takes effect as it is typed and is written to disk when the box is left.</summary>
+        private TextBox Text(StackPanel Rows, string Title, string About, IniSection Store, string Key, double Width, Action<string> Changed = null, string Comment = null)
+        {
+            TextBox Box = new TextBox { Width = Width, Text = Store.Get(Key) ?? string.Empty };
+
+            Box.TextChanged += (s, e) =>
+            {
+                Store.Set(Key, Box.Text, Comment);
+
+                Changed?.Invoke(Box.Text);
+            };
+            Box.LostKeyboardFocus += (s, e) => AccountManager.SaveSettings();
+            Box.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) AccountManager.SaveSettings(); };
+
+            Row(Rows, Title, About, Box);
+
+            return Box;
+        }
+
+        #endregion
+
+        #region Run at start-up
+
+        private static bool StartsWithWindows()
+        {
+            try
+            {
+                using (RegistryKey Run = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
+                {
+                    if (!(Run?.GetValue(RunValueName) is string Registered)) return false;
+
+                    if (!string.Equals(Registered, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) // the app was moved: point Windows at where it is now
+                        Run.SetValue(RunValueName, Environment.ProcessPath);
+
+                    return true;
+                }
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Could not read the start-up entry: {x.Message}");
+
+                return false;
+            }
+        }
+
+        private static bool SetStartsWithWindows(bool On)
+        {
+            try
+            {
+                using (RegistryKey Run = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
+                {
+                    if (Run == null) return false;
+
+                    if (On) Run.SetValue(RunValueName, Environment.ProcessPath);
+                    else Run.DeleteValue(RunValueName, false);
+
+                    return On;
+                }
+            }
+            catch (Exception x)
+            {
+                MessageBox.Show($"Could not change the Windows start-up entry.\n\n{x.Message}", "Settings", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+                return !On;
+            }
+        }
+
+        #endregion
+    }
+}

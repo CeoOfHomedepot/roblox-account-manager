@@ -1,8 +1,10 @@
-﻿using System.Collections.Generic;
+﻿using Newtonsoft.Json;
+using System.Collections.Generic;
+using System.ComponentModel;
 
 namespace RBX_Alt_Manager
 {
-    public class ServerData
+    public class ServerData : INotifyPropertyChanged
     {
         public string id { get; set; }
         public int maxPlayers { get; set; }
@@ -18,6 +20,17 @@ namespace RBX_Alt_Manager
         public string region;
         public string ip;
         public bool regionLoaded;
+
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        // What the Servers page shows in its columns. None of this is part of Roblox's JSON.
+        [JsonIgnore] public string Players => $"{playing}/{maxPlayers}";
+        [JsonIgnore] public string Ping => ping > 0 ? ping.ToString() : string.Empty;
+        [JsonIgnore] public string Region => region;
+        [JsonIgnore] public string Type => type;
+
+        /// <summary>Redraws this server's row after its region or ping was filled in. Safe to call from any thread.</summary>
+        public void NotifyChanged() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
 
         public ServerData()
         {

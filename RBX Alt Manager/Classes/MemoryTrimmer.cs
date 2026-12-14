@@ -1,7 +1,9 @@
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using System.Linq;
+using System.Windows;
+using System.Windows.Threading;
 
 namespace RBX_Alt_Manager.Classes
 {
@@ -22,7 +24,7 @@ namespace RBX_Alt_Manager.Classes
         private static readonly TimeSpan IdleBeforeTrim = TimeSpan.FromSeconds(15);
         private static readonly TimeSpan RepeatWhileIdle = TimeSpan.FromMinutes(5); // background timers slowly page things back in
 
-        private static Timer Checker;
+        private static DispatcherTimer Checker;
         private static DateTime LastActive = DateTime.UtcNow, LastTrim = DateTime.MinValue;
         private static bool TrimmedSinceActive;
 
@@ -30,16 +32,22 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Checker != null) return;
 
-            Checker = new Timer { Interval = CheckIntervalMs };
+            Checker = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(CheckIntervalMs) };
             Checker.Tick += (s, e) => Check();
             Checker.Start();
+        }
+
+        public static void Stop()
+        {
+            Checker?.Stop();
+            Checker = null;
         }
 
         private static void Check()
         {
             DateTime Now = DateTime.UtcNow;
 
-            if (Form.ActiveForm != null) // one of our windows is in the foreground
+            if (Application.Current != null && Application.Current.Windows.OfType<Window>().Any(Open => Open.IsActive)) // one of our windows is in the foreground
             {
                 LastActive = Now;
                 TrimmedSinceActive = false;

@@ -1,33 +1,43 @@
 using Newtonsoft.Json;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Forms;
+using System.ComponentModel;
 using System;
-using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 using WebSocketSharp.Net.WebSockets;
 using static RBX_Alt_Manager.Program;
 
 namespace RBX_Alt_Manager.Nexus
 {
-    public class ControlledAccount
+    public class ControlledAccount : INotifyPropertyChanged
     {
+        /// <summary>Raised when something the Account Control list shows changes. May come from any thread.</summary>
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        private void Changed(string Property) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(Property));
+
+        private AccountStatus _Status;
+        private string _InGameJobId;
+        private bool _IsChecked, _AutoRelaunch;
+
         [JsonIgnore] public Account LinkedAccount;
-        [JsonIgnore] public AccountStatus Status;
+        [JsonIgnore] public AccountStatus Status { get => _Status; set { _Status = value; Changed(nameof(Status)); Changed(nameof(IsOnline)); } }
+        [JsonIgnore] public bool IsOnline => _Status == AccountStatus.Online;
 
         [JsonIgnore] public DateTime LastPing;
 
-        public string Username;
+        public string Username { get; set; }
         public string AutoExecute = "";
 
         public long PlaceId;
         public string JobId;
-        [JsonIgnore] public string InGameJobId;
+        [JsonIgnore] public string InGameJobId { get => _InGameJobId; set { _InGameJobId = value; Changed(nameof(InGameJobId)); } }
         public double RelaunchDelay = 30;
 
-        public bool AutoRelaunch;
-        public bool IsChecked;
+        public bool AutoRelaunch { get => _AutoRelaunch; set { _AutoRelaunch = value; Changed(nameof(AutoRelaunch)); } }
+
+        /// <summary>Ticked in the list: commands and scripts are sent to ticked accounts.</summary>
+        public bool IsChecked { get => _IsChecked; set { _IsChecked = value; Changed(nameof(IsChecked)); } }
         public bool ClientCanReceive;
 
         [JsonIgnore] public WebSocketContext Context;
@@ -53,21 +63,19 @@ namespace RBX_Alt_Manager.Nexus
 
             this.Context = Context;
 
-            AccountControl.Instance.ContextList.Add(Context, this);
-            AccountControl.Instance.AccountsView.RefreshObject(this);
+            NexusServer.ContextList[Context] = this;
 
             Logger.Info($"{Username} has connected");
 
-            new Task(() =>
-            {
-                if (!string.IsNullOrEmpty(AutoExecute))
+            if (!string.IsNullOrEmpty(AutoExecute))
+                Task.Run(async () =>
                 {
-                    while (!ClientCanReceive)
-                        Task.Delay(80);
+                    // Wait (up to a minute) for the client's first ping, which is when it is ready to run scripts.
+                    for (int Waited = 0; !ClientCanReceive && Status == AccountStatus.Online && Waited < 750; Waited++)
+                        await Task.Delay(80);
 
-                    SendMessage("execute " + AutoExecute);
-                }
-            }).Start();
+                    if (ClientCanReceive) SendMessage("execute " + AutoExecute);
+                });
         }
 
         public void Disconnect()
@@ -77,9 +85,7 @@ namespace RBX_Alt_Manager.Nexus
             Status = AccountStatus.Offline;
             ClientCanReceive = false;
 
-            if (Context != null) AccountControl.Instance.ContextList.Remove(Context);
-            
-            AccountControl.Instance.AccountsView.RefreshObject(this);
+            if (Context != null) NexusServer.ContextList.TryRemove(Context, out _);
         }
 
         public void HandleMessage(string Message)
@@ -99,9 +105,9 @@ namespace RBX_Alt_Manager.Nexus
                     ClientCanReceive = true;
                 }
                 else if (command.Name == "Log")
-                    AccountControl.Instance.InvokeIfRequired(() => { AccountControl.Instance.LogMessage(command.Payload["Content"]); });
+                    NexusServer.LogMessage(command.Payload["Content"]);
                 else if (command.Name == "GetText")
-                    SendMessage($"ElementText:{AccountControl.Instance.GetTextFromElement(command.Payload["Name"])}");
+                    SendMessage($"ElementText:{NexusServer.GetTextFromElement(command.Payload["Name"])}");
                 else if (command.Name == "SetRelaunch" && double.TryParse(command.Payload["Seconds"], out double Delay))
                 {
                     Logger.Info($"Relaunch Delay for {Username} has been set to {Delay} through Nexus");
@@ -114,58 +120,43 @@ namespace RBX_Alt_Manager.Nexus
                 else if (command.Name == "SetJobId" && !string.IsNullOrEmpty(command.Payload["Content"]))
                     JobId = command.Payload["Content"];
                 else if (command.Name == "Echo" && !string.IsNullOrEmpty(command.Payload["Content"]))
-                    AccountControl.Instance.EmitMessage(command.Payload["Content"], true);
+                    NexusServer.EmitMessage(command.Payload["Content"], true);
                 else if (Enum.TryParse(command.Name, out CommandCreateElement elementType))
                 {
                     if (elementType != CommandCreateElement.NewLine && !(command.Payload.ContainsKey("Name") && command.Payload.ContainsKey("Content")))
                         return;
 
-                    Size size = new Size(75, 22);
-                    Padding margin = new Padding(3, 2, 3, 3);
+                    NexusElement Element = new NexusElement { Kind = elementType };
 
                     if (command.Payload != null)
                     {
-                        if (command.Payload.TryGetValue("Margin", out string Margins))
+                        if (command.Payload.TryGetValue("Name", out string ElementName)) Element.Name = ElementName;
+                        if (command.Payload.TryGetValue("Content", out string Content)) Element.Text = Content;
+
+                        try
                         {
-                            int[] i = Margins.Split(',').Select(int.Parse).ToArray();
+                            if (command.Payload.TryGetValue("Margin", out string Margins) && Margins.Split(',').Select(int.Parse).ToArray() is int[] ParsedMargin && ParsedMargin.Length == 4)
+                                Element.Margin = ParsedMargin;
 
-                            if (i.Count() == 4)
-                                margin = new Padding(i[0], i[1], i[2], i[3]);
+                            if (command.Payload.TryGetValue("Size", out string Size) && Size.Split(',').Select(int.Parse).ToArray() is int[] ParsedSize && ParsedSize.Length == 2)
+                            {
+                                Element.Width = ParsedSize[0];
+                                Element.Height = ParsedSize[1];
+                            }
                         }
-
-                        if (command.Payload.TryGetValue("Size", out string Size))
-                        {
-                            int[] i = Size.Split(',').Select(int.Parse).ToArray();
-
-                            if (i.Count() == 2)
-                                size = new Size(i[0], i[1]);
-                        }
+                        catch (FormatException) { } // a script sent sizes that are not numbers; keep the defaults
                     }
 
-                    switch (elementType)
+                    if (elementType == CommandCreateElement.CreateNumeric)
                     {
-                        case CommandCreateElement.CreateButton:
-                            Utilities.InvokeIfRequired(AccountControl.Instance, () => AccountControl.Instance.AddCustomButton(command.Payload["Name"], command.Payload["Content"], size, margin));
+                        if (!(decimal.TryParse(Element.Text, out _) && command.Payload.TryGetValue("DecimalPlaces", out string Places) && int.TryParse(Places, out int Decimals) && command.Payload.TryGetValue("Increment", out string Step) && decimal.TryParse(Step, out decimal Increment)))
                             return;
 
-                        case CommandCreateElement.CreateTextBox:
-                            Utilities.InvokeIfRequired(AccountControl.Instance, () => AccountControl.Instance.AddCustomTextBox(command.Payload["Name"], command.Payload["Content"], size, margin));
-                            return;
-
-                        case CommandCreateElement.CreateNumeric:
-                            if (decimal.TryParse(command.Payload["Content"], out decimal DefaultValue) && int.TryParse(command.Payload["DecimalPlaces"], out int Decimals) && decimal.TryParse(command.Payload["Increment"], out decimal Increment))
-                                Utilities.InvokeIfRequired(AccountControl.Instance, () => AccountControl.Instance.AddCustomNumericUpDown(command.Payload["Name"], DefaultValue, Decimals, Increment, size, margin));
-
-                            return;
-
-                        case CommandCreateElement.CreateLabel:
-                            Utilities.InvokeIfRequired(AccountControl.Instance, () => AccountControl.Instance.AddCustomLabel(command.Payload["Name"], command.Payload["Content"], margin));
-                            return;
-
-                        case CommandCreateElement.NewLine:
-                            Utilities.InvokeIfRequired(AccountControl.Instance, () => AccountControl.Instance.NewLine());
-                            return;
+                        Element.Decimals = Decimals;
+                        Element.Increment = Increment;
                     }
+
+                    NexusServer.AddElement(Element);
                 }
             }
         }
@@ -174,7 +165,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (Status == AccountStatus.Offline) return;
 
-            Context.WebSocket.Send(Message);
+            Context?.WebSocket.Send(Message);
         }
     }
 }

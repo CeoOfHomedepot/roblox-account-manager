@@ -1,68 +1,62 @@
 ﻿using log4net;
 using RBX_Alt_Manager.Properties;
+using RBX_Alt_Manager.UI;
 using System;
 using System.IO;
 using System.Linq;
 using System.Security.Principal;
 using System.Threading;
-using System.Windows.Forms;
+using System.Windows;
 
 namespace RBX_Alt_Manager
 {
     static class Program
     {
-        /// <summary>
-        /// The main entry point for the application.
-        /// </summary>
-
         public static readonly ILog Logger = LogManager.GetLogger("Account Manager");
         public static bool Closed = false; // RobloxProcess.cs would cause the program to chill in the background as long roblox was also running
         public static bool Elevated;
-        public static float Scale
-        {
-            get
-            {
-                float _Scale = (AccountManager.General != null && AccountManager.General.Exists("WindowScale")) ? AccountManager.General.Get<float>("WindowScale") : 0f;
-
-                if (_Scale > 3f) AccountManager.General.RemoveProperty("WindowScale");
-
-                if (_Scale > 0 && _Scale <= 3)
-                    return AccountManager.General.Get<float>("WindowScale");
-
-                return 1f;
-            }
-        }
-
-        public static bool ScaleFonts
-        {
-            get
-            {
-                if (AccountManager.General != null && AccountManager.General.Exists("ScaleFonts"))
-                    return AccountManager.General.Get<bool>("ScaleFonts");
-
-                return true;
-            }
-        }
 
 #if !DEBUG
         private static readonly Mutex mutex = new Mutex(true, "{93b3858f-3dac-4dc0-99cb-0476efc5adce}");
 #endif
 
+        /// <summary>
+        /// The main entry point for the application.
+        /// </summary>
         [STAThread]
         static void Main(params string[] Arguments)
         {
-            // Data files (accounts, settings, theme, logs) live next to the executable, as they always have.
-            string BaseDirectory = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+            // Start-up can show prompts before the main window exists, so the app only ends when told to until that window is up.
+            Application App = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
 
-            try
+            App.DispatcherUnhandledException += (s, e) =>
             {
-                if (BaseDirectory.StartsWith(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
-                {
-                    MessageBox.Show("Roblox Account Manager must be extracted in order to function correctly!", "Roblox Account Manager", MessageBoxButtons.OK);
-                    Environment.Exit(1337);
-                }
+                Logger.Error($"Unhandled error: {e.Exception}");
+
+                e.Handled = true; // one failed click should not take the whole manager (and the launch queue) down with it
+
+                MessageBox.Show($"Something went wrong:\n\n{e.Exception.Message}\n\nThe details are in log.txt.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            };
+
+            // Data files (accounts, settings, logs) live next to the executable, as they always have.
+            string BaseDirectory = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+            bool RunningFromTemp = false;
+
+            try { RunningFromTemp = BaseDirectory.StartsWith(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase); } catch { }
+
+            bool FirstRun = !File.Exists(Path.Combine(Environment.CurrentDirectory, "RAMSettings.ini")) && !File.Exists(Path.Combine(Environment.CurrentDirectory, "AccountData.json"));
+
+            AccountManager.LoadSettings();
+
+            // Drawing on the CPU instead of the graphics card saves roughly 25 MB, and this interface is mostly still.
+            if (!AccountManager.General.Get<bool>("HardwareRendering")) System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+            AppTheme.Apply(App);
+
+            if (RunningFromTemp)
+            {
+                MessageBox.Show("Roblox Account Manager must be extracted in order to function correctly!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Environment.Exit(1337);
             }
-            catch { }
 
             try
             {
@@ -71,10 +65,7 @@ namespace RBX_Alt_Manager
             }
             catch { }
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-
-            if (!File.Exists(Path.Combine(Environment.CurrentDirectory, "RAMSettings.ini")) && !File.Exists(Path.Combine(Environment.CurrentDirectory, "AccountData.json")))
+            if (FirstRun)
             {
                 // First run: warn if we are about to scatter data files into a folder that holds unrelated things.
                 string[] OwnExtensions = { ".exe", ".dll", ".pdb", ".json", ".config", ".ini", ".txt", ".xml", ".log" };
@@ -85,11 +76,6 @@ namespace RBX_Alt_Manager
                 if (ForeignFiles > 1 && !Utilities.YesNoPrompt("Roblox Account Manager", "It is recommended you install Roblox Account Manager to it's own folder", "Skip this check and install here anyways?", false))
                     Environment.Exit(4);
             }
-
-            Application.ApplicationExit += (s, e) => Closed = true;
-
-            if (!File.Exists(Path.Combine(Environment.CurrentDirectory, "RAMTheme.ini")))
-                File.WriteAllText(Path.Combine(Environment.CurrentDirectory, "RAMTheme.ini"), Resources.DefaultTheme);
 
             try
             {
@@ -116,19 +102,28 @@ namespace RBX_Alt_Manager
 
                     using (Apply773Fix ? new FileStream(CookiesFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null)
                     {
-                        Application.Run(new AccountManager());
+                        if (AccountManager.Start())
+                        {
+                            MainWindow Window = new MainWindow();
+
+                            App.MainWindow = Window;
+                            App.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                            App.Run(Window);
+                        }
                     }
                 }
 #if DEBUG
-            finally { }
+                finally { Closed = true; }
 #else
                 finally
                 {
+                    Closed = true;
+
                     mutex.ReleaseMutex();
                 }
             }
             else
-                MessageBox.Show("Roblox Account Manager is already running!", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Roblox Account Manager is already running!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
 #endif
         }
     }

@@ -1,4 +1,3 @@
-﻿using RBX_Alt_Manager.Forms;
 using System;
 using System.Linq;
 using System.Threading;
@@ -33,13 +32,12 @@ namespace RBX_Alt_Manager.Nexus
 
             _name = getName();
 
-            ControlledAccount Account = AccountControl.Instance.Accounts.FirstOrDefault(x => x.Username == Context.QueryString["name"]);
+            ControlledAccount Account = NexusServer.Find(Context.QueryString["name"]);
 
             if (Account != null)
             {
                 Account.Connect(Context);
                 Account.InGameJobId = jobID;
-                AccountControl.Instance.AccountsView.RefreshObject(Account);
             }
             else
                 Context.WebSocket.Close();
@@ -47,13 +45,13 @@ namespace RBX_Alt_Manager.Nexus
 
         protected override void OnMessage(MessageEventArgs e)
         {
-            if (AccountControl.Instance.ContextList.TryGetValue(Context, out ControlledAccount account))
+            if (NexusServer.ContextList.TryGetValue(Context, out ControlledAccount account))
                 account.HandleMessage(e.Data);
         }
 
         protected override void OnClose(CloseEventArgs e)
         {
-            if (AccountControl.Instance.ContextList.TryGetValue(Context, out ControlledAccount Account))
+            if (NexusServer.ContextList.TryGetValue(Context, out ControlledAccount Account))
                 Account.Disconnect();
         }
 

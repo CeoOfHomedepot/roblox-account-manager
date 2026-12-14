@@ -1,0 +1,93 @@
+<Window x:Class="RBX_Alt_Manager.UI.AccountUtilitiesDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Account Utilities"
+        Width="520" SizeToContent="Height"
+        ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+    <StackPanel x:Name="Root" Margin="24,20,24,22">
+        <TextBlock x:Name="Heading" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Hint}" Text="Everything here changes this account on Roblox itself." Margin="0,2,0,16" />
+
+        <TextBlock Text="Privacy" Style="{StaticResource SectionTitle}" />
+        <DockPanel>
+            <ComboBox x:Name="WhoFollow" DockPanel.Dock="Right" Width="240" SelectionChanged="WhoFollow_SelectionChanged"
+                      ToolTip="Roblox does not report the current setting, so nothing is selected until you choose">
+                <ComboBoxItem Content="Everyone" />
+                <ComboBoxItem Content="Friends, followed, followers" />
+                <ComboBoxItem Content="Friends, followed" />
+                <ComboBoxItem Content="Friends" />
+                <ComboBoxItem Content="No one" />
+            </ComboBox>
+            <TextBlock Text="Who can follow me into games" Style="{StaticResource FieldLabel}" />
+        </DockPanel>
+
+        <Border Style="{StaticResource Divider}" Margin="0,16,0,14" />
+
+        <TextBlock Text="Security" Style="{StaticResource SectionTitle}" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="130" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="140" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="8" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="8" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="8" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Text="Current password" Style="{StaticResource FieldLabel}" />
+            <PasswordBox x:Name="CurrentPassword" Grid.Column="1" />
+
+            <TextBlock Grid.Row="2" Text="New password" Style="{StaticResource FieldLabel}" />
+            <PasswordBox x:Name="NewPassword" Grid.Row="2" Grid.Column="1" />
+            <Button Grid.Row="2" Grid.Column="3" Content="Change password" Style="{StaticResource WideButton}" Click="ChangePassword_Click" />
+
+            <TextBlock Grid.Row="4" Text="New email" Style="{StaticResource FieldLabel}" />
+            <TextBox x:Name="Email" Grid.Row="4" Grid.Column="1" ToolTip="Changing the email needs the current password to be filled in" />
+            <Button Grid.Row="4" Grid.Column="3" Content="Change email" Style="{StaticResource WideButton}" Click="ChangeEmail_Click"
+                    ToolTip="Changing the email needs the current password to be filled in" />
+
+            <TextBlock Grid.Row="6" Text="Account PIN" Style="{StaticResource FieldLabel}" />
+            <TextBox x:Name="Pin" Grid.Row="6" Grid.Column="1" MaxLength="4" PreviewTextInput="Pin_PreviewTextInput" KeyDown="Pin_KeyDown" />
+            <Button Grid.Row="6" Grid.Column="3" Content="Unlock" Style="{StaticResource WideButton}" Click="Unlock_Click"
+                    ToolTip="Unlocks the account's settings for a few minutes" />
+        </Grid>
+        <Button Content="Sign out of all other sessions" Margin="0,12,0,0" Click="SignOut_Click" />
+
+        <Border Style="{StaticResource Divider}" Margin="0,16,0,14" />
+
+        <TextBlock Text="Friends and profile" Style="{StaticResource SectionTitle}" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="130" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="140" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="8" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="8" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Text="Other username" Style="{StaticResource FieldLabel}" />
+            <TextBox x:Name="OtherUser" Grid.Column="1" />
+            <Button Grid.Column="3" Content="Add friend" Style="{StaticResource WideButton}" Click="AddFriend_Click" />
+
+            <Button Grid.Row="2" Grid.Column="3" Content="Block / unblock" Style="{StaticResource WideButton}" Click="Block_Click"
+                    ToolTip="Blocks the user above, or unblocks them if they are already blocked" />
+
+            <TextBlock Grid.Row="4" Text="Display name" Style="{StaticResource FieldLabel}" />
+            <TextBox x:Name="DisplayName" Grid.Row="4" Grid.Column="1" />
+            <Button Grid.Row="4" Grid.Column="3" Content="Set display name" Style="{StaticResource WideButton}" Click="SetDisplayName_Click" />
+        </Grid>
+    </StackPanel>
+</Window>

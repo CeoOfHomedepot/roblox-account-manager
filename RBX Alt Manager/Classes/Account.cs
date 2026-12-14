@@ -1,7 +1,7 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Forms;
+using RBX_Alt_Manager.UI;
 using RestSharp;
 using System;
 using System.Collections.Generic;
@@ -13,16 +13,25 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Web;
-using System.Windows.Forms;
+using System.ComponentModel;
 
 namespace RBX_Alt_Manager
 {
-    public class Account : IComparable<Account>
+    public class Account : IComparable<Account>, INotifyPropertyChanged
     {
+        /// <summary>Raised when something the interface shows about this account changes. May come from any thread.</summary>
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        /// <summary>Tells the interface to redraw this account. Leave the name out to refresh everything shown about it.</summary>
+        public void NotifyChanged(string Property = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(Property));
+
+        private DateTime _LastUse;
+        private UserPresence _Presence;
+
         public bool Valid;
         public string SecurityToken;
-        public string Username;
-        public DateTime LastUse;
+        public string Username { get; set; }
+        public DateTime LastUse { get => _LastUse; set { _LastUse = value; NotifyChanged(nameof(LastUse)); } }
         private string _Alias = "";
         private string _Description = "";
         private string _Password = "";
@@ -34,7 +43,7 @@ namespace RBX_Alt_Manager
         [JsonIgnore] public DateTime TokenSet;
         [JsonIgnore] public DateTime LastAppLaunch;
         [JsonIgnore] public string CSRFToken;
-        [JsonIgnore] public UserPresence Presence;
+        [JsonIgnore] public UserPresence Presence { get => _Presence; set { _Presence = value; NotifyChanged(nameof(Presence)); } }
 
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
@@ -58,6 +67,7 @@ namespace RBX_Alt_Manager
                     return;
 
                 _Alias = value;
+                NotifyChanged(nameof(Alias));
                 AccountManager.SaveAccounts();
             }
         }
@@ -70,6 +80,7 @@ namespace RBX_Alt_Manager
                     return;
 
                 _Description = value;
+                NotifyChanged(nameof(Description));
                 AccountManager.SaveAccounts();
             }
         }
@@ -588,7 +599,7 @@ namespace RBX_Alt_Manager
 
                     if (result.IsSuccessful && !result.Content.Contains("\"AllUsers\""))
                     {
-                        AccountManager.Instance.InvokeIfRequired(() =>
+                        Ui.Invoke(() =>
                         {
                             if (Utilities.YesNoPrompt("Roblox Account Manager", "Account Manager has detected your account's privacy settings do not allow you to join private servers.", "Would you like to change this setting to Everyone now?"))
                             {
@@ -664,7 +675,7 @@ namespace RBX_Alt_Manager
                         }
                         catch (Exception x)
                         {
-                            Utilities.InvokeIfRequired(AccountManager.Instance, () => MessageBox.Show($"ERROR: Failed to launch Roblox! Try re-installing Roblox.\n\n{x.Message}{x.StackTrace}", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                            Ui.Invoke(() => MessageBox.Show($"ERROR: Failed to launch Roblox! Try re-installing Roblox.\n\n{x.Message}{x.StackTrace}", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error));
                             AccountManager.Instance.CancelLaunching();
                             AccountManager.Instance.NextAccount();
                         }
@@ -802,7 +813,7 @@ namespace RBX_Alt_Manager
                     var ResponseJson = JObject.Parse(Response.Content);
 
                     if (ResponseJson.ContainsKey("invalidAssetIds"))
-                        AccountManager.Instance.InvokeIfRequired(() => new MissingAssets(this, ResponseJson["invalidAssetIds"].Select(asset => asset.Value<long>()).ToArray()).Show());
+                        Ui.Invoke(() => new MissingAssetsDialog(this, ResponseJson["invalidAssetIds"].Select(asset => asset.Value<long>()).ToArray()) { Owner = Ui.ActiveWindow }.Show());
                 }
             }
         }

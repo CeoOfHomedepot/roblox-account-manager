@@ -1,0 +1,131 @@
+<UserControl x:Class="RBX_Alt_Manager.UI.PerformancePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="24,18,24,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <DockPanel LastChildFill="False">
+            <TextBlock DockPanel.Dock="Left" Text="Performance" Style="{StaticResource PageTitle}" />
+
+            <Button x:Name="DefaultButton" AutomationProperties.Name="Default settings" DockPanel.Dock="Right" Click="Default_Click" ToolTip="The limits used by every account that does not have its own settings">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE713;" FontSize="13" Margin="0,0,8,0" />
+                    <TextBlock Text="Default settings" />
+                </StackPanel>
+            </Button>
+        </DockPanel>
+
+        <TextBlock Grid.Row="1" Style="{StaticResource Hint}" Margin="0,4,0,14"
+                   Text="Tick an account to turn Performance Mode on for it. The limits apply to its Roblox window whenever it is running." />
+
+        <!-- Actions on the selected rows -->
+        <DockPanel Grid.Row="2" Margin="0,0,0,10">
+            <Button Content="Enable selected" Style="{StaticResource AccentButtonStyle}" Click="Enable_Click" />
+            <Button Content="Disable selected" Margin="8,0,0,0" Click="Disable_Click" />
+            <Button Content="Advanced settings" Margin="8,0,0,0" Click="Advanced_Click"
+                    ToolTip="Give the selected accounts their own limits instead of the default settings" />
+
+            <TextBlock x:Name="SummaryText" Style="{StaticResource Hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                       HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,0,4,0" />
+        </DockPanel>
+
+        <!-- One row per account -->
+        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="4">
+            <Grid>
+                <ListView x:Name="InstanceList" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended"
+                          SizeChanged="InstanceList_SizeChanged" MouseDoubleClick="InstanceList_MouseDoubleClick">
+                    <ListView.View>
+                        <GridView x:Name="Columns" AllowsColumnReorder="False">
+                            <GridViewColumn Width="44">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <!-- One-way: a click goes through Enabled_Click, which saves it and re-reads the row. -->
+                                        <CheckBox IsChecked="{Binding Enabled, Mode=OneWay}" Click="Enabled_Click" MinWidth="0" MinHeight="0" Padding="0"
+                                                  VerticalAlignment="Center" ToolTip="Performance Mode for this account" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Header="PID (Username)" Width="210" DisplayMemberBinding="{Binding Label}" />
+                            <GridViewColumn Header="Settings" Width="84">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Profile}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="StatusColumn" Header="Status" Width="240">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Status}" ToolTip="{Binding Status}" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Width="70">
+                                <GridViewColumn.Header>
+                                    <GridViewColumnHeader Content="CPU" HorizontalContentAlignment="Right" />
+                                </GridViewColumn.Header>
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Cpu}" TextAlignment="Right" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Width="88">
+                                <GridViewColumn.Header>
+                                    <GridViewColumnHeader Content="RAM" HorizontalContentAlignment="Right" />
+                                </GridViewColumn.Header>
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Ram}" TextAlignment="Right" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Width="104">
+                                <GridViewColumn.Header>
+                                    <GridViewColumnHeader Content="Committed" HorizontalContentAlignment="Right"
+                                                          ToolTip="Memory the instance has reserved, in RAM or paged out. This is what the restart and hard limits measure." />
+                                </GridViewColumn.Header>
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Committed}" TextAlignment="Right" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                        </GridView>
+                    </ListView.View>
+
+                    <ListView.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Enable" Click="Enable_Click" />
+                            <MenuItem Header="Disable" Click="Disable_Click" />
+                            <Separator />
+                            <MenuItem Header="Advanced Settings..." Click="Advanced_Click" />
+                        </ContextMenu>
+                    </ListView.ContextMenu>
+                </ListView>
+
+                <!-- Shown instead of an empty list -->
+                <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False">
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xEC4A;" FontSize="34" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    <TextBlock x:Name="EmptyTitle" Text="No accounts to show" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" Margin="0,12,0,4" />
+                    <TextBlock x:Name="EmptyHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Footer -->
+        <WrapPanel Grid.Row="4" Margin="4,10,0,0">
+            <CheckBox x:Name="RunningOnlyBox" Content="Only show running accounts" Margin="0,0,24,0" Click="RunningOnly_Click" />
+            <CheckBox x:Name="CrashHandlersBox" Content="Close leftover Roblox crash handler processes" Click="CrashHandlers_Click"
+                      ToolTip="Roblox can leave its crash handler running after the game has closed.&#x0a;With this on, handlers whose Roblox instance has gone are closed, checked every 30 seconds&#x0a;while Performance Mode is on for an account or this page is open." />
+        </WrapPanel>
+    </Grid>
+</UserControl>

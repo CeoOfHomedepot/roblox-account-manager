@@ -1,0 +1,355 @@
+<UserControl x:Class="RBX_Alt_Manager.UI.ControlPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:RBX_Alt_Manager.UI">
+    <UserControl.Resources>
+        <!-- A check box with no caption, small enough to sit in a list row (the theme's is at least 120 wide and 32 tall). -->
+        <Style x:Key="RowCheck" TargetType="CheckBox" BasedOn="{StaticResource DefaultCheckBoxStyle}">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+
+        <!-- Green while the account's client is connected, grey otherwise. Both are shared theme brushes. -->
+        <Style x:Key="StatusDot" TargetType="Ellipse">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="8" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Fill" Value="{DynamicResource TextFillColorDisabledBrush}" />
+            <Setter Property="ToolTip" Value="Not connected" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsOnline}" Value="True">
+                    <Setter Property="Fill" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                    <Setter Property="ToolTip" Value="Connected" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="OutputLine" TargetType="ListBoxItem" BasedOn="{StaticResource DefaultListBoxItemStyle}">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="Margin" Value="0" />
+        </Style>
+
+        <Style x:Key="SettingCheck" TargetType="CheckBox" BasedOn="{StaticResource DefaultCheckBoxStyle}">
+            <Setter Property="Margin" Value="0,2" />
+        </Style>
+
+        <Style x:Key="TabBody" TargetType="FrameworkElement">
+            <Setter Property="Margin" Value="16,14,16,14" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="24,18,24,18">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="5*" MinWidth="280" />
+            <ColumnDefinition Width="20" />
+            <ColumnDefinition Width="7*" MinWidth="380" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="34" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,14" LastChildFill="False">
+            <TextBlock DockPanel.Dock="Left" Text="Account Control" Style="{StaticResource PageTitle}" />
+
+            <Button x:Name="StartStopButton" DockPanel.Dock="Right" Content="Start" MinWidth="76" Margin="12,0,0,0" Click="StartStop_Click"
+                    ToolTip="Account Control listens for Roblox clients that run Nexus.lua. While it is stopped nothing is relaunched, minimized or closed." />
+            <TextBlock x:Name="StatusText" DockPanel.Dock="Right" Text="Stopped" VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Ellipse x:Name="StatusDot" DockPanel.Dock="Right" Width="8" Height="8" Margin="0,1,8,0" VerticalAlignment="Center"
+                     Fill="{DynamicResource TextFillColorDisabledBrush}" />
+        </DockPanel>
+
+        <!-- Controlled accounts: a caption row the height of the tab strip beside it, then the list -->
+        <DockPanel Grid.Row="1" LastChildFill="False">
+            <TextBlock DockPanel.Dock="Left" Text="Accounts" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="4,5,0,0" />
+            <TextBlock x:Name="CountText" DockPanel.Dock="Left" Style="{StaticResource Hint}" Margin="10,7,0,0" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE74D;" Height="30" Width="30" VerticalAlignment="Top" Margin="2,0,0,0" Click="Remove_Click"
+                    ToolTip="Remove the selected accounts from Account Control" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE710;" Height="30" Width="30" VerticalAlignment="Top" Click="AddSelected_Click"
+                    ToolTip="Add the accounts that are selected on the Accounts page" />
+        </DockPanel>
+
+        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4">
+            <Grid>
+                <ListView x:Name="AccountsView" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended"
+                          SizeChanged="AccountsView_SizeChanged"
+                          SelectionChanged="AccountsView_SelectionChanged"
+                          KeyDown="AccountsView_KeyDown"
+                          ContextMenuOpening="AccountsView_ContextMenuOpening">
+                    <ListView.View>
+                        <GridView x:Name="Columns" AllowsColumnReorder="False">
+                            <GridViewColumn Width="44">
+                                <GridViewColumn.Header>
+                                    <GridViewColumnHeader Padding="6,0,0,0" HorizontalContentAlignment="Left">
+                                        <CheckBox x:Name="CheckAllBox" Style="{StaticResource RowCheck}" Click="CheckAll_Click"
+                                                  ToolTip="Tick or untick every account. Commands and scripts are sent to ticked accounts." />
+                                    </GridViewColumnHeader>
+                                </GridViewColumn.Header>
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox Style="{StaticResource RowCheck}" IsChecked="{Binding IsChecked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="UsernameColumn" Header="Username" Width="150">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse Style="{StaticResource StatusDot}" Margin="0,0,8,0" />
+                                            <TextBlock Text="{Binding Username}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="JobColumn" Header="Job ID" Width="140">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding InGameJobId}" ToolTip="{Binding InGameJobId}" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                        </GridView>
+                    </ListView.View>
+
+                    <ListView.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Copy Job ID" Click="CopyJobId_Click" />
+                            <MenuItem Header="Tick Selected" Click="TickSelected_Click" />
+                            <MenuItem Header="Untick Selected" Click="UntickSelected_Click" />
+                            <Separator />
+                            <MenuItem Header="Remove" Click="Remove_Click" />
+                        </ContextMenu>
+                    </ListView.ContextMenu>
+                </ListView>
+
+                <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24,0" Visibility="Collapsed" IsHitTestVisible="False">
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE8AF;" FontSize="34" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    <TextBlock Text="No controlled accounts" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" Margin="0,12,0,4" />
+                    <TextBlock Style="{StaticResource Hint}" TextAlignment="Center"
+                               Text="Select accounts on the Accounts page, right-click and choose Add to Account Control." />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Everything that acts on the accounts -->
+        <TabControl x:Name="Tabs" Grid.Column="2" Grid.Row="1" Grid.RowSpan="2">
+
+            <TabItem x:Name="ControlTab" Header="Control">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <StackPanel Style="{StaticResource TabBody}">
+                        <TextBlock x:Name="SelectionTitle" Text="No account selected" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
+
+                        <StackPanel x:Name="AccountSettings" IsEnabled="False">
+                            <CheckBox x:Name="AutoRelaunchBox" Content="Auto relaunch" Click="AutoRelaunch_Click"
+                                      ToolTip="Launches the account into the place below again whenever its client stops answering&#x0a;(or, with the presence API, whenever Roblox says it is not in a game)." />
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Place ID" Style="{StaticResource Hint}" Margin="0,0,0,4" />
+                                <TextBlock Grid.Column="2" Text="Job ID" Style="{StaticResource Hint}" Margin="0,0,0,4" />
+                                <TextBox x:Name="PlaceIdBox" Grid.Row="1" LostKeyboardFocus="PlaceJob_LostFocus" KeyDown="PlaceJob_KeyDown"
+                                         ToolTip="The place the selected accounts are relaunched into" />
+                                <TextBox x:Name="JobIdBox" Grid.Row="1" Grid.Column="2" LostKeyboardFocus="PlaceJob_LostFocus" KeyDown="PlaceJob_KeyDown"
+                                         ToolTip="Optional: the server the selected accounts are relaunched into" />
+                            </Grid>
+                        </StackPanel>
+
+                        <Border Style="{StaticResource Divider}" Margin="0,16,0,12" />
+
+                        <TextBlock Text="Command" Style="{StaticResource Hint}" Margin="0,0,0,4" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Send" Margin="8,0,0,0" Click="SendCommand_Click" />
+                            <TextBox x:Name="CommandBox" KeyDown="CommandBox_KeyDown" />
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Commands and scripts go to the ticked accounts. Press Enter to send." />
+
+                        <Border Style="{StaticResource Divider}" Margin="0,16,0,12" />
+
+                        <TextBlock Text="Script controls" Style="{StaticResource SectionTitle}" />
+                        <StackPanel x:Name="ElementsHost" />
+                        <TextBlock x:Name="ElementsHint" Style="{StaticResource Hint}" Text="Buttons, text boxes and labels that your scripts create show up here." />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem x:Name="ExecutorTab" Header="Executor">
+                <DockPanel Style="{StaticResource TabBody}">
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="True">
+                        <Button DockPanel.Dock="Left" Content="Execute" Style="{StaticResource AccentButtonStyle}" MinWidth="88" Click="Execute_Click" />
+                        <Button DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" Click="ClearScript_Click" />
+                        <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0"
+                                   Text="Runs on the ticked accounts through your own executor. This is only a proxy." />
+                    </DockPanel>
+                    <TextBox x:Name="ScriptBox" Style="{StaticResource CodeBox}" />
+                </DockPanel>
+            </TabItem>
+
+            <TabItem x:Name="AutoExecuteTab" Header="Auto Execute">
+                <DockPanel Style="{StaticResource TabBody}">
+                    <TextBlock x:Name="AutoExecTitle" DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"
+                               Text="Select an account to edit the script it runs each time it connects." />
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="False">
+                        <Button x:Name="SaveAutoExecButton" DockPanel.Dock="Left" Content="Save" Style="{StaticResource AccentButtonStyle}" MinWidth="88" IsEnabled="False" Click="SaveAutoExec_Click" />
+                        <Button x:Name="ClearAutoExecButton" DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" IsEnabled="False" Click="ClearAutoExec_Click" />
+                        <TextBlock x:Name="AutoExecState" DockPanel.Dock="Left" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                    </DockPanel>
+                    <TextBox x:Name="AutoExecBox" Style="{StaticResource CodeBox}" IsEnabled="False"
+                             TextChanged="AutoExecBox_TextChanged" LostKeyboardFocus="AutoExecBox_LostFocus" />
+                </DockPanel>
+            </TabItem>
+
+            <TabItem x:Name="OutputTab" Header="Output">
+                <DockPanel Style="{StaticResource TabBody}">
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="False">
+                        <Button DockPanel.Dock="Left" Content="Clear" Click="ClearOutput_Click" />
+                        <Button DockPanel.Dock="Left" Content="Copy all" Margin="8,0,0,0" Click="CopyOutput_Click" />
+                        <CheckBox x:Name="SaveOutputBox" DockPanel.Dock="Right" Content="Save output to file" Tag="SaveOutput" Click="Setting_Click"
+                                  ToolTip="Also writes every line to a file in the Output folder next to the app" />
+                    </DockPanel>
+                    <Border BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                        <Grid>
+                            <ListBox x:Name="OutputList" BorderThickness="0" Background="Transparent" SelectionMode="Extended"
+                                     ItemContainerStyle="{StaticResource OutputLine}"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                                <ListBox.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Copy" Click="CopyOutputLines_Click" />
+                                        <MenuItem Header="Copy All" Click="CopyOutput_Click" />
+                                        <Separator />
+                                        <MenuItem Header="Clear" Click="ClearOutput_Click" />
+                                    </ContextMenu>
+                                </ListBox.ContextMenu>
+                            </ListBox>
+                            <TextBlock x:Name="OutputHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                       Text="Nothing logged yet. Lines your scripts log through Nexus appear here." />
+                        </Grid>
+                    </Border>
+                </DockPanel>
+            </TabItem>
+
+            <TabItem x:Name="SettingsTab" Header="Settings">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <StackPanel Style="{StaticResource TabBody}">
+                        <TextBlock Text="Server" Style="{StaticResource SectionTitle}" />
+                        <CheckBox x:Name="StartOnLaunchBox" Style="{StaticResource SettingCheck}" Content="Start Account Control when the app starts" Tag="StartOnLaunch" Click="Setting_Click" />
+                        <CheckBox x:Name="ExternalBox" Style="{StaticResource SettingCheck}" Content="Allow external connections" Tag="AllowExternalConnections" Click="Setting_Click"
+                                  ToolTip="Lets clients on other devices connect, not just Roblox on this PC.&#x0a;Takes effect the next time Account Control starts." />
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="PortBox" DockPanel.Dock="Right" Minimum="1" Maximum="65535" Tag="NexusPort" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Port" Style="{StaticResource FieldLabel}" ToolTip="Takes effect the next time Account Control starts. Nexus.lua must use the same port." />
+                        </DockPanel>
+
+                        <Border Style="{StaticResource Divider}" />
+
+                        <TextBlock Text="Relaunching" Style="{StaticResource SectionTitle}" />
+                        <CheckBox x:Name="InternetCheckBox" Style="{StaticResource SettingCheck}" Content="Check for internet before launching" Tag="InternetCheck" Click="Setting_Click" />
+                        <CheckBox x:Name="UsePresenceBox" Style="{StaticResource SettingCheck}" Content="Use the presence API" Tag="UsePresence" Click="Setting_Click"
+                                  ToolTip="Uses Roblox's presence API to check if an account is in a game,&#x0a;instead of waiting for Nexus to connect, when deciding to relaunch." />
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="RelaunchDelayBox" DockPanel.Dock="Right" Minimum="1" Maximum="3600" Tag="RelaunchDelay" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Relaunch delay per account (sec)" Style="{StaticResource FieldLabel}"
+                                       ToolTip="How long an account may go without answering before it is launched again" />
+                        </DockPanel>
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="LauncherDelayBox" DockPanel.Dock="Right" Minimum="1" Maximum="3600" Tag="LauncherDelayNumber" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Launcher delay (sec)" Style="{StaticResource FieldLabel}"
+                                       ToolTip="How often the accounts are checked. At most one account is launched per check." />
+                        </DockPanel>
+
+                        <Border Style="{StaticResource Divider}" />
+
+                        <TextBlock Text="Minimize Roblox" Style="{StaticResource SectionTitle}" />
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <Button DockPanel.Dock="Right" Content="Minimize now" MinWidth="110" Click="MinimizeRoblox_Click" ToolTip="Minimizes every Roblox window" />
+                            <CheckBox x:Name="AutoMinimizeBox" Content="Auto minimize" Tag="AutoMinimizeEnabled" Click="Setting_Click"
+                                      ToolTip="Minimizes every Roblox window on a timer, while Account Control is running" />
+                        </DockPanel>
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="AutoMinimizeIntervalBox" DockPanel.Dock="Right" Minimum="2" Maximum="3000" Tag="AutoMinimizeInterval" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Interval (sec)" Style="{StaticResource FieldLabel}" />
+                        </DockPanel>
+
+                        <Border Style="{StaticResource Divider}" />
+
+                        <TextBlock Text="Close Roblox" Style="{StaticResource SectionTitle}" />
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <Button DockPanel.Dock="Right" Content="Close now" MinWidth="110" Click="CloseRoblox_Click" ToolTip="Closes every Roblox client right away" />
+                            <CheckBox x:Name="AutoCloseBox" Content="Auto close" Tag="AutoCloseEnabled" Click="Setting_Click"
+                                      ToolTip="Closes Roblox clients on a timer, while Account Control is running" />
+                        </DockPanel>
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ComboBox x:Name="AutoCloseTypeBox" DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="150" SelectionChanged="AutoCloseType_SelectionChanged">
+                                <ComboBoxItem Content="Per instance" ToolTip="Each client is closed once it has been open for the interval" />
+                                <ComboBoxItem Content="Global" ToolTip="Every client is closed each time the interval passes" />
+                            </ComboBox>
+                            <TextBlock Text="Close" Style="{StaticResource FieldLabel}" />
+                        </DockPanel>
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="AutoCloseIntervalBox" DockPanel.Dock="Right" Minimum="1" Maximum="6000" Tag="AutoCloseInterval" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Interval (min)" Style="{StaticResource FieldLabel}" />
+                        </DockPanel>
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="MaxInstancesBox" DockPanel.Dock="Right" Minimum="1" Maximum="500" Tag="MaxInstances" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Max instances" Style="{StaticResource FieldLabel}"
+                                       ToolTip="While auto close is on, every Roblox client is closed if more than this many are open" />
+                        </DockPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem x:Name="HelpTab" Header="Help">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <StackPanel Style="{StaticResource TabBody}">
+                        <TextBlock Text="Adding accounts" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
+                                   Text="Select accounts on the Accounts page, right-click and choose Add to Account Control. The + button above the list here adds whatever is selected there." />
+
+                        <Border Style="{StaticResource Divider}" />
+
+                        <TextBlock Text="Connecting your accounts" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
+                                   Text="Download Nexus.lua into your executor's autoexec folder. Each account connects when it joins a game, while Account Control is started." />
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Button Content="Get Nexus.lua" Click="NexusDownload_Click" ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
+                            <Button Content="Documentation" Margin="8,0,0,0" Click="NexusDocs_Click" />
+                        </StackPanel>
+
+                        <Border Style="{StaticResource Divider}" />
+
+                        <TextBlock Text="Ticked and selected accounts" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
+                                   Text="Ticked accounts are the ones commands and scripts are sent to. Selected accounts are the ones whose settings (auto relaunch, place, job and auto execute script) you are editing." />
+
+                        <Border Style="{StaticResource Divider}" />
+
+                        <TextBlock Style="{StaticResource Hint}" Text="Found a bug? Report it on GitHub." />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</UserControl>

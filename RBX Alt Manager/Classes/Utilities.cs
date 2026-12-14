@@ -1,25 +1,20 @@
-﻿using BrightIdeasSoftware;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Forms;
 using RestSharp;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Management;
 using System.Net.Http;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 
 public static class Utilities
 {
@@ -45,8 +40,6 @@ public static class Utilities
         else return val;
     }
 
-    public static Control GetSource(this ToolStripMenuItem item) => item?.Owner is ContextMenuStrip strip ? strip.SourceControl : null;
-
     public static bool TryParseJson<T>(this string @this, out T result) // https://stackoverflow.com/a/51428508
     {
         bool success = true;
@@ -57,14 +50,6 @@ public static class Utilities
         };
         result = JsonConvert.DeserializeObject<T>(@this, settings);
         return success;
-    }
-
-    public static void InvokeIfRequired(this Control _Control, System.Windows.Forms.MethodInvoker _Action)
-    {
-        if (_Control.InvokeRequired)
-            _Control.Invoke(_Action);
-        else
-            _Action();
     }
 
     public static string MD5(string input)
@@ -89,17 +74,6 @@ public static class Utilities
         using FileStream fileStream = File.OpenRead(FileName);
 
         return BitConverter.ToString(SHA256.ComputeHash(fileStream)).Replace("-", "");
-    }
-
-public static Color Lerp(this Color s, Color t, float k)
-    {
-        var bk = 1 - k;
-        var a = s.A * bk + t.A * k;
-        var r = s.R * bk + t.R * k;
-        var g = s.G * bk + t.G * k;
-        var b = s.B * bk + t.B * k;
-
-        return Color.FromArgb((int)a, (int)r, (int)g, (int)b);
     }
 
     public static double ToRobloxTick(this DateTime Date) => ((Date - Epoch).Ticks / TimeSpan.TicksPerSecond) + ((double)Date.Millisecond / 1000);
@@ -150,50 +124,6 @@ public static Color Lerp(this Color s, Color t, float k)
         return ValidServers[ChooseLowestServer ? 0 : RNG.Next(ValidServers.Count)];
     }
 
-    // probably not the best way to do it but it works so whatever
-    public static void Rescale(this Control control, bool UseControlFont = false)
-    {
-        if (control.Tag is string Tag && Tag == "NoScaling") return;
-
-        if (Program.ScaleFonts)
-        {
-            Font font = control.FindForm()?.Font ?? SystemFonts.DefaultFont;
-
-            if (UseControlFont) font = control?.Font;
-
-            control.Font = new Font(font.FontFamily.Name, font.SizeInPoints * Program.Scale);
-        }
-
-        if (control is Button btn && btn.Image != null)
-            btn.Image = new Bitmap(btn.Image, new Size((int)(btn.Image.Width * Program.Scale), (int)(btn.Image.Height * Program.Scale)));
-
-        if (control is TabControl tc && Program.Scale > 1)
-            foreach (TabPage tab in tc.Controls)
-                tab.Text = tab.Text.PadRight((int)(2 + tab.Text.Length * Program.Scale)); // Bad. Very Bad. But it works...
-
-        if (control is ObjectListView olv)
-            foreach (OLVColumn col in olv.Columns)
-                col.Width = (int)(col.Width * Program.Scale);
-    }
-
-    public static void Rescale(this Form form)
-    {
-        form.MaximumSize = new Size((int)(form.MaximumSize.Width * Program.Scale), (int)(form.MaximumSize.Height * Program.Scale));
-        form.Scale(new SizeF(Program.Scale, Program.Scale));
-
-        static void RescaleControls(Control.ControlCollection controls)
-        {
-            foreach (Control control in controls)
-            {
-                control.Rescale(control is ObjectListView || (control.Tag is string Tag && Tag == "UseControlFont"));
-
-                RescaleControls(control.Controls);
-            }
-        }
-
-        RescaleControls(form.Controls);
-    }
-
     public static void RecursiveDelete(this DirectoryInfo baseDir)
     {
         if (!baseDir.Exists)
@@ -218,28 +148,7 @@ public static Color Lerp(this Color s, Color t, float k)
         if (CanSave && AccountManager.Prompts.Exists(Hash))
             return AccountManager.Prompts.Get<bool>(Hash);
 
-        bool Yes, Remember = false;
-
-        try
-        {
-            TaskDialogPage Page = new TaskDialogPage
-            {
-                Caption = Caption,
-                Heading = Instruction,
-                Text = Text,
-                Buttons = { TaskDialogButton.Yes, TaskDialogButton.No },
-                Verification = CanSave ? new TaskDialogVerificationCheckBox("Don't show this again and remember my choice") : null
-            };
-
-            Form Owner = Form.ActiveForm;
-
-            Yes = (Owner != null ? TaskDialog.ShowDialog(Owner, Page) : TaskDialog.ShowDialog(Page)) == TaskDialogButton.Yes;
-            Remember = Page.Verification?.Checked == true;
-        }
-        catch (Exception x) when (x is not OutOfMemoryException) // task dialogs need visual styles; fall back to a plain message box
-        {
-            Yes = MessageBox.Show($"{Instruction}\n{Text}", Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
-        }
+        bool Yes = MessageBox.Show(Text, Caption, Instruction, MessageBoxButtons.YesNo, MessageBoxIcon.Question, CanSave, out bool Remember) == DialogResult.Yes;
 
         if (CanSave && Remember && (SaveIfNo || Yes))
         {
@@ -260,144 +169,12 @@ public static Color Lerp(this Color s, Color t, float k)
         catch (Exception x) { Program.Logger.Error($"Failed to open {Target}: {x.Message}"); }
     }
 
-    public static void ApplyTheme(this Control.ControlCollection Controls)
-    {
-        foreach (Control control in Controls)
-        {
-            if (control is PictureBox)
-            {
-                control.BackColor = Color.Transparent;
-                if (ThemeEditor.LightImages && control.GetLuminance(out float L) && L < 0.3) control.ColorImage(255, 255, 255);
-            }
-            else if (control is Button || control is CheckBox)
-            {
-                if (control is Button)
-                {
-                    if (ThemeEditor.LightImages && control.GetLuminance(out float L) && L < 0.3)
-                        control.ColorImage(255, 255, 255);
-
-                    Button b = control as Button;
-                    b.FlatStyle = ThemeEditor.ButtonStyle;
-                    b.FlatAppearance.BorderColor = ThemeEditor.ButtonsBorder;
-                }
-
-                if (!(control is CheckBox)) control.BackColor = ThemeEditor.ButtonsBackground;
-                control.ForeColor = ThemeEditor.ButtonsForeground;
-            }
-            else if (control is TextBox || control is RichTextBox)
-            {
-                if (control is BorderedTextBox)
-                {
-                    BorderedTextBox b = control as BorderedTextBox;
-                    b.BorderColor = ThemeEditor.TextBoxesBorder;
-                }
-
-                if (control is BorderedRichTextBox)
-                {
-                    BorderedRichTextBox b = control as BorderedRichTextBox;
-                    b.BorderColor = ThemeEditor.TextBoxesBorder;
-                }
-
-                control.BackColor = ThemeEditor.TextBoxesBackground;
-                control.ForeColor = ThemeEditor.TextBoxesForeground;
-            }
-            else if (control is Label)
-            {
-                control.BackColor = ThemeEditor.LabelTransparent ? Color.Transparent : ThemeEditor.LabelBackground;
-                control.ForeColor = ThemeEditor.LabelForeground;
-            }
-            else if (control is ProgressBar)
-                control.BackColor = ThemeEditor.LabelBackground;
-            else if (control is Panel)
-                control.Controls.ApplyTheme();
-        }
-    }
-
-    public static Color DarkenOrBrighten(this Color color, float Percent) => color.GetBrightness() < 0.5 ? ControlPaint.Light(color, Percent) : ControlPaint.Dark(color, Percent);
-
     public static double MapValue(double Input, double IL, double IH, double OL, double OH) => (Input - IL) / (IH - IL) * (OH - OL) + OL;
 
     private static readonly DateTime Epoch = new DateTime(1970, 1, 1);
 
     public static bool IsConnectedToInternet() => InternetGetConnectedState(out int _, 0);
 
-}
-
-public static class ImageExtensions
-{
-    /// <summary>
-    /// Changes the colors of every pixel in an image
-    /// </summary>
-    /// <param name="control">Control containing an Image to color</param>
-    /// <param name="R">Red</param>
-    /// <param name="G">Green</param>
-    /// <param name="B">Blue</param>
-    public static void ColorImage(this Control control, int R, int G, int B)
-    {
-        Bitmap Image = control.GetImage(out PropertyInfo ImageProperty);
-
-        for (int x = 0; x < Image.Width; x++)
-            for (int y = 0; y < Image.Height; y++)
-            {
-                Color Pixel = Image.GetPixel(x, y);
-
-                if (Pixel.A == 0) continue;
-
-                Pixel = Color.FromArgb(Pixel.A, R, G, B);
-                Image.SetPixel(x, y, Pixel);
-            }
-
-        ImageProperty.SetValue(control, Image); // Required for some controls
-    }
-
-    /// <summary>
-    /// Obtain the Image Bitmap of a Control
-    /// </summary>
-    /// <param name="control">Control containing an Image</param>
-    /// <param name="ImageProperty">PropertyInfo of the Image Property</param>
-    /// <returns>Returns the Image Bitmap of a Control</returns>
-    /// <exception cref="ArgumentException">Control doesn't contain the Image Property</exception>
-    public static Bitmap GetImage(this Control control, out PropertyInfo ImageProperty)
-    {
-        List<PropertyInfo> Properties = control.GetType().GetProperties().ToList();
-        ImageProperty = Properties.FirstOrDefault(Property => Property.Name == "Image");
-
-        if (ImageProperty == null) throw new ArgumentException("Control passed does not contain Image property");
-
-        object ImageObject = ImageProperty.GetValue(control); if (ImageObject == null) return null;
-
-        return ImageObject as Bitmap;
-    }
-
-    /// <summary>
-    /// Get the average Luminance of a Control's Image
-    /// </summary>
-    /// <param name="control">Control containing an Image</param>
-    /// <param name="Luminance">Average Luminance of a Control's Image</param>
-    /// <returns>Returns false if Control doesn't contain an Image</returns>
-    public static bool GetLuminance(this Control control, out float Luminance)
-    {
-        Luminance = 0f;
-        Bitmap Image = control.GetImage(out _);
-
-        if (Image == null) return false;
-
-        for (int x = 0; x < Image.Width; x++)
-            for (int y = 0; y < Image.Height; y++)
-            {
-                Color Pixel = Image.GetPixel(x, y);
-
-                if (Pixel.A == 0) continue;
-
-                Luminance += Pixel.GetBrightness();
-            }
-
-        Luminance /= (Image.Width * Image.Height);
-
-        return true;
-    }
-
-    public static bool IsImageMostlyDark(this Control control, double Threshold = 0.25) => control.GetLuminance(out float Luminance) && Luminance < Threshold;
 }
 
 public static class HttpExtensions

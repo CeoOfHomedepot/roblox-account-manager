@@ -1,0 +1,413 @@
+<UserControl x:Class="RBX_Alt_Manager.UI.ServersPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+
+        <!-- Grey hint inside an empty text box. Bind Tag to the box's Text. -->
+        <Style x:Key="Placeholder" TargetType="TextBlock">
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Margin" Value="12,0,0,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorTertiaryBrush}" />
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="">
+                    <Setter Property="Visibility" Value="Visible" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Shown in the middle of a list that has nothing in it. -->
+        <Style x:Key="EmptyNote" TargetType="StackPanel">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="MaxWidth" Value="420" />
+        </Style>
+
+        <!-- A picture with a name under it. -->
+        <DataTemplate x:Key="Tile">
+            <StackPanel Width="104">
+                <Grid Width="104" Height="104">
+                    <Border CornerRadius="6" Background="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                    <TextBlock Text="&#xE7FC;" FontSize="26" Foreground="{DynamicResource TextFillColorDisabledBrush}">
+                        <TextBlock.Style>
+                            <!-- Only while there is no picture: outfit pictures are see-through. -->
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Image}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <Image Source="{Binding Image}" Stretch="UniformToFill">
+                        <Image.Clip>
+                            <RectangleGeometry Rect="0,0,104,104" RadiusX="6" RadiusY="6" />
+                        </Image.Clip>
+                    </Image>
+                </Grid>
+                <TextBlock Text="{Binding Name}" Height="36" Margin="2,6,2,0" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="18"
+                           LineStackingStrategy="BlockLineHeight" ToolTip="{Binding Name}" />
+                <TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}" Height="16" Margin="2,2,2,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </DataTemplate>
+
+        <Style x:Key="TileItem" TargetType="ListViewItem">
+            <Setter Property="Margin" Value="2" />
+            <Setter Property="Padding" Value="8" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListViewItem">
+                        <Border x:Name="Back" Background="Transparent" CornerRadius="8" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Back" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Back" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <ItemsPanelTemplate x:Key="TilePanel">
+            <WrapPanel />
+        </ItemsPanelTemplate>
+
+        <!-- A wrapping list of tiles. These lists hold a page of results at most, so they are not virtualized. -->
+        <Style x:Key="TileList" TargetType="ListView" BasedOn="{StaticResource CardList}">
+            <Setter Property="ItemContainerStyle" Value="{StaticResource TileItem}" />
+            <Setter Property="ItemTemplate" Value="{StaticResource Tile}" />
+            <Setter Property="ItemsPanel" Value="{StaticResource TilePanel}" />
+            <Setter Property="SelectionMode" Value="Single" />
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="False" />
+            <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
+        </Style>
+
+        <ContextMenu x:Key="GameMenu">
+            <MenuItem Header="Join Game" Click="JoinGame_Click" />
+            <MenuItem Header="Add to Favorites" Click="AddGameToFavorites_Click" />
+            <Separator />
+            <MenuItem Header="Copy Place ID" Click="CopyPlaceId_Click" />
+            <MenuItem Header="Copy Name" Click="CopyName_Click" />
+            <MenuItem Header="Copy Link" Click="CopyLink_Click" />
+        </ContextMenu>
+
+        <ContextMenu x:Key="FavoriteMenu">
+            <MenuItem Header="Join Game" Click="JoinGame_Click" />
+            <MenuItem Header="Rename..." Click="RenameFavorite_Click" />
+            <MenuItem Header="Remove" Click="RemoveFavorite_Click" />
+            <Separator />
+            <MenuItem Header="Copy Place ID" Click="CopyPlaceId_Click" />
+            <MenuItem Header="Copy Name" Click="CopyName_Click" />
+            <MenuItem Header="Copy Link" Click="CopyLink_Click" />
+        </ContextMenu>
+
+        <ContextMenu x:Key="OutfitMenu">
+            <MenuItem Header="Wear Outfit" Click="WearOutfit_Click" />
+            <MenuItem Header="Copy Outfit JSON" Click="CopyOutfitJson_Click" />
+        </ContextMenu>
+    </UserControl.Resources>
+
+    <Grid Margin="24,18,24,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Servers" Style="{StaticResource PageTitle}" Margin="0,0,0,14" />
+
+        <!-- Only the open tab's content is on screen, so the other tabs' lists build no rows. -->
+        <TabControl x:Name="Tabs" Grid.Row="1" SelectionChanged="Tabs_SelectionChanged">
+
+            <!-- Servers of one place -->
+            <TabItem x:Name="TabServers" Header="Servers" Tag="Servers">
+                <Grid Margin="0,12,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Margin="0,0,0,12" LastChildFill="False">
+                        <Button x:Name="RefreshButton" DockPanel.Dock="Left" Style="{StaticResource AccentButtonStyle}" MinWidth="92" Content="Refresh" Click="Refresh_Click"
+                                ToolTip="Lists the servers of the place in the launch panel. Press again to stop." />
+
+                        <Grid DockPanel.Dock="Left" Width="190" Margin="8,0,0,0">
+                            <TextBox x:Name="OtherPlaceBox" KeyDown="OtherPlaceBox_KeyDown"
+                                     ToolTip="Lists the servers of this place instead of the one in the launch panel.&#x0a;Useful for the other places of a game: keep the game's main place in the launch panel." />
+                            <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=OtherPlaceBox}" Text="Other place ID (optional)" />
+                        </Grid>
+
+                        <Button x:Name="FindPlayerButton" DockPanel.Dock="Right" Content="Find player" Margin="8,0,0,0" Click="FindPlayer_Click"
+                                ToolTip="Searches the place's public servers for a player by comparing avatar pictures." />
+
+                        <Grid DockPanel.Dock="Right" Width="190">
+                            <TextBox x:Name="FindPlayerBox" KeyDown="FindPlayerBox_KeyDown" />
+                            <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=FindPlayerBox}" Text="Username to find" />
+                        </Grid>
+                    </DockPanel>
+
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4">
+                        <Grid>
+                            <ListView x:Name="ServersView" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Single"
+                                      SizeChanged="Grid_SizeChanged"
+                                      MouseDoubleClick="ServersView_MouseDoubleClick"
+                                      ContextMenuOpening="List_ContextMenuOpening">
+                                <ListView.View>
+                                    <GridView AllowsColumnReorder="False">
+                                        <GridViewColumn Width="300" DisplayMemberBinding="{Binding id}">
+                                            <GridViewColumn.Header>
+                                                <GridViewColumnHeader Content="Job ID" Tag="id" Click="ServerHeader_Click" />
+                                            </GridViewColumn.Header>
+                                        </GridViewColumn>
+                                        <GridViewColumn Width="90" DisplayMemberBinding="{Binding Players}">
+                                            <GridViewColumn.Header>
+                                                <GridViewColumnHeader Content="Playing" Tag="playing" Click="ServerHeader_Click" />
+                                            </GridViewColumn.Header>
+                                        </GridViewColumn>
+                                        <GridViewColumn Width="76" DisplayMemberBinding="{Binding Ping}">
+                                            <GridViewColumn.Header>
+                                                <GridViewColumnHeader Content="Ping" Tag="ping" Click="ServerHeader_Click" />
+                                            </GridViewColumn.Header>
+                                        </GridViewColumn>
+                                        <GridViewColumn Width="200">
+                                            <GridViewColumn.Header>
+                                                <GridViewColumnHeader Content="Region" Tag="region" Click="ServerHeader_Click" />
+                                            </GridViewColumn.Header>
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Region}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn Width="80" DisplayMemberBinding="{Binding Type}">
+                                            <GridViewColumn.Header>
+                                                <GridViewColumnHeader Content="Type" Tag="type" Click="ServerHeader_Click" />
+                                            </GridViewColumn.Header>
+                                        </GridViewColumn>
+                                    </GridView>
+                                </ListView.View>
+                                <ListView.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Join Server" Click="JoinServer_Click" />
+                                        <MenuItem Header="Use in Launch Panel" Click="UseServer_Click" />
+                                        <MenuItem Header="Copy Job ID" Click="CopyJobId_Click" />
+                                        <Separator />
+                                        <MenuItem Header="Load Region" Click="LoadRegion_Click" ToolTip="Looks up where this server and the 15 after it are hosted, and pings them." />
+                                    </ContextMenu>
+                                </ListView.ContextMenu>
+                            </ListView>
+
+                            <StackPanel x:Name="ServersEmpty" Style="{StaticResource EmptyNote}">
+                                <TextBlock Style="{StaticResource Glyph}" Text="&#xE7FC;" FontSize="34" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                <TextBlock Text="No servers listed" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" Margin="0,12,0,4" />
+                                <TextBlock Text="Press Refresh to list the servers of the place in the launch panel. Double-click a server to put it in the launch panel."
+                                           Style="{StaticResource Hint}" TextAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <DockPanel Grid.Row="2" Margin="4,10,0,0" LastChildFill="False">
+                        <TextBlock x:Name="ServersPlaceText" DockPanel.Dock="Left" Style="{StaticResource Hint}" TextWrapping="NoWrap" />
+                        <TextBlock x:Name="ServersStatus" DockPanel.Dock="Right" Style="{StaticResource Hint}" TextWrapping="NoWrap" />
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- Game search -->
+            <TabItem x:Name="TabGames" Header="Games" Tag="Games">
+                <Grid Margin="0,12,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Margin="0,0,0,12" LastChildFill="False">
+                        <Grid DockPanel.Dock="Left" Width="320">
+                            <TextBox x:Name="GameSearchBox" KeyDown="GameSearchBox_KeyDown" />
+                            <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=GameSearchBox}" Text="Search games (empty for the most played)" />
+                        </Grid>
+                        <Button x:Name="GameSearchButton" DockPanel.Dock="Left" Style="{StaticResource AccentButtonStyle}" Content="Search" MinWidth="80" Margin="8,0,0,0" Click="GameSearch_Click" />
+
+                        <ToggleButton x:Name="GamesAsList" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8FD;" Click="AsList_Click" ToolTip="Show as a list" />
+                    </DockPanel>
+
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4">
+                        <Grid>
+                            <ListView x:Name="GamesTiles" Style="{StaticResource TileList}" ContextMenu="{StaticResource GameMenu}"
+                                      PreviewMouseLeftButtonUp="GameList_Click" ContextMenuOpening="List_ContextMenuOpening" />
+
+                            <ListView x:Name="GamesGrid" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Single" Visibility="Collapsed"
+                                      ContextMenu="{StaticResource GameMenu}" SizeChanged="Grid_SizeChanged"
+                                      PreviewMouseLeftButtonUp="GameList_Click" ContextMenuOpening="List_ContextMenuOpening">
+                                <ListView.View>
+                                    <GridView AllowsColumnReorder="False">
+                                        <GridViewColumn Header="Name" Width="300" DisplayMemberBinding="{Binding Name}" />
+                                        <GridViewColumn Header="Playing" Width="100" DisplayMemberBinding="{Binding PlayingText}" />
+                                        <GridViewColumn Header="Likes" Width="80" DisplayMemberBinding="{Binding LikesText}" />
+                                        <GridViewColumn Header="Place ID" Width="160" DisplayMemberBinding="{Binding Id}" />
+                                    </GridView>
+                                </ListView.View>
+                            </ListView>
+
+                            <StackPanel x:Name="GamesEmpty" Style="{StaticResource EmptyNote}">
+                                <TextBlock Style="{StaticResource Glyph}" Text="&#xE721;" FontSize="34" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                <TextBlock x:Name="GamesEmptyTitle" Text="Find a game" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" Margin="0,12,0,4" />
+                                <TextBlock Text="Search by name, or search with an empty box to see what is most played right now. Click a game to put it in the launch panel."
+                                           Style="{StaticResource Hint}" TextAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <DockPanel Grid.Row="2" Margin="4,10,0,0" LastChildFill="False">
+                        <TextBlock x:Name="GamesStatus" DockPanel.Dock="Left" Style="{StaticResource Hint}" TextWrapping="NoWrap" VerticalAlignment="Center" />
+                        <Button x:Name="GamesMoreButton" DockPanel.Dock="Right" Content="Load more" Visibility="Collapsed" Click="GamesMore_Click" />
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- Favourite games -->
+            <TabItem x:Name="TabFavorites" Header="Favorites" Tag="Favorites">
+                <Grid Margin="0,12,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Margin="0,0,0,12" LastChildFill="False">
+                        <Button DockPanel.Dock="Left" Click="FavoriteCurrent_Click"
+                                ToolTip="Saves the place in the launch panel. If the Job ID box holds a private server link, the private server is saved with it.">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Glyph}" Text="&#xE734;" FontSize="13" Margin="0,0,8,0" />
+                                <TextBlock Text="Favorite current game" />
+                            </StackPanel>
+                        </Button>
+
+                        <ToggleButton x:Name="FavoritesAsList" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8FD;" Click="AsList_Click" ToolTip="Show as a list" />
+                    </DockPanel>
+
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4">
+                        <Grid>
+                            <ListView x:Name="FavoritesTiles" Style="{StaticResource TileList}" ContextMenu="{StaticResource FavoriteMenu}"
+                                      PreviewMouseLeftButtonUp="FavoriteList_Click" ContextMenuOpening="List_ContextMenuOpening" />
+
+                            <ListView x:Name="FavoritesGrid" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Single" Visibility="Collapsed"
+                                      ContextMenu="{StaticResource FavoriteMenu}" SizeChanged="Grid_SizeChanged"
+                                      PreviewMouseLeftButtonUp="FavoriteList_Click" ContextMenuOpening="List_ContextMenuOpening">
+                                <ListView.View>
+                                    <GridView AllowsColumnReorder="False">
+                                        <GridViewColumn Header="Name" Width="300" DisplayMemberBinding="{Binding Name}" />
+                                        <GridViewColumn Header="Server" Width="140" DisplayMemberBinding="{Binding Detail}" />
+                                        <GridViewColumn Header="Place ID" Width="160" DisplayMemberBinding="{Binding Id}" />
+                                    </GridView>
+                                </ListView.View>
+                            </ListView>
+
+                            <StackPanel x:Name="FavoritesEmpty" Style="{StaticResource EmptyNote}">
+                                <TextBlock Style="{StaticResource Glyph}" Text="&#xE734;" FontSize="34" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                <TextBlock Text="No favorites yet" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" Margin="0,12,0,4" />
+                                <TextBlock Text="Favorite the game in the launch panel with the button above, or right-click a game on the Games tab."
+                                           Style="{StaticResource Hint}" TextAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <TextBlock x:Name="FavoritesStatus" Grid.Row="2" Margin="4,10,0,0" Style="{StaticResource Hint}" TextWrapping="NoWrap" />
+                </Grid>
+            </TabItem>
+
+            <!-- The places of a universe -->
+            <TabItem x:Name="TabUniverse" Header="Universe" Tag="Universe">
+                <Grid Margin="0,12,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Margin="0,0,0,12" LastChildFill="False">
+                        <Grid DockPanel.Dock="Left" Width="170">
+                            <TextBox x:Name="UniversePlaceBox" KeyDown="UniversePlaceBox_KeyDown" />
+                            <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=UniversePlaceBox}" Text="Place ID" />
+                        </Grid>
+                        <Button DockPanel.Dock="Left" Content="Get universe ID" Margin="8,0,0,0" Click="GetUniverse_Click"
+                                ToolTip="Finds the universe (the whole game) a place belongs to. Leave the box empty to use the place in the launch panel." />
+
+                        <Grid DockPanel.Dock="Left" Width="170" Margin="20,0,0,0">
+                            <TextBox x:Name="UniverseBox" KeyDown="UniverseBox_KeyDown" />
+                            <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=UniverseBox}" Text="Universe ID" />
+                        </Grid>
+                        <Button DockPanel.Dock="Left" Style="{StaticResource AccentButtonStyle}" Content="View places" Margin="8,0,0,0" Click="ViewUniverse_Click" />
+                    </DockPanel>
+
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4">
+                        <Grid>
+                            <ListView x:Name="PlacesTiles" Style="{StaticResource TileList}" ContextMenu="{StaticResource GameMenu}"
+                                      PreviewMouseLeftButtonUp="GameList_Click" ContextMenuOpening="List_ContextMenuOpening" />
+
+                            <StackPanel x:Name="PlacesEmpty" Style="{StaticResource EmptyNote}">
+                                <TextBlock Style="{StaticResource Glyph}" Text="&#xE774;" FontSize="34" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                <TextBlock Text="See every place of a game" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" Margin="0,12,0,4" />
+                                <TextBlock Text="A game (universe) can be made of several places. Get the universe ID from any of its places, then view them all. Click a place to put it in the launch panel."
+                                           Style="{StaticResource Hint}" TextAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <TextBlock x:Name="UniverseStatus" Grid.Row="2" Margin="4,10,0,0" Style="{StaticResource Hint}" TextWrapping="NoWrap" />
+                </Grid>
+            </TabItem>
+
+            <!-- A user's outfits -->
+            <TabItem x:Name="TabOutfits" Header="Outfits" Tag="Outfits">
+                <Grid Margin="0,12,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Margin="0,0,0,12" LastChildFill="False">
+                        <Grid DockPanel.Dock="Left" Width="220">
+                            <TextBox x:Name="OutfitUserBox" KeyDown="OutfitUserBox_KeyDown" />
+                            <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=OutfitUserBox}" Text="Username" />
+                        </Grid>
+                        <Button DockPanel.Dock="Left" Style="{StaticResource AccentButtonStyle}" Content="View outfits" Margin="8,0,0,0" Click="ViewOutfits_Click" />
+
+                        <Button DockPanel.Dock="Right" Content="Wear custom..." Click="WearCustom_Click"
+                                ToolTip="Puts an avatar described as JSON (as copied with Copy Outfit JSON) on the selected account." />
+                    </DockPanel>
+
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4">
+                        <Grid>
+                            <ListView x:Name="OutfitsTiles" Style="{StaticResource TileList}" ContextMenu="{StaticResource OutfitMenu}"
+                                      MouseDoubleClick="OutfitsTiles_MouseDoubleClick" ContextMenuOpening="List_ContextMenuOpening" />
+
+                            <StackPanel x:Name="OutfitsEmpty" Style="{StaticResource EmptyNote}">
+                                <TextBlock Style="{StaticResource Glyph}" Text="&#xE77B;" FontSize="34" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                <TextBlock Text="Copy someone's look" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" Margin="0,12,0,4" />
+                                <TextBlock Text="View any user's saved outfits, then right-click one to wear it on the selected account or copy it as JSON."
+                                           Style="{StaticResource Hint}" TextAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <TextBlock x:Name="OutfitsStatus" Grid.Row="2" Margin="4,10,0,0" Style="{StaticResource Hint}" TextWrapping="NoWrap" />
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</UserControl>
