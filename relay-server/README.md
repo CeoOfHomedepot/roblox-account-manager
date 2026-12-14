@@ -161,16 +161,29 @@ ram-relayd bench         the delay the relay adds and how much it carries, on lo
 cargo test               the same things and many more, as tests
 ```
 
-`bench` on loopback says what the software costs, not what a network path costs. Figures from the development
-PC (Windows, one system call per datagram) and from CI on Linux are in the pull request or commit that added
-this file; run it on your own server for the number that matters.
+`bench` on loopback says what the software costs, not what a network path costs. Measured on 2026-12-14 with
+200-byte packets:
+
+| | Linux (GitHub runner, 4 shared processors) | Windows (development PC) |
+| --- | --- | --- |
+| One relay adds to a round trip, median | 44 µs | 114 µs |
+| A second relay adds | 42 µs more | 95 µs more |
+| 99% of round trips through two relays | under 135 µs | under 810 µs |
+| Carried by the one relay thread, both directions | 65,000 packets/s each way | 17,500 packets/s in, less back |
+
+A round trip crosses each relay twice, so one relay costs a packet about 20 µs each way on Linux. The Linux
+throughput figure is a floor: the sender and the echoing server shared the runner's processors with the relay.
+The Windows build makes one system call per datagram and is for development only. Run `bench` on your own
+server for the number that matters there.
 
 ## Not done yet
 
 * The client side. The routing engine has to learn this format, open sessions through entries, probe paths and
   pick the best two before a session; that is the next phases.
-* Nothing has been run on a real server or carried real game traffic. `install.sh` is exercised by CI on a
-  GitHub runner (real systemd, no real firewall); `deploy.ps1` has only been syntax-checked.
+* Nothing has been run on a real server or carried real game traffic. CI runs `install.sh` on a GitHub runner
+  with real systemd (first install, reload, withdrawing a token, installing again, refreshing the ranges); the
+  firewall step found no ufw or firewalld there, so opening the port is untested. `deploy.ps1` has only been
+  syntax-checked.
 * IPv4 only.
 * One relay thread. That is deliberate for latency and is far more than a personal fleet needs; a relay for
   thousands of players at once would want one loop per core.
