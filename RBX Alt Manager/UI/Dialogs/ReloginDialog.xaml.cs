@@ -12,7 +12,7 @@ namespace RBX_Alt_Manager.UI
     /// Signs in to a list of accounts one after another: imported accounts that have no cookie yet,
     /// or accounts whose session has expired. Each one gets the normal isolated login window with its
     /// username filled in, and the next opens as soon as the previous sign-in completes.
-    /// The app never types a password: the account's owner does every sign-in themselves.
+    /// A saved password is filled in too; any verification Roblox asks for is left to the account's owner.
     /// </summary>
     public partial class ReloginDialog : Window
     {
@@ -85,7 +85,7 @@ namespace RBX_Alt_Manager.UI
 
                     Account Added = null;
 
-                    try { Added = await Browser.LoginAndWait(Row.Account.Username); }
+                    try { Added = await Browser.LoginAndWait(Row.Account.Username, Row.Account.Password); }
                     catch (Exception x) { Program.Logger.Error($"[Relogin] The login window for {Row.Account.Username} failed: {x}"); }
 
                     Browser = null;
@@ -183,7 +183,7 @@ namespace RBX_Alt_Manager.UI
 
                 Name = string.IsNullOrWhiteSpace(Account.Alias) ? Account.Username : $"{Account.Username}  ({Account.Alias})";
 
-                Set(Account.NeedsLogin ? "Waiting" : "Sign in again", RowState.Waiting);
+                Set(string.IsNullOrEmpty(Account.Password) ? "Waiting (no saved password)" : "Waiting", RowState.Waiting);
             }
 
             public void Set(string Text, RowState State)

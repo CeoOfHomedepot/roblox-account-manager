@@ -242,11 +242,12 @@ namespace RBX_Alt_Manager.Classes
 
         /// <summary>
         /// Opens the login page with the username filled in and waits until the window is gone.
+        /// With a password as well, the form is filled in and submitted, leaving only Roblox's own verification to the user.
         /// Returns the account that was signed in to, or null if the window was closed without signing in.
         /// </summary>
-        public async Task<Account> LoginAndWait(string Username)
+        public async Task<Account> LoginAndWait(string Username, string Password = "")
         {
-            await Login(Username);
+            await Login(Username, Password);
 
             if (Window == null) return null; // the browser could not be opened at all
 

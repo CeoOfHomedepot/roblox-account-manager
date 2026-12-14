@@ -15,9 +15,9 @@ namespace RBX_Alt_Manager.Classes
     /// Brings accounts over from an existing copy of the original Roblox Account Manager (ic3w0lf22/roblox-account-manager).
     ///
     /// Nothing happens without the user agreeing first: the PC is not even searched until they say yes.
-    /// Only the descriptive details are taken (username, user id, alias, description, group and custom fields).
-    /// Cookies and saved passwords are deliberately left behind, so every imported account has to be
-    /// signed in to again by its owner (see <see cref="ReloginDialog"/>).
+    /// The account details are taken (username, user id, alias, description, group and custom fields) along with any
+    /// saved password, which is only used to fill in the login form. Cookies are deliberately left behind, so every
+    /// imported account has to be signed in to again by its owner (see <see cref="ReloginDialog"/>).
     /// </summary>
     internal static class LegacyImport
     {
@@ -30,8 +30,8 @@ namespace RBX_Alt_Manager.Classes
         private static bool Busy;
 
         /// <summary>
-        /// The parts of an account that are safe to copy. The original's file also holds SecurityToken and Password;
-        /// they have no property here, so they are never read into an object, kept or written anywhere.
+        /// The parts of an account that are copied. The original's file also holds SecurityToken (the cookie);
+        /// it has no property here, so it is never read into an object, kept or written anywhere.
         /// </summary>
         private sealed class ImportedAccount
         {
@@ -39,6 +39,7 @@ namespace RBX_Alt_Manager.Classes
             public long UserID { get; set; }
             public string Alias { get; set; }
             public string Description { get; set; }
+            public string Password { get; set; }
             public string Group { get; set; }
             public Dictionary<string, string> Fields { get; set; }
         }
@@ -65,7 +66,7 @@ namespace RBX_Alt_Manager.Classes
             {
                 if (!MessageBox.Ask(
                     "This looks on this PC for the original Roblox Account Manager and copies your account list into this one: usernames, aliases, descriptions, groups and custom fields.\n\n" +
-                    "Cookies and saved passwords are not copied. For your security you sign in to each account again yourself, and this app walks you through them one by one.\n\n" +
+                    "Cookies are not copied. For your security you sign in to each account again, and this app walks you through them one by one. Passwords the original had saved are copied so the sign-in window can fill them in for you.\n\n" +
                     "The original and its files are not changed. If you would rather not, you start with an empty list.",
                     Caption, "Bring your accounts over from Roblox Account Manager?", "Import my accounts", "Start fresh"))
                     return;
@@ -118,7 +119,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (MessageBox.Ask(
                     $"{From}\n\n" + (AlreadyHere > 0 ? $"{AlreadyHere} were skipped because they are already in your list.\n\n" : "") +
-                    "They are in your list now but not signed in yet. Signing in opens one window per account with the username already filled in; you can also do it later from the Accounts page.",
+                    "They are in your list now but not signed in yet. Signing in opens one window per account with the username, and the password if it was saved, already filled in; you can also do it later from the Accounts page.",
                     Caption, $"Imported {Added} account{(Added == 1 ? "" : "s")}", "Sign in now", "Later", MessageBoxIcon.Information))
                     ReloginDialog.Open(AccountManager.AccountsList.Where(Account => Account.NeedsLogin).ToList());
             }
@@ -301,7 +302,16 @@ namespace RBX_Alt_Manager.Classes
             {
                 bool Same(Account Other) => (Source.UserID > 0 && Other.UserID == Source.UserID) || string.Equals(Other.Username, Source.Username, StringComparison.OrdinalIgnoreCase);
 
-                if (AccountManager.AccountsList.ToArray().Any(Same) || New.Any(Same)) { AlreadyHere++; continue; }
+                if (AccountManager.AccountsList.ToArray().FirstOrDefault(Same) is Account Existing)
+                {
+                    // Already here (for example from an earlier import): only fill in a saved password it does not have yet.
+                    if (string.IsNullOrEmpty(Existing.Password) && !string.IsNullOrEmpty(Source.Password)) Existing.Password = Source.Password;
+
+                    AlreadyHere++;
+                    continue;
+                }
+
+                if (New.Any(Same)) { AlreadyHere++; continue; }
 
                 Account Created = new Account
                 {
@@ -314,11 +324,13 @@ namespace RBX_Alt_Manager.Classes
 
                 Created.Alias = Source.Alias ?? string.Empty;
                 Created.Description = Source.Description ?? string.Empty;
+                Created.Password = Source.Password ?? string.Empty;
 
                 New.Add(Created);
             }
 
             if (New.Count > 0) AccountManager.AddImported(New);
+            else AccountManager.SaveAccounts(true);
 
             return New.Count;
         }

@@ -90,7 +90,7 @@ namespace RBX_Alt_Manager.UI
 
             Button Import = new Button { Content = "Import..." };
             Import.Click += async (s, e) => await LegacyImport.Run();
-            Row(Accounts, "Import from the original Roblox Account Manager", "Copies usernames, aliases, descriptions and groups. Cookies and passwords are not copied; you sign in to each account again.", Import);
+            Row(Accounts, "Import from the original Roblox Account Manager", "Copies usernames, aliases, descriptions, groups and saved passwords. Cookies are not copied; you sign in to each account again.", Import);
 
             StackPanel App = Section(Body, "This app");
 

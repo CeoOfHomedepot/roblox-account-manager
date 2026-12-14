@@ -15,7 +15,7 @@
 
         <TextBlock Text="Sign in to your accounts" Style="{StaticResource SubtitleTextBlockStyle}" />
         <TextBlock Grid.Row="1" Style="{StaticResource Hint}" Margin="0,4,0,14"
-                   Text="A sign-in window opens for one account at a time with its username filled in. Enter the password and finish any verification Roblox asks for; the window then closes and the next account opens by itself. Closing a sign-in window yourself pauses here." />
+                   Text="A sign-in window opens for one account at a time with its username filled in. If its password is saved it is filled in and submitted too; otherwise type it. Finish any verification Roblox asks for and the window then closes and the next account opens by itself. Closing a sign-in window yourself pauses here." />
 
         <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4">
             <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" Focusable="False">
