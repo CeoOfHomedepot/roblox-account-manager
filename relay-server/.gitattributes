@@ -1,0 +1,6 @@
+# These are copied to Linux servers as they are: a carriage return in a shell script or a unit file breaks it.
+deploy/*.sh       text eol=lf
+deploy/*.service  text eol=lf
+deploy/*.toml     text eol=lf
+deploy/*.txt      text eol=lf
+protocol-vectors.txt text eol=lf

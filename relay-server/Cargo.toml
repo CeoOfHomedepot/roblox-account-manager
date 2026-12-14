@@ -1,0 +1,26 @@
+[package]
+name = "ram-relayd"
+version = "0.1.0"
+edition = "2024"
+description = "Entry and exit relay for multipath routing of Roblox game traffic"
+license-file = "../LICENSE"
+publish = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[dependencies]
+base64 = "0.23.1"
+getrandom = "0.4.4"
+hmac = "0.13.0"
+mio = { version = "1.2.6", features = ["os-poll", "net"] }
+serde = { version = "1.0.230", features = ["derive"] }
+sha2 = "0.11.3"
+socket2 = "0.6.7"
+toml = "1.2.3"
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"
+signal-hook = "0.4.6"

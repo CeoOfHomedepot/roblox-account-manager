@@ -1,0 +1,11 @@
+# The networks an exit relay may send game traffic to: what Roblox (AS22697) announces, IPv4.
+#
+# Source: RIPEstat "announced-prefixes" for AS22697, queried 2026-12-14. The /17 below covers the 44 more
+# specific 128.116.x.0/24 routes Roblox announced that day. Refresh with update-roblox-ranges.sh, which
+# also tells the relay to read the list again.
+#
+# One network per line. Anything not on this list is refused.
+128.116.0.0/17
+103.140.28.0/23
+141.193.3.0/24
+205.201.62.0/24

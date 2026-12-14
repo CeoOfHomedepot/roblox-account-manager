@@ -1,0 +1,7 @@
+# The relay is served from Linux. A static musl build runs on any distribution, and rust-lld (which ships with
+# the Rust toolchain on every system) links it, so it can be built from Windows as well as from Linux:
+#
+#     rustup target add x86_64-unknown-linux-musl
+#     cargo build --release --target x86_64-unknown-linux-musl
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"

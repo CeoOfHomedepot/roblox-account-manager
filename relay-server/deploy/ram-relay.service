@@ -1,0 +1,44 @@
+[Unit]
+Description=ram-relayd: relay for multipath routing of Roblox game traffic
+Documentation=https://github.com/CeoOfHomedepot/roblox-account-manager/tree/master/relay-server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ram-relayd run --config /etc/ram-relay/relay.toml
+ExecReload=/bin/kill -HUP $MAINPID
+User=ramrelay
+Group=ramrelay
+Restart=always
+RestartSec=2
+
+# One UDP socket per session, plus the relay's own.
+LimitNOFILE=65536
+
+# The relay needs the network and to read its own configuration, and nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+ReadOnlyPaths=/etc/ram-relay
+
+[Install]
+WantedBy=multi-user.target

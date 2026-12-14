@@ -7,6 +7,10 @@ asset downloads and API calls over 443 always take the normal route.
 
 This is the engine only. It has no UI and the manager does not call it yet; see [What is not done](#what-is-not-done).
 
+The relay servers are being rebuilt in Rust with entry and exit roles, per-user tokens and a Roblox-only allowlist:
+see [relay-server](../relay-server/README.md). Until this engine is moved over to that relay's format, the
+[Multipath](#multipath) section below describes the earlier single-hop relay (`ram-relay`, C#) that it still speaks to.
+
 ## Status
 
 | Part | State |

@@ -334,3 +334,6 @@ __pycache__/
 # OpenCover UI anal
 # Rust build output (native/ram-wgtun)
 target/
+
+# Relay keys and tokens (see relay-server/README.md). Never commit these.
+relay-secrets/

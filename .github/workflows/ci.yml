@@ -62,6 +62,11 @@ jobs:
       - name: Self-test the multipath relay
         run: dotnet run --project RAM.NetRouting.Relay/RAM.NetRouting.Relay.csproj -c Release -- selftest
 
+      # The Rust relay is served from Linux (see the relay-rust job); this is its portable path, which is what
+      # gets developed and tested on a Windows PC.
+      - name: Test the Rust relay (Windows build)
+        run: cargo test --release --locked --manifest-path relay-server/Cargo.toml
+
       - name: Build the app
         run: dotnet build "RBX Alt Manager/RBX Alt Manager.csproj" -c Release
 
@@ -100,3 +105,84 @@ jobs:
         with:
           name: ram-relay-linux-x64
           path: relay-linux-x64/ram-relay
+
+  # ram-relayd, the entry and exit relay (relay-server/, Rust), where it actually runs: Linux, with datagrams
+  # received and sent in batches. Tests it, installs it with the real install script under the runner's systemd,
+  # measures it, and keeps the static build that deploy.ps1 copies to a server.
+  relay-rust:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: relay-server
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: |
+          rustc --version
+          rustup target add x86_64-unknown-linux-musl
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Build the static Linux relay
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Self-test
+        run: ./target/x86_64-unknown-linux-musl/release/ram-relayd selftest
+
+      - name: Measure (loopback, shared runner)
+        run: ./target/x86_64-unknown-linux-musl/release/ram-relayd bench --seconds 4
+
+      - name: Install it as on a server
+        run: |
+          cp target/x86_64-unknown-linux-musl/release/ram-relayd deploy/ram-relayd
+          sudo bash deploy/install.sh --role both --id 1 --exit 2@127.0.0.1:41821
+          systemctl is-active ram-relay
+          sudo cat /etc/ram-relay/relay.toml
+
+      - name: Reach the installed relay with a user's token
+        run: |
+          sudo ram-relayd token --key-file /etc/ram-relay/master.key --user 7 > user7.token
+          sleep 4
+          ram-relayd probe --relay 127.0.0.1:41820 --token-file user7.token --count 5
+
+      - name: A stranger's token gets no answer
+        run: |
+          ram-relayd genkey > other.key
+          ram-relayd token --key-file other.key --user 7 > stranger.token
+          if ram-relayd probe --relay 127.0.0.1:41820 --token-file stranger.token --count 2; then echo "a stranger was answered"; exit 1; fi
+
+      - name: Withdraw the token without a restart
+        run: |
+          before=$(systemctl show -p MainPID --value ram-relay)
+          sudo sed -i 's/^revoked_users = .*/revoked_users = [7]/' /etc/ram-relay/relay.toml
+          sudo systemctl reload ram-relay
+          sleep 1
+          if ram-relayd probe --relay 127.0.0.1:41820 --token-file user7.token --count 2; then echo "a withdrawn token still works"; exit 1; fi
+          test "$before" = "$(systemctl show -p MainPID --value ram-relay)"
+
+      - name: Install again over the running relay
+        run: |
+          sudo bash deploy/install.sh
+          systemctl is-active ram-relay
+          sudo grep -q 'revoked_users = \[7\]' /etc/ram-relay/relay.toml
+
+      # Depends on RIPEstat answering, which is not this repository's to promise.
+      - name: Refresh the Roblox ranges
+        continue-on-error: true
+        run: |
+          sudo ram-relay-update-ranges
+          systemctl is-active ram-relay
+
+      - name: What the relay logged
+        if: always()
+        run: sudo journalctl -u ram-relay --no-pager | tail -40
+
+      - name: Keep the Linux build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ram-relayd-linux-x64
+          path: relay-server/target/x86_64-unknown-linux-musl/release/ram-relayd

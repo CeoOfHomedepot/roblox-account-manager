@@ -1,0 +1,36 @@
+# Configuration of one relay. install.sh writes this file as /etc/ram-relay/relay.toml from its arguments;
+# edit it there and run "systemctl reload ram-relay" to apply changes without ending anyone's game.
+# (The role, the id, the listening address and the master key only change with a restart.)
+
+# "exit": near the game servers; a session's game traffic leaves from here.
+# "entry": near the players; passes their frames on to an exit and the answers back.
+# "both": an exit that is also an entry to your other exits.
+role = "exit"
+
+# This relay's number, unique among your relays. Clients and entries name an exit by it.
+id = 1
+
+listen = "0.0.0.0:41820"
+
+# The same key on every relay you run. Tokens are made from it:  ram-relayd token --key-file ... --user 7
+master_key_file = "master.key"
+
+# Users whose tokens no longer work.
+revoked_users = []
+
+[limits]
+packets_per_second = 4000       # per user, every copy counted
+max_sessions_per_user = 64      # one session is one game client's connection
+max_sessions = 4096             # an exit session costs one UDP socket
+idle_timeout_secs = 60
+
+[exit]
+# The only networks game traffic is sent to. Without this file an exit does not start.
+allow_file = "roblox-ranges.txt"
+ports = "49152-65535"
+
+# [entry]
+# exits = [
+#     { id = 1, address = "203.0.113.9:41820" },
+# ]
+# probe_interval_ms = 1000
