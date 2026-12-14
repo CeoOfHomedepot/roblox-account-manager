@@ -37,7 +37,7 @@
                     ToolTip="Drops these accounts' own settings so they follow the default settings again." />
 
             <Button DockPanel.Dock="Right" Content="Cancel" MinWidth="96" Margin="8,0,0,0" IsCancel="True" />
-            <Button DockPanel.Dock="Right" Content="Save" MinWidth="96" IsDefault="True" Style="{StaticResource AccentButtonStyle}" Click="Save_Click" />
+            <Button DockPanel.Dock="Right" Content="Save" MinWidth="96" IsDefault="True" Style="{StaticResource AccentButton}" Click="Save_Click" />
         </DockPanel>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">

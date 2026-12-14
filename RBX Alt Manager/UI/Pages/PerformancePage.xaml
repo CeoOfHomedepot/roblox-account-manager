@@ -27,7 +27,7 @@
 
         <!-- Actions on the selected rows -->
         <DockPanel Grid.Row="2" Margin="0,0,0,10">
-            <Button Content="Enable selected" Style="{StaticResource AccentButtonStyle}" Click="Enable_Click" />
+            <Button Content="Enable selected" Style="{StaticResource AccentButton}" Click="Enable_Click" />
             <Button Content="Disable selected" Margin="8,0,0,0" Click="Disable_Click" />
             <Button Content="Advanced settings" Margin="8,0,0,0" Click="Advanced_Click"
                     ToolTip="Give the highlighted accounts their own limits instead of the default settings.&#x0a;With no account highlighted, this edits the ticked ones." />

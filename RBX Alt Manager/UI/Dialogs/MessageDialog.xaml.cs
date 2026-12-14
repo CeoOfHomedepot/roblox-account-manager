@@ -115,7 +115,7 @@ namespace RBX_Alt_Manager.UI
         {
             Button Created = new Button { Content = Label, MinWidth = 96, Margin = new Thickness(8, 0, 0, 0), IsDefault = IsDefault, IsCancel = IsCancel };
 
-            if (IsDefault) Created.SetResourceReference(StyleProperty, "AccentButtonStyle");
+            if (IsDefault) Created.SetResourceReference(StyleProperty, "AccentButton");
 
             Created.Click += (s, e) => { Result = Answer; Close(); };
 

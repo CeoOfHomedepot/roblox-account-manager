@@ -12,7 +12,7 @@
         <TextBox x:Name="Block" Style="{StaticResource CodeBox}" Height="300" Visibility="Collapsed" />
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
-            <Button x:Name="Accept" Content="OK" MinWidth="96" Style="{StaticResource AccentButtonStyle}" Click="Accept_Click" />
+            <Button x:Name="Accept" Content="OK" MinWidth="96" Style="{StaticResource AccentButton}" Click="Accept_Click" />
             <Button Content="Cancel" MinWidth="96" Margin="8,0,0,0" IsCancel="True" />
         </StackPanel>
     </StackPanel>

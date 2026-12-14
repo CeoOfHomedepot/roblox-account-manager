@@ -140,7 +140,7 @@
                     </Grid.RowDefinitions>
 
                     <DockPanel Margin="0,0,0,12" LastChildFill="False">
-                        <Button x:Name="RefreshButton" DockPanel.Dock="Left" Style="{StaticResource AccentButtonStyle}" MinWidth="92" Content="Refresh" Click="Refresh_Click"
+                        <Button x:Name="RefreshButton" DockPanel.Dock="Left" Style="{StaticResource AccentButton}" MinWidth="92" Content="Refresh" Click="Refresh_Click"
                                 ToolTip="Lists the servers of the place in the launch panel. Press again to stop." />
 
                         <Grid DockPanel.Dock="Left" Width="190" Margin="8,0,0,0">
@@ -239,7 +239,7 @@
                             <TextBox x:Name="GameSearchBox" KeyDown="GameSearchBox_KeyDown" />
                             <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=GameSearchBox}" Text="Search games (empty for the most played)" />
                         </Grid>
-                        <Button x:Name="GameSearchButton" DockPanel.Dock="Left" Style="{StaticResource AccentButtonStyle}" Content="Search" MinWidth="80" Margin="8,0,0,0" Click="GameSearch_Click" />
+                        <Button x:Name="GameSearchButton" DockPanel.Dock="Left" Style="{StaticResource AccentButton}" Content="Search" MinWidth="80" Margin="8,0,0,0" Click="GameSearch_Click" />
 
                         <ToggleButton x:Name="GamesAsList" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8FD;" Click="AsList_Click" ToolTip="Show as a list" />
                     </DockPanel>
@@ -350,7 +350,7 @@
                             <TextBox x:Name="UniverseBox" KeyDown="UniverseBox_KeyDown" />
                             <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=UniverseBox}" Text="Universe ID" />
                         </Grid>
-                        <Button DockPanel.Dock="Left" Style="{StaticResource AccentButtonStyle}" Content="View places" Margin="8,0,0,0" Click="ViewUniverse_Click" />
+                        <Button DockPanel.Dock="Left" Style="{StaticResource AccentButton}" Content="View places" Margin="8,0,0,0" Click="ViewUniverse_Click" />
                     </DockPanel>
 
                     <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4">
@@ -385,7 +385,7 @@
                             <TextBox x:Name="OutfitUserBox" KeyDown="OutfitUserBox_KeyDown" />
                             <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=OutfitUserBox}" Text="Username" />
                         </Grid>
-                        <Button DockPanel.Dock="Left" Style="{StaticResource AccentButtonStyle}" Content="View outfits" Margin="8,0,0,0" Click="ViewOutfits_Click" />
+                        <Button DockPanel.Dock="Left" Style="{StaticResource AccentButton}" Content="View outfits" Margin="8,0,0,0" Click="ViewOutfits_Click" />
 
                         <Button DockPanel.Dock="Right" Content="Wear custom..." Click="WearCustom_Click"
                                 ToolTip="Puts an avatar described as JSON (as copied with Copy Outfit JSON) on the selected account." />

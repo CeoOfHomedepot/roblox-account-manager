@@ -10,27 +10,41 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
+        <!-- The theme's backdrop: a colour, gradient or picture behind everything. See-through unless a theme sets it. -->
+        <Border Grid.ColumnSpan="2" Background="{DynamicResource Ram.Window.Background}" />
+
         <!-- Sidebar -->
+        <Border Background="{DynamicResource Ram.Sidebar.Background}" BorderBrush="{DynamicResource Ram.Sidebar.Border}" BorderThickness="0,0,1,0" />
+
         <DockPanel Margin="8,10,8,10">
             <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="12,6,0,18">
                 <Image x:Name="Logo" Width="20" Height="20" RenderOptions.BitmapScalingMode="HighQuality" />
-                <TextBlock Text="Account Manager" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                <TextBlock Text="Account Manager" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" Margin="12,0,0,0"
+                           Foreground="{DynamicResource Ram.Sidebar.Foreground}" FontFamily="{DynamicResource Ram.Sidebar.FontFamily}" />
             </StackPanel>
 
             <RadioButton x:Name="NavSettings" DockPanel.Dock="Bottom" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE713;" Content="Settings" Checked="Nav_Checked" />
 
-            <StackPanel>
+            <StackPanel DockPanel.Dock="Top">
+                <RadioButton x:Name="NavDashboard" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE80F;" Content="Dashboard" Checked="Nav_Checked" />
                 <RadioButton x:Name="NavAccounts" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE716;" Content="Accounts" Checked="Nav_Checked" />
                 <RadioButton x:Name="NavServers" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE7FC;" Content="Servers" Checked="Nav_Checked" />
                 <RadioButton x:Name="NavPerformance" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xEC4A;" Content="Performance" Checked="Nav_Checked" />
                 <RadioButton x:Name="NavControl" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE8AF;" Content="Account Control" Checked="Nav_Checked" />
             </StackPanel>
+
+            <!-- Widgets the user has moved to the sidebar sit in the space between the pages and Settings. -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,6,0,6">
+                <StackPanel x:Name="SidebarWidgets" VerticalAlignment="Bottom" />
+            </ScrollViewer>
         </DockPanel>
 
         <!-- The open page -->
-        <Border Grid.Column="1" Margin="0,8,0,0" CornerRadius="8,0,0,0" BorderThickness="1,1,0,0"
-                Background="{DynamicResource LayerFillColorDefaultBrush}"
-                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+        <Border Grid.Column="1" Margin="0,8,0,0"
+                CornerRadius="{DynamicResource Ram.Page.CornerRadius}"
+                BorderThickness="{DynamicResource Ram.Page.BorderThickness}"
+                Background="{DynamicResource Ram.Page.Background}"
+                BorderBrush="{DynamicResource Ram.Page.Border}">
             <ContentControl x:Name="PageHost" Focusable="False" />
         </Border>
     </Grid>
