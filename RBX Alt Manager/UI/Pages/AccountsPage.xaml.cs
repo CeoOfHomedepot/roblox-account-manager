@@ -29,7 +29,7 @@ namespace RBX_Alt_Manager.UI
         private List<Account> ViewSource; // the list instance View was built over; the manager swaps it when loading or sorting
         private bool ShowGroups;
         private string GroupShown; // the group picked in the filter; null shows every group
-        private bool FillingGroupFilter;
+        private bool FillingGroupFilter, DeselectingHidden;
         private int RefreshPending, RecentPending;
 
         private Point? DragOrigin;
@@ -66,6 +66,7 @@ namespace RBX_Alt_Manager.UI
         {
             AccountManager.AccountsChanged += QueueRefresh;
             AccountManager.RecentGamesChanged += QueueRecentGames;
+            AccountGroups.Changed += GroupCollapseChanged;
 
             RefreshView();
             ShowRecentGames();
@@ -81,6 +82,7 @@ namespace RBX_Alt_Manager.UI
         {
             AccountManager.AccountsChanged -= QueueRefresh;
             AccountManager.RecentGamesChanged -= QueueRecentGames;
+            AccountGroups.Changed -= GroupCollapseChanged;
 
             PresenceTimer.Stop();
             PresenceSettle.Stop();
@@ -113,6 +115,7 @@ namespace RBX_Alt_Manager.UI
                 }
                 catch (InvalidOperationException) { QueueRefresh(); } // the list changed on another thread mid-read; go again
 
+            DeselectHidden(); // an account may have been moved into a collapsed group
             UpdateGroupFilter();
             UpdateSummary();
         }
@@ -141,7 +144,7 @@ namespace RBX_Alt_Manager.UI
             {
                 View.GroupDescriptions.Clear();
 
-                if (ShowGroups) View.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Account.Group)));
+                if (ShowGroups) View.GroupDescriptions.Add(new AccountGroupDescription());
 
                 Order.GroupFirst = ShowGroups;
 
@@ -215,6 +218,48 @@ namespace RBX_Alt_Manager.UI
             ApplyViewSettings();
             UpdateSummary();
         }
+
+        #endregion
+
+        #region Collapsed groups
+
+        // A group is collapsed from its header in the list (see ListGroupItem in Theme.xaml); AccountGroups keeps and saves which ones are.
+
+        private void GroupCollapseChanged(AccountGroup Group)
+        {
+            if (Group.IsCollapsed) DeselectHidden();
+        }
+
+        // Remove, Join and the rest act on the selection, so an account that cannot be seen must not stay in it.
+        // Select-all and shift-click ranges would otherwise pick up the accounts inside collapsed groups.
+        private void DeselectHidden()
+        {
+            if (!ShowGroups || DeselectingHidden || AccountsView.SelectedItems.Count == 0) return;
+
+            List<Account> Hidden = AccountsView.SelectedItems.OfType<Account>().Where(Row => AccountGroups.For(Row.Group).IsCollapsed).ToList();
+
+            if (Hidden.Count == 0) return;
+
+            DeselectingHidden = true; // one selection update for all of them instead of one each
+
+            try
+            {
+                foreach (Account Row in Hidden)
+                    AccountsView.SelectedItems.Remove(Row);
+            }
+            finally { DeselectingHidden = false; }
+
+            AccountsView_SelectionChanged(AccountsView, null);
+        }
+
+        private void SetAllGroupsCollapsed(bool Collapse)
+        {
+            try { AccountGroups.SetCollapsed(ViewSource.Where(Row => Row != null).Select(GroupOf).Distinct().ToList(), Collapse); }
+            catch (InvalidOperationException) { } // the list changed on another thread mid-read
+        }
+
+        private void CollapseAllGroups_Click(object sender, RoutedEventArgs e) => SetAllGroupsCollapsed(true);
+        private void ExpandAllGroups_Click(object sender, RoutedEventArgs e) => SetAllGroupsCollapsed(false);
 
         #endregion
 
@@ -311,6 +356,14 @@ namespace RBX_Alt_Manager.UI
 
         private void AccountsView_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (DeselectingHidden) return; // DeselectHidden comes back here once it is done
+
+            if (e != null && e.AddedItems.Count > 0 && ShowGroups && e.AddedItems.OfType<Account>().Any(Row => AccountGroups.For(Row.Group).IsCollapsed))
+            {
+                DeselectHidden();
+                return;
+            }
+
             List<Account> Chosen = AccountsView.SelectedItems.Cast<Account>().ToList();
 
             Chosen.Sort(Order.ByPosition); // keep list order no matter what order the rows were clicked in
@@ -354,7 +407,11 @@ namespace RBX_Alt_Manager.UI
             AliasBox.SelectAll();
         }
 
-        private void AccountsView_ContextMenuOpening(object sender, ContextMenuEventArgs e) => ToggleGroupsItem.IsChecked = ShowGroups;
+        private void AccountsView_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            ToggleGroupsItem.IsChecked = ShowGroups;
+            CollapseAllGroupsItem.IsEnabled = ExpandAllGroupsItem.IsEnabled = ShowGroups;
+        }
 
         #endregion
 
@@ -720,10 +777,11 @@ namespace RBX_Alt_Manager.UI
             AccountManager.SaveSettings();
 
             ApplyViewSettings();
+            DeselectHidden(); // groups that were collapsed before are collapsed again
         }
 
         private void GroupsHelp_Click(object sender, RoutedEventArgs e) =>
-            MessageBox.Show("Groups can be sorted by naming them a number then whatever you want.\nFor example: You can put Group Apple on top by naming it '001 Apple' or '1Apple'.\nThe numbers will be hidden from the name but will be correctly sorted depending on the number.\nAccounts can also be dragged into groups.", "Groups", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Groups can be sorted by naming them a number then whatever you want.\nFor example: You can put Group Apple on top by naming it '001 Apple' or '1Apple'.\nThe numbers will be hidden from the name but will be correctly sorted depending on the number.\nAccounts can also be dragged into groups.\n\nClick a group's name in the list to collapse it to just its name. It stays collapsed, also after a restart, until you click it again.", "Groups", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void About_Click(object sender, RoutedEventArgs e) =>
             MessageBox.Show("Roblox Account Manager created by ic3w0lf under the GNU GPLv3 license.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);

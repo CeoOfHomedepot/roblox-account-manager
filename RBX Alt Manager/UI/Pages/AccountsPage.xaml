@@ -145,6 +145,8 @@
                             <MenuItem Header="Groups">
                                 <MenuItem Header="Move Account To..." Click="MoveToGroup_Click" />
                                 <MenuItem x:Name="ToggleGroupsItem" Header="Show Groups" IsCheckable="True" Click="ToggleGroups_Click" />
+                                <MenuItem x:Name="CollapseAllGroupsItem" Header="Collapse All Groups" Click="CollapseAllGroups_Click" />
+                                <MenuItem x:Name="ExpandAllGroupsItem" Header="Expand All Groups" Click="ExpandAllGroups_Click" />
                                 <MenuItem Header="How groups work" Click="GroupsHelp_Click" />
                             </MenuItem>
                             <MenuItem Header="Performance Mode">
