@@ -159,6 +159,7 @@
                                 <MenuItem Header="Username" Click="CopyUsername_Click" />
                                 <MenuItem Header="Password" Click="CopyPassword_Click" />
                                 <MenuItem Header="User:Pass combo" Click="CopyCombo_Click" />
+                                <MenuItem Header="Cookie" Click="CopySecurityToken_Click" ToolTip="The .ROBLOSECURITY cookie. Anyone who has it can use the account, so only paste it where you trust." />
                                 <MenuItem Header="Profile link" Click="CopyProfile_Click" />
                                 <MenuItem Header="User ID" Click="CopyUserId_Click" />
                                 <MenuItem Header="Group" Click="CopyGroup_Click" />
