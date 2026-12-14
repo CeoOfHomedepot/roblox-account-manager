@@ -242,7 +242,7 @@ namespace RBX_Alt_Manager
             {
                 foreach (var Account in AccountsList.ToArray())
                 {
-                    if (Account.GetField("NoCookieRefresh") != "true" && (DateTime.Now - Account.LastUse).TotalDays > 20 && (DateTime.Now - Account.LastAttemptedRefresh).TotalDays >= 7)
+                    if (!Account.NeedsLogin && Account.GetField("NoCookieRefresh") != "true" && (DateTime.Now - Account.LastUse).TotalDays > 20 && (DateTime.Now - Account.LastAttemptedRefresh).TotalDays >= 7)
                     {
                         Program.Logger.Info($"Attempting to refresh {Account.Username} | Last Use: {Account.LastUse}");
 
@@ -273,6 +273,8 @@ namespace RBX_Alt_Manager
 
             if (AccountControl.Get<bool>("StartOnLaunch"))
                 NexusServer.Start();
+
+            LegacyImport.OfferOnFirstRun();
         }
 
         /// <summary>Saves everything and stops the background services. Called when the main window closes.</summary>
@@ -352,7 +354,9 @@ namespace RBX_Alt_Manager
 
             lock (ListLock)
             {
-                exists = AccountsList.FirstOrDefault(acc => acc.UserID == account.UserID);
+                // An imported account is matched by name too, in case the file it came from had no user id for it.
+                exists = AccountsList.FirstOrDefault(acc => acc.UserID == account.UserID) ??
+                    AccountsList.FirstOrDefault(acc => acc.UserID <= 0 && acc.NeedsLogin && string.Equals(acc.Username, account.Username, StringComparison.OrdinalIgnoreCase));
 
                 if (exists == null) AccountsList.Add(account);
             }
@@ -362,8 +366,12 @@ namespace RBX_Alt_Manager
                 account = exists;
 
                 exists.SecurityToken = SecurityToken;
-                exists.Password = Password;
+                exists.UserID = account.UserID;
+                exists.Username = account.Username;
+                exists.Valid = true;
+                if (!string.IsNullOrEmpty(Password) || string.IsNullOrEmpty(exists.Password)) exists.Password = Password; // signing in again without typing a password keeps the saved one
                 exists.LastUse = DateTime.Now;
+                exists.NotifyChanged();
             }
 
             RaiseAccountsChanged();
@@ -384,6 +392,16 @@ namespace RBX_Alt_Manager
                     Added++;
 
             return Added;
+        }
+
+        /// <summary>Adds accounts that were imported without a cookie. They stay in the list as "sign in needed" until their owner signs in.</summary>
+        public static void AddImported(List<Account> Imported)
+        {
+            lock (ListLock)
+                AccountsList.AddRange(Imported);
+
+            RaiseAccountsChanged();
+            SaveAccounts(true, true);
         }
 
         public static void RemoveAccounts(IEnumerable<Account> Removed)

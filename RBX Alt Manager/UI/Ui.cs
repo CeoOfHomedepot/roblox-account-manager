@@ -236,7 +236,7 @@ namespace RBX_Alt_Manager.UI
 
         public object Convert(object Value, Type TargetType, object Parameter, CultureInfo Culture)
         {
-            if (!(Value is DateTime LastUse) || AccountManager.General == null || AccountManager.General.Get<bool>("DisableAgingAlert")) return Brushes.Transparent;
+            if (!(Value is DateTime LastUse) || LastUse.Year < 2000 || AccountManager.General == null || AccountManager.General.Get<bool>("DisableAgingAlert")) return Brushes.Transparent;
 
             double DaysOver = (DateTime.Now - LastUse).TotalDays - 20;
 
