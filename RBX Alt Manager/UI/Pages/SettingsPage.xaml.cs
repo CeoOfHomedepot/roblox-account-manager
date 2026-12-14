@@ -88,6 +88,10 @@ namespace RBX_Alt_Manager.UI
             Toggle(Accounts, "Refresh cookies automatically", "Keeps accounts from expiring. Warning: this logs the account out of its other sessions.", General, "AutoCookieRefresh",
                 On => AccountManager.Instance.SetCookieRefresh(On));
 
+            Button Import = new Button { Content = "Import..." };
+            Import.Click += async (s, e) => await LegacyImport.Run();
+            Row(Accounts, "Import from the original Roblox Account Manager", "Copies usernames, aliases, descriptions and groups. Cookies and passwords are not copied; you sign in to each account again.", Import);
+
             StackPanel App = Section(Body, "This app");
 
             CheckBox Startup = Switch(StartsWithWindows());

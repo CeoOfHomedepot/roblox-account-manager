@@ -229,6 +229,13 @@ namespace RBX_Alt_Manager.UI
 
             CountText.Text = (Shown == Total ? $"{Total} account{(Total == 1 ? "" : "s")}" : $"{Shown} of {Total} accounts") + (Selected > 1 ? $"  ·  {Selected} selected" : "");
 
+            int Waiting = 0;
+
+            try { Waiting = ViewSource.Count(Account => Account.NeedsLogin); } catch (InvalidOperationException) { } // edited on another thread mid-count; the next refresh corrects it
+
+            SignInBanner.Visibility = Waiting > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SignInBannerText.Text = Waiting == 1 ? "1 account is not signed in yet." : $"{Waiting} accounts are not signed in yet.";
+
             EmptyState.Visibility = Shown == 0 ? Visibility.Visible : Visibility.Collapsed;
             EmptyTitle.Text = Total == 0 ? "No accounts yet" : "No matching accounts";
             EmptyHint.Text = Total == 0 ? "Add one with the button above, or drop a cookie here." : GroupShown != null && SearchBox.Text.Trim().Length == 0 ? "This group is empty." : "Nothing matches the search.";
@@ -487,6 +494,16 @@ namespace RBX_Alt_Manager.UI
                 MessageBox.Show($"The login browser could not be opened.\n\n{x.Message}", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally { AddButton.IsEnabled = true; }
+        }
+
+        private void SignInAll_Click(object sender, RoutedEventArgs e) => ReloginDialog.Open(AccountManager.AccountsList.Where(Account => Account.NeedsLogin).ToList());
+
+        // Signs in again to whatever is selected: imported accounts, or ones whose session has expired.
+        private void SignIn_Click(object sender, RoutedEventArgs e)
+        {
+            if (Selected.Count == 0) { SignInAll_Click(sender, e); return; }
+
+            ReloginDialog.Open(Selected.ToList());
         }
 
         private void AddMenu_Click(object sender, RoutedEventArgs e)

@@ -57,7 +57,18 @@
         </DockPanel>
 
         <!-- Account list -->
-        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4">
+        <DockPanel Grid.Row="1">
+        <!-- Shown while imported accounts are waiting for their owner to sign in -->
+        <Border x:Name="SignInBanner" DockPanel.Dock="Top" Style="{StaticResource Card}" Padding="14,10,10,10" Margin="0,0,0,10" Visibility="Collapsed">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Sign in to all" Style="{StaticResource AccentButtonStyle}" Margin="12,0,0,0" Click="SignInAll_Click"
+                        ToolTip="Opens a sign-in window for each of them in turn, with the username filled in" />
+                <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE72E;" Margin="0,0,12,0" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                <TextBlock x:Name="SignInBannerText" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </DockPanel>
+        </Border>
+
+        <Border Style="{StaticResource Card}" Padding="4">
             <Grid>
                 <ListView x:Name="AccountsView" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended" AllowDrop="True"
                           VirtualizingPanel.IsVirtualizingWhenGrouping="True"
@@ -82,6 +93,10 @@
                                             <Ellipse Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center"
                                                      Fill="{Binding Presence, Converter={x:Static ui:PresenceBrushConverter.Instance}}" />
                                             <TextBlock Text="{Binding Username}" VerticalAlignment="Center" />
+                                            <TextBlock Text="Sign in needed" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="11"
+                                                       ToolTip="Imported without its cookie. Right-click and choose Sign In to finish adding it."
+                                                       Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                                       Visibility="{Binding NeedsLogin, Converter={StaticResource BoolToVisibility}}" />
                                             <Ellipse Width="6" Height="6" Margin="8,0,0,0" VerticalAlignment="Center"
                                                      ToolTip="Not used for over 20 days. Its cookie expires if it is left unused."
                                                      Fill="{Binding LastUse, Converter={x:Static ui:AgingBrushConverter.Instance}}" />
@@ -127,6 +142,7 @@
                         <ContextMenu>
                             <MenuItem Header="Add Account" Click="Add_Click" />
                             <MenuItem Header="Remove Account" Click="Remove_Click" />
+                            <MenuItem Header="Sign In..." Click="SignIn_Click" ToolTip="Sign in to the selected accounts again, one after another, with each username filled in" />
                             <Separator />
                             <MenuItem Header="Copy">
                                 <MenuItem Header="Username" Click="CopyUsername_Click" />
@@ -181,6 +197,7 @@
                 </StackPanel>
             </Grid>
         </Border>
+        </DockPanel>
 
         <!-- Footer -->
         <DockPanel Grid.Row="2" Margin="4,10,0,0" LastChildFill="False">

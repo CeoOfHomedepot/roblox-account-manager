@@ -95,16 +95,38 @@ namespace RBX_Alt_Manager
                 FlushAccounts();
             }
 
-            if (AccountsList.Count > 0)
-            {
-                LastValidAccount = AccountsList[0];
-
-                foreach (Account account in AccountsList)
-                    if (account.LastUse > LastValidAccount.LastUse)
-                        LastValidAccount = account;
-            }
+            // The most recently used account that is signed in (imported accounts have no cookie until their owner signs in).
+            foreach (Account account in AccountsList)
+                if (!account.NeedsLogin && (LastValidAccount == null || account.LastUse > LastValidAccount.LastUse))
+                    LastValidAccount = account;
 
             return true;
+        }
+
+        /// <summary>
+        /// Turns the bytes of an account file (this app's or the original's) into its JSON text.
+        /// Asks for the password if the file is password-locked and returns null if that prompt is cancelled.
+        /// </summary>
+        internal static string DecodeAccountFile(byte[] Data, string PasswordPrompt)
+        {
+            if (Cryptography.IsPasswordLocked(Data))
+                while (true)
+                {
+                    string Password = InputDialog.Ask(PasswordPrompt, MessageBox.DefaultCaption, Kind: InputKind.Password, AcceptLabel: "Unlock");
+
+                    if (Password == null) return null;
+
+                    try { return Encoding.UTF8.GetString(Cryptography.Decrypt(Data, CryptoHash.Hash(Password))); }
+                    catch (Exception x) { MessageBox.Show($"Incorrect Password!\n\n{x.Message}", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                }
+
+            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Data, Entropy, DataProtectionScope.CurrentUser)); }
+            catch (CryptographicException)
+            {
+                if (Data[0] != (byte)'[') throw; // not plain JSON either (the "NoEncryption" option), so it really is unreadable
+
+                return Encoding.UTF8.GetString(Data);
+            }
         }
 
         /// <summary>Asks for the password of a file locked by an older version until it opens. Returns null if the prompt is cancelled.</summary>

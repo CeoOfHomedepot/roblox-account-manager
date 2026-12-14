@@ -58,6 +58,11 @@ namespace RBX_Alt_Manager
 
         public string BrowserTrackerID;
 
+        /// <summary>True while the account has no cookie: it was imported by name only and its owner has not signed in to it here yet.</summary>
+        [JsonIgnore] public bool NeedsLogin => string.IsNullOrEmpty(SecurityToken);
+
+        public const string NeedsLoginMessage = "This account is not signed in yet. Sign in to it first (right-click it and choose Sign In).";
+
         public string Alias
         {
             get => _Alias;
@@ -118,7 +123,7 @@ namespace RBX_Alt_Manager
             }
         }
 
-        public RestRequest MakeRequest(string url, Method method = Method.Get) => new RestRequest(url, method).AddCookie(".ROBLOSECURITY", SecurityToken, "/", ".roblox.com");
+        public RestRequest MakeRequest(string url, Method method = Method.Get) => NeedsLogin ? new RestRequest(url, method) : new RestRequest(url, method).AddCookie(".ROBLOSECURITY", SecurityToken, "/", ".roblox.com");
 
         public bool GetAuthTicket(out string Ticket)
         {
@@ -144,6 +149,12 @@ namespace RBX_Alt_Manager
 
         public bool GetCSRFToken(out string Result)
         {
+            if (NeedsLogin)
+            {
+                Result = NeedsLoginMessage;
+                return false;
+            }
+
             RestRequest request = MakeRequest("v1/authentication-ticket/", Method.Post).AddHeader("Referer", "https://www.roblox.com/games/4924922222/Brookhaven-RP");
 
             RestResponse response = AccountManager.AuthClient.Execute(request);
@@ -515,6 +526,8 @@ namespace RBX_Alt_Manager
 
         public async Task<string> JoinServer(long PlaceID, string JobID = "", bool FollowUser = false, bool JoinVIP = false, bool Internal = false) // oh god i am not refactoring everything to be async im sorry
         {
+            if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}";
+
             if (string.IsNullOrEmpty(BrowserTrackerID))
             {
                 Random r = new Random();

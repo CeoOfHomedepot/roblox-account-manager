@@ -53,12 +53,19 @@ namespace RBX_Alt_Manager.Classes
 
         public bool IsOpen => Window != null && !WindowClosed && View?.CoreWebView2 != null;
 
+        private readonly TaskCompletionSource<bool> ClosedSource = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>The account a sign-in in this window added or refreshed, once it has.</summary>
+        public Account Added { get; private set; }
+
         public AccountBrowser() { }
 
         public AccountBrowser(Account account, string Url = null, string Script = null, Func<AccountBrowser, Task> PostNavigation = null)
         {
             _ = LaunchBrowser(Url ?? string.Empty, Script: Script, PostNavigation: PostNavigation, PostPageCreation: () =>
             {
+                if (account.NeedsLogin) return Task.CompletedTask; // imported and not signed in yet: there is no cookie to browse with
+
                 CoreWebView2Cookie Cookie = View.CoreWebView2.CookieManager.CreateCookie(".ROBLOSECURITY", account.SecurityToken, ".roblox.com", "/");
 
                 Cookie.Expires = DateTime.Now.AddYears(1);
@@ -177,7 +184,7 @@ namespace RBX_Alt_Manager.Classes
             View = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(25, 27, 29) };
 
             Window.Content = View;
-            Window.Closed += (s, e) => { WindowClosed = true; CleanUp(); };
+            Window.Closed += (s, e) => { WindowClosed = true; CleanUp(); ClosedSource.TrySetResult(true); };
 
             Window.Show();
 
@@ -232,6 +239,21 @@ namespace RBX_Alt_Manager.Classes
 
         public Task Login(string Username = "", string Password = "") =>
             LaunchBrowser("https://www.roblox.com/login", PostNavigation: Browser => Browser.LoginTask(Username, Password));
+
+        /// <summary>
+        /// Opens the login page with the username filled in and waits until the window is gone.
+        /// Returns the account that was signed in to, or null if the window was closed without signing in.
+        /// </summary>
+        public async Task<Account> LoginAndWait(string Username)
+        {
+            await Login(Username);
+
+            if (Window == null) return null; // the browser could not be opened at all
+
+            await ClosedSource.Task;
+
+            return Added;
+        }
 
         /// <summary>Watches this window for a completed sign-in and, optionally, pre-fills the login form.</summary>
         public async Task LoginTask(string Username = "", string Password = "")
@@ -378,7 +400,7 @@ namespace RBX_Alt_Manager.Classes
                 AccountJson = (await Evaluate("fetch('https://www.roblox.com/my/account/json', { credentials: 'include' }).then(x => x.text())"))?.Value<string>();
             }
 
-            await Task.Run(() => AccountManager.AddAccount(Token, SavedPassword, AccountJson)); // does blocking web requests, keep it off the UI thread
+            Added = await Task.Run(() => AccountManager.AddAccount(Token, SavedPassword, AccountJson)); // does blocking web requests, keep it off the UI thread
 
             Close();
         }
