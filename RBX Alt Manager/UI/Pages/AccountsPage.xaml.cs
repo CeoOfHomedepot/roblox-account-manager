@@ -29,7 +29,9 @@ namespace RBX_Alt_Manager.UI
         private List<Account> ViewSource; // the list instance View was built over; the manager swaps it when loading or sorting
         private bool ShowGroups;
         private string GroupShown; // the group picked in the filter; null shows every group
-        private bool FillingGroupFilter, DeselectingHidden;
+        private bool ShowingHidden; // the tab that is open: the accounts that were hidden (see HiddenAccounts), or all the others
+        private AccountGroup MenuGroup; // the group whose header the context menu was opened on, if it was opened on one
+        private bool FillingGroupFilter, DeselectingUnseen;
         private int RefreshPending, RecentPending;
 
         private Point? DragOrigin;
@@ -115,7 +117,7 @@ namespace RBX_Alt_Manager.UI
                 }
                 catch (InvalidOperationException) { QueueRefresh(); } // the list changed on another thread mid-read; go again
 
-            DeselectHidden(); // an account may have been moved into a collapsed group
+            DeselectUnseen(); // an account may have been moved into a collapsed group, or to the other tab
             UpdateGroupFilter();
             UpdateSummary();
         }
@@ -151,11 +153,70 @@ namespace RBX_Alt_Manager.UI
                 View.CustomSort = Order;
 
                 string Group = GroupShown;
+                bool Hidden = ShowingHidden;
 
-                if (Search.Length == 0 && Group == null) View.Filter = null;
-                else View.Filter = Row => (Group == null || GroupOf((Account)Row) == Group) && (Search.Length == 0 || Matches((Account)Row, Search));
+                View.Filter = Row => HiddenAccounts.IsHidden((Account)Row) == Hidden && (Group == null || GroupOf((Account)Row) == Group) && (Search.Length == 0 || Matches((Account)Row, Search));
             }
         }
+
+        #region Tabs
+
+        // The list is two lists in one: the Accounts tab holds everything that is not hidden, the Hidden tab the rest.
+        // What is on the other tab is treated as not there at all: it is not counted, searched, offered in the group filter or selected.
+
+        private bool OnThisTab(Account Row) => Row != null && HiddenAccounts.IsHidden(Row) == ShowingHidden;
+
+        private void Tab_Checked(object sender, RoutedEventArgs e)
+        {
+            bool Hidden = ReferenceEquals(sender, HiddenTab);
+
+            if (View == null || Hidden == ShowingHidden) return; // the first tab is ticked while the page is still being built
+
+            ShowingHidden = Hidden;
+            GroupShown = null;
+
+            AccountsView.SelectedItems.Clear(); // nothing stays selected that is no longer on screen
+
+            ApplyViewSettings();
+            UpdateGroupFilter();
+            UpdateSummary();
+        }
+
+        // The group whose header was clicked, or null when the click was on an account or on nothing.
+        private static AccountGroup GroupHeaderAt(object Source)
+        {
+            DependencyObject Current = Source as DependencyObject;
+
+            while (Current != null && !(Current is ListViewItem) && !(Current is GroupItem))
+                Current = Current is Visual ? VisualTreeHelper.GetParent(Current) : LogicalTreeHelper.GetParent(Current);
+
+            return ((Current as GroupItem)?.DataContext as CollectionViewGroup)?.Name as AccountGroup;
+        }
+
+        // The groups "Hide Group" acts on: the one whose header was right-clicked, otherwise those of the selected accounts.
+        private List<string> MenuGroups() => MenuGroup != null ? new List<string> { MenuGroup.Name } : Selected.Select(GroupOf).Distinct().ToList();
+
+        private void HideAccount_Click(object sender, RoutedEventArgs e)
+        {
+            List<Account> Targets = Selected.ToList();
+
+            if (Targets.Count == 0) return;
+
+            if (ShowingHidden) HiddenAccounts.Unhide(Targets);
+            else HiddenAccounts.Hide(Targets);
+        }
+
+        private void HideGroup_Click(object sender, RoutedEventArgs e)
+        {
+            List<string> Names = MenuGroups();
+
+            if (Names.Count == 0) return;
+
+            if (ShowingHidden) HiddenAccounts.UnhideGroups(Names);
+            else HiddenAccounts.HideGroups(Names);
+        }
+
+        #endregion
 
         #region Group filter
 
@@ -173,7 +234,7 @@ namespace RBX_Alt_Manager.UI
         {
             List<string> Names;
 
-            try { Names = ViewSource.Where(Row => Row != null).Select(GroupOf).Distinct().OrderBy(Name => Name, StringComparer.CurrentCulture).ToList(); } // same order as the list
+            try { Names = ViewSource.Where(OnThisTab).Select(GroupOf).Distinct().OrderBy(Name => Name, StringComparer.CurrentCulture).ToList(); } // same order as the list
             catch (InvalidOperationException) { return; } // the list changed on another thread mid-read; the refresh that follows comes back here
 
             bool Vanished = GroupShown != null && !Names.Contains(GroupShown); // the group being shown was emptied, renamed or removed
@@ -227,34 +288,35 @@ namespace RBX_Alt_Manager.UI
 
         private void GroupCollapseChanged(AccountGroup Group)
         {
-            if (Group.IsCollapsed) DeselectHidden();
+            if (Group.IsCollapsed && ShowGroups) DeselectUnseen();
         }
 
         // Remove, Join and the rest act on the selection, so an account that cannot be seen must not stay in it.
-        // Select-all and shift-click ranges would otherwise pick up the accounts inside collapsed groups.
-        private void DeselectHidden()
+        // Select-all and shift-click ranges would otherwise pick up the accounts inside collapsed groups,
+        // and an account that was just hidden or shown again has left for the other tab.
+        private void DeselectUnseen()
         {
-            if (!ShowGroups || DeselectingHidden || AccountsView.SelectedItems.Count == 0) return;
+            if (DeselectingUnseen || AccountsView.SelectedItems.Count == 0) return;
 
-            List<Account> Hidden = AccountsView.SelectedItems.OfType<Account>().Where(Row => AccountGroups.For(Row.Group).IsCollapsed).ToList();
+            List<Account> Unseen = AccountsView.SelectedItems.OfType<Account>().Where(Row => !OnThisTab(Row) || (ShowGroups && AccountGroups.For(Row.Group).IsCollapsed)).ToList();
 
-            if (Hidden.Count == 0) return;
+            if (Unseen.Count == 0) return;
 
-            DeselectingHidden = true; // one selection update for all of them instead of one each
+            DeselectingUnseen = true; // one selection update for all of them instead of one each
 
             try
             {
-                foreach (Account Row in Hidden)
+                foreach (Account Row in Unseen)
                     AccountsView.SelectedItems.Remove(Row);
             }
-            finally { DeselectingHidden = false; }
+            finally { DeselectingUnseen = false; }
 
             AccountsView_SelectionChanged(AccountsView, null);
         }
 
         private void SetAllGroupsCollapsed(bool Collapse)
         {
-            try { AccountGroups.SetCollapsed(ViewSource.Where(Row => Row != null).Select(GroupOf).Distinct().ToList(), Collapse); }
+            try { AccountGroups.SetCollapsed(ViewSource.Where(OnThisTab).Select(GroupOf).Distinct().ToList(), Collapse); }
             catch (InvalidOperationException) { } // the list changed on another thread mid-read
         }
 
@@ -270,20 +332,26 @@ namespace RBX_Alt_Manager.UI
 
         private void UpdateSummary()
         {
-            int Total = ViewSource.Count, Shown = View.Count, Selected = AccountsView.SelectedItems.Count;
+            int Total = View.Count, Shown = View.Count, Selected = AccountsView.SelectedItems.Count, Waiting = 0;
+
+            // Only this tab's accounts count: a total that included the other tab would give away how many are hidden.
+            try
+            {
+                Total = ViewSource.Count(OnThisTab);
+                Waiting = ViewSource.Count(Account => OnThisTab(Account) && Account.NeedsLogin);
+            }
+            catch (InvalidOperationException) { } // edited on another thread mid-count; the next refresh corrects it
 
             CountText.Text = (Shown == Total ? $"{Total} account{(Total == 1 ? "" : "s")}" : $"{Shown} of {Total} accounts") + (Selected > 1 ? $"  ·  {Selected} selected" : "");
-
-            int Waiting = 0;
-
-            try { Waiting = ViewSource.Count(Account => Account.NeedsLogin); } catch (InvalidOperationException) { } // edited on another thread mid-count; the next refresh corrects it
 
             SignInBanner.Visibility = Waiting > 0 ? Visibility.Visible : Visibility.Collapsed;
             SignInBannerText.Text = Waiting == 1 ? "1 account is not signed in yet." : $"{Waiting} accounts are not signed in yet.";
 
             EmptyState.Visibility = Shown == 0 ? Visibility.Visible : Visibility.Collapsed;
-            EmptyTitle.Text = Total == 0 ? "No accounts yet" : "No matching accounts";
-            EmptyHint.Text = Total == 0 ? "Add one with the button above, or drop a cookie here." : GroupShown != null && SearchBox.Text.Trim().Length == 0 ? "This group is empty." : "Nothing matches the search.";
+            EmptyTitle.Text = Total > 0 ? "No matching accounts" : ShowingHidden ? "Nothing is hidden" : ViewSource.Count == 0 ? "No accounts yet" : "No accounts here";
+            EmptyHint.Text = Total > 0 ? (GroupShown != null && SearchBox.Text.Trim().Length == 0 ? "This group is empty." : "Nothing matches the search.")
+                : ShowingHidden ? "Right-click an account or a group's name and choose Hide to keep it off the main list."
+                : "Add one with the button above, or drop a cookie here.";
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -363,11 +431,11 @@ namespace RBX_Alt_Manager.UI
 
         private void AccountsView_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (DeselectingHidden) return; // DeselectHidden comes back here once it is done
+            if (DeselectingUnseen) return; // DeselectUnseen comes back here once it is done
 
             if (e != null && e.AddedItems.Count > 0 && ShowGroups && e.AddedItems.OfType<Account>().Any(Row => AccountGroups.For(Row.Group).IsCollapsed))
             {
-                DeselectHidden();
+                DeselectUnseen();
                 return;
             }
 
@@ -382,6 +450,10 @@ namespace RBX_Alt_Manager.UI
             UpdateSummary();
 
             Account Single = AccountManager.SelectedAccount;
+
+            // With nothing selected the boxes are emptied, so an account that was just hidden, or was left behind on the Hidden tab,
+            // does not leave its alias and description on screen.
+            if (Chosen.Count == 0) AliasBox.Text = DescriptionBox.Text = string.Empty;
 
             if (Single == null) return;
 
@@ -416,6 +488,21 @@ namespace RBX_Alt_Manager.UI
 
         private void AccountsView_ContextMenuOpening(object sender, ContextMenuEventArgs e)
         {
+            MenuGroup = ShowGroups ? GroupHeaderAt(e.OriginalSource) : null;
+
+            List<string> Groups = MenuGroups();
+
+            // An underscore in a menu header marks an access key, so one in a group's name is doubled to show as itself.
+            string Named = Groups.Count == 1 ? $" \"{GroupTitleConverter.Title(Groups[0]).Replace("_", "__")}\"" : "";
+
+            HideAccountItem.Header = (ShowingHidden ? "Unhide " : "Hide ") + (Selected.Count > 1 ? $"{Selected.Count} Accounts" : "Account");
+            HideAccountItem.IsEnabled = Selected.Count > 0;
+            HideAccountItem.ToolTip = ShowingHidden ? "Puts the selected accounts back on the main list" : "Moves the selected accounts to the Hidden tab, off this list";
+
+            HideGroupItem.Header = (ShowingHidden ? "Unhide " : "Hide ") + (Groups.Count > 1 ? $"{Groups.Count} Groups" : "Group" + Named);
+            HideGroupItem.IsEnabled = Groups.Count > 0;
+            HideGroupItem.ToolTip = ShowingHidden ? "Puts every account of the group back on the main list" : "Moves the whole group to the Hidden tab, with any account added to it later";
+
             ToggleGroupsItem.IsChecked = ShowGroups;
             CollapseAllGroupsItem.IsEnabled = ExpandAllGroupsItem.IsEnabled = ShowGroups;
         }
@@ -524,7 +611,11 @@ namespace RBX_Alt_Manager.UI
             {
                 // Dropping on a row moves the accounts to its place and into its group.
                 if (RowAt(e.OriginalSource)?.DataContext is Account Target)
+                {
                     AccountManager.MoveAccounts(Dragged, Target);
+
+                    if (ShowingHidden) HiddenAccounts.KeepHidden(Dragged); // leaving a hidden group for one that is not must not put them on the main list
+                }
 
                 return;
             }
@@ -553,7 +644,8 @@ namespace RBX_Alt_Manager.UI
             finally { AddButton.IsEnabled = true; }
         }
 
-        private void SignInAll_Click(object sender, RoutedEventArgs e) => ReloginDialog.Open(AccountManager.AccountsList.Where(Account => Account.NeedsLogin).ToList());
+        // Every account on this tab that is waiting for it. The other tab's are left alone: a sign-in window shows the account's name.
+        private void SignInAll_Click(object sender, RoutedEventArgs e) => ReloginDialog.Open(AccountManager.AccountsList.Where(Account => OnThisTab(Account) && Account.NeedsLogin).ToList());
 
         // Signs in again to whatever is selected: imported accounts, or ones whose session has expired.
         private void SignIn_Click(object sender, RoutedEventArgs e)
@@ -782,6 +874,8 @@ namespace RBX_Alt_Manager.UI
             foreach (Account account in Selected)
                 account.Group = GroupName.Trim();
 
+            if (ShowingHidden) HiddenAccounts.KeepHidden(Selected); // leaving a hidden group for one that is not must not put them on the main list
+
             AccountManager.RaiseAccountsChanged();
             AccountManager.SaveAccounts();
         }
@@ -794,11 +888,11 @@ namespace RBX_Alt_Manager.UI
             AccountManager.SaveSettings();
 
             ApplyViewSettings();
-            DeselectHidden(); // groups that were collapsed before are collapsed again
+            DeselectUnseen(); // groups that were collapsed before are collapsed again
         }
 
         private void GroupsHelp_Click(object sender, RoutedEventArgs e) =>
-            MessageBox.Show("Groups can be sorted by naming them a number then whatever you want.\nFor example: You can put Group Apple on top by naming it '001 Apple' or '1Apple'.\nThe numbers will be hidden from the name but will be correctly sorted depending on the number.\nAccounts can also be dragged into groups.\n\nClick a group's name in the list to collapse it to just its name. It stays collapsed, also after a restart, until you click it again.", "Groups", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Groups can be sorted by naming them a number then whatever you want.\nFor example: You can put Group Apple on top by naming it '001 Apple' or '1Apple'.\nThe numbers will be hidden from the name but will be correctly sorted depending on the number.\nAccounts can also be dragged into groups.\n\nClick a group's name in the list to collapse it to just its name. It stays collapsed, also after a restart, until you click it again.\n\nRight-click a group's name and choose Hide Group to move the whole group to the Hidden tab, for when you share your screen. Unhide it from there the same way.", "Groups", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void About_Click(object sender, RoutedEventArgs e) =>
             MessageBox.Show("Roblox Account Manager created by ic3w0lf under the GNU GPLv3 license.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);

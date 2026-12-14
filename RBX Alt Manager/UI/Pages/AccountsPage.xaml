@@ -58,6 +58,13 @@
 
         <!-- Account list -->
         <DockPanel Grid.Row="1">
+        <!-- Which accounts the list holds: the everyday ones, or the ones that were hidden from it (see HiddenAccounts) -->
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <RadioButton x:Name="AccountsTab" Style="{StaticResource ViewTab}" Content="Accounts" IsChecked="True" Checked="Tab_Checked" />
+            <RadioButton x:Name="HiddenTab" Style="{StaticResource ViewTab}" Content="Hidden" Checked="Tab_Checked"
+                         ToolTip="The accounts and groups you have hidden from the main list.&#x0a;Right-click an account or a group's name and choose Hide to move it here." />
+        </StackPanel>
+
         <!-- Shown while imported accounts are waiting for their owner to sign in -->
         <Border x:Name="SignInBanner" DockPanel.Dock="Top" Style="{StaticResource Card}" Padding="14,10,10,10" Margin="0,0,0,10" Visibility="Collapsed">
             <DockPanel>
@@ -143,6 +150,10 @@
                             <MenuItem Header="Add Account" Click="Add_Click" />
                             <MenuItem Header="Remove Account" Click="Remove_Click" />
                             <MenuItem Header="Sign In..." Click="SignIn_Click" ToolTip="Sign in to the selected accounts again, one after another, with each username filled in" />
+                            <Separator />
+                            <!-- Both read "Unhide ..." on the Hidden tab; the headers are set as the menu opens -->
+                            <MenuItem x:Name="HideAccountItem" Header="Hide Account" Click="HideAccount_Click" />
+                            <MenuItem x:Name="HideGroupItem" Header="Hide Group" Click="HideGroup_Click" />
                             <Separator />
                             <MenuItem Header="Copy">
                                 <MenuItem Header="Username" Click="CopyUsername_Click" />
