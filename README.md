@@ -1,4 +1,4 @@
-> **This is a personal, modernized build** based on [ic3w0lf22/Roblox-Account-Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) 3.7.2 (GPL-3.0). The badges and download links below point at the original project.
+> **This is a personal, modernized build** based on [ic3w0lf22/Roblox-Account-Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) 3.7.2 (GPL-3.0). The download button and badges below point at this repository; the original project's docs and FAQ further down still link to it.
 >
 > What is different here:
 > - Runs on **.NET 10** (64-bit) instead of .NET Framework 4.7.2 (32-bit).
@@ -26,13 +26,13 @@
 - Only builds made by the workflow replace themselves. A build made on a PC with `dotnet publish` can check for updates and show the update log, but is never overwritten.
 - The repository the app follows is `Updater.Repository` in [`Classes/Updater.cs`](RBX%20Alt%20Manager/Classes/Updater.cs); change it there if the repository is renamed or forked.
 
-[![Download](https://img.shields.io/github/v/release/ic3w0lf22/Roblox-Account-Manager)](https://github.com/ic3w0lf22/Roblox-Account-Manager/releases/latest)
-[![Latest Downloads](https://img.shields.io/github/downloads/ic3w0lf22/Roblox-Account-Manager/latest/total)](https://github.com/ic3w0lf22/Roblox-Account-Manager/releases)
+[![Download](https://img.shields.io/github/v/release/CeoOfHomedepot/roblox-account-manager)](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest)
+[![Latest Downloads](https://img.shields.io/github/downloads/CeoOfHomedepot/roblox-account-manager/latest/total)](https://github.com/CeoOfHomedepot/roblox-account-manager/releases)
 [![Discord](https://img.shields.io/discord/871845273800957982?label=Discord)](https://discord.gg/MsEH7smXY8)
-![License](https://img.shields.io/github/license/ic3w0lf22/Roblox-Account-Manager)
+![License](https://img.shields.io/github/license/CeoOfHomedepot/roblox-account-manager)
 
 <!-- BEGIN LATEST DOWNLOAD BUTTON -->
-[![Download zip](https://custom-icon-badges.herokuapp.com/badge/-Download-blue?style=for-the-badge&logo=download&logoColor=white "Download")](https://github.com/ic3w0lf22/Roblox-Account-Manager/releases/download/3.6.1/Roblox.Account.Manager.3.6.1.zip)
+[![Download latest](https://img.shields.io/badge/Download-latest-blue?style=for-the-badge&logo=github "Download the latest version")](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe)
 <!-- END LATEST DOWNLOAD BUTTON -->
 
 [Click here to view Roblox Account Manager features](https://github.com/ic3w0lf22/Roblox-Account-Manager/blob/master/README.md#features)
@@ -91,10 +91,9 @@ Press **Customize** to change the board:
 Widgets in the sidebar show under the page list on every page. Widgets only do work while they are on screen. The layout is saved in `Widgets.json`; **Settings > Appearance > Open on the Dashboard** makes the Dashboard the first page.
 
 # Download
-To install this, head over to the [Releases](https://github.com/ic3w0lf22/Roblox-Account-Manager/releases) section and download the rar file at the very top, once downloaded, extract the files into a folder on your desktop and run RBX Alt Manager.exe.
+Download [Roblox.Account.Manager.exe](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe) (always the latest version), put it in a folder of its own and run it. Older versions are on the [Releases](https://github.com/CeoOfHomedepot/roblox-account-manager/releases) page.
 
-If the application isn't starting or not working, make sure to install the [Latest .NET Framework](https://dotnet.microsoft.com/download/dotnet-framework).
-Still having issues? Download and install [vcredist](https://aka.ms/vs/16/release/vc_redist.x86.exe)
+If the application doesn't start, install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 # Developer API
 To view the documentation, [click here](https://ic3w0lf22.gitbook.io/roblox-account-manager/).
