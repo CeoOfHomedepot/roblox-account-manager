@@ -45,6 +45,14 @@ namespace RAM.NetRouting.Routing
         /// </summary>
         public TimeSpan OwnerLookupTimeout { get; init; } = TimeSpan.FromMilliseconds(5);
 
+        /// <summary>
+        /// While any process has isolation forced: how long packets from a socket nobody has been reported to own are
+        /// held back (dropped) before they are let through as somebody else's. Without this, an isolated process's
+        /// first packets would leave directly whenever the driver's report about its new socket arrived late.
+        /// A client simply resends its connection request. Zero turns the hold off.
+        /// </summary>
+        public TimeSpan OwnerGracePeriod { get; init; } = TimeSpan.FromMilliseconds(250);
+
         /// <summary>Packets kept per connection while its route is being decided; more than this are dropped.</summary>
         public int MaxHeldPackets { get; init; } = 32;
 
@@ -131,7 +139,7 @@ namespace RAM.NetRouting.Routing
     public sealed class RouterStatistics
     {
         internal long _captured, _passed, _relayed, _injected, _dropped, _held, _blocked, _ipv6Blocked;
-        internal long _unknownOwner, _lateOwner, _sendErrors, _receiveErrors, _truncated;
+        internal long _unknownOwner, _lateOwner, _awaitingOwner, _sendErrors, _receiveErrors, _truncated;
 
         /// <summary>Packets the filter diverted to the router.</summary>
         public long Captured => Volatile.Read(ref _captured);
@@ -151,6 +159,8 @@ namespace RAM.NetRouting.Routing
         public long Ipv6Blocked => Volatile.Read(ref _ipv6Blocked);
         /// <summary>Sockets whose owner the driver did not report in time; their packets pass through.</summary>
         public long UnknownOwner => Volatile.Read(ref _unknownOwner);
+        /// <summary>Dropped while waiting to learn whose socket they came from (only while a process is isolated; see <see cref="RouterOptions.OwnerGracePeriod"/>).</summary>
+        public long AwaitingOwner => Volatile.Read(ref _awaitingOwner);
         /// <summary>Of those, the ones that turned out to belong to a routed process after all.</summary>
         public long LateOwner => Volatile.Read(ref _lateOwner);
         public long SendErrors => Volatile.Read(ref _sendErrors);
@@ -158,6 +168,6 @@ namespace RAM.NetRouting.Routing
         public long Truncated => Volatile.Read(ref _truncated);
 
         public override string ToString() =>
-            $"captured {Captured}, passed {PassedThrough}, relayed {Relayed}, injected {Injected}, held {Held}, dropped {Dropped}, blocked {Blocked + Ipv6Blocked}, unknown owner {UnknownOwner} (late {LateOwner}), errors {SendErrors + ReceiveErrors}";
+            $"captured {Captured}, passed {PassedThrough}, relayed {Relayed}, injected {Injected}, held {Held}, dropped {Dropped}, blocked {Blocked + Ipv6Blocked}, awaiting owner {AwaitingOwner}, unknown owner {UnknownOwner} (late {LateOwner}), errors {SendErrors + ReceiveErrors}";
     }
 }

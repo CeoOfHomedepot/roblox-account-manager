@@ -38,20 +38,13 @@ namespace RAM.NetRouting.Routing
     /// </summary>
     public sealed partial class PidRouter : IAsyncDisposable
     {
-        // What a slot of _portOwner can hold besides a process ID.
-        private const uint OwnerNotSeen = 0;
-        private const uint OwnerNotReported = uint.MaxValue; // waited for the driver's report and it did not come
-
         private readonly RouterOptions _options;
         private readonly IDivertFactory _factory;
         private readonly object _lifecycle = new object();
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
 
-        // Local UDP port -> owning process ID. A flat array: the lookup on every packet is one memory read.
-        private readonly uint[] _portOwner = new uint[65536];
-
-        // The endpoint ID of the bind that made a port ours to track, to tell its close from an unrelated one.
-        private readonly ulong[] _portEndpoint = new ulong[65536];
+        // Local UDP port -> owning process ID, per address family. The lookup on every packet is one array read.
+        private readonly PortOwners _owners = new PortOwners();
 
         // Local UDP port -> state of that socket, for routed processes only.
         private readonly LocalSocket?[] _sockets = new LocalSocket?[65536];
@@ -60,6 +53,7 @@ namespace RAM.NetRouting.Routing
         private readonly ConcurrentDictionary<(string Backend, uint Address), CachedDecision> _decisions = new ConcurrentDictionary<(string, uint), CachedDecision>();
 
         private readonly long _ownerLookupTicks;
+        private readonly int _ownerGraceMs;
 
         private IPacketDivert? _network;
         private IEventDivert? _socketEvents;
@@ -68,6 +62,7 @@ namespace RAM.NetRouting.Routing
         private Timer? _sweeper;
         private int _state;          // 0 = new, 1 = running, 2 = stopped
         private int _eventLoopsAlive;
+        private int _isolatedRoutes;  // how many assigned processes have isolation forced
         private int _ipIdentification;
 
         public RouterStatistics Statistics { get; } = new RouterStatistics();
@@ -90,6 +85,7 @@ namespace RAM.NetRouting.Routing
             _options = options ?? new RouterOptions();
             _factory = factory ?? new WinDivertFactory();
             _ownerLookupTicks = (long)(_options.OwnerLookupTimeout.TotalSeconds * Stopwatch.Frequency);
+            _ownerGraceMs = (int)Math.Clamp(_options.OwnerGracePeriod.TotalMilliseconds, 0, 60000);
 
             if (_options.GamePortStart > _options.GamePortEnd) throw new ArgumentException("The game port range is empty.", nameof(options));
         }
@@ -178,12 +174,10 @@ namespace RAM.NetRouting.Routing
 
             _routes.AddOrUpdate(pid, route, (_, old) => { previous = old; return route; });
 
+            if (policy.Isolated) Interlocked.Increment(ref _isolatedRoutes);
+
             // Connections made under the old policy end here; the next packet starts over under the new one.
-            if (previous != null)
-            {
-                previous.Dispose();
-                CloseSocketsOf(pid);
-            }
+            if (previous != null) Retire(previous);
 
             try
             {
@@ -208,8 +202,7 @@ namespace RAM.NetRouting.Routing
 
             if (!_routes.TryRemove(pid, out ProcessRoute? route)) return false;
 
-            route.Dispose();
-            CloseSocketsOf(pid);
+            Retire(route);
 
             RaiseLog(RouterLogLevel.Info, $"Process {processId}: route removed");
 
@@ -221,23 +214,28 @@ namespace RAM.NetRouting.Routing
             // Only if this is still the route we were watching: the ID may have been assigned again since.
             if (!_routes.TryRemove(new KeyValuePair<uint, ProcessRoute>(route.ProcessId, route))) return;
 
-            route.Dispose();
-            CloseSocketsOf(route.ProcessId);
+            Retire(route);
 
             // Its ports are free again, and the ID will be reused by some other process eventually.
-            for (int port = 0; port < _portOwner.Length; port++)
-                Interlocked.CompareExchange(ref _portOwner[port], OwnerNotSeen, route.ProcessId);
+            _owners.Forget(route.ProcessId);
 
             RaiseLog(RouterLogLevel.Info, $"Process {route.ProcessId} exited; its route was removed");
         }
 
-        private void CloseSocketsOf(uint processId)
+        /// <summary>A route that has been taken out of <see cref="_routes"/>: closes what was opened under it.</summary>
+        private void Retire(ProcessRoute route)
         {
+            if (route.Policy.Isolated) Interlocked.Decrement(ref _isolatedRoutes);
+
+            route.Dispose();
+
+            // Only sockets opened under this very route. If the process was given a new policy, sockets the capture
+            // loop has already opened under the new one must stay.
             for (int port = 0; port < _sockets.Length; port++)
             {
                 LocalSocket? socket = Volatile.Read(ref _sockets[port]);
 
-                if (socket != null && socket.ProcessId == processId && Interlocked.CompareExchange(ref _sockets[port], null, socket) == socket)
+                if (socket != null && ReferenceEquals(socket.Owner, route) && Interlocked.CompareExchange(ref _sockets[port], null, socket) == socket)
                     socket.Close();
             }
         }
@@ -246,11 +244,10 @@ namespace RAM.NetRouting.Routing
         {
             int seeded = 0;
 
-            int total = IpHelper.VisitUdpOwners((port, pid) =>
-            {
-                // Never over a live report: the event threads are already running and know better.
-                if (port != 0 && pid != 0 && Interlocked.CompareExchange(ref _portOwner[port], pid, OwnerNotSeen) == OwnerNotSeen) seeded++;
-            });
+            // Never over a live report (Seed only fills empty slots): the event threads are already running and know better.
+            int total = IpHelper.VisitUdpOwners(ipv6: false, (port, pid) => { _owners.Seed(false, port, pid); seeded++; });
+
+            IpHelper.VisitUdpOwners(ipv6: true, (port, pid) => { _owners.Seed(true, port, pid); seeded++; });
 
             if (total < 0)
                 RaiseLog(RouterLogLevel.Warning, "Windows did not provide the list of open UDP sockets. Clients that were already in a game are not routed until they reconnect.");
@@ -317,13 +314,23 @@ namespace RAM.NetRouting.Routing
                 _sweeper?.Dispose();
                 _sweeper = null;
 
-                // Relays first: they inject through the network handle, which must outlive them.
+                // 1. Stop capturing, and let the loop finish what the driver had already queued while the routes and
+                //    relays are still in place: those packets were taken off the wire and would otherwise be lost, or
+                //    worse, an isolated process's would be sent out directly.
+                _network?.Shutdown();
+
+                Join(_captureThread);
+
+                // 2. The relays, which inject through the network handle and so had to go before it.
                 for (int port = 0; port < _sockets.Length; port++)
                     Interlocked.Exchange(ref _sockets[port], null)?.Close();
 
                 foreach (KeyValuePair<uint, ProcessRoute> entry in _routes)
                     if (_routes.TryRemove(entry)) entry.Value.Dispose();
 
+                Volatile.Write(ref _isolatedRoutes, 0);
+
+                // 3. The handles themselves.
                 ReleaseHandles(waitForThreads: true);
             }
         }

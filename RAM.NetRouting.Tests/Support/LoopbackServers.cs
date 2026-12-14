@@ -111,6 +111,9 @@ namespace RAM.NetRouting.Tests.Support
         /// <summary>Report 0.0.0.0 as the relay address, as proxies behind NAT do; the client must fall back to the proxy's own.</summary>
         public bool ReportUnspecifiedAddress { get; set; }
 
+        /// <summary>Hang up right after agreeing to relay: the association is dead the moment the client gets it.</summary>
+        public bool DropAfterAssociate { get; set; }
+
         /// <summary>Added to every datagram relayed back, to make this route measurably slower than loopback.</summary>
         public TimeSpan ReplyDelay { get; set; }
 
@@ -222,6 +225,15 @@ namespace RAM.NetRouting.Tests.Support
                 Interlocked.Increment(ref _associations);
 
                 await client.SendAsync(reply).ConfigureAwait(false);
+
+                if (DropAfterAssociate)
+                {
+                    client.Dispose();
+                    clientSide.Dispose();
+                    serverSide.Dispose();
+
+                    return;
+                }
 
                 EndPoint?[] clientEndPoint = new EndPoint?[1];
 

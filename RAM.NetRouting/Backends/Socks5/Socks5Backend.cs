@@ -96,7 +96,13 @@ namespace RAM.NetRouting.Backends.Socks5
                 {
                     while (!_stop.IsCancellationRequested)
                     {
-                        int received = await _udp.ReceiveAsync(window, SocketFlags.None, _stop.Token).ConfigureAwait(false);
+                        int received;
+
+                        try { received = await _udp.ReceiveAsync(window, SocketFlags.None, _stop.Token).ConfigureAwait(false); }
+                        catch (SocketException x) when (x.SocketErrorCode == SocketError.MessageSize)
+                        {
+                            continue; // larger than any game packet: dropped, and no reason to give up the relay
+                        }
 
                         Deliver(buffer, received);
                     }

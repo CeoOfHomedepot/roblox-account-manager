@@ -74,11 +74,11 @@ namespace RAM.NetRouting.Tests.Support
         }
 
         /// <summary>The driver reports that the client opened its socket. Applied at once, as if the report had already been read.</summary>
-        public void Bind(ushort? port = null, uint? processId = null, ulong endpointId = 1) =>
-            Router.HandleEvent(Wire.SocketEvent(WinDivertEvent.SocketBind, processId ?? ProcessId, port ?? ClientPort, endpointId));
+        public void Bind(ushort? port = null, uint? processId = null, ulong endpointId = 1, bool ipv6 = false) =>
+            Router.HandleEvent(Wire.SocketEvent(WinDivertEvent.SocketBind, processId ?? ProcessId, port ?? ClientPort, endpointId, ipv6: ipv6));
 
-        public void Close(ushort? port = null, ulong endpointId = 1) =>
-            Router.HandleEvent(Wire.SocketEvent(WinDivertEvent.SocketClose, ProcessId, port ?? ClientPort, endpointId));
+        public void Close(ushort? port = null, ulong endpointId = 1, uint? processId = null, bool ipv6 = false) =>
+            Router.HandleEvent(Wire.SocketEvent(WinDivertEvent.SocketClose, processId ?? ProcessId, port ?? ClientPort, endpointId, ipv6: ipv6));
 
         /// <summary>The client sends <paramref name="text"/> to a server on loopback (or <paramref name="destination"/>).</summary>
         public void Send(ushort serverPort, string text, uint destination = Wire.Loopback, ushort? fromPort = null) =>

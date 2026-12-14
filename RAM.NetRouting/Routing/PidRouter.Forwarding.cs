@@ -30,7 +30,14 @@ namespace RAM.NetRouting.Routing
                 {
                     DivertReceiveStatus status = network.Receive(buffer, out int length, out WinDivertAddress address, out int nativeError);
 
-                    if (status == DivertReceiveStatus.Closed) break;
+                    if (status == DivertReceiveStatus.Closed)
+                    {
+                        // Expected when the router is stopping. If the handle went away by itself the driver may still
+                        // be diverting packets into a queue nobody reads: stop properly and say so.
+                        if (IsRunning) Fault(new RouterException(RouterError.DriverFailure, $"The WinDivert handle closed unexpectedly (Windows error {nativeError}).", null, nativeError));
+
+                        break;
+                    }
 
                     if (status == DivertReceiveStatus.Truncated)
                     {
@@ -102,9 +109,18 @@ namespace RAM.NetRouting.Routing
                 return;
             }
 
-            uint owner = ResolveOwner(info.SourcePort);
+            uint owner = ResolveOwner(ipv6: false, info.SourcePort, out bool undecided);
 
-            if (owner == OwnerNotSeen || !_routes.TryGetValue(owner, out ProcessRoute? route) || route.Policy.IsDirect)
+            if (undecided)
+            {
+                // Nobody is known to own this socket yet and somebody on this machine is isolated. Letting the packet
+                // through could be exactly the leak isolation exists to prevent, so it waits for the driver's report.
+                Interlocked.Increment(ref Statistics._awaitingOwner);
+
+                return;
+            }
+
+            if (owner == PortOwners.NotSeen || !_routes.TryGetValue(owner, out ProcessRoute? route) || route.Policy.IsDirect)
             {
                 Pass(network, packet, in address);
 
@@ -151,7 +167,13 @@ namespace RAM.NetRouting.Routing
                     IFlowRelay? relay = socket.Relay;
 
                     if (relay != null && relay.Send(packet, in info)) Interlocked.Increment(ref Statistics._relayed);
-                    else Interlocked.Increment(ref Statistics._dropped);
+                    else
+                    {
+                        Interlocked.Increment(ref Statistics._dropped);
+
+                        // A connection on a relay that no longer exists would drop packets for ever.
+                        if (relay == null) FallBack(socket, flow);
+                    }
 
                     break;
 
@@ -172,11 +194,19 @@ namespace RAM.NetRouting.Routing
         /// </summary>
         private void HandleIpv6(IPacketDivert network, Span<byte> packet, in WinDivertAddress address)
         {
-            if (Ipv4Udp.TryGetIpv6UdpSourcePort(packet, out ushort port) && !OwnSockets.Contains(port))
+            // (The router's own sockets are all IPv4, so there is nothing of ours to recognise here.)
+            if (Ipv4Udp.TryGetIpv6UdpSourcePort(packet, out ushort port))
             {
-                uint owner = ResolveOwner(port);
+                uint owner = ResolveOwner(ipv6: true, port, out bool undecided);
 
-                if (owner != OwnerNotSeen && _routes.TryGetValue(owner, out ProcessRoute? route) && route.Policy.Isolated)
+                if (undecided)
+                {
+                    Interlocked.Increment(ref Statistics._awaitingOwner);
+
+                    return;
+                }
+
+                if (owner != PortOwners.NotSeen && _routes.TryGetValue(owner, out ProcessRoute? route) && route.Policy.Isolated)
                 {
                     Interlocked.Increment(ref Statistics._ipv6Blocked);
 
@@ -195,37 +225,54 @@ namespace RAM.NetRouting.Routing
         }
 
         /// <summary>
-        /// Which process owns a local UDP port. Normally a single array read. Only the very first packet of a socket
-        /// can find the slot empty, when it overtakes the driver's report about that socket; it then waits a moment
-        /// for the report. If none comes the port is marked so that later packets do not wait again.
+        /// Which process owns a local UDP port. Normally a single array read. Only the first packets of a socket can
+        /// find the slot empty, when they overtake the driver's report about that socket. The very first one waits
+        /// a moment for the report. If it still has not come:
+        ///
+        ///   while some process is isolated   the packets are held back (<paramref name="undecided"/>) for a grace
+        ///                                    period, because passing them could be that process's traffic leaving
+        ///                                    by the wrong road; a client just resends its connection request
+        ///   otherwise, or after the grace    the port is marked as nobody's and its packets pass from then on
         /// </summary>
-        private uint ResolveOwner(ushort port)
+        private uint ResolveOwner(bool ipv6, ushort port, out bool undecided)
         {
-            uint owner = Volatile.Read(ref _portOwner[port]);
+            undecided = false;
 
-            if (owner == OwnerNotReported) return OwnerNotSeen;
-            if (owner != OwnerNotSeen) return owner;
+            uint owner = _owners.Read(ipv6, port);
+
+            if (owner == PortOwners.NotReported) return PortOwners.NotSeen;
+            if (owner != PortOwners.NotSeen) return owner;
 
             // With nothing to route the answer changes nothing, so do not make anyone wait for it.
-            if (_routes.IsEmpty) return OwnerNotSeen;
+            if (_routes.IsEmpty) return PortOwners.NotSeen;
 
-            long deadline = Stopwatch.GetTimestamp() + _ownerLookupTicks;
-            SpinWait spin = default;
-
-            do
+            // Only the first packet spins; while a port is being waited on, the rest are decided at once.
+            if (!_owners.IsWaiting(ipv6, port))
             {
-                spin.SpinOnce(sleep1Threshold: -1); // yield, but never sleep: a sleep is a whole timer tick
+                long deadline = Stopwatch.GetTimestamp() + _ownerLookupTicks;
+                SpinWait spin = default;
 
-                owner = Volatile.Read(ref _portOwner[port]);
+                do
+                {
+                    spin.SpinOnce(sleep1Threshold: -1); // yield, but never sleep: a sleep is a whole timer tick
 
-                if (owner != OwnerNotSeen) return owner == OwnerNotReported ? OwnerNotSeen : owner;
+                    owner = _owners.Read(ipv6, port);
+
+                    if (owner != PortOwners.NotSeen) return owner == PortOwners.NotReported ? PortOwners.NotSeen : owner;
+                }
+                while (Stopwatch.GetTimestamp() < deadline);
             }
-            while (Stopwatch.GetTimestamp() < deadline);
 
-            if (Interlocked.CompareExchange(ref _portOwner[port], OwnerNotReported, OwnerNotSeen) == OwnerNotSeen)
-                Interlocked.Increment(ref Statistics._unknownOwner);
+            if (Volatile.Read(ref _isolatedRoutes) > 0 && _owners.WithinGrace(ipv6, port, _ownerGraceMs))
+            {
+                undecided = true;
 
-            return OwnerNotSeen;
+                return PortOwners.NotSeen;
+            }
+
+            if (_owners.GiveUp(ipv6, port)) Interlocked.Increment(ref Statistics._unknownOwner);
+
+            return PortOwners.NotSeen;
         }
 
         private LocalSocket GetSocket(ushort port, ProcessRoute route)
@@ -292,27 +339,30 @@ namespace RAM.NetRouting.Routing
 
             ushort port = address.LocalPort;
             uint pid = address.ProcessId;
+            bool ipv6 = address.IPv6;
 
             if (port == 0) return;
 
             switch (address.Event)
             {
                 case WinDivertEvent.SocketBind:
-                    Volatile.Write(ref _portEndpoint[port], address.EndpointId);
-                    SetOwner(port, pid);
+                    OnOwnerReported(ipv6, port, pid, address.EndpointId);
                     break;
 
                 case WinDivertEvent.SocketConnect:
                 case WinDivertEvent.FlowEstablished:
-                    SetOwner(port, pid);
+                    OnOwnerReported(ipv6, port, pid, bindEndpoint: 0);
                     break;
 
                 case WinDivertEvent.SocketClose:
-                    OnSocketClosed(port, pid, in address);
+                    // The port is free: forget its owner, so the next socket to get this number starts unknown
+                    // instead of inheriting the last one's route, and close the relay that served it.
+                    if (_owners.Closed(ipv6, port, pid, address.EndpointId, address.RemotePort)) CloseSocket(port, s => s.ProcessId == pid);
+
                     break;
 
                 case WinDivertEvent.FlowDeleted:
-                    if (address.TryGetRemoteIPv4(out uint remote))
+                    if (!ipv6 && address.TryGetRemoteIPv4(out uint remote))
                     {
                         LocalSocket? socket = Volatile.Read(ref _sockets[port]);
 
@@ -323,49 +373,31 @@ namespace RAM.NetRouting.Routing
             }
         }
 
-        private void SetOwner(ushort port, uint pid)
+        private void OnOwnerReported(bool ipv6, ushort port, uint pid, ulong bindEndpoint)
         {
-            if (pid == 0) return;
+            _owners.Report(ipv6, port, pid, bindEndpoint, out uint previousV4, out bool v4Changed);
 
-            uint previous = Interlocked.Exchange(ref _portOwner[port], pid);
-
-            if (previous == pid) return;
+            // Only IPv4 is relayed, so only a change of the IPv4 port's owner concerns the relays.
+            if (!v4Changed) return;
 
             // The port changed hands: whatever was tracked for the previous owner's socket is over.
-            LocalSocket? socket = Volatile.Read(ref _sockets[port]);
+            CloseSocket(port, s => s.ProcessId != pid);
 
-            if (socket != null && socket.ProcessId != pid && Interlocked.CompareExchange(ref _sockets[port], null, socket) == socket)
-                socket.Close();
-
-            if (previous == OwnerNotReported && _routes.ContainsKey(pid))
+            if (previousV4 == PortOwners.NotReported && _routes.ContainsKey(pid))
             {
-                // The report lost the race against the socket's first packets, which therefore went out directly.
-                // From here on the socket is routed; the client retries its connection attempt and that goes the right way.
+                // The report came after the grace period had run out, so the socket's first packets went out
+                // directly. From here on it is routed; the client retries its connection attempt and that goes the right way.
                 Interlocked.Increment(ref Statistics._lateOwner);
 
                 RaiseLog(RouterLogLevel.Warning, $"Process {pid}: socket :{port} was reported after its first packets had left. Those took the normal route.");
             }
         }
 
-        /// <summary>
-        /// A close event. Ownership is deliberately NOT cleared: a port only stops being a routed process's when
-        /// another process binds it or the process exits. Forgetting an owner too early would let an isolated
-        /// process's packets out unrouted; remembering one too long costs nothing, since a closed socket sends nothing.
-        /// What does end here is the relay that served the socket.
-        /// </summary>
-        private void OnSocketClosed(ushort port, uint pid, in WinDivertAddress address)
+        private void CloseSocket(ushort port, Func<LocalSocket, bool> when)
         {
-            ulong boundBy = Volatile.Read(ref _portEndpoint[port]);
-
-            // Connected UDP sockets also report the end of each "connection". Only the end of the binding itself
-            // means the socket is gone: the same endpoint that bound it, or failing that a close without a remote side.
-            bool bindingReleased = boundBy != 0 ? address.EndpointId == boundBy : address.RemotePort == 0;
-
-            if (!bindingReleased) return;
-
             LocalSocket? socket = Volatile.Read(ref _sockets[port]);
 
-            if (socket != null && socket.ProcessId == pid && Interlocked.CompareExchange(ref _sockets[port], null, socket) == socket)
+            if (socket != null && when(socket) && Interlocked.CompareExchange(ref _sockets[port], null, socket) == socket)
                 socket.Close();
         }
 

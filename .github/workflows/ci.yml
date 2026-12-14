@@ -50,7 +50,7 @@ jobs:
           restore-keys: wgtun-${{ runner.os }}-
 
       - name: Test the WireGuard library (Rust)
-        run: cargo test --release --manifest-path native/ram-wgtun/Cargo.toml
+        run: cargo test --release --locked --manifest-path native/ram-wgtun/Cargo.toml
 
       # RequireWgTun: a build without the WireGuard library is an error here instead of a warning.
       - name: Test the routing engine

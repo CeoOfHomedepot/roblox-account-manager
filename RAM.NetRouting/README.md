@@ -10,7 +10,7 @@ This is the engine only. It has no UI and the manager does not call it yet; see 
 
 | Part | State |
 | --- | --- |
-| Router, forwarding loop, SOCKS5 backend, prober | Built and covered by 90 automated tests that run the real code against a scripted driver, a real SOCKS5 proxy and a game server on loopback |
+| Router, forwarding loop, SOCKS5 backend, prober | Built and covered by over 100 automated tests that run the real code against a scripted driver, a real SOCKS5 proxy and a game server on loopback |
 | WinDivert binding | Struct layout, filter strings and checksum helper verified against the real `WinDivert.dll`; opening a handle unelevated returns the expected "needs administrator" error |
 | WireGuard backend | Compiled and tested by CI only (this needs Rust, see [Building](#building)) |
 | **Capturing real traffic with the driver loaded** | **Not tested.** It needs an elevated process and loads a kernel driver, which was not done unattended. Try it with the [console tool](#trying-it) |
@@ -36,6 +36,18 @@ A captured packet is looked up by its local port (one array read) and then:
 | a routed process on the direct route | re-injected untouched |
 | a routed process on a relay | handed to its backend; the original never leaves |
 | an isolated process whose relay is down | dropped, never sent directly |
+| a socket the driver has not reported yet, while any process is isolated | dropped for up to 250 ms (`OwnerGracePeriod`) waiting for the report, then treated as not routed |
+
+Who owns a port is tracked per address family (`PortOwners`): IPv4 and IPv6 sockets may share a port number without
+being related, so an IPv6 event never takes over an IPv4 port someone is known to hold. An IPv6 bind does claim a
+free IPv4 port, because the socket may be dual-stack. Ownership is dropped when the driver reports the socket closed
+or the process exits, so the next program to get that port number never inherits the previous one's route.
+
+The hold in the last row exists because the socket events and the packets arrive on different handles, and a packet
+can be read a moment before the event that explains it. Passing it straight away would let an isolated client's
+first packet out directly. The client simply retransmits. A socket that is never reported (it was opened before the
+router started and missed at start-up) passes after the grace period; if it then turns out to belong to a routed
+process, that is logged as a warning and counted in `Statistics.LateOwner`.
 
 Replies come back through the backend and are injected as inbound packets from the game server on the adapter the
 client's packets were leaving through. Their IP and UDP checksums are recomputed with `WinDivertHelperCalcChecksums`
@@ -143,6 +155,10 @@ elevated process must not load a DLL that an unelevated one could have replaced.
   proxy/tunnel settings in the UI.
 * **A router fault is fail-open.** If the capture handle dies, WinDivert stops diverting and all traffic, isolated
   clients included, goes out directly. `Faulted` is raised so the caller can close those clients.
+* **Start the router before the clients it should isolate.** Sockets that already exist are picked up from Windows'
+  socket table once at start-up; anything missed there is only held back for the 250 ms grace period. While a
+  process is isolated, every program's new game-port connections can lose their first packets for up to that long
+  when the driver's report is late.
 * **IPv6 is not relayed** (passed through, or dropped for isolated processes).
 * **Fragmented datagrams are not relayed.** Roblox keeps its packets under the MTU, so this should not come up.
 * **WireGuard adds 60 bytes per packet.** A client that sends full 1500-byte packets gets them fragmented on the way

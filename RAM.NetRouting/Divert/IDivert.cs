@@ -33,7 +33,10 @@ namespace RAM.NetRouting.Divert
         /// <summary>Fills in the IPv4 and UDP checksums of <paramref name="packet"/> and marks them valid in <paramref name="address"/>.</summary>
         void CalcChecksums(Span<byte> packet, ref WinDivertAddress address);
 
-        /// <summary>Makes pending and future <see cref="Receive"/> calls return <see cref="DivertReceiveStatus.Closed"/>.</summary>
+        /// <summary>
+        /// Stops capturing. <see cref="Receive"/> still returns the packets that were already queued and then
+        /// <see cref="DivertReceiveStatus.Closed"/>; <see cref="Send"/> keeps working until the handle is disposed.
+        /// </summary>
         void Shutdown();
     }
 

@@ -108,7 +108,9 @@ namespace RAM.NetRouting.Divert
 
             nint handle = _handle;
 
-            if (handle != 0) WinDivertNative.WinDivertShutdown(handle, WinDivertShutdown.Both);
+            // Receiving only: the driver stops queueing, hands over what it had already queued, and then fails the
+            // receive with ERROR_NO_DATA. Sending stays possible so that those last packets can still be re-injected.
+            if (handle != 0) WinDivertNative.WinDivertShutdown(handle, WinDivertShutdown.Recv);
         }
 
         /// <summary>Maps a failed WinDivertRecv onto what the loop should do about it.</summary>
@@ -174,7 +176,7 @@ namespace RAM.NetRouting.Divert
         {
             nint handle = Handle;
 
-            if (handle == 0 || IsShutdown)
+            if (handle == 0)
             {
                 nativeError = WinDivertNative.ErrorInvalidHandle;
 

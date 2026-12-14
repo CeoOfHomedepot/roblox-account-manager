@@ -83,9 +83,9 @@ namespace RAM.NetRouting.Routing
                 route = fallback;
             }
 
-            if (route == FlowRoute.Blocked) socket.ArmRetry(_options.RelayRetryInterval);
+            route = Settle(socket, flow, route, fallback);
 
-            Settle(socket, flow, route);
+            if (route == FlowRoute.Blocked) socket.ArmRetry(_options.RelayRetryInterval);
 
             RaiseFlowDecided(new FlowDecision((int)socket.ProcessId, socket.LocalPort, Ipv4Udp.Format(flow.RemoteAddress, flow.RemotePort), route,
                 route == FlowRoute.Direct ? DirectBackend.Instance.Name : policy.Backend.Name, probe, cached, error));
@@ -115,12 +115,18 @@ namespace RAM.NetRouting.Routing
         /// Makes the decision take effect: the packets that were held go out the chosen way, in order, and only then
         /// does the capture loop start sending new ones itself.
         /// </summary>
-        private void Settle(LocalSocket socket, RemoteFlow flow, FlowRoute route)
+        /// <returns>The route that took effect, which is <paramref name="fallback"/> if the relay was lost in the meantime.</returns>
+        private FlowRoute Settle(LocalSocket socket, RemoteFlow flow, FlowRoute route, FlowRoute fallback)
         {
             IPacketDivert? network = _network;
 
             lock (flow)
             {
+                // The relay can fail between being opened and this point. Its fault handler only moves connections
+                // that are already on the relay, so this one has to notice for itself, or it would sit on a relay
+                // that does not exist and drop everything for ever.
+                if (route == FlowRoute.Relay && socket.Relay == null) route = fallback;
+
                 for (int i = 0; i < flow.HeldCount; i++)
                 {
                     ref HeldPacket held = ref flow.HeldAt(i);
@@ -140,6 +146,19 @@ namespace RAM.NetRouting.Routing
 
                 flow.ReleaseHeld();
                 flow.Route = route;
+            }
+
+            return route;
+        }
+
+        /// <summary>A connection found itself on a relay that is gone (a fault raced with it): move it to where a fault would have.</summary>
+        private void FallBack(LocalSocket socket, RemoteFlow flow)
+        {
+            FlowRoute fallback = socket.Owner.Policy.Isolated ? FlowRoute.Blocked : FlowRoute.Direct;
+
+            lock (flow)
+            {
+                if (flow.Route == FlowRoute.Relay && socket.Relay == null) flow.Route = fallback;
             }
         }
 
@@ -250,6 +269,7 @@ namespace RAM.NetRouting.Routing
 
             private IFlowRelay? _relay;
             private Task<IFlowRelay>? _opening;
+            private bool _faultedWhileOpening;
             private long _lastActivity = Environment.TickCount64;
             private long _nextRetry;
             private int _closed;
@@ -385,6 +405,15 @@ namespace RAM.NetRouting.Routing
                             throw new RouterException(RouterError.NotRunning, "The socket was closed before its relay was ready.");
                         }
 
+                        // A relay starts watching for failure before it is handed over, so it can report one before
+                        // anybody here knows it exists. Such a relay must not be put into service.
+                        if (_faultedWhileOpening)
+                        {
+                            relay.Dispose();
+
+                            throw new RouterException(RouterError.RelayLost, $"{Owner.Policy.Backend.Name} failed as soon as it was set up.");
+                        }
+
                         Volatile.Write(ref _relay, relay);
                     }
 
@@ -392,7 +421,11 @@ namespace RAM.NetRouting.Routing
                 }
                 finally
                 {
-                    lock (_gate) _opening = null;
+                    lock (_gate)
+                    {
+                        _opening = null;
+                        _faultedWhileOpening = false;
+                    }
                 }
             }
 
@@ -404,6 +437,9 @@ namespace RAM.NetRouting.Routing
                 lock (_gate)
                 {
                     relay = _relay;
+
+                    // No relay in service, but one being opened: the fault is that one's. See OpenRelayAsync.
+                    if (relay == null && _opening != null) _faultedWhileOpening = true;
 
                     Volatile.Write(ref _relay, null);
                 }

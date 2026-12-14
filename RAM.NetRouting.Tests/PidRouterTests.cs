@@ -245,7 +245,7 @@ namespace RAM.NetRouting.Tests
             using FakeSocks5Server proxy = new FakeSocks5Server();
             await using RouterHarness h = new RouterHarness();
 
-            h.Bind();
+            h.Bind(ipv6: true); // IPv6 has its own ports: the client's IPv6 socket is reported as such
 
             // Without a route IPv6 is none of the router's business.
             h.Divert.Network.Capture(Wire.UdpV6(h.ClientPort, 50123), Wire.Outbound(ipv6: true));
@@ -436,34 +436,6 @@ namespace RAM.NetRouting.Tests
         }
 
         [Fact]
-        public async Task A_socket_reported_too_late_passes_its_first_packet_and_is_routed_from_then_on()
-        {
-            using UdpEchoServer server = new UdpEchoServer();
-            using FakeSocks5Server proxy = new FakeSocks5Server();
-            await using RouterHarness h = new RouterHarness();
-
-            h.Router.Assign((int)h.ProcessId, Isolated(proxy));
-            h.Send(server.Port, "early"); // no bind event yet
-
-            SentPacket early = await h.Divert.Network.NextSentAsync();
-
-            Assert.True(early.Address.Outbound);
-            Assert.Equal(1, h.Router.Statistics.UnknownOwner);
-
-            h.Bind();
-
-            Assert.Equal(1, h.Router.Statistics.LateOwner);
-            Assert.True(h.Logged("reported after its first packets"));
-
-            h.Send(server.Port, "routed");
-
-            SentPacket reply = await h.Divert.Network.NextSentAsync();
-
-            Assert.False(reply.Address.Outbound);
-            Assert.Equal("routed", RouterHarness.Text(reply));
-        }
-
-        [Fact]
         public async Task A_port_taken_over_by_another_process_stops_being_routed()
         {
             using UdpEchoServer server = new UdpEchoServer();
@@ -484,32 +456,6 @@ namespace RAM.NetRouting.Tests
 
             Assert.True(passed.Address.Outbound);
             Assert.Equal("theirs", RouterHarness.Text(passed));
-        }
-
-        [Fact]
-        public async Task A_close_of_the_socket_does_not_forget_who_owned_the_port()
-        {
-            using UdpEchoServer server = new UdpEchoServer();
-            using FakeSocks5Server proxy = new FakeSocks5Server();
-            await using RouterHarness h = new RouterHarness();
-
-            h.Bind();
-            h.Router.Assign((int)h.ProcessId, Isolated(proxy));
-            h.Send(server.Port, "one");
-
-            await h.Divert.Network.NextSentAsync();
-
-            // The relay goes with the socket, but a packet that still shows up from that port is the routed
-            // process's until another process binds it. It must take the relay, never the ISP.
-            h.Close();
-            h.Send(server.Port, "two");
-
-            SentPacket reply = await h.Divert.Network.NextSentAsync();
-
-            Assert.False(reply.Address.Outbound);
-            Assert.Equal("two", RouterHarness.Text(reply));
-            Assert.Equal(0, h.Router.Statistics.PassedThrough);
-            Assert.Equal(2, proxy.Associations);
         }
 
         [Fact]

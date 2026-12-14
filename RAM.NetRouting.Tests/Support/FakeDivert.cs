@@ -257,13 +257,14 @@ namespace RAM.NetRouting.Tests.Support
             return address;
         }
 
-        public static WinDivertAddress SocketEvent(WinDivertEvent kind, uint processId, ushort localPort, ulong endpointId = 1, uint remote = 0, ushort remotePort = 0)
+        public static WinDivertAddress SocketEvent(WinDivertEvent kind, uint processId, ushort localPort, ulong endpointId = 1, uint remote = 0, ushort remotePort = 0, bool ipv6 = false)
         {
             WinDivertAddress address = default;
 
             address.Layer = kind == WinDivertEvent.FlowEstablished || kind == WinDivertEvent.FlowDeleted ? WinDivertLayer.Flow : WinDivertLayer.Socket;
             address.Event = kind;
             address.Outbound = true;
+            address.IPv6 = ipv6;
             address.EndpointId = endpointId;
             address.ProcessId = processId;
             address.LocalPort = localPort;
