@@ -1,0 +1,92 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Per-PID UDP routing engine: WinDivert capture, SOCKS5 / WireGuard relays and the ISP-versus-relay probe.
+    It has no UI and no dependency on the manager, so it can be tested on its own (RAM.NetRouting.Tests)
+    and driven from a console (RAM.NetRouting.Cli).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>RAM.NetRouting</RootNamespace>
+    <AssemblyName>RAM.NetRouting</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="RAM.NetRouting.Tests" />
+  </ItemGroup>
+
+  <!--
+    WinDivert 2.2.2. The package only carries the two native files (WinDivert.dll and WinDivert64.sys); they are byte for
+    byte the ones in the official release (github.com/basil00/WinDivert, WinDivert-2.2.2-A.zip), which the hashes below pin.
+    The version is exact on purpose: a different build of a kernel driver must be a deliberate change, hashes included.
+
+    The files are embedded rather than copied next to the exe because the manager ships as a single file. At run time
+    Interop/NativeAssets.cs writes them to a folder only administrators can change and checks the same hashes again.
+  -->
+  <PropertyGroup>
+    <WinDivertDllSha256>C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2</WinDivertDllSha256>
+    <WinDivertSysSha256>8DA085332782708D8767BCACE5327A6EC7283C17CFB85E40B03CD2323A90DDC2</WinDivertSysSha256>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Native.WinDivert" Version="[2.2.2]" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <WinDivertNativeDir>$(PkgNative_WinDivert)\runtimes\win-x64\native\</WinDivertNativeDir>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PkgNative_WinDivert)' != ''">
+    <EmbeddedResource Include="$(WinDivertNativeDir)WinDivert.dll" LogicalName="WinDivert.dll" Link="Native\WinDivert.dll" Visible="false" />
+    <EmbeddedResource Include="$(WinDivertNativeDir)WinDivert64.sys" LogicalName="WinDivert64.sys" Link="Native\WinDivert64.sys" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="VerifyWinDivertBinaries" BeforeTargets="CoreCompile">
+    <Error Condition="'$(PkgNative_WinDivert)' == ''" Text="The Native.WinDivert package was not restored, so the WinDivert driver cannot be embedded. Run 'dotnet restore'." />
+    <VerifyFileHash File="$(WinDivertNativeDir)WinDivert.dll" Algorithm="SHA256" Hash="$(WinDivertDllSha256)" />
+    <VerifyFileHash File="$(WinDivertNativeDir)WinDivert64.sys" Algorithm="SHA256" Hash="$(WinDivertSysSha256)" />
+  </Target>
+
+  <!--
+    WireGuard: native\ram-wgtun is a small Rust library around Cloudflare's BoringTun (see its Cargo.toml).
+    It is built here when cargo is installed and embedded like the WinDivert files. Without cargo the build still
+    succeeds; the WireGuard backend then reports that it is not part of this build instead of failing at random.
+    -p:SkipWgTun=true skips it on purpose, -p:RequireWgTun=true turns its absence into an error (used by CI).
+  -->
+  <PropertyGroup>
+    <WgTunDir>$(MSBuildThisFileDirectory)..\native\ram-wgtun\</WgTunDir>
+    <WgTunDll>$(WgTunDir)target\release\ram_wgtun.dll</WgTunDll>
+  </PropertyGroup>
+
+  <Target Name="BuildWgTun" BeforeTargets="BeforeBuild" Condition="'$(SkipWgTun)' != 'true'">
+    <Exec Command="where cargo" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="CargoLookupExitCode" />
+    </Exec>
+
+    <Error Condition="'$(CargoLookupExitCode)' != '0' And '$(RequireWgTun)' == 'true'" Text="cargo was not found, and this build requires the WireGuard library (RequireWgTun=true)." />
+    <Warning Condition="'$(CargoLookupExitCode)' != '0' And !Exists('$(WgTunDll)')" Text="cargo (Rust) is not installed, so native\ram-wgtun was not built: the WireGuard backend will not be available in this build. Direct and SOCKS5 routing are unaffected." />
+
+    <!-- With a committed Cargo.lock the build uses exactly the dependency versions in it and nothing newer. -->
+    <PropertyGroup>
+      <CargoLocked Condition="Exists('$(WgTunDir)Cargo.lock')">--locked</CargoLocked>
+    </PropertyGroup>
+
+    <Exec Condition="'$(CargoLookupExitCode)' == '0'" Command="cargo build --release $(CargoLocked) --manifest-path &quot;$(WgTunDir)Cargo.toml&quot;" StandardOutputImportance="low" />
+  </Target>
+
+  <Target Name="EmbedWgTun" AfterTargets="BuildWgTun" BeforeTargets="BeforeBuild">
+    <ItemGroup Condition="Exists('$(WgTunDll)') And '$(SkipWgTun)' != 'true'">
+      <EmbeddedResource Include="$(WgTunDll)" LogicalName="ram_wgtun.dll" Link="Native\ram_wgtun.dll" Visible="false" />
+    </ItemGroup>
+  </Target>
+
+</Project>

@@ -332,3 +332,5 @@ __pycache__/
 *.xsd.cs
 
 # OpenCover UI anal
+# Rust build output (native/ram-wgtun)
+target/

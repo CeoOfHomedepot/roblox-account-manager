@@ -5,6 +5,12 @@ VisualStudioVersion = 17.5.33414.496
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "RBX Alt Manager", "RBX Alt Manager\RBX Alt Manager.csproj", "{93B3858F-3DAC-4DC0-99CB-0476EFC5ADCE}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RAM.NetRouting", "RAM.NetRouting\RAM.NetRouting.csproj", "{CB02AE52-2E8F-4B4D-9EBD-FE132530E3AA}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RAM.NetRouting.Cli", "RAM.NetRouting.Cli\RAM.NetRouting.Cli.csproj", "{0F1975D9-9F32-49F6-A3E5-A46DA618FCC3}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RAM.NetRouting.Tests", "RAM.NetRouting.Tests\RAM.NetRouting.Tests.csproj", "{58A6EE9B-6828-433B-8865-2A3CF9772DF1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -15,6 +21,18 @@ Global
 		{93B3858F-3DAC-4DC0-99CB-0476EFC5ADCE}.Debug|x64.Build.0 = Debug|x64
 		{93B3858F-3DAC-4DC0-99CB-0476EFC5ADCE}.Release|x64.ActiveCfg = Release|x64
 		{93B3858F-3DAC-4DC0-99CB-0476EFC5ADCE}.Release|x64.Build.0 = Release|x64
+		{CB02AE52-2E8F-4B4D-9EBD-FE132530E3AA}.Debug|x64.ActiveCfg = Debug|x64
+		{CB02AE52-2E8F-4B4D-9EBD-FE132530E3AA}.Debug|x64.Build.0 = Debug|x64
+		{CB02AE52-2E8F-4B4D-9EBD-FE132530E3AA}.Release|x64.ActiveCfg = Release|x64
+		{CB02AE52-2E8F-4B4D-9EBD-FE132530E3AA}.Release|x64.Build.0 = Release|x64
+		{0F1975D9-9F32-49F6-A3E5-A46DA618FCC3}.Debug|x64.ActiveCfg = Debug|x64
+		{0F1975D9-9F32-49F6-A3E5-A46DA618FCC3}.Debug|x64.Build.0 = Debug|x64
+		{0F1975D9-9F32-49F6-A3E5-A46DA618FCC3}.Release|x64.ActiveCfg = Release|x64
+		{0F1975D9-9F32-49F6-A3E5-A46DA618FCC3}.Release|x64.Build.0 = Release|x64
+		{58A6EE9B-6828-433B-8865-2A3CF9772DF1}.Debug|x64.ActiveCfg = Debug|x64
+		{58A6EE9B-6828-433B-8865-2A3CF9772DF1}.Debug|x64.Build.0 = Debug|x64
+		{58A6EE9B-6828-433B-8865-2A3CF9772DF1}.Release|x64.ActiveCfg = Release|x64
+		{58A6EE9B-6828-433B-8865-2A3CF9772DF1}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

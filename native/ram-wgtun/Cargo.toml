@@ -1,0 +1,31 @@
+# ram-wgtun: the WireGuard half of the manager's per-process routing (see RAM.NetRouting).
+#
+# It is a thin C interface over Cloudflare's BoringTun, which implements the WireGuard protocol entirely in user
+# space: no network adapter, no driver, no system-wide route. RAM.NetRouting feeds it the IP packets of the
+# processes it routes and sends what comes out over an ordinary UDP socket, so only those processes use the tunnel.
+#
+# RAM.NetRouting.csproj builds this with `cargo build --release` when cargo is installed and embeds the DLL.
+
+[package]
+name = "ram-wgtun"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "C interface over BoringTun for per-process WireGuard routing in Roblox Account Manager"
+publish = false
+
+[lib]
+name = "ram_wgtun"
+crate-type = ["cdylib"]
+
+[dependencies]
+# Exact on purpose: this is the cryptography, and the interface in src/lib.rs is written against this release.
+boringtun = { version = "=0.7.1", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+# Panics must unwind: every exported function catches them and returns an error instead of taking the app down.
+panic = "unwind"

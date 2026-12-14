@@ -1,0 +1,412 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using RAM.NetRouting.Divert;
+using RAM.NetRouting.Interop;
+using RAM.NetRouting.Probing;
+
+namespace RAM.NetRouting.Routing
+{
+    /// <summary>
+    /// Routes the Roblox gameplay traffic (UDP to ports 49152-65535) of chosen processes through a relay of their
+    /// own, and leaves everything else on the machine alone.
+    ///
+    /// How a packet is tied to a process: the network layer, where packets can be captured and re-injected, does not
+    /// know which process a packet belongs to. The socket and flow layers do, and report it before the first packet
+    /// of a socket reaches the network layer. So three WinDivert handles work together:
+    ///
+    ///   SOCKET  bind/connect/close events  -> local UDP port belongs to process N   (known before anything is sent)
+    ///   FLOW    flow established/deleted   -> the same, confirmed per connection
+    ///   NETWORK outbound UDP, game ports   -> the packets themselves, looked up by local port
+    ///
+    /// What happens to a captured packet (see PidRouter.Forwarding.cs):
+    ///
+    ///   not from a routed process     re-injected untouched
+    ///   route still being decided     held (a few packets, a fraction of a second), then sent the way chosen
+    ///   direct                        re-injected untouched
+    ///   relay                         handed to the process's backend (SOCKS5 or WireGuard)
+    ///   relay down, isolation on      dropped: an isolated process never falls back to the ISP route
+    ///
+    /// Replies come back through the backend and are injected as inbound packets from the game server, with their
+    /// checksums recomputed, so the client never notices that its traffic took another road.
+    ///
+    /// The process using this class must be elevated: WinDivert does not work otherwise.
+    /// </summary>
+    public sealed partial class PidRouter : IAsyncDisposable
+    {
+        // What a slot of _portOwner can hold besides a process ID.
+        private const uint OwnerNotSeen = 0;
+        private const uint OwnerNotReported = uint.MaxValue; // waited for the driver's report and it did not come
+
+        private readonly RouterOptions _options;
+        private readonly IDivertFactory _factory;
+        private readonly object _lifecycle = new object();
+        private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+
+        // Local UDP port -> owning process ID. A flat array: the lookup on every packet is one memory read.
+        private readonly uint[] _portOwner = new uint[65536];
+
+        // The endpoint ID of the bind that made a port ours to track, to tell its close from an unrelated one.
+        private readonly ulong[] _portEndpoint = new ulong[65536];
+
+        // Local UDP port -> state of that socket, for routed processes only.
+        private readonly LocalSocket?[] _sockets = new LocalSocket?[65536];
+
+        private readonly ConcurrentDictionary<uint, ProcessRoute> _routes = new ConcurrentDictionary<uint, ProcessRoute>();
+        private readonly ConcurrentDictionary<(string Backend, uint Address), CachedDecision> _decisions = new ConcurrentDictionary<(string, uint), CachedDecision>();
+
+        private readonly long _ownerLookupTicks;
+
+        private IPacketDivert? _network;
+        private IEventDivert? _socketEvents;
+        private IEventDivert? _flowEvents;
+        private Thread? _captureThread, _socketThread, _flowThread;
+        private Timer? _sweeper;
+        private int _state;          // 0 = new, 1 = running, 2 = stopped
+        private int _eventLoopsAlive;
+        private int _ipIdentification;
+
+        public RouterStatistics Statistics { get; } = new RouterStatistics();
+
+        /// <summary>A connection's route was settled. Raised on a background thread.</summary>
+        public event Action<FlowDecision>? FlowDecided;
+
+        /// <summary>Things worth a line in a log: relays failing and recovering, late reports, shutdown. Never raised per packet.</summary>
+        public event Action<RouterLogLevel, string>? Log;
+
+        /// <summary>
+        /// The router stopped because of an error it could not recover from. From that moment all traffic takes the
+        /// normal route again, including that of isolated processes: a caller that promised isolation should
+        /// close those clients or tell the user. Raised once, on a background thread.
+        /// </summary>
+        public event Action<RouterException>? Faulted;
+
+        public PidRouter(RouterOptions? options = null, IDivertFactory? factory = null)
+        {
+            _options = options ?? new RouterOptions();
+            _factory = factory ?? new WinDivertFactory();
+            _ownerLookupTicks = (long)(_options.OwnerLookupTimeout.TotalSeconds * Stopwatch.Frequency);
+
+            if (_options.GamePortStart > _options.GamePortEnd) throw new ArgumentException("The game port range is empty.", nameof(options));
+        }
+
+        public bool IsRunning => Volatile.Read(ref _state) == 1;
+
+        /// <summary>The processes that currently have a route assigned.</summary>
+        public IReadOnlyCollection<int> AssignedProcesses
+        {
+            get
+            {
+                List<int> result = new List<int>();
+
+                foreach (uint pid in _routes.Keys) result.Add((int)pid);
+
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// Loads the driver and starts capturing. Until a process is assigned a route nothing is changed: every
+        /// captured packet goes straight back out.
+        /// </summary>
+        /// <exception cref="RouterException">The driver could not be loaded or opened; <see cref="RouterException.Error"/> says why (not elevated, blocked by security software, ...).</exception>
+        public void Start()
+        {
+            lock (_lifecycle)
+            {
+                if (_state != 0) throw new InvalidOperationException(_state == 1 ? "The router is already running." : "A stopped router cannot be started again; create a new one.");
+
+                try
+                {
+                    // The observers first, so that no socket can be opened unseen between them and the capture.
+                    _socketEvents = _factory.OpenSocket(_options.EventFilter);
+                    _flowEvents = _factory.OpenFlow(_options.EventFilter);
+
+                    _eventLoopsAlive = 2;
+                    _socketThread = StartThread("RAM.NetRouting socket events", () => EventLoop(_socketEvents, "socket"));
+                    _flowThread = StartThread("RAM.NetRouting flow events", () => EventLoop(_flowEvents, "flow"));
+
+                    if (_options.SeedExistingSockets) SeedExistingSockets();
+
+                    _network = _factory.OpenNetwork(_options.NetworkFilter);
+                    _state = 1;
+                    _captureThread = StartThread("RAM.NetRouting capture", CaptureLoop);
+
+                    _sweeper = new Timer(_ => SweepIdleSockets(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+                }
+                catch
+                {
+                    _state = 2;
+
+                    ReleaseHandles(waitForThreads: true);
+
+                    throw;
+                }
+            }
+
+            RaiseLog(RouterLogLevel.Info, $"Per-process routing started. Capturing: {_options.NetworkFilter}");
+        }
+
+        /// <summary>
+        /// Sets how a process's game traffic is routed, from its next connection on. Assign before the client joins a
+        /// game: a connection that is already running is tied to the address it started from and will not survive
+        /// being moved to another route.
+        ///
+        /// The route is removed by itself when the process exits.
+        /// </summary>
+        /// <exception cref="RouterException"><see cref="RouterError.ProcessNotFound"/> or <see cref="RouterError.NotRunning"/>.</exception>
+        public void Assign(int processId, RoutePolicy policy)
+        {
+            if (policy == null) throw new ArgumentNullException(nameof(policy));
+            if (!IsRunning) throw new RouterException(RouterError.NotRunning, "The router is not running.");
+
+            Process process;
+
+            try { process = Process.GetProcessById(processId); }
+            catch (ArgumentException x)
+            {
+                throw new RouterException(RouterError.ProcessNotFound, $"There is no process with ID {processId}.", x);
+            }
+
+            uint pid = (uint)processId;
+            ProcessRoute route = new ProcessRoute(pid, policy, process);
+            ProcessRoute? previous = null;
+
+            _routes.AddOrUpdate(pid, route, (_, old) => { previous = old; return route; });
+
+            // Connections made under the old policy end here; the next packet starts over under the new one.
+            if (previous != null)
+            {
+                previous.Dispose();
+                CloseSocketsOf(pid);
+            }
+
+            try
+            {
+                process.EnableRaisingEvents = true;
+                process.Exited += (_, _) => OnProcessExited(route);
+
+                if (process.HasExited) OnProcessExited(route);
+            }
+            catch (Exception x) when (x is Win32Exception || x is InvalidOperationException || x is NotSupportedException)
+            {
+                // Cannot watch it (a protected process). The route still works; the idle sweep cleans up after it.
+                RaiseLog(RouterLogLevel.Warning, $"Process {processId} cannot be watched for exit ({x.Message}); its route stays until it is removed.");
+            }
+
+            RaiseLog(RouterLogLevel.Info, $"Process {processId}: {(policy.IsDirect ? "direct" : policy.Backend.Name)}{(policy.Isolated ? ", isolation forced" : string.Empty)}");
+        }
+
+        /// <summary>Puts a process back on the normal route and closes its relays. False if it had no route.</summary>
+        public bool Unassign(int processId)
+        {
+            uint pid = (uint)processId;
+
+            if (!_routes.TryRemove(pid, out ProcessRoute? route)) return false;
+
+            route.Dispose();
+            CloseSocketsOf(pid);
+
+            RaiseLog(RouterLogLevel.Info, $"Process {processId}: route removed");
+
+            return true;
+        }
+
+        private void OnProcessExited(ProcessRoute route)
+        {
+            // Only if this is still the route we were watching: the ID may have been assigned again since.
+            if (!_routes.TryRemove(new KeyValuePair<uint, ProcessRoute>(route.ProcessId, route))) return;
+
+            route.Dispose();
+            CloseSocketsOf(route.ProcessId);
+
+            // Its ports are free again, and the ID will be reused by some other process eventually.
+            for (int port = 0; port < _portOwner.Length; port++)
+                Interlocked.CompareExchange(ref _portOwner[port], OwnerNotSeen, route.ProcessId);
+
+            RaiseLog(RouterLogLevel.Info, $"Process {route.ProcessId} exited; its route was removed");
+        }
+
+        private void CloseSocketsOf(uint processId)
+        {
+            for (int port = 0; port < _sockets.Length; port++)
+            {
+                LocalSocket? socket = Volatile.Read(ref _sockets[port]);
+
+                if (socket != null && socket.ProcessId == processId && Interlocked.CompareExchange(ref _sockets[port], null, socket) == socket)
+                    socket.Close();
+            }
+        }
+
+        private void SeedExistingSockets()
+        {
+            int seeded = 0;
+
+            int total = IpHelper.VisitUdpOwners((port, pid) =>
+            {
+                // Never over a live report: the event threads are already running and know better.
+                if (port != 0 && pid != 0 && Interlocked.CompareExchange(ref _portOwner[port], pid, OwnerNotSeen) == OwnerNotSeen) seeded++;
+            });
+
+            if (total < 0)
+                RaiseLog(RouterLogLevel.Warning, "Windows did not provide the list of open UDP sockets. Clients that were already in a game are not routed until they reconnect.");
+            else
+                RaiseLog(RouterLogLevel.Info, $"Learned the owners of {seeded} UDP sockets that were already open.");
+        }
+
+        /// <summary>Closes the relays of routed sockets that went quiet without the driver reporting them closed.</summary>
+        private void SweepIdleSockets()
+        {
+            if (!IsRunning) return;
+
+            long cutoff = Environment.TickCount64 - (long)_options.IdleSocketTimeout.TotalMilliseconds;
+
+            for (int port = 0; port < _sockets.Length; port++)
+            {
+                LocalSocket? socket = Volatile.Read(ref _sockets[port]);
+
+                if (socket != null && socket.LastActivity < cutoff && Interlocked.CompareExchange(ref _sockets[port], null, socket) == socket)
+                    socket.Close();
+            }
+
+            long now = Environment.TickCount64;
+
+            foreach (KeyValuePair<(string, uint), CachedDecision> entry in _decisions)
+                if (entry.Value.Expires < now) _decisions.TryRemove(entry);
+        }
+
+        /// <summary>An error the router cannot continue after. Stops it and tells the owner.</summary>
+        private void Fault(RouterException error)
+        {
+            if (Interlocked.CompareExchange(ref _state, 2, 1) != 1) return;
+
+            RaiseLog(RouterLogLevel.Error, $"Per-process routing stopped: {error.Message}");
+
+            // Not from this thread's own loop: it is one of the threads the cleanup waits for.
+            _ = Task.Run(() =>
+            {
+                Shutdown();
+
+                try { Faulted?.Invoke(error); }
+                catch (Exception) { /* a handler's problem must not become ours */ }
+            });
+        }
+
+        /// <summary>Stops capturing and closes every relay. All traffic is back on the normal route when this returns.</summary>
+        public ValueTask DisposeAsync()
+        {
+            int previous = Interlocked.Exchange(ref _state, 2);
+
+            if (previous == 1) RaiseLog(RouterLogLevel.Info, $"Per-process routing stopped. {Statistics}");
+
+            Shutdown();
+
+            return default;
+        }
+
+        private void Shutdown()
+        {
+            lock (_lifecycle)
+            {
+                try { _stop.Cancel(); } catch (ObjectDisposedException) { }
+
+                _sweeper?.Dispose();
+                _sweeper = null;
+
+                // Relays first: they inject through the network handle, which must outlive them.
+                for (int port = 0; port < _sockets.Length; port++)
+                    Interlocked.Exchange(ref _sockets[port], null)?.Close();
+
+                foreach (KeyValuePair<uint, ProcessRoute> entry in _routes)
+                    if (_routes.TryRemove(entry)) entry.Value.Dispose();
+
+                ReleaseHandles(waitForThreads: true);
+            }
+        }
+
+        private void ReleaseHandles(bool waitForThreads)
+        {
+            // Shutting a handle down is what wakes the thread blocked on it.
+            _network?.Shutdown();
+            _socketEvents?.Shutdown();
+            _flowEvents?.Shutdown();
+
+            if (waitForThreads)
+            {
+                Join(_captureThread);
+                Join(_socketThread);
+                Join(_flowThread);
+            }
+
+            _network?.Dispose();
+            _socketEvents?.Dispose();
+            _flowEvents?.Dispose();
+
+            _network = null;
+            _socketEvents = null;
+            _flowEvents = null;
+            _captureThread = _socketThread = _flowThread = null;
+        }
+
+        private static void Join(Thread? thread)
+        {
+            if (thread != null && thread != Thread.CurrentThread && thread.IsAlive) thread.Join(TimeSpan.FromSeconds(3));
+        }
+
+        private static Thread StartThread(string name, ThreadStart body)
+        {
+            // Above normal: a few game clients at full tilt should not be able to starve the thing that carries their packets.
+            Thread thread = new Thread(body) { IsBackground = true, Name = name, Priority = ThreadPriority.AboveNormal };
+
+            thread.Start();
+
+            return thread;
+        }
+
+        private void RaiseLog(RouterLogLevel level, string message)
+        {
+            try { Log?.Invoke(level, message); }
+            catch (Exception) { /* a logging handler must not be able to stop the router */ }
+        }
+
+        private void RaiseFlowDecided(FlowDecision decision)
+        {
+            try { FlowDecided?.Invoke(decision); }
+            catch (Exception) { }
+        }
+
+        /// <summary>The policy of one process, and the handle that tells us when the process is gone.</summary>
+        private sealed class ProcessRoute : IDisposable
+        {
+            private readonly Process _process;
+
+            public uint ProcessId { get; }
+            public RoutePolicy Policy { get; }
+
+            public ProcessRoute(uint processId, RoutePolicy policy, Process process)
+            {
+                ProcessId = processId;
+                Policy = policy;
+                _process = process;
+            }
+
+            public void Dispose() => _process.Dispose();
+        }
+
+        private readonly struct CachedDecision
+        {
+            public readonly RouteDecision Decision;
+            public readonly long Expires;
+
+            public CachedDecision(RouteDecision decision, long expires)
+            {
+                Decision = decision;
+                Expires = expires;
+            }
+        }
+    }
+}

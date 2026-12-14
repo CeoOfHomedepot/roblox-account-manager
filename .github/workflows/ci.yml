@@ -1,0 +1,72 @@
+# Builds and tests every branch and pull request, so that a change is known to work before it reaches master
+# (where release.yml turns it into a release straight away).
+#
+# This is also the only place the WireGuard library (native/ram-wgtun, Rust) is guaranteed to be compiled and tested:
+# a PC without Rust builds the app without it. The tests here run with it and fail if it is missing.
+name: CI
+
+on:
+  push:
+    branches-ignore: [master]
+    paths-ignore:
+      - '**.md'
+      - 'Images/**'
+      - 'LICENSE'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # Rust is preinstalled on the runner; this only records which one built the library.
+      - name: Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Cache the Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/ram-wgtun/target
+          key: wgtun-${{ runner.os }}-${{ hashFiles('native/ram-wgtun/Cargo.toml', 'native/ram-wgtun/Cargo.lock', 'native/ram-wgtun/src/**') }}
+          restore-keys: wgtun-${{ runner.os }}-
+
+      - name: Test the WireGuard library (Rust)
+        run: cargo test --release --manifest-path native/ram-wgtun/Cargo.toml
+
+      # RequireWgTun: a build without the WireGuard library is an error here instead of a warning.
+      - name: Test the routing engine
+        run: dotnet test RAM.NetRouting.Tests/RAM.NetRouting.Tests.csproj -c Release -p:RequireWgTun=true --logger "console;verbosity=normal"
+
+      - name: Build the console tool
+        run: dotnet build RAM.NetRouting.Cli/RAM.NetRouting.Cli.csproj -c Release -p:RequireWgTun=true
+
+      - name: Build the app
+        run: dotnet build "RBX Alt Manager/RBX Alt Manager.csproj" -c Release
+
+      # The lock file pins every Rust dependency. It is produced here so it can be committed from a PC without Rust.
+      - name: Keep Cargo.lock
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock
+          path: native/ram-wgtun/Cargo.lock
+          if-no-files-found: ignore
