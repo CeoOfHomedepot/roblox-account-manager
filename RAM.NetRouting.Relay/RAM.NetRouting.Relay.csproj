@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    ram-relay: the exit relay for multipath routing, to run on a server (see RAM.NetRouting/README.md, "Multipath").
+    Plain .NET, no Windows dependency, so it can be published for Linux (the README has the command).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>ram-relay</AssemblyName>
+    <RootNamespace>RAM.NetRouting.Relay</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RAM.NetRouting.Multipath\RAM.NetRouting.Multipath.csproj" />
+  </ItemGroup>
+
+</Project>

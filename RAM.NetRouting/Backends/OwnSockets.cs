@@ -28,7 +28,9 @@ namespace RAM.NetRouting.Backends
         /// A UDP socket connected to <paramref name="remote"/>, registered as ours, that never blocks the caller on send.
         /// Close it with <see cref="Close"/>.
         /// </summary>
-        internal static Socket CreateConnected(IPEndPoint remote)
+        /// <param name="local">The address of the network adapter to send from; null lets Windows choose by its routes.</param>
+        /// <param name="interfaceIndex">That adapter's interface index, or 0.</param>
+        internal static Socket CreateConnected(IPEndPoint remote, IPAddress? local = null, int interfaceIndex = 0)
         {
             Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
 
@@ -41,7 +43,18 @@ namespace RAM.NetRouting.Backends
 
                 socket.SendBufferSize = 1 << 20;
                 socket.ReceiveBufferSize = 1 << 20;
-                socket.Bind(new IPEndPoint(IPAddress.Any, 0));
+                socket.Bind(new IPEndPoint(local ?? IPAddress.Any, 0));
+
+                if (interfaceIndex > 0)
+                {
+                    // Sending from an adapter's address already keeps the packets on that adapter (Windows only sends
+                    // a packet out of the interface that owns its source address). This says the same thing a second
+                    // way, for the route lookup; if the option is refused the bind above still holds.
+                    const int IP_UNICAST_IF = 31;
+
+                    try { socket.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)IP_UNICAST_IF, IPAddress.HostToNetworkOrder(interfaceIndex)); }
+                    catch (SocketException) { }
+                }
 
                 Add((ushort)((IPEndPoint)socket.LocalEndPoint!).Port);
 

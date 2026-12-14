@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Multipath: the wire format shared by the client (RAM.NetRouting) and the exit relay, and the relay server itself.
+    Nothing here is Windows-specific, because the relay runs wherever the user rents a server, usually Linux.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>RAM.NetRouting.Multipath</RootNamespace>
+    <AssemblyName>RAM.NetRouting.Multipath</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+</Project>

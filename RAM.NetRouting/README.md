@@ -1,7 +1,8 @@
 # RAM.NetRouting: per-process routing of Roblox game traffic
 
 Routes the gameplay traffic (UDP to ports 49152-65535) of chosen Roblox processes through a relay of their own, a
-SOCKS5 proxy or a WireGuard tunnel, and leaves everything else on the machine untouched. TCP is never captured, so
+SOCKS5 proxy, a WireGuard tunnel, or over two routes at once to a relay that drops the duplicates
+([Multipath](#multipath)), and leaves everything else on the machine untouched. TCP is never captured, so
 asset downloads and API calls over 443 always take the normal route.
 
 This is the engine only. It has no UI and the manager does not call it yet; see [What is not done](#what-is-not-done).
@@ -13,6 +14,7 @@ This is the engine only. It has no UI and the manager does not call it yet; see 
 | Router, forwarding loop, SOCKS5 backend, prober | Built and covered by over 100 automated tests that run the real code against a scripted driver, a real SOCKS5 proxy and a game server on loopback |
 | WinDivert binding | Struct layout, filter strings and checksum helper verified against the real `WinDivert.dll`; opening a handle unelevated returns the expected "needs administrator" error |
 | WireGuard backend | Compiled and tested by CI only (this needs Rust, see [Building](#building)) |
+| Multipath: client, wire format, exit relay (`ram-relay`) | Built and tested on loopback: routes that lose packets, die, break and come back, a relay that restarts, wrong keys, replayed traffic. The relay's self-test also runs on Linux in CI. **Not run across a real network**, and the second-adapter route has only been exercised on the loopback adapter |
 | **Capturing real traffic with the driver loaded** | **Not tested.** It needs an elevated process and loads a kernel driver, which was not done unattended. Try it with the [console tool](#trying-it) |
 
 ## How it works
@@ -65,6 +67,8 @@ and per connection, never per packet. A test measures this (`Forwarding_a_packet
 | `Socks5Backend` | One UDP ASSOCIATE per client socket. The SOCKS header is written over the IP/UDP headers of the captured packet, so the payload is not copied | The proxy must support UDP; most HTTP-oriented ones do not, and the error says so |
 | `WireGuardBackend` | BoringTun in user space (`native/ram-wgtun`). No adapter, no route, nothing system-wide: only packets the router feeds it use the tunnel | The source address is rewritten to the tunnel's inner address; replies are matched back by port |
 
+| `MultipathBackend` | Every packet is sent once per route to an exit relay of your own, which forwards the first copy and drops the rest | Needs a server to run the relay on; see [Multipath](#multipath) |
+
 One backend instance is one exit address. Give each account its own instance to keep their addresses apart.
 
 ### Choosing between ISP and relay
@@ -85,6 +89,110 @@ for 60 seconds per server and relay.
 `ForceIpIsolation` skips all of this: always the relay, and if the relay is down the traffic is **blocked**, not
 leaked. The router retries the relay every 2 seconds for as long as the client keeps sending. IPv6 game packets of an
 isolated process are dropped so the client falls back to IPv4 (only IPv4 is relayed).
+
+## Multipath
+
+A game packet that is lost has to be noticed and sent again, and that is what shows up as lag. Multipath sends
+every packet twice instead, over two different routes, so that one route losing it does not matter:
+
+```
+                     route 1 (e.g. the cable connection)
+Roblox client  ->  [ copy ] ----------------------------->
+   (router)        [ copy ] ----------------------------->   ram-relay   ->  game server
+                     route 2 (e.g. a phone, or a proxy)      first copy on, rest dropped
+```
+
+The relay does the same on the way back: each packet from the game server is sent to the client over both routes
+and the router hands the first copy to Roblox. A packet is lost only when both routes lose it. Roblox sends little
+(roughly 50 to 300 kbit/s), so the doubled traffic costs next to nothing.
+
+It needs two things the other backends do not:
+
+* **A relay of your own**: any small server with a public IPv4 address, running `ram-relay`
+  (`RAM.NetRouting.Relay`). Both copies have to meet somewhere before the game server, or it would see two clients.
+  The game server sees the relay's address, so the relay is also the exit, like a proxy.
+* **Two routes that are actually different.** Two routes that leave the house over the same cable share that
+  cable's losses. A second connection (`adapter:`, e.g. a tethered phone next to the cable) covers everything; a
+  proxy or tunnel as the second route (`socks5://`, `wireguard:`) covers what lies beyond the provider.
+
+| Route | Written as | What it is |
+| --- | --- | --- |
+| Direct | `direct` | Straight to the relay, the way Windows routes it |
+| Second adapter | `adapter:192.168.43.12` | Straight to the relay from the adapter that has this IPv4 address |
+| SOCKS5 proxy | `socks5://user:password@host:port` | To the relay through the proxy's UDP relay |
+| WireGuard | `wireguard:C:\path\tunnel.conf` | To the relay through the tunnel |
+
+Up to four routes can be given. One works too, as a plain relay with no redundancy.
+
+### Setting it up
+
+On the server (Linux or Windows; CI keeps a Linux build as the `ram-relay-linux-x64` artifact):
+
+```bash
+./ram-relay genkey --out relay.key
+./ram-relay run --key-file relay.key
+```
+
+Open UDP port 41820 in the server's firewall (`--listen` changes it). Copy `relay.key` to the PC; it is the
+password to the relay, so treat it as one.
+
+On the PC, from an elevated console:
+
+```powershell
+dotnet run --project RAM.NetRouting.Cli -c Release -- route --process RobloxPlayerBeta --multipath 203.0.113.9 --key-file relay.key --via direct --via adapter:192.168.43.12 --force
+```
+
+Keep `--force` (`ForceIpIsolation` in code). Without it the router measures the direct route against the relay
+with five packets per connection and picks the faster one, and a detour through a relay is rarely faster over five
+packets: the point of multipath is the packets that get lost later, which that measurement cannot see.
+
+Routes going up and down are printed as they happen, and every ten seconds a line like
+`multipath: sent 5120, received 9870, duplicates dropped 9641 | direct: up, 23 ms, first on 6120, lost 0.4% | adapter ...: up, 61 ms, first on 3750, lost 2.1%`.
+"lost" is the share of the relay's packets that never arrived on that route, which is exactly what the other route
+saved.
+
+In code:
+
+```csharp
+var multipath = new MultipathBackend(new MultipathOptions("203.0.113.9:41820", MultipathKey.Parse(keyText), new[]
+{
+    MultipathRoute.Direct(),
+    MultipathRoute.Adapter(IPAddress.Parse("192.168.43.12")),
+}));
+
+multipath.Log += message => logger.Info(message);
+
+router.Assign(robloxProcessId, new RoutePolicy(multipath) { ForceIpIsolation = true });
+```
+
+### How it holds together
+
+* **One session per client socket.** The relay gives each session a UDP port of its own, so the game server sees a
+  stable address and port per client socket, as it would from a home router.
+* **Duplicates are told apart by number.** Every packet carries a sequence number that all its copies share; each
+  end keeps the last 2048 numbers (`ReplayWindow`). Sending allocates nothing: the frame header (28 bytes) is the
+  size of the IP and UDP headers it replaces.
+* **A route that stops answering is still sent on**, so it is back the moment it works again. Each route is pinged
+  once a second; a route silent for 4 seconds is reported as down, and when every route has been silent for 10 the
+  relay counts as lost and the router does what it does for any lost relay (block if isolated, otherwise direct).
+  A route that breaks outright (a proxy hanging up, an adapter unplugged) is reopened every 5 seconds.
+* **A relay that restarts is picked up again** by the sessions it had, without the client reconnecting.
+* **Only holders of the key can use the relay.** Every datagram carries a 16-byte HMAC-SHA256 tag over all of it; to
+  anything else the relay stays silent, so it cannot be probed or used to amplify traffic. A recording of old
+  traffic cannot open a session later (the relay compares clocks, within 10 minutes) and cannot redirect a route.
+* **The relay forwards only to public addresses and only to ports 49152-65535** unless told otherwise, so the key
+  cannot be used to reach the server's own network.
+* The payload is not encrypted by the relay protocol. It is the game's own traffic, as it would have crossed the
+  network anyway. A WireGuard route encrypts its leg.
+
+### What it costs and where it stops
+
+* Each copy is 44 bytes larger than the original packet, and there are two of them.
+* For the first moments of a connection only the faster route carries the server's replies: the relay sends copies
+  on a route once it has heard from the client on it.
+* All sockets of all clients that share a relay share its address. Accounts that must not share an address need a
+  relay each.
+* The relay speaks IPv4 only.
 
 ## Using it
 
@@ -131,7 +239,8 @@ dotnet run --project RAM.NetRouting.Cli -c Release -- route --process RobloxPlay
 ```
 
 Then join a game. Each connection prints its decision; Ctrl+C stops and restores normal routing. Without `--force`
-both routes are probed and the faster one is used. `--wireguard file.conf` uses a tunnel instead of a proxy.
+both routes are probed and the faster one is used. `--wireguard file.conf` uses a tunnel instead of a proxy, and
+`--multipath` is described under [Multipath](#multipath).
 
 ## Building
 
@@ -159,6 +268,11 @@ elevated process must not load a DLL that an unelevated one could have replaced.
   socket table once at start-up; anything missed there is only held back for the 250 ms grace period. While a
   process is isolated, every program's new game-port connections can lose their first packets for up to that long
   when the driver's report is late.
+* **Multipath has only been run on one machine.** Its tests use real sockets and a real relay, but over loopback:
+  real loss, real latency differences between routes, home routers and a relay on a rented server have not been
+  tried. Sending from a second adapter relies on Windows keeping a packet on the adapter that owns its source
+  address; that has been checked with the loopback adapter only, not with two real connections. WireGuard as a
+  route is tested in CI at the level of the route, not end to end through a relay.
 * **IPv6 is not relayed** (passed through, or dropped for isolated processes).
 * **Fragmented datagrams are not relayed.** Roblox keeps its packets under the MTU, so this should not come up.
 * **WireGuard adds 60 bytes per packet.** A client that sends full 1500-byte packets gets them fragmented on the way
@@ -170,3 +284,5 @@ elevated process must not load a DLL that an unelevated one could have replaced.
 
 * WinDivert 2.2.2, (c) basil, LGPL-3.0-or-later or GPL-2.0: <https://github.com/basil00/WinDivert>
 * BoringTun 0.7.1, (c) Cloudflare, BSD-3-Clause: <https://github.com/cloudflare/boringtun>
+
+`ram-relay` embeds neither; it is plain .NET.

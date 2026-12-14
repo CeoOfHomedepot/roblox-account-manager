@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using RAM.NetRouting.Backends.Multipath;
 using RAM.NetRouting.Interop;
 using RAM.NetRouting.Packets;
 
@@ -21,7 +22,7 @@ namespace RAM.NetRouting.Backends.WireGuard
     /// The server only accepts packets from the tunnel's inner address, so outgoing packets get that as their
     /// source (the port is kept) and incoming ones are matched back to the client socket by that port.
     /// </summary>
-    public sealed class WireGuardBackend : IRouteBackend
+    public sealed class WireGuardBackend : IRouteBackend, IDatagramPathProvider
     {
         private readonly WireGuardOptions _options;
         private readonly uint _tunnelAddress;
@@ -75,6 +76,32 @@ namespace RAM.NetRouting.Backends.WireGuard
             }
 
             throw new RouterException(RouterError.Unknown, "No free port inside the WireGuard tunnel for a probe.");
+        }
+
+        /// <summary>The tunnel as one of the routes to a multipath relay.</summary>
+        async ValueTask<IDatagramPath> IDatagramPathProvider.OpenPathAsync(IPEndPoint destination, int path, IDatagramPathSink sink, CancellationToken cancellationToken)
+        {
+            Tunnel tunnel = await EnsureTunnelAsync(cancellationToken).ConfigureAwait(false);
+
+            for (int attempt = 0; attempt < 64; attempt++)
+            {
+                ushort local = (ushort)Random.Shared.Next(20000, 40000);
+                DatagramPath route = new DatagramPath(this, tunnel, local, destination, path, sink);
+
+                if (!_endpoints.TryAdd(local, route)) continue;
+
+                // As in OpenRelayAsync: the tunnel may have failed just before the entry it would have told existed.
+                if (tunnel.IsClosed)
+                {
+                    route.Dispose();
+
+                    throw new RouterException(RouterError.RelayLost, $"The WireGuard tunnel to {_options.EndpointHost} closed while it was being set up.");
+                }
+
+                return route;
+            }
+
+            throw new RouterException(RouterError.Unknown, "No free port inside the WireGuard tunnel for a multipath route.");
         }
 
         private async Task<Tunnel> EnsureTunnelAsync(CancellationToken cancellationToken)
@@ -148,13 +175,13 @@ namespace RAM.NetRouting.Backends.WireGuard
         }
 
         /// <summary>A decrypted packet from the server: find the socket or probe it is for.</summary>
-        private void Demux(Span<byte> packet)
+        private void Demux(byte[] buffer, int length)
         {
-            if (!Ipv4Udp.TryParse(packet, out UdpPacketInfo info) || info.IsFragment) return;
+            if (!Ipv4Udp.TryParse(buffer.AsSpan(0, length), out UdpPacketInfo info) || info.IsFragment) return;
             if (info.DestinationAddress != _tunnelAddress) return;
 
             if (_endpoints.TryGetValue(info.DestinationPort, out IInnerEndpoint? endpoint))
-                endpoint.OnPacket(packet.Slice(0, info.TotalLength), in info);
+                endpoint.OnPacket(buffer, in info);
         }
 
         /// <summary>The tunnel died on its own: everyone using it has to know, and the next user starts a new one.</summary>
@@ -191,7 +218,8 @@ namespace RAM.NetRouting.Backends.WireGuard
         {
             Tunnel Tunnel { get; }
 
-            void OnPacket(Span<byte> packet, in UdpPacketInfo info);
+            /// <summary>A whole inner packet at the start of <paramref name="buffer"/>, which the endpoint may write to until it returns.</summary>
+            void OnPacket(byte[] buffer, in UdpPacketInfo info);
 
             void OnFault(RouterException error);
         }
@@ -385,7 +413,7 @@ namespace RAM.NetRouting.Backends.WireGuard
                     code = Decapsulate(ReadOnlySpan<byte>.Empty, plain, out written);
                 }
 
-                if (code == WireGuardNative.WriteToTunnelV4) _owner.Demux(plain.AsSpan(0, written));
+                if (code == WireGuardNative.WriteToTunnelV4) _owner.Demux(plain, written);
             }
 
             private unsafe int Decapsulate(ReadOnlySpan<byte> datagram, byte[] plain, out int written)
@@ -504,7 +532,7 @@ namespace RAM.NetRouting.Backends.WireGuard
                 return Ipv4Udp.ComputeChecksums(whole) && Tunnel.Send(whole);
             }
 
-            public void OnPacket(Span<byte> packet, in UdpPacketInfo info) => _sink.DeliverPacket(packet, in info);
+            public void OnPacket(byte[] buffer, in UdpPacketInfo info) => _sink.DeliverPacket(buffer.AsSpan(0, info.TotalLength), in info);
 
             public void OnFault(RouterException error)
             {
@@ -564,11 +592,11 @@ namespace RAM.NetRouting.Backends.WireGuard
                 return length;
             }
 
-            public void OnPacket(Span<byte> packet, in UdpPacketInfo info)
+            public void OnPacket(byte[] buffer, in UdpPacketInfo info)
             {
                 if (info.SourceAddress != _address || info.SourcePort != _port) return;
 
-                _replies.Writer.TryWrite(packet.Slice(info.PayloadOffset, info.PayloadLength).ToArray());
+                _replies.Writer.TryWrite(buffer.AsSpan(info.PayloadOffset, info.PayloadLength).ToArray());
             }
 
             public void OnFault(RouterException error) => _replies.Writer.TryComplete(error);
@@ -579,6 +607,65 @@ namespace RAM.NetRouting.Backends.WireGuard
                 _replies.Writer.TryComplete();
 
                 return default;
+            }
+        }
+
+        /// <summary>A UDP conversation with one address through the tunnel, from an inner port of its own.</summary>
+        private sealed class DatagramPath : IDatagramPath, IInnerEndpoint
+        {
+            private readonly WireGuardBackend _owner;
+            private readonly ushort _localPort;
+            private readonly uint _address;
+            private readonly ushort _port;
+            private readonly int _path;
+            private readonly IDatagramPathSink _sink;
+            private int _identification;
+            private int _closed;
+
+            public Tunnel Tunnel { get; }
+
+            public DatagramPath(WireGuardBackend owner, Tunnel tunnel, ushort localPort, IPEndPoint destination, int path, IDatagramPathSink sink)
+            {
+                _owner = owner;
+                _localPort = localPort;
+                _address = Ipv4Udp.ToUInt32(destination.Address);
+                _port = (ushort)destination.Port;
+                _path = path;
+                _sink = sink;
+                Tunnel = tunnel;
+            }
+
+            // The inner IPv4 and UDP headers are written in front of the datagram, in the caller's buffer.
+            public int Headroom => Ipv4Udp.Headroom;
+
+            public bool Send(byte[] buffer, int offset, int length)
+            {
+                if (Volatile.Read(ref _closed) != 0) return false;
+
+                Span<byte> packet = buffer.AsSpan(offset - Ipv4Udp.Headroom, Ipv4Udp.Headroom + length);
+
+                Ipv4Udp.WriteHeaders(packet, _owner._tunnelAddress, _localPort, _address, _port, length, (ushort)Interlocked.Increment(ref _identification));
+
+                return Ipv4Udp.ComputeChecksums(packet) && Tunnel.Send(packet);
+            }
+
+            public void OnPacket(byte[] buffer, in UdpPacketInfo info)
+            {
+                if (info.SourceAddress != _address || info.SourcePort != _port || Volatile.Read(ref _closed) != 0) return;
+
+                _sink.OnDatagram(_path, buffer, info.PayloadOffset, info.PayloadLength);
+            }
+
+            public void OnFault(RouterException error)
+            {
+                if (Volatile.Read(ref _closed) == 0) _sink.OnPathFaulted(_path, error);
+            }
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _closed, 1) != 0) return;
+
+                _owner._endpoints.TryRemove(new KeyValuePair<ushort, IInnerEndpoint>(_localPort, this));
             }
         }
     }

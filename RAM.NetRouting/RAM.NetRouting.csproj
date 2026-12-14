@@ -24,6 +24,11 @@
     <InternalsVisibleTo Include="RAM.NetRouting.Tests" />
   </ItemGroup>
 
+  <!-- The multipath wire format, shared with the exit relay (which also runs on Linux, hence its own project). -->
+  <ItemGroup>
+    <ProjectReference Include="..\RAM.NetRouting.Multipath\RAM.NetRouting.Multipath.csproj" />
+  </ItemGroup>
+
   <!--
     WinDivert 2.2.2. The package only carries the two native files (WinDivert.dll and WinDivert64.sys); they are byte for
     byte the ones in the official release (github.com/basil00/WinDivert, WinDivert-2.2.2-A.zip), which the hashes below pin.

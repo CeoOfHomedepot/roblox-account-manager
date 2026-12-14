@@ -59,6 +59,9 @@ jobs:
       - name: Build the console tool
         run: dotnet build RAM.NetRouting.Cli/RAM.NetRouting.Cli.csproj -c Release -p:RequireWgTun=true
 
+      - name: Self-test the multipath relay
+        run: dotnet run --project RAM.NetRouting.Relay/RAM.NetRouting.Relay.csproj -c Release -- selftest
+
       - name: Build the app
         run: dotnet build "RBX Alt Manager/RBX Alt Manager.csproj" -c Release
 
@@ -70,3 +73,30 @@ jobs:
           name: cargo-lock
           path: native/ram-wgtun/Cargo.lock
           if-no-files-found: ignore
+
+  # The multipath exit relay runs on a rented server, which is usually Linux. This checks it on Linux for real
+  # (its self-test runs a relay and a two-route client over loopback) and keeps a ready-to-copy build of it.
+  relay-linux:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Self-test the multipath relay
+        run: dotnet run --project RAM.NetRouting.Relay/RAM.NetRouting.Relay.csproj -c Release -- selftest
+
+      - name: Publish it as a single file
+        run: dotnet publish RAM.NetRouting.Relay/RAM.NetRouting.Relay.csproj -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -o relay-linux-x64
+
+      - name: Self-test the published file
+        run: ./relay-linux-x64/ram-relay selftest
+
+      - name: Keep the Linux build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ram-relay-linux-x64
+          path: relay-linux-x64/ram-relay

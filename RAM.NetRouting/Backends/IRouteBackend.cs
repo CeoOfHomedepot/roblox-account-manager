@@ -11,6 +11,9 @@ namespace RAM.NetRouting.Backends
         Direct,
         Socks5,
         WireGuard,
+
+        /// <summary>Every packet over several routes at once, to a relay that removes the duplicates.</summary>
+        Multipath,
     }
 
     /// <summary>

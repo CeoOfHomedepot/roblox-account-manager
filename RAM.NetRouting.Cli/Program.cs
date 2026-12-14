@@ -2,14 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using RAM.NetRouting.Backends;
+using RAM.NetRouting.Backends.Multipath;
 using RAM.NetRouting.Backends.Socks5;
 using RAM.NetRouting.Backends.WireGuard;
 using RAM.NetRouting.Divert;
 using RAM.NetRouting.Interop;
+using RAM.NetRouting.Multipath;
 using RAM.NetRouting.Packets;
 using RAM.NetRouting.Probing;
 using RAM.NetRouting.Routing;
@@ -37,6 +40,13 @@ namespace RAM.NetRouting.Cli
   relay is one of:
         --socks5 <host:port | socks5://user:password@host:port>     (the proxy must support UDP ASSOCIATE)
         --wireguard <path to a .conf file>
+        --multipath <relay host[:port]> (--key-file <file> | --key <key>) --via <route> [--via <route>]
+            Sends every packet over each route to a relay of your own (ram-relay), which drops the duplicates.
+            A packet is then only lost if it is lost on both routes. A route is one of:
+              direct                               the normal connection
+              adapter:<IPv4 address>               a second network adapter (Wi-Fi next to Ethernet, a tethered phone)
+              socks5://[user:password@]host:port   through a SOCKS5 proxy with UDP support
+              wireguard:<path to a .conf file>     through a WireGuard tunnel
       and may be left out for 'route' to only watch what the router would capture.";
 
         private static async Task<int> Main(string[] args)
@@ -151,7 +161,7 @@ namespace RAM.NetRouting.Cli
             if (positional.Count != 1 || !IPEndPoint.TryParse(positional[0], out IPEndPoint? target) || target.Port == 0)
                 throw new FormatException("probe needs the server as address:port, e.g. 128.116.1.2:55000.");
 
-            IRouteBackend relay = CreateBackend(options) ?? throw new FormatException("probe needs a relay to compare against: --socks5 or --wireguard.");
+            IRouteBackend relay = CreateBackend(options) ?? throw new FormatException("probe needs a relay to compare against: --socks5, --wireguard or --multipath.");
 
             byte[] payload = options.TryGetValue("payload-hex", out string? hex) && hex != null
                 ? Convert.FromHexString(hex.Replace(" ", string.Empty).Replace("-", string.Empty))
@@ -191,7 +201,11 @@ namespace RAM.NetRouting.Cli
             IRouteBackend? relay = CreateBackend(options);
             bool force = options.ContainsKey("force");
 
-            if (force && relay == null) throw new FormatException("--force needs a relay to force: --socks5 or --wireguard.");
+            if (force && relay == null) throw new FormatException("--force needs a relay to force: --socks5, --wireguard or --multipath.");
+
+            MultipathBackend? multipath = relay as MultipathBackend;
+
+            if (multipath != null) multipath.Log += message => Print(ConsoleColor.Gray, message);
 
             RoutePolicy policy = relay == null ? RoutePolicy.Direct : new RoutePolicy(relay) { ForceIpIsolation = force };
 
@@ -236,6 +250,8 @@ namespace RAM.NetRouting.Cli
                     {
                         Print(ConsoleColor.DarkGray, router.Statistics.ToString());
 
+                        if (multipath != null) Print(ConsoleColor.DarkGray, multipath.GetStatistics().ToString());
+
                         nextStatistics = Environment.TickCount64 + 10000;
                     }
 
@@ -279,7 +295,14 @@ namespace RAM.NetRouting.Cli
             bool socks = options.TryGetValue("socks5", out string? proxy);
             bool wireGuard = options.TryGetValue("wireguard", out string? configurationPath);
 
-            if (socks && wireGuard) throw new FormatException("Choose one relay: --socks5 or --wireguard.");
+            bool multipath = options.TryGetValue("multipath", out string? multipathRelay);
+
+            if ((socks ? 1 : 0) + (wireGuard ? 1 : 0) + (multipath ? 1 : 0) > 1) throw new FormatException("Choose one relay: --socks5, --wireguard or --multipath.");
+
+            if (multipath) return CreateMultipath(options, multipathRelay);
+
+            if (options.ContainsKey("via") || options.ContainsKey("key") || options.ContainsKey("key-file"))
+                throw new FormatException("--via, --key and --key-file belong to --multipath <relay>.");
 
             if (socks) return new Socks5Backend(Socks5Options.Parse(proxy ?? string.Empty));
 
@@ -293,7 +316,36 @@ namespace RAM.NetRouting.Cli
             return null;
         }
 
-        /// <summary>"--name value" and "--flag" into a dictionary; everything else after the command is positional.</summary>
+        private static MultipathBackend CreateMultipath(Dictionary<string, string?> options, string? relay)
+        {
+            if (string.IsNullOrWhiteSpace(relay)) throw new FormatException("--multipath needs the relay's address, e.g. --multipath 203.0.113.9:41820.");
+
+            MultipathKey key;
+
+            if (options.TryGetValue("key-file", out string? keyFile))
+            {
+                if (string.IsNullOrEmpty(keyFile) || !File.Exists(keyFile)) throw new FormatException($"Key file not found: {keyFile}");
+
+                key = MultipathKey.Parse(File.ReadAllText(keyFile));
+            }
+            else if (options.TryGetValue("key", out string? keyText) && keyText != null) key = MultipathKey.Parse(keyText);
+            else throw new FormatException("--multipath needs the relay's key: --key-file <file> or --key <key> (the one 'ram-relay genkey' made).");
+
+            if (!options.TryGetValue("via", out string? via) || string.IsNullOrWhiteSpace(via))
+                throw new FormatException("--multipath needs its routes: --via <route>, twice for two routes (e.g. --via direct --via adapter:192.168.1.20).");
+
+            List<MultipathRoute> routes = via.Split('\n').Select(MultipathRoute.Parse).ToList();
+
+            if (routes.Count == 1)
+                Print(ConsoleColor.Yellow, "Only one route was given. Traffic goes through the relay, but a packet lost on that route is lost: add a second --via.");
+
+            return new MultipathBackend(new MultipathOptions(relay, key, routes));
+        }
+
+        /// <summary>
+        /// "--name value" and "--flag" into a dictionary; everything else after the command is positional.
+        /// An option given more than once keeps all its values, one per line.
+        /// </summary>
         private static Dictionary<string, string?> ParseOptions(string[] args, out List<string> positional)
         {
             Dictionary<string, string?> options = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -312,7 +364,9 @@ namespace RAM.NetRouting.Cli
                 string name = args[i].Substring(2);
                 bool isFlag = name.Equals("force", StringComparison.OrdinalIgnoreCase) || i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal);
 
-                options[name] = isFlag ? null : args[++i];
+                string? value = isFlag ? null : args[++i];
+
+                options[name] = value != null && options.TryGetValue(name, out string? earlier) && earlier != null ? earlier + "\n" + value : value;
             }
 
             return options;

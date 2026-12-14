@@ -11,6 +11,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RAM.NetRouting.Cli", "RAM.N
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RAM.NetRouting.Tests", "RAM.NetRouting.Tests\RAM.NetRouting.Tests.csproj", "{58A6EE9B-6828-433B-8865-2A3CF9772DF1}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RAM.NetRouting.Multipath", "RAM.NetRouting.Multipath\RAM.NetRouting.Multipath.csproj", "{0D482EE9-789A-40A9-9541-66D1DAA2555E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RAM.NetRouting.Relay", "RAM.NetRouting.Relay\RAM.NetRouting.Relay.csproj", "{1F5F3E9C-9E61-4612-984B-7C07F5B337BD}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -33,6 +37,14 @@ Global
 		{58A6EE9B-6828-433B-8865-2A3CF9772DF1}.Debug|x64.Build.0 = Debug|x64
 		{58A6EE9B-6828-433B-8865-2A3CF9772DF1}.Release|x64.ActiveCfg = Release|x64
 		{58A6EE9B-6828-433B-8865-2A3CF9772DF1}.Release|x64.Build.0 = Release|x64
+		{0D482EE9-789A-40A9-9541-66D1DAA2555E}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{0D482EE9-789A-40A9-9541-66D1DAA2555E}.Debug|x64.Build.0 = Debug|Any CPU
+		{0D482EE9-789A-40A9-9541-66D1DAA2555E}.Release|x64.ActiveCfg = Release|Any CPU
+		{0D482EE9-789A-40A9-9541-66D1DAA2555E}.Release|x64.Build.0 = Release|Any CPU
+		{1F5F3E9C-9E61-4612-984B-7C07F5B337BD}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{1F5F3E9C-9E61-4612-984B-7C07F5B337BD}.Debug|x64.Build.0 = Debug|Any CPU
+		{1F5F3E9C-9E61-4612-984B-7C07F5B337BD}.Release|x64.ActiveCfg = Release|Any CPU
+		{1F5F3E9C-9E61-4612-984B-7C07F5B337BD}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

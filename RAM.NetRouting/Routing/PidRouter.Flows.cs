@@ -127,6 +127,9 @@ namespace RAM.NetRouting.Routing
                 // that does not exist and drop everything for ever.
                 if (route == FlowRoute.Relay && socket.Relay == null) route = fallback;
 
+                // From the first held packet sent, answers may arrive; see RelayStarted.
+                flow.RelayStarted = route == FlowRoute.Relay;
+
                 for (int i = 0; i < flow.HeldCount; i++)
                 {
                     ref HeldPacket held = ref flow.HeldAt(i);
@@ -222,6 +225,30 @@ namespace RAM.NetRouting.Routing
             {
                 get => (FlowRoute)Volatile.Read(ref _route);
                 set => Volatile.Write(ref _route, (int)value);
+            }
+
+            private volatile bool _relayStarted;
+
+            /// <summary>
+            /// The connection's held packets are leaving through the relay right now. Its route still reads
+            /// <see cref="FlowRoute.Pending"/> until the last of them is out (that is what keeps new packets behind
+            /// them), but the first answers can be back before then and belong to this connection already.
+            /// </summary>
+            public bool RelayStarted
+            {
+                get => _relayStarted;
+                set => _relayStarted = value;
+            }
+
+            /// <summary>Whether a datagram coming back through the socket's relay can be for this connection.</summary>
+            public bool TakesReplies
+            {
+                get
+                {
+                    FlowRoute route = Route;
+
+                    return route == FlowRoute.Relay || (route == FlowRoute.Pending && _relayStarted);
+                }
             }
 
             /// <summary>Only meaningful, like everything about held packets, while holding the lock on this flow.</summary>
@@ -496,7 +523,7 @@ namespace RAM.NetRouting.Routing
                 {
                     RemoteFlow flow = flows[i];
 
-                    if (flow.Route != FlowRoute.Relay) continue;
+                    if (!flow.TakesReplies) continue;
                     if (flow.RemoteAddress == address && flow.RemotePort == port) return flow;
 
                     fallback ??= flow;
