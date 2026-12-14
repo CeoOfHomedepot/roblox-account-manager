@@ -82,20 +82,24 @@ namespace RBX_Alt_Manager.UI
 
         #region Shared menu actions
 
-        private async void JoinGame_Click(object sender, RoutedEventArgs e)
+        // Every selected account goes in, one after another; the Accounts page shows how far the launch is.
+        private void JoinGame_Click(object sender, RoutedEventArgs e)
         {
             ThumbTile Tile = TileOf(sender);
 
             if (Tile == null) return;
 
-            Account Joiner = NeedAccount();
+            List<Account> Joiners = AccountManager.SelectedAccounts.ToList();
 
-            if (Joiner == null) return;
+            if (Joiners.Count == 0)
+            {
+                MessageBox.Show("Select one or more accounts on the Accounts page first.", "Servers", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
-            string PrivateServer = Tile.Favorite?.PrivateServer;
-            string Result = await Task.Run(() => string.IsNullOrEmpty(PrivateServer) ? Joiner.JoinServer(Tile.Id) : Joiner.JoinServer(Tile.Id, PrivateServer));
+            AccountManager.Instance.Launch(Joiners, Tile.Id, Tile.Favorite?.PrivateServer, Tile.Name);
 
-            if (!Result.Contains("Success")) MessageBox.Show(Result);
+            if (Joiners.Count > 1) MainWindow.Instance.Navigate(AppPage.Accounts);
         }
 
         private void AddGameToFavorites_Click(object sender, RoutedEventArgs e)

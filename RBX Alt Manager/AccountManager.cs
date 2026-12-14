@@ -87,9 +87,6 @@ namespace RBX_Alt_Manager
         private WebServer AltManagerWS;
         private string WSPassword { get; set; }
 
-        private volatile bool LaunchNext;
-        private CancellationTokenSource LauncherToken;
-
         private AccountManager() { }
 
         public static void RaiseAccountsChanged() => AccountsChanged?.Invoke();
@@ -129,6 +126,7 @@ namespace RBX_Alt_Manager
             if (!General.Exists("BrowserLowMemory")) General.Set("BrowserLowMemory", "true", "Run browser windows without GPU acceleration, which uses roughly 20% less memory");
             if (!General.Exists("HardwareRendering")) General.Set("HardwareRendering", "false", "Draw the interface with the graphics card: smoother, but uses roughly 25 MB more memory");
             if (!General.Exists("Theme")) General.Set("Theme", "Dark", "Dark, Light or System (follow Windows)");
+            if (!General.Exists("LaunchSameServer")) General.Set("LaunchSameServer", "true", "When several accounts are launched without a Job ID, send them all to one server that has room for them");
             if (!General.Exists("AutoUpdate")) General.Set("AutoUpdate", "true", "Download new versions in the background and install them when the app closes");
 
             if (!Developer.Exists("DevMode")) Developer.Set("DevMode", "false");
@@ -529,10 +527,13 @@ namespace RBX_Alt_Manager
 
         #region Launching
 
+        // The launching itself (the queue, its progress and the choice of a shared server) is in AccountManager.Launch.cs.
+
         /// <summary>Joins the place in the launch panel with every selected account.</summary>
         public void JoinServer()
         {
             string PlaceText = State.PlaceId ?? string.Empty, JobText = State.JobId ?? string.Empty;
+            string Destination = long.TryParse(PlaceText.Trim(), out _) ? State.PlaceName : null;
 
             Match IDMatch = Regex.Match(PlaceText, @"\/games\/(\d+)[\/|\?]?"); // idiotproofing
 
@@ -542,40 +543,19 @@ namespace RBX_Alt_Manager
             Game G = RecentGames.ToArray().FirstOrDefault(RG => RG?.Details?.filteredName == PlaceText); // a recent game picked by name
 
             if (G != null)
+            {
                 PlaceText = G.Details.placeId.ToString();
+                Destination = G.Details.name;
+            }
 
             PlaceText = IDMatch.Success ? IDMatch.Groups[1].Value : Regex.Replace(PlaceText, "[^0-9]", "");
 
             State.JobId = JobText;
             State.PlaceId = PlaceText;
 
-            bool VIPServer = JobText.Length > 4 && JobText.Substring(0, 4) == "VIP:";
-
             if (!long.TryParse(PlaceText, out long PlaceId)) return;
 
-            _ = Task.Run(() => AddRecentGame(new Game(PlaceId)));
-
-            CancelLaunching();
-
-            List<Account> Targets = SelectedAccounts.ToList();
-            string JobId = VIPServer ? JobText.Substring(4) : JobText;
-
-            Task.Run(async () =>
-            {
-                if (Targets.Count > 1)
-                {
-                    LauncherToken = new CancellationTokenSource();
-
-                    await LaunchAccounts(Targets, PlaceId, JobId, false, VIPServer);
-                }
-                else if (Targets.Count == 1)
-                {
-                    string res = await Targets[0].JoinServer(PlaceId, JobId, false, VIPServer);
-
-                    if (!res.Contains("Success"))
-                        MessageBox.Show(res);
-                }
-            });
+            Launch(SelectedAccounts, PlaceId, JobText, Destination, true);
         }
 
         /// <summary>Follows the user named in the launch panel into their game with every selected account.</summary>
@@ -597,74 +577,10 @@ namespace RBX_Alt_Manager
             if (!(await Presence.GetPresenceSingular(UserId) is UserPresence Status && Status.userPresenceType == UserPresenceType.InGame && Status.placeId is long FollowPlaceID && FollowPlaceID > 0) &&
                 !Utilities.YesNoPrompt("Warning", "The user you are trying to follow is not in game or has their joins off", "Do you want to attempt to join anyways?")) return;
 
-            CancelLaunching();
-
             List<Account> Targets = SelectedAccounts.ToList();
 
-            if (Targets.Count > 1)
-            {
-                LauncherToken = new CancellationTokenSource();
-
-                await Task.Run(() => LaunchAccounts(Targets, UserId, "", true));
-            }
-            else if (Targets.Count == 1)
-            {
-                string res = await Task.Run(() => Targets[0].JoinServer(UserId, "", true));
-
-                if (!res.Contains("Success"))
-                    MessageBox.Show(res);
-            }
-        }
-
-        private async Task LaunchAccounts(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser = false, bool VIPServer = false)
-        {
-            int Delay = General.Exists("AccountJoinDelay") ? General.Get<int>("AccountJoinDelay") : 8;
-
-            bool AsyncJoin = General.Get<bool>("AsyncJoin");
-            CancellationTokenSource Token = LauncherToken;
-
-            foreach (Account account in Accounts)
-            {
-                if (Token.IsCancellationRequested) break;
-
-                long PlaceId = PlaceID;
-                string JobId = JobID;
-
-                if (!FollowUser)
-                {
-                    if (!string.IsNullOrEmpty(account.GetField("SavedPlaceId")) && long.TryParse(account.GetField("SavedPlaceId"), out long PID)) PlaceId = PID;
-                    if (!string.IsNullOrEmpty(account.GetField("SavedJobId"))) JobId = account.GetField("SavedJobId");
-                }
-
-                await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer);
-
-                if (AsyncJoin)
-                {
-                    while (!LaunchNext)
-                        await Task.Delay(50);
-                }
-                else
-                    await Task.Delay(Delay * 1000);
-
-                LaunchNext = false;
-            }
-
-            LaunchNext = false;
-
-            Token.Cancel();
-            Token.Dispose();
-        }
-
-        public void NextAccount() => LaunchNext = true;
-
-        public void CancelLaunching()
-        {
-            try
-            {
-                if (LauncherToken != null && !LauncherToken.IsCancellationRequested)
-                    LauncherToken.Cancel();
-            }
-            catch (ObjectDisposedException) { } // the previous launch finished and cleaned up at this very moment
+            if (Targets.Count > 0)
+                await Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Target.Trim()));
         }
 
         #endregion
@@ -778,6 +694,44 @@ namespace RBX_Alt_Manager
             }
         }
 
+        /// <summary>
+        /// Several accounts launched without a job id all go to one server that has room for them,
+        /// instead of each landing wherever Roblox puts it.
+        /// </summary>
+        public bool SameServer
+        {
+            get => AccountManager.General == null || !AccountManager.General.Exists("LaunchSameServer") || AccountManager.General.Get<bool>("LaunchSameServer");
+            set
+            {
+                if (SameServer == value) return;
+
+                AccountManager.General.Set("LaunchSameServer", value ? "true" : "false");
+                AccountManager.SaveSettings();
+
+                Changed(nameof(SameServer));
+            }
+        }
+
+        /// <summary>The place in <see cref="PlaceId"/> as a number, whether it was typed as an id, a game link or the name of a recent game.</summary>
+        public bool TryGetPlace(out long Place)
+        {
+            string Text = (_PlaceId ?? string.Empty).Trim();
+
+            if (long.TryParse(Text, out Place)) return true;
+
+            Match Link = Regex.Match(Text, @"\/games\/(\d+)");
+
+            if (Link.Success && long.TryParse(Link.Groups[1].Value, out Place)) return true;
+
+            Game Recent;
+
+            lock (AccountManager.RecentGames) Recent = AccountManager.RecentGames.FirstOrDefault(Each => Each?.Details?.filteredName == Text);
+
+            Place = Recent?.Details?.placeId ?? 0;
+
+            return Place > 0;
+        }
+
         public bool HideUsernames
         {
             get => AccountManager.General != null && AccountManager.General.Get<bool>("HideUsernames");
@@ -802,7 +756,9 @@ namespace RBX_Alt_Manager
         {
             NameLookup?.Cancel();
 
-            if (AccountManager.EconClient == null || !long.TryParse(Text, out long PlaceId)) { PlaceName = string.Empty; return; }
+            PlaceName = string.Empty; // the name on screen belonged to the place that was here before
+
+            if (AccountManager.EconClient == null || !long.TryParse(Text, out long PlaceId)) return;
 
             CancellationTokenSource Mine = NameLookup = new CancellationTokenSource();
 
