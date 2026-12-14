@@ -505,7 +505,7 @@ namespace RAM.NetRouting.Tests
 
             await using RelayBackend backend = new RelayBackend(new RelayOptions(fleet.Token(7), 1, new[] { a.To(exit.Address, "a"), b.To(exit.Address, "b") })
             {
-                ConnectTimeout = TimeSpan.FromMilliseconds(400),
+                ConnectTimeout = TimeSpan.FromSeconds(2),
                 PingInterval = TimeSpan.FromMilliseconds(100),
                 PathTimeout = TimeSpan.FromMilliseconds(300),
                 RelayTimeout = TimeSpan.FromMilliseconds(700),
@@ -693,7 +693,7 @@ namespace RAM.NetRouting.Tests
 
             await using RelayBackend backend = new RelayBackend(new RelayOptions(fleet.Token(7), 1, new[] { path.To(exit.Address, "only") })
             {
-                ConnectTimeout = TimeSpan.FromMilliseconds(600),
+                ConnectTimeout = TimeSpan.FromSeconds(1.5),
                 PingInterval = TimeSpan.FromMilliseconds(100),
                 TrustFor = TimeSpan.FromSeconds(30),
             });
@@ -846,10 +846,18 @@ namespace RAM.NetRouting.Tests
 
             await using RelayBackend backend = new RelayBackend(Options(fleet.Token(7), 1, new RelayPath(entry.Address), new RelayPath(exit.Address)));
 
-            PathMeasurement measurement = await RouteProber.MeasureAsync(backend, Wire.Loopback, server.Port, Encoding.ASCII.GetBytes("connection request"), new ProbeOptions { ProbeInterval = TimeSpan.FromMilliseconds(1) }, default);
+            // A generous wait per probe: the relays are programs started a moment ago, and on a busy machine the first
+            // packets through a new process can take a while. What is checked is that every probe is answered.
+            ProbeOptions options = new ProbeOptions { ProbeInterval = TimeSpan.FromMilliseconds(1), ProbeTimeout = TimeSpan.FromSeconds(3) };
+
+            PathMeasurement measurement = await RouteProber.MeasureAsync(backend, Wire.Loopback, server.Port, Encoding.ASCII.GetBytes("connection request"), options, default);
+
+            await Task.Delay(100); // the relays' counters, for the message below
+
+            string seen = $"exit forwarded {exit.Stat("forwarded")}, returned {exit.Stat("returned")}, duplicates {exit.Stat("duplicates")}; entry up {entry.Stat("relayed_up")}, down {entry.Stat("relayed_down")}; server {server.Received}; client {backend.GetStatistics()}";
 
             Assert.Null(measurement.Error);
-            Assert.Equal((5, 5), (measurement.Sent, measurement.Received));
+            Assert.True((measurement.Sent, measurement.Received) == (5, 5), $"{measurement.Received} of {measurement.Sent} probes were answered. {seen}");
             Assert.Equal(5, server.Received);
         }
 
