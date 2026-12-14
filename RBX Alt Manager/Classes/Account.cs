@@ -36,6 +36,8 @@ namespace RBX_Alt_Manager
         private string _Description = "";
         private string _Password = "";
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Group { get; set; } = "Default";
+        /// <summary>Kept off the main account list and shown on its Hidden tab instead. Change it through UI.HiddenAccounts, which also covers whole groups.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Hidden { get; set; }
         public long UserID;
         public Dictionary<string, string> Fields = new Dictionary<string, string>();
         public DateTime LastAttemptedRefresh;

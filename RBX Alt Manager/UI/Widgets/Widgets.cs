@@ -103,7 +103,7 @@ namespace RBX_Alt_Manager.UI.Widgets
 
             Account[] All;
 
-            try { All = AccountManager.AccountsList.ToArray(); }
+            try { All = AccountManager.AccountsList.Where(Each => !HiddenAccounts.IsHidden(Each)).ToArray(); } // hidden accounts are not counted: the figures would give them away
             catch (Exception x) when (x is InvalidOperationException || x is ArgumentException) { return; } // the list changed while it was being copied: the next pass will get it
 
             int Playing = All.Count(Each => Each?.Presence?.userPresenceType == UserPresenceType.InGame);
