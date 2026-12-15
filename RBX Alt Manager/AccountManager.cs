@@ -583,19 +583,27 @@ namespace RBX_Alt_Manager
             RestResponse Response = null;
             long UserId = -1;
 
+            Target = Target.Trim();
+
             if (!await Task.Run(() => GetUserID(Target, out UserId, out Response)))
             {
-                MessageBox.Show($"[{Response.StatusCode} {Response.StatusDescription}] Failed to get UserId: {Response.Content}");
+                MessageBox.Show(Response?.StatusCode == HttpStatusCode.OK
+                    ? $"Could not find a Roblox user named \"{Target}\"."
+                    : $"[{Response?.StatusCode} {Response?.StatusDescription}] Failed to get UserId: {Response?.Content}");
                 return;
             }
 
-            if (!(await Presence.GetPresenceSingular(UserId) is UserPresence Status && Status.userPresenceType == UserPresenceType.InGame && Status.placeId is long FollowPlaceID && FollowPlaceID > 0) &&
-                !Utilities.YesNoPrompt("Warning", "The user you are trying to follow is not in game or has their joins off", "Do you want to attempt to join anyways?")) return;
-
             List<Account> Targets = SelectedAccounts.ToList();
 
+            // Roblox only tells signed-in accounts where someone is, and tells a friend more than a stranger,
+            // so ask as one of the accounts that is about to follow.
+            Account Viewer = Targets.FirstOrDefault(acc => !acc.NeedsLogin) ?? LastValidAccount;
+
+            if (!(await Presence.GetPresenceSingular(UserId, Viewer) is UserPresence Status && Status.userPresenceType == UserPresenceType.InGame && Status.placeId is long FollowPlaceID && FollowPlaceID > 0) &&
+                !Utilities.YesNoPrompt("Warning", "The user you are trying to follow is not in game or has their joins off", "Do you want to attempt to join anyways?")) return;
+
             if (Targets.Count > 0)
-                await Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Target.Trim()));
+                await Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Target));
         }
 
         #endregion

@@ -13,40 +13,54 @@ namespace RBX_Alt_Manager.Classes
     {
         public static RestClient PresenceClient = new RestClient("https://presence.roblox.com/");
 
+        /// <summary>
+        /// Refreshes the presence shown next to the accounts with these user ids. Roblox only answers a signed-in request,
+        /// so it is asked as one of the accounts (the first signed-in one among them, or any signed-in account).
+        /// </summary>
         public static async Task UpdatePresence(params long[] UserIds)
         {
-            if (!Utilities.IsConnectedToInternet()) return;
-            var Response = await PresenceClient.PostAsync(new RestRequest("v1/presence/users", Method.Post).AddJsonBody(new { userIds = UserIds }));
+            Account[] Accounts = AccountManager.AccountsList.ToArray();
+            Account Viewer = Accounts.FirstOrDefault(acc => !acc.NeedsLogin && UserIds.Contains(acc.UserID)) ?? Accounts.FirstOrDefault(acc => !acc.NeedsLogin);
 
-            if (Response.IsSuccessful && JsonConvert.DeserializeObject(Response.Content) is JObject Data && Data.ContainsKey("userPresences"))
-            {
-                foreach (var Presence in Data["userPresences"].ToObject<List<UserPresence>>())
-                    if (AccountManager.AccountsList.ToArray().FirstOrDefault(acc => acc.UserID == Presence.userId) is Account account)
-                    {
+            if (await GetPresence(Viewer, UserIds) is Dictionary<long, UserPresence> Found)
+                foreach (UserPresence Presence in Found.Values)
+                    if (Accounts.FirstOrDefault(acc => acc.UserID == Presence.userId) is Account account)
                         account.Presence = Presence; // raises a change notification, which redraws the account's row
-                    }
-            }
         }
 
-        public static async Task<Dictionary<long, UserPresence>> GetPresence(params long[] UserIds)
+        /// <summary>
+        /// Where these users are, as the viewer is allowed to see it (a friend sees more than a stranger).
+        /// Returns null when Roblox could not be asked or would not answer; it never throws.
+        /// </summary>
+        public static async Task<Dictionary<long, UserPresence>> GetPresence(Account Viewer, params long[] UserIds)
         {
-            if (!Utilities.IsConnectedToInternet()) return null;
+            if (UserIds == null || UserIds.Length == 0 || !Utilities.IsConnectedToInternet()) return null;
 
-            var Dict = new Dictionary<long, UserPresence>();
-            var Response = await PresenceClient.PostAsync(new RestRequest("v1/presence/users", Method.Post).AddJsonBody(new { userIds = UserIds }));
+            if (Viewer == null || Viewer.NeedsLogin)
+                Viewer = AccountManager.AccountsList.ToArray().FirstOrDefault(acc => !acc.NeedsLogin);
 
-            if (Response.IsSuccessful && JsonConvert.DeserializeObject(Response.Content) is JObject Data && Data.ContainsKey("userPresences"))
+            try
             {
-                foreach (var Presence in Data["userPresences"].ToObject<List<UserPresence>>())
-                    Dict.Add(Presence.userId, Presence);
+                RestResponse Response = await RobloxWeb.PostJson(Viewer, PresenceClient, "v1/presence/users", new { userIds = UserIds });
 
-                return Dict;
+                if (Response.IsSuccessful && JsonConvert.DeserializeObject(Response.Content) is JObject Data && Data.ContainsKey("userPresences"))
+                {
+                    var Dict = new Dictionary<long, UserPresence>();
+
+                    foreach (var Presence in Data["userPresences"].ToObject<List<UserPresence>>())
+                        Dict[Presence.userId] = Presence;
+
+                    return Dict;
+                }
+
+                Program.Logger.Error($"Failed to get presence: {(int)Response.StatusCode} {Response.StatusDescription} {Response.ErrorMessage}");
             }
+            catch (Exception x) { Program.Logger.Error($"Failed to get presence: {x.Message}"); }
 
             return null;
         }
 
-        public static async Task<UserPresence> GetPresenceSingular(long UserId) => ((await GetPresence(UserId)) is Dictionary<long, UserPresence> Dict && Dict.ContainsKey(UserId)) ? Dict[UserId] : null;
+        public static async Task<UserPresence> GetPresenceSingular(long UserId, Account Viewer = null) => ((await GetPresence(Viewer, UserId)) is Dictionary<long, UserPresence> Dict && Dict.ContainsKey(UserId)) ? Dict[UserId] : null;
     }
 
     public class UserPresence
