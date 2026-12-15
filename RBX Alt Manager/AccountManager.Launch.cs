@@ -21,6 +21,10 @@ namespace RBX_Alt_Manager
 
         private readonly object LaunchLock = new object();
         private volatile bool LaunchNext;
+        private int LaunchTurn; // which account of the running launch may say it has started; see NextAccount(int)
+
+        /// <summary>The shortest wait between two accounts, even when the first one's window is already up.</summary>
+        private static readonly TimeSpan MinimumJoinGap = TimeSpan.FromSeconds(2);
         private CancellationTokenSource LauncherToken; // the running launch; a new launch or Cancel ends it
 
         /// <summary>
@@ -54,6 +58,18 @@ namespace RBX_Alt_Manager
         }
 
         public void NextAccount() => LaunchNext = true;
+
+        /// <summary>The turn JoinServer is called in; pass it back to NextAccount(int) once that account's Roblox has started.</summary>
+        public int CurrentLaunchTurn => Volatile.Read(ref LaunchTurn);
+
+        /// <summary>
+        /// Lets the next account go, but only if Turn is still the account being waited on: a slow window from an
+        /// earlier account must not cut the wait after a later one short.
+        /// </summary>
+        public void NextAccount(int Turn)
+        {
+            if (Turn == Volatile.Read(ref LaunchTurn)) LaunchNext = true;
+        }
 
         public void CancelLaunching()
         {
@@ -176,6 +192,9 @@ namespace RBX_Alt_Manager
 
                     string Result;
 
+                    LaunchNext = false;
+                    Interlocked.Increment(ref LaunchTurn);
+
                     try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer) ?? string.Empty; }
                     catch (Exception x)
                     {
@@ -207,12 +226,7 @@ namespace RBX_Alt_Manager
                         while (!LaunchNext && !Token.IsCancellationRequested)
                             await Task.Delay(50);
                     else
-                        for (int Left = Delay; Left > 0 && !Token.IsCancellationRequested; Left--)
-                        {
-                            Progress.Report(Token, Index + 1, $"{Index + 1} of {Count} started  ·  next account in {Left}s");
-
-                            await Task.Delay(1000);
-                        }
+                        await WaitBeforeNextAccount(Token, Index, Count, TimeSpan.FromSeconds(Delay));
 
                     LaunchNext = false;
                 }
@@ -244,6 +258,34 @@ namespace RBX_Alt_Manager
             // One account failing is worth a message of its own, as it always was; several are listed on the progress card.
             if (Count == 1 && FailedInFull.Count == 1)
                 MessageBox.Show(FailedInFull[0].Substring(FailedInFull[0].IndexOf('\n') + 1), "Could not start " + Who, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        /// <summary>
+        /// The wait between two accounts when async launching is off. The launch delay is the longest it waits: the next
+        /// account goes as soon as this one's Roblox window has opened, but never sooner than MinimumJoinGap.
+        /// </summary>
+        private async Task WaitBeforeNextAccount(CancellationTokenSource Token, int Index, int Count, TimeSpan Longest)
+        {
+            TimeSpan Shortest = Longest < MinimumJoinGap ? Longest : MinimumJoinGap;
+            System.Diagnostics.Stopwatch Waited = System.Diagnostics.Stopwatch.StartNew();
+            int Shown = -1;
+
+            while (!Token.IsCancellationRequested)
+            {
+                TimeSpan Elapsed = Waited.Elapsed;
+
+                if (Elapsed >= Longest || (LaunchNext && Elapsed >= Shortest)) return;
+
+                int Left = (int)Math.Ceiling((Longest - Elapsed).TotalSeconds);
+
+                if (Left != Shown)
+                {
+                    Shown = Left;
+                    Progress.Report(Token, Index + 1, $"{Index + 1} of {Count} started  ·  next account once Roblox opens, at most {Left}s");
+                }
+
+                await Task.Delay(100);
+            }
         }
 
         /// <summary>

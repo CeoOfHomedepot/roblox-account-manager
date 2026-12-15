@@ -1,6 +1,9 @@
 ﻿using Microsoft.Win32;
 using Newtonsoft.Json.Linq;
+using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace RBX_Alt_Manager.Classes
 {
@@ -8,16 +11,9 @@ namespace RBX_Alt_Manager.Classes
     {
         public static void PatchSettings()
         {
-            DirectoryInfo VersionFolder = null;
+            DirectoryInfo VersionFolder = FindVersionFolder();
 
-            object RegistryValue = Registry.ClassesRoot.OpenSubKey(@"roblox\DefaultIcon")?.GetValue("");
-
-            if (RegistryValue != null && RegistryValue is string RobloxPath)
-                VersionFolder = Directory.GetParent(RobloxPath);
-
-            if (VersionFolder == null || !VersionFolder.Exists) { Program.Logger.Error("Can't patch ClientAppSettings, folder doesn't exist"); return; }
-            if (!VersionFolder.Name.StartsWith("version-")) { Program.Logger.Error("Can't patch ClientAppSettings, folder doesn't start with 'version-'"); return; }
-            if (!File.Exists(Path.Combine(VersionFolder.FullName, "RobloxPlayerLauncher.exe"))) { Program.Logger.Error("Can't patch ClientAppSettings, RobloxPlayerBeta.exe not found"); return; }
+            if (VersionFolder == null) { Program.Logger.Error("Can't patch ClientAppSettings: no installed Roblox version folder was found"); return; }
 
             DirectoryInfo SettingsFolder = new DirectoryInfo(Path.Combine(VersionFolder.FullName, "ClientSettings"));
 
@@ -25,19 +21,89 @@ namespace RBX_Alt_Manager.Classes
 
             string CustomFN = AccountManager.General.Exists("CustomClientSettings") ? AccountManager.General.Get<string>("CustomClientSettings") : string.Empty;
             string SettingsFN = Path.Combine(SettingsFolder.FullName, "ClientAppSettings.json");
+            int MaxFPS = AccountManager.General.Exists("MaxFPSValue") ? AccountManager.General.Get<int>("MaxFPSValue") : 240;
 
             if (!string.IsNullOrEmpty(CustomFN) && File.Exists(CustomFN))
-                File.Copy(CustomFN, SettingsFN);
+                File.Copy(CustomFN, SettingsFN, true);
             else if (AccountManager.General.Get<bool>("UnlockFPS"))
             {
-                if (File.Exists(SettingsFN) && File.ReadAllText(SettingsFN).TryParseJson(out JObject Settings))
-                {
-                    Settings["DFIntTaskSchedulerTargetFps"] = AccountManager.General.Exists("MaxFPSValue") ? AccountManager.General.Get<int>("MaxFPSValue") : 240;
-                    File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None));
-                }
-                else
-                    File.WriteAllText(SettingsFN, "{\"DFIntTaskSchedulerTargetFps\":240}");
+                JObject Settings = File.Exists(SettingsFN) && File.ReadAllText(SettingsFN).TryParseJson(out JObject Existing) ? Existing : new JObject();
+
+                Settings["DFIntTaskSchedulerTargetFps"] = MaxFPS;
+                File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None));
             }
+        }
+
+        /// <summary>
+        /// The version folder of the Roblox install that roblox-player: links open, or null.
+        /// Roblox leaves old registry entries behind when it updates (roblox\DefaultIcon can name a folder it has since
+        /// deleted), so the link's own command is asked first, and the newest installed version folder is the last resort.
+        /// </summary>
+        public static DirectoryInfo FindVersionFolder()
+        {
+            List<string> Candidates = new List<string>
+            {
+                ExePathFromCommand(ReadDefault(Registry.CurrentUser, @"Software\Classes\roblox-player\shell\open\command")),
+                ExePathFromCommand(ReadDefault(Registry.ClassesRoot, @"roblox-player\shell\open\command")),
+                ExePathFromCommand(ReadDefault(Registry.ClassesRoot, @"roblox\DefaultIcon")),
+            };
+
+            foreach (string Exe in Candidates)
+            {
+                if (string.IsNullOrEmpty(Exe)) continue;
+
+                DirectoryInfo Folder;
+
+                try { Folder = Directory.GetParent(Exe); }
+                catch (Exception) { continue; } // a malformed path
+
+                if (IsVersionFolder(Folder)) return Folder;
+            }
+
+            try
+            {
+                DirectoryInfo Versions = new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "Versions"));
+
+                if (Versions.Exists)
+                    return Versions.EnumerateDirectories("version-*").Where(IsVersionFolder).OrderByDescending(Each => Each.LastWriteTimeUtc).FirstOrDefault();
+            }
+            catch (Exception x) { Program.Logger.Error($"Could not look through Roblox's version folders: {x.Message}"); }
+
+            return null;
+        }
+
+        /// <summary>The program a shell command or icon entry names: "C:\a b\x.exe" %1 or C:\x.exe,0 gives the exe's path.</summary>
+        public static string ExePathFromCommand(string Command)
+        {
+            if (string.IsNullOrWhiteSpace(Command)) return null;
+
+            Command = Command.Trim();
+
+            if (Command.StartsWith("\""))
+            {
+                int End = Command.IndexOf('"', 1);
+
+                return End > 1 ? Command.Substring(1, End - 1) : null;
+            }
+
+            int Exe = Command.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+
+            return Exe > 0 ? Command.Substring(0, Exe + 4) : Command.Split(',')[0].Trim();
+        }
+
+        private static bool IsVersionFolder(DirectoryInfo Folder) =>
+            Folder != null && Folder.Exists && Folder.Name.StartsWith("version-", StringComparison.OrdinalIgnoreCase)
+            && (File.Exists(Path.Combine(Folder.FullName, "RobloxPlayerBeta.exe")) || File.Exists(Path.Combine(Folder.FullName, "RobloxPlayerLauncher.exe")));
+
+        private static string ReadDefault(RegistryKey Root, string Path)
+        {
+            try
+            {
+                using RegistryKey Key = Root.OpenSubKey(Path);
+
+                return Key?.GetValue("") as string;
+            }
+            catch (Exception) { return null; }
         }
     }
 }

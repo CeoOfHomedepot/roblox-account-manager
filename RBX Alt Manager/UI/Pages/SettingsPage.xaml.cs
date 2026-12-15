@@ -291,9 +291,9 @@ namespace RBX_Alt_Manager.UI
 
             NumberBox Delay = null;
 
-            Toggle(Launch, "Async launching", "When several accounts are launched, wait until each one has opened before starting the next, instead of waiting a fixed time.", General, "AsyncJoin",
+            Toggle(Launch, "Async launching", "When several accounts are launched, always wait until each one has opened before starting the next, however long that takes.", General, "AsyncJoin",
                 On => Delay.IsEnabled = !On);
-            Delay = Number(Launch, "Launch delay (seconds)", "The fixed wait between accounts when async launching is off.", General, "AccountJoinDelay", 0, 60, 8);
+            Delay = Number(Launch, "Launch delay (seconds)", "The longest wait between accounts when async launching is off. The next account starts as soon as the last one's Roblox window opens (at least 2 seconds apart).", General, "AccountJoinDelay", 0, 60, 8);
             Delay.IsEnabled = !General.Get<bool>("AsyncJoin");
 
             Toggle(Launch, "Close the account's old client first", "Launching an account that is already in a game closes its running Roblox client before the new one opens.", General, "AutoCloseLastProcess");

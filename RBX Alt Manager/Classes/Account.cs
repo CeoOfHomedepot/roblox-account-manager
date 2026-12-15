@@ -575,6 +575,8 @@ namespace RBX_Alt_Manager
         {
             if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}";
 
+            int Turn = AccountManager.Instance.CurrentLaunchTurn;
+
             DateTime Asked = DateTime.UtcNow; // Close all Roblox pressed after this means: do not start the game
 
             if (string.IsNullOrEmpty(BrowserTrackerID))
@@ -743,7 +745,7 @@ namespace RBX_Alt_Manager
                             // usually the game, which runs until it is closed. Waiting for it to exit held up every other
                             // account, whatever the join delay was. The next account (with "wait for Roblox" joining) may go
                             // once this one's window is up, or after a minute at most.
-                            _ = Task.Run(() => SignalWhenStarted(Launcher));
+                            _ = Task.Run(() => SignalWhenStarted(Launcher, Turn));
                             _ = Task.Run(AdjustWindowPosition);
                         }
                         catch (Exception x)
@@ -762,7 +764,7 @@ namespace RBX_Alt_Manager
         }
 
         /// <summary>Tells the launch queue it may start the next account once Roblox has a window, has exited, or a minute has passed.</summary>
-        private static async Task SignalWhenStarted(Process Launcher)
+        private static async Task SignalWhenStarted(Process Launcher, int Turn)
         {
             try
             {
@@ -781,7 +783,7 @@ namespace RBX_Alt_Manager
             finally
             {
                 Launcher?.Dispose();
-                AccountManager.Instance.NextAccount();
+                AccountManager.Instance.NextAccount(Turn);
             }
         }
 
