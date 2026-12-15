@@ -575,6 +575,8 @@ namespace RBX_Alt_Manager
         {
             if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}";
 
+            DateTime Asked = DateTime.UtcNow; // Close all Roblox pressed after this means: do not start the game
+
             if (string.IsNullOrEmpty(BrowserTrackerID))
             {
                 Random r = new Random();
@@ -721,6 +723,8 @@ namespace RBX_Alt_Manager
                 }
                 else
                 {
+                    if (AccountManager.ClosedAllAt >= Asked) return "ERROR: Stopped by Close all Roblox";
+
                     await Task.Run(() => // prevents roblox launcher hanging our main process
                     {
                         try

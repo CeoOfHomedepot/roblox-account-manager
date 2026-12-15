@@ -1286,6 +1286,13 @@ namespace RBX_Alt_Manager.UI
             if (NeedSelection()) AccountManager.Instance.JoinServer();
         }
 
+        private void CloseAllRoblox_Click(object sender, RoutedEventArgs e)
+        {
+            if (!Utilities.YesNoPrompt("Close all Roblox", "Close every Roblox window?", "Every Roblox client is closed, including ones still loading, and accounts waiting to launch are not started.", true, false)) return;
+
+            AccountManager.Instance.CloseAllRoblox();
+        }
+
         private async void Follow_Click(object sender, RoutedEventArgs e)
         {
             if (!NeedSelection()) return;

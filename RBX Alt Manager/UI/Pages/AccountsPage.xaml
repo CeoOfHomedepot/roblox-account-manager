@@ -542,6 +542,16 @@
                                 </StackPanel>
                             </Button>
                         </StackPanel>
+
+                        <!-- On every tab: stops the launch queue and closes every Roblox client, loading or in game -->
+                        <Border Style="{StaticResource Divider}" Margin="0,14,0,12" />
+                        <Button x:Name="CloseAllButton" Style="{StaticResource WideButton}" Click="CloseAllRoblox_Click"
+                                ToolTip="Closes every Roblox window, including ones still loading,&#x0a;and cancels any accounts still waiting to launch">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Glyph}" Text="&#xE711;" FontSize="13" Margin="0,0,8,0" />
+                                <TextBlock Text="Close all Roblox" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                 </Border>
 

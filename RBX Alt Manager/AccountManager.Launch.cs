@@ -61,6 +61,52 @@ namespace RBX_Alt_Manager
             catch (ObjectDisposedException) { }
         }
 
+        /// <summary>When Close all Roblox was last pressed (UTC). A launch that began before then does not start its game.</summary>
+        public static DateTime ClosedAllAt { get; private set; } = DateTime.MinValue;
+
+        private static readonly string[] RobloxProcessNames = { "RobloxPlayerBeta", "RobloxPlayerLauncher" };
+
+        /// <summary>
+        /// Stops the running launch (the accounts still queued are not started), then closes every Roblox client:
+        /// the ones in game and the ones still loading. Returns how many were closed.
+        /// </summary>
+        public int CloseAllRoblox()
+        {
+            ClosedAllAt = DateTime.UtcNow;
+
+            CancelLaunching();
+
+            int Closed = KillRoblox();
+
+            // An account that was a moment from starting may have started Roblox just after the first sweep.
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(1500);
+                KillRoblox();
+            });
+
+            return Closed;
+        }
+
+        private static int KillRoblox()
+        {
+            int Closed = 0;
+
+            foreach (string Name in RobloxProcessNames)
+                foreach (System.Diagnostics.Process Client in System.Diagnostics.Process.GetProcessesByName(Name))
+                    using (Client)
+                        try
+                        {
+                            Client.Kill();
+                            Closed++;
+                        }
+                        catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // already closing
+
+            if (Closed > 0) Program.Logger.Info($"Close all Roblox: closed {Closed} Roblox process(es)");
+
+            return Closed;
+        }
+
         /// <summary>What to call an account on screen: its username, or its alias (or a masked name) while usernames are hidden.</summary>
         public static string DisplayName(Account Named)
         {
