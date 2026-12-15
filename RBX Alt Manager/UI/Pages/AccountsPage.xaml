@@ -250,7 +250,7 @@
                           PreviewMouseLeftButtonUp="AccountsView_PreviewMouseLeftButtonUp"
                           PreviewMouseMove="AccountsView_PreviewMouseMove"
                           MouseDoubleClick="AccountsView_MouseDoubleClick"
-                          DragOver="AccountsView_DragOver" Drop="AccountsView_Drop"
+                          DragOver="AccountsView_DragOver" DragLeave="AccountsView_DragLeave" Drop="AccountsView_Drop"
                           ContextMenuOpening="AccountsView_ContextMenuOpening">
                     <ListView.View>
                         <GridView x:Name="Columns" AllowsColumnReorder="False">

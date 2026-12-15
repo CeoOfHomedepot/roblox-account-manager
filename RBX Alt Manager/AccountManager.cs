@@ -415,8 +415,8 @@ namespace RBX_Alt_Manager
             SaveAccounts();
         }
 
-        /// <summary>Moves accounts to another account's position in the list, and into its group.</summary>
-        public static void MoveAccounts(List<Account> Moved, Account Target)
+        /// <summary>Moves accounts to just before (or after) another account in the list, and into its group.</summary>
+        public static void MoveAccounts(List<Account> Moved, Account Target, bool After = false)
         {
             if (Target == null || Moved == null || Moved.Count == 0 || Moved.Contains(Target)) return;
 
@@ -429,8 +429,23 @@ namespace RBX_Alt_Manager
                     AccountsList.Remove(account);
                 }
 
-                AccountsList.InsertRange(Math.Max(0, AccountsList.IndexOf(Target)), Moved);
+                int At = AccountsList.IndexOf(Target);
+
+                AccountsList.InsertRange(At < 0 ? AccountsList.Count : At + (After ? 1 : 0), Moved);
             }
+
+            RaiseAccountsChanged();
+            SaveAccounts();
+        }
+
+        /// <summary>Moves accounts into a group, keeping their place in the list. Used when the group has no other account to place them next to.</summary>
+        public static void MoveAccountsToGroup(List<Account> Moved, string Group)
+        {
+            if (Moved == null || Moved.Count == 0) return;
+
+            lock (ListLock)
+                foreach (Account account in Moved)
+                    account.Group = Group;
 
             RaiseAccountsChanged();
             SaveAccounts();

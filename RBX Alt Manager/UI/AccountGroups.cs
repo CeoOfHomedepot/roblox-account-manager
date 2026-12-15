@@ -142,6 +142,108 @@ namespace RBX_Alt_Manager.UI
             AccountManager.General.Set(Setting, Load().Count == 0 ? null : JsonConvert.SerializeObject(Load().OrderBy(Name => Name, StringComparer.Ordinal), Formatting.None));
             AccountManager.SaveSettings();
         }
+
+        #region Order
+
+        // The order the groups are shown in, set by dragging a group's header. Until a group is first dragged there is none,
+        // and the groups are shown by name, as they always were. A group that is not in the order yet (a new one) comes after
+        // those that are, by name among themselves.
+
+        private const string OrderSetting = "GroupOrder"; // in [General]: a JSON array of group names, first shown first
+
+        private static List<string> Order;
+        private static Dictionary<string, int> Rank;
+
+        private static Dictionary<string, int> LoadOrder()
+        {
+            if (Rank != null) return Rank;
+
+            Order = new List<string>();
+
+            try
+            {
+                string Stored = AccountManager.General?.Get(OrderSetting);
+
+                if (!string.IsNullOrEmpty(Stored))
+                    foreach (string Name in JsonConvert.DeserializeObject<string[]>(Stored) ?? new string[0])
+                        if (!Order.Contains(Name ?? string.Empty)) Order.Add(Name ?? string.Empty);
+            }
+            catch (Exception x) { Program.Logger.Error($"Could not read the group order from the settings: {x.Message}"); } // a hand-edited value; fall back to by name
+
+            Rank = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            for (int i = 0; i < Order.Count; i++) Rank[Order[i]] = i;
+
+            return Rank;
+        }
+
+        /// <summary>Compares two group names in the order the list shows the groups.</summary>
+        public static int Compare(string Left, string Right)
+        {
+            Left = Left ?? string.Empty;
+            Right = Right ?? string.Empty;
+
+            if (string.Equals(Left, Right, StringComparison.Ordinal)) return 0;
+
+            Dictionary<string, int> Ranks = LoadOrder();
+
+            bool HasLeft = Ranks.TryGetValue(Left, out int LeftRank), HasRight = Ranks.TryGetValue(Right, out int RightRank);
+
+            if (HasLeft && HasRight) return LeftRank.CompareTo(RightRank);
+            if (HasLeft != HasRight) return HasLeft ? -1 : 1;
+
+            return string.Compare(Left, Right, StringComparison.CurrentCulture);
+        }
+
+        /// <summary>
+        /// Moves a group to just before or after another. Shown is every group name there is, in the order they are shown now;
+        /// the whole order is saved, so the groups stay where they are when one is added later.
+        /// </summary>
+        public static bool MoveGroup(string Moved, string Target, bool After, IEnumerable<string> Shown)
+        {
+            Moved = Moved ?? string.Empty;
+            Target = Target ?? string.Empty;
+
+            if (string.Equals(Moved, Target, StringComparison.Ordinal)) return false;
+
+            List<string> Names = Shown.Select(Name => Name ?? string.Empty).Distinct(StringComparer.Ordinal).ToList();
+
+            // Groups that exist on the other tab keep their place in the saved order too.
+            LoadOrder();
+
+            foreach (string Kept in Order)
+                if (!Names.Contains(Kept)) Names.Add(Kept);
+
+            Names.Sort(Compare);
+
+            if (!Names.Remove(Moved) || !Names.Contains(Target)) return false;
+
+            Names.Insert(Names.IndexOf(Target) + (After ? 1 : 0), Moved);
+
+            // Forget groups that no longer exist, so a group made later under an old name starts at the end.
+            try
+            {
+                HashSet<string> Existing = new HashSet<string>(AccountManager.AccountsList.Where(Row => Row != null).Select(Row => Row.Group ?? string.Empty), StringComparer.Ordinal);
+
+                if (Existing.Count > 0) Names.RemoveAll(Name => !Existing.Contains(Name));
+            }
+            catch (InvalidOperationException) { } // the account list changed on another thread mid-read; tidied up on the next move
+
+            Order = Names;
+            Rank = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            for (int i = 0; i < Order.Count; i++) Rank[Order[i]] = i;
+
+            if (AccountManager.General != null)
+            {
+                AccountManager.General.Set(OrderSetting, JsonConvert.SerializeObject(Order, Formatting.None));
+                AccountManager.SaveSettings();
+            }
+
+            return true;
+        }
+
+        #endregion
     }
 
     /// <summary>Groups the account list by <see cref="AccountGroup"/>.</summary>
