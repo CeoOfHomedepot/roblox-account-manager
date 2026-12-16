@@ -288,7 +288,7 @@ namespace RBX_Alt_Manager.UI
 
                         foreach (ServerData Server in Page.data)
                         {
-                            Server.id = Server.name;
+                            // Keep Roblox's job id: name is only filled in for servers this account owns, and is often empty.
                             Server.type = "VIP";
 
                             ServerList.servers.Add(Server);
@@ -390,7 +390,7 @@ namespace RBX_Alt_Manager.UI
 
         private void Use(ServerData Server)
         {
-            AccountManager.State.JobId = Server.type == "VIP" ? "VIP:" + Server.accessCode : Server.id;
+            AccountManager.State.JobId = Server.JoinsByAccessCode ? "VIP:" + Server.accessCode : Server.id;
 
             ServersStatus.Text = "Server put in the launch panel";
         }
@@ -408,7 +408,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Joiner == null) return;
 
-            bool Vip = Server.type == "VIP";
+            bool Vip = Server.JoinsByAccessCode;
 
             if (!Vip && TryGetOtherPlace(out long OtherPlace))
             {
@@ -520,10 +520,15 @@ namespace RBX_Alt_Manager.UI
         // Asks Roblox for the server's join details (which include its address) without launching, then looks the address up.
         private static async Task ResolveRegion(Account Viewer, ServerData Server, bool ViaLobby, long PlaceId, CancellationToken Token)
         {
-            RestRequest Request = Viewer.MakeRequest("v1/join-game-instance", Method.Post).AddHeader("Content-Type", "application/json");
+            RestRequest Request;
 
-            if (ViaLobby) Request.AddJsonBody(new { gameId = Server.id, placeId = PlaceId, isTeleport = true });
-            else Request.AddJsonBody(new { gameId = Server.id, placeId = PlaceId });
+            if (Server.JoinsByAccessCode) // a private server only gives its address to a request that carries its access code
+                Request = Viewer.MakeRequest("v1/join-private-game", Method.Post).AddJsonBody(new { placeId = PlaceId, accessCode = Server.accessCode, linkCode = string.Empty });
+            else if (string.IsNullOrEmpty(Server.id)) { Server.region = "No job id"; return; }
+            else if (ViaLobby) Request = Viewer.MakeRequest("v1/join-game-instance", Method.Post).AddJsonBody(new { gameId = Server.id, placeId = PlaceId, isTeleport = true });
+            else Request = Viewer.MakeRequest("v1/join-game-instance", Method.Post).AddJsonBody(new { gameId = Server.id, placeId = PlaceId });
+
+            Request.AddHeader("Content-Type", "application/json");
 
             RestResponse Response = await AccountManager.GameJoinClient.ExecuteAsync(Request, Token);
 

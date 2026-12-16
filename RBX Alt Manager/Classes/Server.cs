@@ -29,6 +29,9 @@ namespace RBX_Alt_Manager
         [JsonIgnore] public string Region => region;
         [JsonIgnore] public string Type => type;
 
+        /// <summary>A private server this account can open with its access code. Others are joined by job id like any server.</summary>
+        [JsonIgnore] public bool JoinsByAccessCode => type == "VIP" && !string.IsNullOrEmpty(accessCode);
+
         /// <summary>Redraws this server's row after its region or ping was filled in. Safe to call from any thread.</summary>
         public void NotifyChanged() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
 
