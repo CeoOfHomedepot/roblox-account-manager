@@ -217,12 +217,14 @@ namespace RBX_Alt_Manager.UI
                     foreach (PerformanceRow Row in Candidates)
                         if (Row.Rank == Rank && (Grouping == PerformanceGrouping.None || Row.Group.Order == Order)) Wanted.Add(Row);
 
-            ShowWanted();
-
+            // A row that moved to another group (a new preset, say) is still filed under its old group in the view.
+            // The view is rebuilt first, because reordering rows while it is out of date crashes WPF's grouping.
             if (GroupsChanged && Grouping != PerformanceGrouping.None)
-                CollectionViewSource.GetDefaultView(Shown)?.Refresh(); // a row that moved to another group
+                CollectionViewSource.GetDefaultView(Shown)?.Refresh();
 
             GroupsChanged = false;
+
+            ShowWanted();
 
             Candidates.Clear();
             Wanted.Clear();
@@ -272,8 +274,14 @@ namespace RBX_Alt_Manager.UI
                 for (int Later = Index + 1; Later < Shown.Count; Later++)
                     if (ReferenceEquals(Shown[Later], Row)) { At = Later; break; }
 
-                if (At >= 0) Shown.Move(At, Index);
-                else Shown.Insert(Index, Row);
+                // A grouped view handles Move badly, so there the row is taken out and put back instead.
+                if (At >= 0 && Grouping == PerformanceGrouping.None) Shown.Move(At, Index);
+                else
+                {
+                    if (At >= 0) Shown.RemoveAt(At);
+
+                    Shown.Insert(Index, Row);
+                }
             }
 
             while (Shown.Count > Wanted.Count)
