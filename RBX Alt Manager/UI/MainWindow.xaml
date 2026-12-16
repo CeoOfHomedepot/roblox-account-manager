@@ -33,6 +33,7 @@
                     </StackPanel>
                 </Border>
 
+                <RadioButton x:Name="NavLogs" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE756;" Content="Logs" Checked="Nav_Checked" />
                 <Button x:Name="NavUpdateLog" Style="{StaticResource NavButton}" Tag="&#xE8FD;" Content="Update log" Click="UpdateLog_Click" />
                 <RadioButton x:Name="NavSettings" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE713;" Content="Settings" Checked="Nav_Checked" />
             </StackPanel>

@@ -98,6 +98,10 @@ namespace RBX_Alt_Manager
             }
             catch { }
 
+            LiveLog.Attach(); // the Logs page
+
+            try { Logger.Info($"Roblox Account Manager {Updater.CurrentVersion} started"); } catch { }
+
 #if !DEBUG
             bool OnlyInstance;
 
