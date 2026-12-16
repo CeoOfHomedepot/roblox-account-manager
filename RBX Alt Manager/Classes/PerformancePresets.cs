@@ -117,9 +117,8 @@ namespace RBX_Alt_Manager.Classes
                 Built.LowGpuPriority = true;
                 Built.TrimRam = true;
                 Built.TrimIntervalSeconds = 45;
-                Built.WindowSize = PerformanceWindowSize.Custom;
-                Built.WindowWidth = 320;
-                Built.WindowHeight = 240;
+                Built.MinimizeWindow = true;
+                Built.WindowSize = PerformanceWindowSize.Smallest; // also the size it opens at when restored
                 Built.Mute = true;
                 Built.LowGraphicsOnLaunch = true;
                 Built.FpsCap = BackgroundFps;
