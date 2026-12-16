@@ -1,4 +1,4 @@
-using RBX_Alt_Manager.Classes;
+﻿using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.Nexus;
 using System;
 using System.Collections;
@@ -1252,13 +1252,9 @@ namespace RBX_Alt_Manager.UI
 
         private void ShowRecentGames()
         {
-            Game[] Recent;
-
-            lock (AccountManager.RecentGames) Recent = AccountManager.RecentGames.ToArray();
-
             string Typed = AccountManager.State.PlaceId; // replacing the list must not wipe what is in the box
 
-            PlaceBox.ItemsSource = Recent.Reverse().Select(Each => Each?.Details?.filteredName).Where(Name => !string.IsNullOrEmpty(Name)).Distinct().ToList();
+            PlaceBox.ItemsSource = AccountManager.RecentGamesNewestFirst().Select(AccountManager.RecentGameLabel).Where(Label => !string.IsNullOrEmpty(Label)).Distinct().ToList();
 
             AccountManager.State.PlaceId = Typed;
             PlaceBox.Text = Typed;

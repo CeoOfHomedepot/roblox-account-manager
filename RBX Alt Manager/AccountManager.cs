@@ -197,7 +197,7 @@ namespace RBX_Alt_Manager
 
             SaveSettings();
 
-            Task.Run(LoadRecentGames);
+            RecentGamesLoad = Task.Run(LoadRecentGames);
             Task.Run(RobloxProcess.UpdateMatches);
 
             if (General.Get<bool>("AutoCookieRefresh"))
@@ -555,12 +555,12 @@ namespace RBX_Alt_Manager
             if (PlaceText.Contains("privateServerLinkCode") && IDMatch.Success)
                 JobText = PlaceText;
 
-            Game G = RecentGames.ToArray().FirstOrDefault(RG => RG?.Details?.filteredName == PlaceText); // a recent game picked by name
+            Game G = FindRecentGame(PlaceText); // a recent game picked by name
 
             if (G != null)
             {
                 PlaceText = G.Details.placeId.ToString();
-                Destination = G.Details.name;
+                if (!G.HasUnknownName) Destination = G.Details.name;
             }
 
             PlaceText = IDMatch.Success ? IDMatch.Groups[1].Value : Regex.Replace(PlaceText, "[^0-9]", "");
@@ -610,42 +610,136 @@ namespace RBX_Alt_Manager
 
         #region Recent games
 
-        private static async void LoadRecentGames()
+        private static Task RecentGamesLoad = Task.CompletedTask;
+
+        /// <summary>The text a recent game is listed by: its name, or its place id when the name is unknown or has no plain letters.</summary>
+        public static string RecentGameLabel(Game G)
+        {
+            GameDetails D = G?.Details;
+
+            if (D == null || D.placeId <= 0) return null;
+
+            string Name = D.filteredName?.Trim();
+
+            return string.IsNullOrEmpty(Name) || G.HasUnknownName ? D.placeId.ToString(System.Globalization.CultureInfo.InvariantCulture) : Name;
+        }
+
+        /// <summary>The recent games, newest first, one per place.</summary>
+        public static Game[] RecentGamesNewestFirst()
+        {
+            Game[] Recent;
+
+            lock (RecentGames) Recent = RecentGames.ToArray();
+
+            return Recent.Reverse().Where(Each => Each?.Details != null && Each.Details.placeId > 0).GroupBy(Each => Each.Details.placeId).Select(Same => Same.First()).ToArray();
+        }
+
+        /// <summary>The recent game that the place box text was picked from, if any.</summary>
+        public static Game FindRecentGame(string Text)
+        {
+            Text = Text?.Trim();
+
+            if (string.IsNullOrEmpty(Text)) return null;
+
+            return RecentGamesNewestFirst().FirstOrDefault(Each => RecentGameLabel(Each) == Text);
+        }
+
+        private static async Task LoadRecentGames()
         {
             if (!File.Exists(RecentGamesFilePath)) return;
 
-            try
-            {
-                List<Game> Games = JsonConvert.DeserializeObject<List<Game>>(File.ReadAllText(RecentGamesFilePath)) ?? new List<Game>();
+            List<Game> Saved;
 
-                foreach (Game RG in Games)
-                    await AddRecentGame(RG, true);
+            try { Saved = JsonConvert.DeserializeObject<List<Game>>(File.ReadAllText(RecentGamesFilePath)) ?? new List<Game>(); }
+            catch (Exception x) { Program.Logger.Error($"Failed to load recent games: {x.Message}"); return; }
 
-                RecentGamesChanged?.Invoke();
-            }
-            catch (Exception x) { Program.Logger.Error($"Failed to load recent games: {x.Message}"); }
-        }
-
-        private static async Task AddRecentGame(Game RG, bool Loading = false)
-        {
-            await RG.WaitForDetails();
+            Saved.RemoveAll(Each => Each?.Details == null || Each.Details.placeId <= 0);
 
             lock (RecentGames)
             {
-                RecentGames.RemoveAll(g => g?.Details?.placeId == RG.Details?.placeId);
+                // Games joined while the file was being read are newer than everything in it.
+                List<Game> JoinedMeanwhile = RecentGames.ToList();
 
-                while (RecentGames.Count > 0 && RecentGames.Count >= Math.Max(1, General.Get<int>("MaxRecentGames")))
-                    RecentGames.RemoveAt(0);
+                RecentGames.Clear();
 
-                RecentGames.Add(RG);
+                foreach (Game Each in Saved)
+                    if (!RecentGames.Concat(JoinedMeanwhile).Any(Other => Other?.Details?.placeId == Each.Details.placeId))
+                        RecentGames.Add(Each);
+
+                RecentGames.AddRange(JoinedMeanwhile);
+
+                TrimRecentGames();
             }
-
-            if (Loading) return;
 
             RecentGamesChanged?.Invoke();
 
-            lock (rgSaveLock)
-                File.WriteAllText(RecentGamesFilePath, JsonConvert.SerializeObject(RecentGames));
+            // Games saved before their names were found (for example while images were turned off) are looked up again.
+            bool Renamed = false;
+
+            foreach (Game Each in RecentGamesNewestFirst().Where(Each => Each.HasUnknownName))
+            {
+                try { Renamed |= await Each.RefreshDetails(); }
+                catch (Exception x) { Program.Logger.Error($"Could not look up recent game {Each.Details?.placeId}: {x.Message}"); }
+            }
+
+            if (Renamed)
+            {
+                RecentGamesChanged?.Invoke();
+                SaveRecentGames();
+            }
+        }
+
+        private static void TrimRecentGames() // call with RecentGames locked
+        {
+            int Max = Math.Max(1, General.Get<int>("MaxRecentGames"));
+
+            while (RecentGames.Count > Max)
+                RecentGames.RemoveAt(0);
+        }
+
+        private static void SaveRecentGames()
+        {
+            try
+            {
+                string Json;
+
+                lock (RecentGames) Json = JsonConvert.SerializeObject(RecentGames);
+
+                lock (rgSaveLock)
+                    File.WriteAllText(RecentGamesFilePath, Json);
+            }
+            catch (Exception x) { Program.Logger.Error($"Failed to save recent games: {x.Message}"); }
+        }
+
+        private static async Task AddRecentGame(Game RG)
+        {
+            try
+            {
+                await RG.WaitForDetails();
+
+                if (RG.Details == null || RG.Details.placeId <= 0) return;
+
+                try { await RecentGamesLoad; } catch { } // so saving cannot overwrite the file before it was read
+
+                lock (RecentGames)
+                {
+                    Game Previous = RecentGames.LastOrDefault(g => g?.Details?.placeId == RG.Details.placeId);
+
+                    // A failed lookup must not throw away the name an earlier visit found.
+                    if (RG.HasUnknownName && Previous != null && !Previous.HasUnknownName)
+                        RG.Details = Previous.Details;
+
+                    RecentGames.RemoveAll(g => g?.Details?.placeId == RG.Details.placeId);
+                    RecentGames.Add(RG);
+
+                    TrimRecentGames();
+                }
+
+                RecentGamesChanged?.Invoke();
+
+                SaveRecentGames();
+            }
+            catch (Exception x) { Program.Logger.Error($"Failed to add a recent game: {x.Message}"); }
         }
 
         #endregion
@@ -746,9 +840,7 @@ namespace RBX_Alt_Manager
 
             if (Link.Success && long.TryParse(Link.Groups[1].Value, out Place)) return true;
 
-            Game Recent;
-
-            lock (AccountManager.RecentGames) Recent = AccountManager.RecentGames.FirstOrDefault(Each => Each?.Details?.filteredName == Text);
+            Game Recent = AccountManager.FindRecentGame(Text);
 
             Place = Recent?.Details?.placeId ?? 0;
 

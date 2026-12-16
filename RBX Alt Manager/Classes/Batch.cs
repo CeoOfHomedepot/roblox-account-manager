@@ -23,6 +23,7 @@ namespace RBX_Alt_Manager.Classes
 
         private static readonly RestClient ThumbnailAPI = new RestClient("https://thumbnails.roblox.com/");
         private static readonly RestClient GamesAPI = new RestClient("https://games.roblox.com/");
+        private static readonly RestClient PublicApis = new RestClient("https://apis.roblox.com/");
 
         private static readonly object PlaceTaskLock = new object();
         private static readonly object BatchTaskLock = new object();
@@ -77,32 +78,110 @@ namespace RBX_Alt_Manager.Classes
         }
 
         /// <summary>
+        /// Get a game's details (name, universe and so on), batched with other lookups made at the same moment.
+        /// Fetched whether or not images are turned off. Null when Roblox could not be asked or does not know the place.
+        /// </summary>
+        public static async Task<GameDetails> GetPlaceDetails(long PlaceId)
+        {
+            if (PlaceId <= 0) return null;
+
+            if (TryGetDetails(PlaceId, out GameDetails Known)) return Known;
+
+            Task Work;
+
+            lock (PlaceTaskLock)
+            {
+                if (CurrentPlaceTask == null || CurrentPlaceTask.IsCompleted || CurrentPlaceTask.IsCanceled)
+                    CurrentPlaceTask = Task.Run(DoPlaceRequest);
+
+                PendingPlace.Add(PlaceId);
+                Work = CurrentPlaceTask;
+            }
+
+            try { await Work; }
+            catch (Exception x) { Program.Logger.Error($"Place details request failed: {x.Message}"); }
+
+            if (TryGetDetails(PlaceId, out Known)) return Known;
+
+            // The signed-in batch API refused or skipped it: ask the public APIs, which need no account.
+            try { return await GetPublicPlaceDetails(PlaceId); }
+            catch (Exception x) { Program.Logger.Error($"Public place details request for {PlaceId} failed: {x.Message}"); }
+
+            return null;
+        }
+
+        private static bool TryGetDetails(long PlaceId, out GameDetails Details)
+        {
+            lock (PlaceDetails) return PlaceDetails.TryGetValue(PlaceId, out Details);
+        }
+
+        private static void Remember(GameDetails Game)
+        {
+            if (Game == null || Game.placeId <= 0) return;
+
+            lock (PlaceDetails)
+            {
+                if (!PlaceDetails.ContainsKey(Game.placeId))
+                    PlaceDetails.Add(Game.placeId, Game);
+
+                if (Game.universeId > 0 && !PlaceUniversePair.ContainsKey(Game.placeId))
+                    PlaceUniversePair.Add(Game.placeId, Game.universeId);
+            }
+        }
+
+        private static async Task<GameDetails> GetPublicPlaceDetails(long PlaceId)
+        {
+            RestResponse UniverseResponse = await (AccountManager.ApisClient ?? PublicApis).ExecuteAsync(new RestRequest($"universes/v1/places/{PlaceId}/universe"));
+
+            long UniverseId = UniverseResponse.IsSuccessful ? JObject.Parse(UniverseResponse.Content)["universeId"]?.Value<long?>() ?? 0 : 0;
+
+            if (UniverseId <= 0) return null;
+
+            RestResponse GameResponse = await GamesAPI.ExecuteAsync(new RestRequest($"v1/games?universeIds={UniverseId}"));
+
+            if (!GameResponse.IsSuccessful) return null;
+
+            JToken Game = (JObject.Parse(GameResponse.Content)["data"] as JArray)?.FirstOrDefault();
+            string Name = Game?["name"]?.Value<string>();
+
+            if (string.IsNullOrWhiteSpace(Name)) return null;
+
+            GameDetails Found = new GameDetails
+            {
+                placeId = PlaceId,
+                name = Name,
+                description = Game["description"]?.Value<string>(),
+                builder = Game["creator"]?["name"]?.Value<string>(),
+                builderId = Game["creator"]?["id"]?.Value<long?>() ?? 0,
+                universeId = UniverseId,
+                universeRootPlaceId = Game["rootPlaceId"]?.Value<long?>() ?? 0,
+                url = $"https://www.roblox.com/games/{PlaceId}",
+                isPlayable = true
+            };
+
+            Remember(Found);
+
+            return Found;
+        }
+
+        /// <summary>
         /// Get a game's icon
         /// </summary>
         /// <param name="PlaceId">The PlaceId of the target game</param>
         /// <returns></returns>
         public static async Task<string> GetGameIcon(long PlaceId)
         {
+            await GetPlaceDetails(PlaceId);
+
             if (AccountManager.General.Get<bool>("DisableImages"))
                 return string.Empty;
 
-            lock (PlaceTaskLock)
-            {
-                if (CurrentPlaceTask == null || CurrentPlaceTask.IsCompleted || CurrentPlaceTask.IsCanceled)
-                {
-                    CurrentPlaceTask?.Dispose();
-                    CurrentPlaceTask = Task.Run(DoPlaceRequest);
-                }
-            }
+            long UniverseId;
 
-            PendingPlace.Add(PlaceId);
+            lock (PlaceDetails)
+                if (!PlaceUniversePair.TryGetValue(PlaceId, out UniverseId)) UniverseId = 0;
 
-            await CurrentPlaceTask;
-
-            if (CurrentPlaceTask.IsFaulted)
-                throw CurrentPlaceTask.Exception;
-
-            if (!PlaceUniversePair.TryGetValue(PlaceId, out long UniverseId)) return await GetAssetImage(PlaceId);
+            if (UniverseId <= 0) return await GetAssetImage(PlaceId);
 
             return await GetImage(UniverseId, "GameIcon", "512x512", "png");
         }
@@ -142,43 +221,46 @@ namespace RBX_Alt_Manager.Classes
         {
             await Task.Delay(50);
 
-            while (AccountManager.LastValidAccount == null)
+            // Gives an account a few seconds to be found at startup; after that the public lookup takes over.
+            for (int Waited = 0; AccountManager.LastValidAccount == null && Waited < 5000; Waited += 80)
                 await Task.Delay(80);
 
-            while (PendingPlace.Count > 0)
+            while (true)
             {
-                List<long> Pending = new List<long>();
+                List<long> Pending;
 
-                Pending.AddRange(PendingPlace.GetRange(0, Math.Min(PendingPlace.Count, 50)));
-                PendingPlace.RemoveRange(0, Math.Min(PendingPlace.Count, 50));
+                lock (PlaceTaskLock)
+                {
+                    if (PendingPlace.Count == 0) return;
 
-                foreach (long PlaceId in new List<long>(Pending))
-                    if (PlaceDetails.ContainsKey(PlaceId))
-                        Pending.Remove(PlaceId);
+                    Pending = PendingPlace.GetRange(0, Math.Min(PendingPlace.Count, 50)).Distinct().ToList();
+                    PendingPlace.RemoveRange(0, Math.Min(PendingPlace.Count, 50));
+                }
+
+                Pending.RemoveAll(PlaceId => TryGetDetails(PlaceId, out _));
 
                 if (Pending.Count == 0) continue;
 
+                Account Viewer = AccountManager.LastValidAccount;
+
+                if (Viewer == null) continue; // the multiget API needs an account: callers fall back to the public one
+
                 var Request = new RestRequest($"v1/games/multiget-place-details?placeIds={string.Join("&placeIds=", Pending.ToArray())}");
 
-                Request.AddCookie(".ROBLOSECURITY", AccountManager.LastValidAccount?.SecurityToken, "/", ".roblox.com");
+                Request.AddCookie(".ROBLOSECURITY", Viewer.SecurityToken, "/", ".roblox.com");
 
                 RestResponse DetailsResponse = await GamesAPI.ExecuteAsync(Request);
 
-                if (DetailsResponse.IsSuccessful)
+                if (!DetailsResponse.IsSuccessful)
                 {
-                    GameDetails[] Games = JsonConvert.DeserializeObject<GameDetails[]>(DetailsResponse.Content); // JArray Places = JArray.Parse(DetailsResponse.Content);
-
-                    foreach (GameDetails game in Games)
-                    {
-                        long PlaceId = game.placeId; // ["placeId"].Value<long>();
-
-                        if (!PlaceDetails.ContainsKey(PlaceId))
-                            PlaceDetails.Add(PlaceId, game);
-
-                        if (!PlaceUniversePair.ContainsKey(PlaceId))
-                            PlaceUniversePair.Add(PlaceId, game.universeId); // game["universeId"].Value<long
-                    }
+                    Program.Logger.Error($"{(int)DetailsResponse.StatusCode} Place details request failed: {DetailsResponse.ErrorMessage}");
+                    continue;
                 }
+
+                GameDetails[] Games = JsonConvert.DeserializeObject<GameDetails[]>(DetailsResponse.Content) ?? new GameDetails[0];
+
+                foreach (GameDetails game in Games)
+                    Remember(game);
             }
         }
 
