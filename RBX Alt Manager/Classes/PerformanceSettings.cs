@@ -22,7 +22,7 @@ namespace RBX_Alt_Manager.Classes
         public ProcessPriorityClass Priority = ProcessPriorityClass.Idle;
 
         /// <summary>Seconds to leave a freshly launched instance alone so it can load and join at full speed.</summary>
-        public int ApplyDelaySeconds = 20;
+        public int ApplyDelaySeconds = 1;
         /// <summary>Lift the limits while the instance's window is the one being used.</summary>
         public bool PauseWhileFocused = true;
 
@@ -123,6 +123,8 @@ namespace RBX_Alt_Manager.Classes
         public bool MuteUsed;
         /// <summary>Set while ClientAppSettings.json holds an FPS target written for a Performance Mode launch, so the next launch without a cap puts the player's own value back.</summary>
         public bool FpsFlagWritten;
+        /// <summary>Set once saved limits still on the old 20 second start delay have been moved to the new 1 second default.</summary>
+        public bool StartDelayUpdated;
 
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public SavedGraphics NormalGraphics;
         /// <summary>Values we wrote for Performance Mode launches, so they are never mistaken for the player's own.</summary>
@@ -159,6 +161,22 @@ namespace RBX_Alt_Manager.Classes
                 Entry.Custom?.Sanitize();
 
                 if (Entry.Preset != null && !Enum.IsDefined(typeof(PerformancePreset), Entry.Preset.Value)) Entry.Preset = null;
+            }
+
+            // The start delay used to default to 20 seconds. Settings still on that are moved to the new default once;
+            // a delay the user picked themselves (anything but 20) is kept, and so is 20 if it is chosen again later.
+            if (!Store.StartDelayUpdated)
+            {
+                const int OldDefault = 20;
+
+                if (Store.Default.ApplyDelaySeconds == OldDefault) Store.Default.ApplyDelaySeconds = new PerformanceSettings().ApplyDelaySeconds;
+
+                foreach (AccountPerformance Entry in Store.Accounts.Values)
+                    if (Entry?.Custom != null && Entry.Custom.ApplyDelaySeconds == OldDefault) Entry.Custom.ApplyDelaySeconds = new PerformanceSettings().ApplyDelaySeconds;
+
+                Store.StartDelayUpdated = true;
+
+                if (File.Exists(FilePath)) Store.Save();
             }
 
             return Store;

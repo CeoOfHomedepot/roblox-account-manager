@@ -109,7 +109,7 @@ namespace RBX_Alt_Manager.Classes
             else if (Preset == PerformancePreset.Background)
             {
                 Built.Priority = ProcessPriorityClass.Idle;
-                Built.ApplyDelaySeconds = 20; // lets the client load and join at full speed first
+                Built.ApplyDelaySeconds = 1; // a moment for the client to start at full speed first
                 Built.PauseWhileFocused = true; // so the account is still usable when its window is clicked
                 Built.EfficiencyMode = true;
                 Built.LowMemoryPriority = true;
