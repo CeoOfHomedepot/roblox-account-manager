@@ -630,7 +630,9 @@ namespace RBX_Alt_Manager.Classes
             Running.WindowSignature = Signature;
 
             // Sized first, so a window that is also minimized opens at that size when restored.
-            PerformanceLimiter.ResizeWindow(Running.Window, Wanted.WindowSize, Wanted.WindowWidth, Wanted.WindowHeight);
+            // With a window layout on, the layout decides each window's size and place.
+            if (!WindowArranger.Enabled)
+                PerformanceLimiter.ResizeWindow(Running.Window, Wanted.WindowSize, Wanted.WindowWidth, Wanted.WindowHeight);
 
             if (Wanted.MinimizeWindow)
                 PerformanceLimiter.MinimizeWindow(Running.Window);

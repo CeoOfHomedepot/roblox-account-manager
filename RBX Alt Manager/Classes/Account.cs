@@ -889,6 +889,12 @@ namespace RBX_Alt_Manager
 
         public async void AdjustWindowPosition()
         {
+            if (WindowArranger.Enabled) // the window layout decides where windows go instead of saved positions
+            {
+                WindowArranger.ExpectWindow();
+                return;
+            }
+
             if (!RobloxWatcher.RememberWindowPositions)
                 return;
 

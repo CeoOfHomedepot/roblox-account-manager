@@ -298,6 +298,8 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(Launch, "Close the account's old client first", "Launching an account that is already in a game closes its running Roblox client before the new one opens.", General, "AutoCloseLastProcess");
 
+            BuildWindowLayout(Section(Body, "Window layout", "Where each account's Roblox window goes when it opens."));
+
             StackPanel Servers = Section(Body, "Servers");
 
             Toggle(Servers, "Shuffle chooses the lowest server", "With shuffle on, join the emptiest server instead of a random one.", General, "ShuffleChoosesLowestServer");
@@ -366,6 +368,47 @@ namespace RBX_Alt_Manager.UI
             ShowCustom();
         }
 
+        private void BuildWindowLayout(StackPanel Layout)
+        {
+            string[] Names = { "Off", "Grid: fill each row", "Fit all on screen" };
+            ComboBox Mode = new ComboBox { Width = 180, ItemsSource = Names, SelectedIndex = (int)WindowArranger.Mode };
+
+            Row(Layout, "Layout", "Grid keeps the size below and puts as many windows in a row as fit, then starts the next row. Fit all shrinks every window so they all fit on the screen together.", Mode);
+
+            NumberBox Width = Number(Layout, "Window width", "Used by Grid.", General, "WindowLayoutWidth", 100, 10000, WindowArranger.DefaultWidth);
+            NumberBox Height = Number(Layout, "Window height", "Used by Grid.", General, "WindowLayoutHeight", 100, 10000, WindowArranger.DefaultHeight);
+
+            int Count = Math.Max(1, WindowArranger.Screens().Count);
+            NumberBox Screen = Number(Layout, "Screen", Count == 1 ? "Screen 1 is your main screen." : $"1 is your main screen; the other {Count - 1} are numbered left to right.", General, "WindowLayoutScreen", 1, Math.Max(Count, 1), 1);
+            NumberBox Gap = Number(Layout, "Gap between windows (pixels)", null, General, "WindowLayoutGap", 0, 200, 0);
+
+            Button Arrange = new Button { Content = "Arrange now" };
+            Arrange.Click += (s, e) => WindowArranger.ArrangeAll();
+            Row(Layout, "Open windows", "Puts every Roblox window that is already open into the layout.", Arrange);
+
+            void ShowState()
+            {
+                WindowLayoutMode Current = WindowArranger.Mode;
+
+                Width.IsEnabled = Height.IsEnabled = Current == WindowLayoutMode.Grid;
+                Screen.IsEnabled = Gap.IsEnabled = Arrange.IsEnabled = Current != WindowLayoutMode.Off;
+            }
+
+            Mode.SelectionChanged += (s, e) =>
+            {
+                bool WasOff = !WindowArranger.Enabled;
+
+                General.Set("WindowLayout", ((WindowLayoutMode)Math.Max(0, Mode.SelectedIndex)).ToString());
+                AccountManager.SaveSettings();
+
+                if (WasOff && WindowArranger.Enabled) WindowArranger.Reset();
+
+                ShowState();
+            };
+
+            ShowState();
+        }
+
         private void BuildWatcher(StackPanel Body)
         {
             StackPanel Main = Section(Body, "Roblox Watcher", "Keeps an eye on running Roblox clients through their log files and can close the ones that are stuck or misbehaving.");
@@ -417,7 +460,7 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(Other, "Ignore clients that were already open", "Clients that were running before the account manager started are left alone.", Watcher, "IgnoreExistingProcesses",
                 On => RobloxWatcher.IgnoreExistingProcesses = On);
-            Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time.", Watcher, "SaveWindowPositions",
+            Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time. Not used while a window layout is on (Settings, Launching).", Watcher, "SaveWindowPositions",
                 On => RobloxWatcher.RememberWindowPositions = On);
 
             Button Logs = new Button { Content = "Open folder" };
