@@ -70,6 +70,8 @@ namespace RBX_Alt_Manager.Classes
     ///   1. When the app closes (or the next time it starts), it starts the downloaded copy with -apply-update and exits.
     ///   2. The downloaded copy waits for the old one to exit, copies itself over it, and starts it again if asked to.
     /// The version it replaced is kept as "Roblox Account Manager.backup.exe" until the new one has started.
+    /// If the downloaded copy is opened by hand, it starts the real exe instead, so it never runs as the app and
+    /// never leaves copies of itself ("….update.update.exe", "….update.backup.exe") next to it.
     ///
     /// Only builds made by the release workflow replace themselves. A build made on a PC can check and show the
     /// update log, but is never overwritten.
@@ -637,6 +639,38 @@ namespace RBX_Alt_Manager.Classes
             catch { return false; }
         }
 
+        /// <summary>
+        /// When the downloaded copy ("X.update.exe") is opened by hand instead of being started as the installer, it opens
+        /// "X.exe" and exits; "X.exe" then installs it if it is newer, or deletes it if not.
+        /// Returns true when this process should exit at once. Runs before anything else in Main, like InstallDownloadedUpdate.
+        /// </summary>
+        public static bool StartMainExeInstead(string[] Arguments)
+        {
+            try
+            {
+                string Exe = Environment.ProcessPath;
+
+                if (!CanInstall || string.IsNullOrEmpty(Exe)) return false;
+
+                const string Ending = ".update";
+                string Name = Path.GetFileNameWithoutExtension(Exe);
+
+                if (!Name.EndsWith(Ending, StringComparison.OrdinalIgnoreCase)) return false;
+
+                string MainExe = Path.Combine(Path.GetDirectoryName(Exe), Name.Substring(0, Name.Length - Ending.Length) + ".exe");
+
+                if (!File.Exists(MainExe)) return false;
+
+                ProcessStartInfo Info = new ProcessStartInfo(MainExe) { UseShellExecute = false, WorkingDirectory = Environment.CurrentDirectory };
+
+                foreach (string Argument in Arguments) Info.ArgumentList.Add(Argument);
+
+                using (Process Started = Process.Start(Info))
+                    return Started != null;
+            }
+            catch { return false; }
+        }
+
         private static string[] ForwardedArguments() => Environment.GetCommandLineArgs().Skip(1).Where(Argument => Argument != FailedFlag).ToArray();
 
         private static bool StartInstaller(bool Relaunch, string[] Forward)
@@ -756,7 +790,7 @@ namespace RBX_Alt_Manager.Classes
             return false;
         }
 
-        // Leftovers next to the exe: the backup of the version before, a download that was cut short, and a download that is no longer newer.
+        // Leftovers next to the exe: copies made by a downloaded copy that was run as the app, the backup of the version before, a download that was cut short, and a download that is no longer newer.
         private static void CleanUp()
         {
             string Exe = Environment.ProcessPath;
@@ -766,6 +800,11 @@ namespace RBX_Alt_Manager.Classes
             string Download = StagedPath(Exe);
 
             TryDelete(Download + ".part");
+
+            // Left by older versions when the downloaded copy was run as the app: it updated and backed up itself.
+            TryDelete(Sibling(Exe, ".update.update.exe"));
+            TryDelete(Sibling(Exe, ".update.update.exe.part"));
+            TryDelete(Sibling(Exe, ".update.backup.exe"));
 
             if (!File.Exists(Download) && !File.Exists(BackupPath(Exe))) return;
 

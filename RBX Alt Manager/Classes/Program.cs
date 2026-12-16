@@ -35,7 +35,7 @@ namespace RBX_Alt_Manager
         static void Main(params string[] Arguments)
         {
             // Installing an update comes before everything else: either this copy was started to do it, or one is waiting and goes in now.
-            if (Updater.RunInstaller(Arguments) || Updater.InstallDownloadedUpdate(Arguments)) return;
+            if (Updater.RunInstaller(Arguments) || Updater.StartMainExeInstead(Arguments) || Updater.InstallDownloadedUpdate(Arguments)) return;
 
             // Start-up can show prompts before the main window exists, so the app only ends when told to until that window is up.
             Application App = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
