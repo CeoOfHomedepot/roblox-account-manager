@@ -117,7 +117,7 @@ namespace RBX_Alt_Manager.Classes
                 Built.LowGpuPriority = true;
                 Built.TrimRam = true;
                 Built.TrimIntervalSeconds = 45;
-                Built.WindowMode = PerformanceWindowMode.Resize;
+                Built.WindowSize = PerformanceWindowSize.Custom;
                 Built.WindowWidth = 320;
                 Built.WindowHeight = 240;
                 Built.Mute = true;
@@ -174,6 +174,24 @@ namespace RBX_Alt_Manager.Classes
             return string.Join(" · ", Parts);
         }
 
+        public static string WindowSizeName(PerformanceSettings Settings) => Settings.WindowSize switch
+        {
+            PerformanceWindowSize.Full => "full size",
+            PerformanceWindowSize.Medium => "medium",
+            PerformanceWindowSize.Smallest => "smallest",
+            PerformanceWindowSize.Custom => $"{Settings.WindowWidth}×{Settings.WindowHeight}",
+            _ => null
+        };
+
+        public static string DescribeWindow(PerformanceSettings Settings)
+        {
+            string Size = WindowSizeName(Settings);
+
+            if (Settings.MinimizeWindow) return Size == null ? "minimized" : $"minimized ({Size} when restored)";
+
+            return Size ?? "unchanged";
+        }
+
         /// <summary>Every setting on its own line, for tooltips and the Accounts page's sidebar.</summary>
         public static List<string> Details(PerformanceSettings Settings)
         {
@@ -192,7 +210,7 @@ namespace RBX_Alt_Manager.Classes
                 $"FPS cap: {(Settings.FpsCapOnLaunch ? Settings.FpsCap.ToString() : "Roblox's own")} (applies at launch)",
                 $"Graphics: {(Settings.LowGraphicsOnLaunch ? "lowest" : "unchanged")} (applies at launch)",
                 $"Sound: {(Settings.Mute ? "muted" : "on")}",
-                $"Window: {(Settings.WindowMode == PerformanceWindowMode.Minimize ? "minimized" : Settings.WindowMode == PerformanceWindowMode.Resize ? $"{Settings.WindowWidth}×{Settings.WindowHeight}" : "unchanged")}"
+                $"Window: {DescribeWindow(Settings)}"
             };
 
             if (Settings.TrimRam) Lines.Add($"Frees unused memory every {Settings.TrimIntervalSeconds}s");

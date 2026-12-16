@@ -185,20 +185,27 @@
                             <TextBlock Text="Window and graphics" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" />
 
                             <DockPanel Style="{StaticResource Row}">
-                                <ComboBox x:Name="WindowBox" DockPanel.Dock="Right" Width="170" SelectionChanged="WindowBox_SelectionChanged" ToolTipService.ShowDuration="20000"
-                                          ToolTip="A minimized Roblox window draws almost nothing, which frees the graphics card.&#x0a;A small window draws fewer pixels. Roblox may refuse sizes below its own minimum.&#x0a;The window is changed once, when limits first apply.">
+                                <CheckBox x:Name="MinimizeBox" Content="Minimize the window"
+                                          ToolTip="A minimized Roblox window draws almost nothing, which frees the graphics card.&#x0a;Works together with the size below: the window opens at that size when you restore it.&#x0a;The window is changed once, when limits first apply, so you can still restore it yourself." />
+                            </DockPanel>
+
+                            <DockPanel Style="{StaticResource Row}">
+                                <ComboBox x:Name="SizeBox" DockPanel.Dock="Right" Width="170" SelectionChanged="SizeBox_SelectionChanged" ToolTipService.ShowDuration="20000"
+                                          ToolTip="A smaller window draws fewer pixels, which frees the graphics card.&#x0a;Full size fills the screen the window is on. Medium is 1280 x 720.&#x0a;Smallest is the smallest size Windows and Roblox allow.&#x0a;The window is changed once, when limits first apply, so you can still resize it yourself.">
                                     <ComboBoxItem Content="Leave as it is" />
-                                    <ComboBoxItem Content="Minimize" />
-                                    <ComboBoxItem Content="Resize to" />
+                                    <ComboBoxItem Content="Full size" />
+                                    <ComboBoxItem Content="Medium (1280 x 720)" />
+                                    <ComboBoxItem Content="Smallest possible" />
+                                    <ComboBoxItem Content="Custom..." />
                                 </ComboBox>
-                                <TextBlock Text="Window" Style="{StaticResource FieldLabel}" />
+                                <TextBlock Text="Window size" Style="{StaticResource FieldLabel}" />
                             </DockPanel>
 
                             <DockPanel x:Name="SizeRow" Style="{StaticResource Row}">
                                 <ui:NumberBox x:Name="HeightNumber" DockPanel.Dock="Right" Width="76" Minimum="120" Maximum="4320" Increment="10" />
                                 <TextBlock DockPanel.Dock="Right" Text="x" Style="{StaticResource FieldLabel}" Margin="8,0" />
                                 <ui:NumberBox x:Name="WidthNumber" DockPanel.Dock="Right" Width="76" Minimum="160" Maximum="7680" Increment="10" />
-                                <TextBlock Text="Window size (width x height)" Style="{StaticResource FieldLabel}" />
+                                <TextBlock Text="Custom size (width x height)" Style="{StaticResource FieldLabel}" />
                             </DockPanel>
 
                             <Border Style="{StaticResource Divider}" Margin="0,8,0,8" />

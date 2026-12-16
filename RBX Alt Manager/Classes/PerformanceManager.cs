@@ -623,16 +623,17 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Running.Window == IntPtr.Zero) return;
 
-            string Signature = $"{Wanted.WindowMode}:{Wanted.WindowWidth}x{Wanted.WindowHeight}";
+            string Signature = $"{Wanted.MinimizeWindow}:{Wanted.WindowSize}:{Wanted.WindowWidth}x{Wanted.WindowHeight}";
 
             if (Running.WindowSignature == Signature) return; // done once, so the player can still restore or resize the window
 
             Running.WindowSignature = Signature;
 
-            if (Wanted.WindowMode == PerformanceWindowMode.Minimize)
+            // Sized first, so a window that is also minimized opens at that size when restored.
+            PerformanceLimiter.ResizeWindow(Running.Window, Wanted.WindowSize, Wanted.WindowWidth, Wanted.WindowHeight);
+
+            if (Wanted.MinimizeWindow)
                 PerformanceLimiter.MinimizeWindow(Running.Window);
-            else if (Wanted.WindowMode == PerformanceWindowMode.Resize)
-                PerformanceLimiter.ResizeWindow(Running.Window, Wanted.WindowWidth, Wanted.WindowHeight);
         }
 
         private static void UpdateMute(Instance Running, bool WantMute, DateTime Now)

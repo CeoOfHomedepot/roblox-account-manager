@@ -7,11 +7,25 @@ using System.Linq;
 
 namespace RBX_Alt_Manager.Classes
 {
+    /// <summary>The old single window choice, read from settings saved before Minimize and Size were separate.</summary>
     public enum PerformanceWindowMode
     {
         Unchanged,
         Minimize,
         Resize
+    }
+
+    public enum PerformanceWindowSize
+    {
+        Unchanged,
+        /// <summary>Fills the screen the window is on.</summary>
+        Full,
+        /// <summary>1280×720, or less on a smaller screen.</summary>
+        Medium,
+        /// <summary>The smallest size Windows and Roblox let the window have.</summary>
+        Smallest,
+        /// <summary>WindowWidth × WindowHeight.</summary>
+        Custom
     }
 
     /// <summary>
@@ -48,7 +62,9 @@ namespace RBX_Alt_Manager.Classes
         public bool RestartOnHighRam;
         public int RestartRamMB = 2500;
 
-        public PerformanceWindowMode WindowMode = PerformanceWindowMode.Unchanged;
+        public bool MinimizeWindow;
+        public PerformanceWindowSize WindowSize = PerformanceWindowSize.Unchanged;
+        /// <summary>Used by the Custom size.</summary>
         public int WindowWidth = 320;
         public int WindowHeight = 240;
 
@@ -66,10 +82,21 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Changes whenever any value changes, so a running instance knows to re-apply.</summary>
         public string Signature() => JsonConvert.SerializeObject(this);
 
+        /// <summary>Settings saved before Minimize and Size were separate kept both in one value: turned into the new ones while loading, never written.</summary>
+        [JsonProperty("WindowMode")]
+        private PerformanceWindowMode LegacyWindowMode
+        {
+            set
+            {
+                if (value == PerformanceWindowMode.Minimize) MinimizeWindow = true;
+                else if (value == PerformanceWindowMode.Resize) WindowSize = PerformanceWindowSize.Custom;
+            }
+        }
+
         public void Sanitize()
         {
             if (!Enum.IsDefined(typeof(ProcessPriorityClass), Priority) || Priority == ProcessPriorityClass.RealTime) Priority = ProcessPriorityClass.Normal;
-            if (!Enum.IsDefined(typeof(PerformanceWindowMode), WindowMode)) WindowMode = PerformanceWindowMode.Unchanged;
+            if (!Enum.IsDefined(typeof(PerformanceWindowSize), WindowSize)) WindowSize = PerformanceWindowSize.Unchanged;
 
             ApplyDelaySeconds = Clamp(ApplyDelaySeconds, 0, 600);
             CpuCapPercent = Clamp(CpuCapPercent, 1, 100);
