@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+﻿using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.UI;
@@ -579,15 +579,10 @@ namespace RBX_Alt_Manager
 
             DateTime Asked = DateTime.UtcNow; // Close all Roblox pressed after this means: do not start the game
 
-            if (string.IsNullOrEmpty(BrowserTrackerID))
-            {
-                Random r = new Random();
-
-                BrowserTrackerID = r.Next(100000, 175000).ToString() + r.Next(100000, 900000).ToString(); // oh god this is ugly
-            }
+            EnsureOwnTrackerID();
 
             try { ClientSettingsPatcher.PatchSettings(); } catch (Exception Ex) { Program.Logger.Error($"Failed to patch ClientAppSettings: {Ex}"); }
-            try { PerformanceManager.BeforeLaunch(this, PlaceID, JobID, FollowUser, JoinVIP); } catch (Exception Ex) { Program.Logger.Error($"Failed to prepare Performance Mode for launch: {Ex}"); }
+            try { await PerformanceManager.BeforeLaunch(this, PlaceID, JobID, FollowUser, JoinVIP); } catch (Exception Ex) { Program.Logger.Error($"Failed to prepare Performance Mode for launch: {Ex}"); }
 
             if (!GetCSRFToken(out string Token)) return $"ERROR: Account Session Expired, re-add the account or try again. (Invalid X-CSRF-Token)\n{Token}";
 
@@ -761,6 +756,34 @@ namespace RBX_Alt_Manager
             }
             else
                 return $"ERROR: Roblox would not give {Username} a launch ticket, so the game could not start.\n\nRoblox replied: {TicketFailure}";
+        }
+
+        /// <summary>
+        /// Gives the account a browser tracker id no other account has. Its Roblox instances are told apart by this id,
+        /// so two accounts sharing one (copied or imported account data) had their windows, settings and
+        /// "close last process" mixed up.
+        /// </summary>
+        private void EnsureOwnTrackerID()
+        {
+            List<Account> Others;
+
+            try { Others = AccountManager.AccountsList?.Where(Other => !ReferenceEquals(Other, this) && Other.UserID != UserID).ToList() ?? new List<Account>(); }
+            catch (InvalidOperationException) { Others = new List<Account>(); }
+
+            if (!string.IsNullOrEmpty(BrowserTrackerID) && !Others.Any(Other => Other.BrowserTrackerID == BrowserTrackerID)) return;
+
+            HashSet<string> Taken = new HashSet<string>(Others.Select(Other => Other.BrowserTrackerID).Where(Id => !string.IsNullOrEmpty(Id)));
+            Random r = new Random();
+            string Fresh;
+
+            do Fresh = r.Next(100000, 175000).ToString() + r.Next(100000, 900000).ToString();
+            while (Taken.Contains(Fresh));
+
+            if (!string.IsNullOrEmpty(BrowserTrackerID)) Program.Logger.Info($"{Username} shared its launch id with another account; it has been given its own");
+
+            BrowserTrackerID = Fresh;
+
+            AccountManager.SaveAccounts();
         }
 
         /// <summary>Tells the launch queue it may start the next account once Roblox has a window, has exited, or a minute has passed.</summary>

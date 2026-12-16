@@ -34,6 +34,47 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
+        private const string FpsFlag = "DFIntTaskSchedulerTargetFps";
+
+        /// <summary>
+        /// Gives the next Roblox launch the FPS cap of its account's Performance Mode settings, or puts the player's own value back.
+        /// "Unlock FPS" sets this same flag for every instance, and it wins over the frame-rate cap in Roblox's own settings file,
+        /// so writing only that file was not enough. Like that file, Roblox reads this one once, while starting.
+        /// Call right after <see cref="PatchSettings"/>.
+        /// </summary>
+        /// <param name="Cap">The FPS cap for this launch, or null for none.</param>
+        public static void ApplyPerformanceFps(int? Cap, PerformanceStore Store)
+        {
+            if (Store == null || (Cap == null && !Store.FpsFlagWritten)) return; // never touch the file for someone who does not use the cap
+
+            DirectoryInfo VersionFolder = FindVersionFolder();
+
+            if (VersionFolder == null) return;
+
+            DirectoryInfo SettingsFolder = new DirectoryInfo(Path.Combine(VersionFolder.FullName, "ClientSettings"));
+
+            if (!SettingsFolder.Exists) SettingsFolder.Create();
+
+            string SettingsFN = Path.Combine(SettingsFolder.FullName, "ClientAppSettings.json");
+            string CustomFN = AccountManager.General.Exists("CustomClientSettings") ? AccountManager.General.Get<string>("CustomClientSettings") : string.Empty;
+            bool UsesCustomFile = !string.IsNullOrEmpty(CustomFN) && File.Exists(CustomFN);
+
+            JObject Settings = File.Exists(SettingsFN) && File.ReadAllText(SettingsFN).TryParseJson(out JObject Existing) ? Existing : new JObject();
+
+            if (Cap != null)
+                Settings[FpsFlag] = Cap.Value;
+            else if (UsesCustomFile) { Store.FpsFlagWritten = false; Store.Save(); return; } // PatchSettings has already copied the player's own file back
+            else if (AccountManager.General.Get<bool>("UnlockFPS"))
+                Settings[FpsFlag] = AccountManager.General.Exists("MaxFPSValue") ? AccountManager.General.Get<int>("MaxFPSValue") : 240;
+            else
+                Settings.Remove(FpsFlag);
+
+            File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None));
+
+            Store.FpsFlagWritten = Cap != null;
+            Store.Save();
+        }
+
         /// <summary>
         /// The version folder of the Roblox install that roblox-player: links open, or null.
         /// Roblox leaves old registry entries behind when it updates (roblox\DefaultIcon can name a folder it has since

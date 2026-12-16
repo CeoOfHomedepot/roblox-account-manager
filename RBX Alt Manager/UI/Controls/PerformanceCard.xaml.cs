@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace RBX_Alt_Manager.UI
 {
@@ -57,6 +58,7 @@ namespace RBX_Alt_Manager.UI
 
         private void Edit_Click(object sender, RoutedEventArgs e) => Model.Edit(Window.GetWindow(this));
         private void Automatic_Click(object sender, RoutedEventArgs e) => Model.Reset();
+        private void Restart_Click(object sender, RoutedEventArgs e) => Model.RestartToApply();
     }
 
     /// <summary>
@@ -89,6 +91,13 @@ namespace RBX_Alt_Manager.UI
             {
                 if (!CanMarkMain || value == IsMain) return;
 
+                if (value && !PerformanceActions.ConfirmMain(Targets[0]))
+                {
+                    Ui.Post(() => Refresh(true)); // puts the tick back
+
+                    return;
+                }
+
                 Store.SetMain(Targets[0].UserID, value);
 
                 PerformanceManager.SettingsChanged();
@@ -103,6 +112,17 @@ namespace RBX_Alt_Manager.UI
         /// <summary>A second line for things the status cannot say, or null to leave it out.</summary>
         public string Note { get; private set; }
 
+        /// <summary>Every limit the selected account gets, one per line; for several accounts, which of them is on which preset.</summary>
+        public string Breakdown { get; private set; }
+
+        /// <summary>The preset's badge colour, so the sidebar matches the Performance page.</summary>
+        public Brush Badge { get; private set; } = PresetColors.For(PerformancePreset.Off);
+
+        public string PresetName { get; private set; }
+
+        /// <summary>A selected account's running Roblox started with an FPS cap or graphics level that has since changed.</summary>
+        public bool NeedsRestart { get; private set; }
+
         public void Show(IEnumerable<Account> Accounts)
         {
             Targets = Accounts?.ToList() ?? new List<Account>();
@@ -113,30 +133,66 @@ namespace RBX_Alt_Manager.UI
         /// <summary>Re-reads the store. Bound controls are only told when something they show has changed.</summary>
         public void Refresh(bool Force = false)
         {
-            string Line = "Select an account to choose its preset.", Extra = null;
+            string Line = "Select an account to choose its preset.", Extra = null, Detail = null, Name = null;
+            PerformancePreset Shown = PerformancePreset.Off;
+            bool Restart = false;
 
             if (Store == null) Line = "Performance Mode is not available.";
-            else if (Targets.Count == 1) Describe(Targets[0], out Line, out Extra);
-            else if (Targets.Count > 1)
+            else if (Targets.Count > 0)
             {
-                List<PerformancePreset> Used = Targets.Select(Target => Store.GetPreset(Target.UserID)).Distinct().ToList();
+                HashSet<long> Ids = new HashSet<long>(Targets.Select(Target => Target.UserID));
 
-                Line = Used.Count == 1 ? $"{Targets.Count} accounts: {PerformancePresets.Name(Used[0])}" : $"{Targets.Count} accounts on different presets";
-                Extra = "Picking a preset sets it for all of them.";
+                Restart = PerformanceManager.Snapshot().Any(Instance => !Instance.Unmatched && Ids.Contains(Instance.UserID) && Instance.NeedsRestart);
             }
 
-            string State = Store == null ? Line : $"{Line}|{PerformanceManager.BackgroundRunning}|{Extra}|{CanReset}|{IsMain}|{string.Join(",", Targets.Select(Target => (int)Store.GetPreset(Target.UserID)))}";
+            if (Store != null && Targets.Count == 1)
+            {
+                Describe(Targets[0], out Line, out Extra, out Detail);
+
+                Shown = Store.GetPreset(Targets[0].UserID);
+                Name = PresetLabel(Targets[0]);
+            }
+            else if (Store != null && Targets.Count > 1)
+            {
+                List<IGrouping<PerformancePreset, Account>> Used = Targets.GroupBy(Target => Store.GetPreset(Target.UserID)).OrderBy(Group => PerformanceGroup.ForPreset(Group.Key).Order).ToList();
+
+                Line = Used.Count == 1 ? $"{Targets.Count} accounts, all on {PerformancePresets.Name(Used[0].Key)}" : $"{Targets.Count} accounts on {Used.Count} different presets";
+                Extra = "Picking a preset sets it for all of them.";
+
+                // Who is on what, so settings meant for some of them are not given to the others by mistake.
+                Detail = string.Join("\n", Used.Select(Group =>
+                    $"{PerformancePresets.Name(Group.Key)} ({Group.Count()}): {string.Join(", ", Group.Select(PerformanceActions.DisplayName).Take(6))}{(Group.Count() > 6 ? $" and {Group.Count() - 6} more" : "")}"));
+
+                if (Used.Count == 1) { Shown = Used[0].Key; Name = PerformancePresets.Name(Shown); }
+                else Name = "Mixed";
+            }
+
+            string State = Store == null ? Line : $"{Line}|{PerformanceManager.BackgroundRunning}|{Extra}|{Detail}|{Restart}|{CanReset}|{IsMain}|{string.Join(",", Targets.Select(Target => (int)Store.GetPreset(Target.UserID)))}";
 
             if (!Force && State == LastState) return;
 
             LastState = State;
             Status = Line;
             Note = Extra;
+            Breakdown = Detail;
+            PresetName = Name;
+            Badge = Name == "Mixed" ? PresetColors.For(PerformancePreset.Off) : PresetColors.For(Shown);
+            NeedsRestart = Restart;
 
             PropertyChanged?.Invoke(this, Everything);
         }
 
-        private void Describe(Account Target, out string Line, out string Extra)
+        private string PresetLabel(Account Target)
+        {
+            PerformancePreset Preset = Store.GetPreset(Target.UserID);
+
+            if (Store.IsMain(Target.UserID) && Preset == PerformancePreset.Main) return "Main account";
+            if (Preset == PerformancePreset.Background && Store.IsAutomatic(Target.UserID)) return "Background (automatic)";
+
+            return PerformancePresets.Name(Preset);
+        }
+
+        private void Describe(Account Target, out string Line, out string Extra, out string Detail)
         {
             PerformancePreset Preset = Store.GetPreset(Target.UserID);
             // The main preset only keeps off the background cores while something is running on them, and the line says which it is doing now.
@@ -149,14 +205,19 @@ namespace RBX_Alt_Manager.UI
 
             Extra = null;
 
+            Detail = Preset == PerformancePreset.Off
+                ? "Once turned on it would use:\n" + string.Join("\n", PerformancePresets.Details(Store.GetSettings(Target.UserID)))
+                : string.Join("\n", PerformancePresets.Details(Settings));
+
+            if (Automatic) Extra = $"On Background because {PerformanceActions.DisplayName(Target)} has no preset of its own and another account is marked as main. Pick a preset to change that.";
+
             List<PerformanceInstanceInfo> Running = PerformanceManager.Snapshot().Where(Instance => Instance.UserID == Target.UserID).ToList();
 
             if (Running.Count > 0)
             {
-                Extra = $"Running (PID {string.Join(", ", Running.Select(Instance => Instance.Pid))}): {string.Join(" | ", Running.Select(Instance => Instance.Status).Distinct())}.";
+                string RunningLine = $"Running (PID {string.Join(", ", Running.Select(Instance => Instance.Pid))}): {string.Join(" | ", Running.Select(Instance => Instance.Status).Distinct())}.";
 
-                if (Settings != null && (Settings.FpsCapOnLaunch || Settings.LowGraphicsOnLaunch))
-                    Extra += " A changed FPS cap or graphics level applies at its next launch.";
+                Extra = Extra == null ? RunningLine : $"{Extra} {RunningLine}";
             }
 
             if (Preset == PerformancePreset.Main && Settings != null && !Settings.LimitCores && PerformancePresets.CoreCount >= 2)
@@ -192,6 +253,11 @@ namespace RBX_Alt_Manager.UI
         public void Edit(Window Owner)
         {
             if (HasSelection) PerformanceActions.EditAccounts(Targets.ToList(), Owner, true);
+        }
+
+        public void RestartToApply()
+        {
+            if (HasSelection) PerformanceActions.RestartToApply(Targets.ToList(), true);
         }
 
         public void Reset()

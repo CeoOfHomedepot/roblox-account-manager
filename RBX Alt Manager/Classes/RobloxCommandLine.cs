@@ -10,7 +10,7 @@ namespace RBX_Alt_Manager.Classes
     /// </summary>
     public static class RobloxCommandLine
     {
-        private static readonly Regex TrackerPattern = new Regex(@"browsertrackerid:(\d+)|(?:^|\s)-b (\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex TrackerPattern = new Regex(@"browsertrackerid[:= ](\d+)|(?:^|\s)-b (\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         /// <summary>The browser tracker id the instance was launched with, or null when there is none.</summary>
         public static string GetTrackerId(string CommandLine)

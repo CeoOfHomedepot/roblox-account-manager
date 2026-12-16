@@ -121,6 +121,8 @@ namespace RBX_Alt_Manager.Classes
         public bool CloseLeftoverCrashHandlers;
         /// <summary>Set once the mute option has been used, see PerformanceManager.UpdateMute.</summary>
         public bool MuteUsed;
+        /// <summary>Set while ClientAppSettings.json holds an FPS target written for a Performance Mode launch, so the next launch without a cap puts the player's own value back.</summary>
+        public bool FpsFlagWritten;
 
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public SavedGraphics NormalGraphics;
         /// <summary>Values we wrote for Performance Mode launches, so they are never mistaken for the player's own.</summary>

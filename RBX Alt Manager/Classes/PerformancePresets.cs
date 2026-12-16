@@ -173,5 +173,35 @@ namespace RBX_Alt_Manager.Classes
 
             return string.Join(" · ", Parts);
         }
+
+        /// <summary>Every setting on its own line, for tooltips and the Accounts page's sidebar.</summary>
+        public static List<string> Details(PerformanceSettings Settings)
+        {
+            if (Settings == null) return new List<string> { "No limits: Roblox runs the way Windows normally runs it." };
+
+            int Cores = Settings.LimitCores ? Count(Settings.CoreMask) : CoreCount;
+
+            List<string> Lines = new List<string>
+            {
+                $"CPU priority: {PriorityName(Settings.Priority)}",
+                $"Cores: {(Cores >= CoreCount ? "all" : $"{Cores} of {CoreCount}")}",
+                $"CPU cap: {(Settings.CpuCapEnabled && Settings.CpuCapPercent < 100 ? $"{Settings.CpuCapPercent}% of the PC" : "none")}",
+                $"Efficiency mode: {(Settings.EfficiencyMode ? "on" : "off")}",
+                $"GPU priority: {(Settings.LowGpuPriority ? "low" : "normal")}",
+                $"Memory and disk priority: {(Settings.LowMemoryPriority || Settings.LowIoPriority ? "low" : "normal")}",
+                $"FPS cap: {(Settings.FpsCapOnLaunch ? Settings.FpsCap.ToString() : "Roblox's own")} (applies at launch)",
+                $"Graphics: {(Settings.LowGraphicsOnLaunch ? "lowest" : "unchanged")} (applies at launch)",
+                $"Sound: {(Settings.Mute ? "muted" : "on")}",
+                $"Window: {(Settings.WindowMode == PerformanceWindowMode.Minimize ? "minimized" : Settings.WindowMode == PerformanceWindowMode.Resize ? $"{Settings.WindowWidth}×{Settings.WindowHeight}" : "unchanged")}"
+            };
+
+            if (Settings.TrimRam) Lines.Add($"Frees unused memory every {Settings.TrimIntervalSeconds}s");
+            if (Settings.HardRamLimit) Lines.Add($"Memory limit: {Settings.HardRamLimitMB:N0} MB");
+            if (Settings.RestartOnHighRam) Lines.Add($"Restarts above {Settings.RestartRamMB:N0} MB");
+            if (Settings.PauseWhileFocused) Lines.Add("Limits lifted while its window is in use");
+            if (Settings.ApplyDelaySeconds > 0) Lines.Add($"Limits start {Settings.ApplyDelaySeconds}s after launch");
+
+            return Lines;
+        }
     }
 }
