@@ -621,18 +621,38 @@ namespace RBX_Alt_Manager
 
             DateTime Asked = DateTime.UtcNow; // Close all Roblox pressed after this means: do not start the game
 
+            Stopwatch Timing = Stopwatch.StartNew(); // logged once Roblox has a window, to show where a slow launch spent its time
+            List<string> Steps = new List<string>();
+            long Mark = 0;
+
+            void Step(string Name)
+            {
+                long Now = Timing.ElapsedMilliseconds;
+                Steps.Add($"{Name} {Now - Mark} ms");
+                Mark = Now;
+            }
+
             EnsureOwnTrackerID();
 
             try { ClientSettingsPatcher.PatchSettings(); } catch (Exception Ex) { Program.Logger.Error($"Failed to patch ClientAppSettings: {Ex}"); }
             try { await PerformanceManager.BeforeLaunch(this, PlaceID, JobID, FollowUser, JoinVIP); } catch (Exception Ex) { Program.Logger.Error($"Failed to prepare Performance Mode for launch: {Ex}"); }
 
+            Step("settings");
+
             if (!GetCSRFToken(out string Token)) return $"ERROR: Account Session Expired, re-add the account or try again. (Invalid X-CSRF-Token)\n{Token}";
 
+            Step("security token");
+
             if (AccountManager.ShuffleJobID && string.IsNullOrEmpty(JobID))
+            {
                 JobID = await Utilities.GetRandomJobId(PlaceID);
+                Step("shuffle server");
+            }
 
             if (GetAuthTicket(out string Ticket, out string TicketFailure, Token))
             {
+                Step("launch ticket");
+
                 if (AccountManager.General.Get<bool>("AutoCloseLastProcess"))
                 {
                     try
@@ -764,6 +784,8 @@ namespace RBX_Alt_Manager
                 {
                     if (AccountManager.ClosedAllAt >= Asked) return "ERROR: Stopped by Close all Roblox";
 
+                    Step("close last process / private server");
+
                     await Task.Run(() => // prevents roblox launcher hanging our main process
                     {
                         try
@@ -778,11 +800,19 @@ namespace RBX_Alt_Manager
                                 LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{(string.IsNullOrEmpty(JobID) ? "" : "Job")}&browserTrackerId={BrowserTrackerID}&placeId={PlaceID}{(string.IsNullOrEmpty(JobID) ? "" : ("&gameId=" + JobID))}&isPlayTogetherGame=false{(AccountManager.IsTeleport ? "&isTeleport=true" : "")}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
                             Process Launcher = Process.Start(LaunchInfo);
 
+                            Step("start Roblox");
+
                             // The roblox-player: link is handled by RobloxPlayerBeta.exe itself, so the process started here is
                             // usually the game, which runs until it is closed. Waiting for it to exit held up every other
                             // account, whatever the join delay was. The next account (with "wait for Roblox" joining) may go
                             // once this one's window is up, or after a minute at most.
-                            _ = Task.Run(() => SignalWhenStarted(Launcher, Turn));
+                            string Name = Username;
+
+                            _ = Task.Run(() => SignalWhenStarted(Launcher, Turn, Window =>
+                            {
+                                Steps.Add($"{(Window ? "Roblox window" : "Roblox, no window seen")} {Timing.ElapsedMilliseconds - Mark} ms");
+                                Program.Logger.Info($"Launch timing for {Name}: {Timing.ElapsedMilliseconds} ms in all ({string.Join(", ", Steps)})");
+                            }));
                             _ = Task.Run(AdjustWindowPosition);
                         }
                         catch (Exception x)
@@ -829,8 +859,10 @@ namespace RBX_Alt_Manager
         }
 
         /// <summary>Tells the launch queue it may start the next account once Roblox has a window, has exited, or a minute has passed.</summary>
-        private static async Task SignalWhenStarted(Process Launcher, int Turn)
+        private static async Task SignalWhenStarted(Process Launcher, int Turn, Action<bool> Started = null)
         {
+            bool Window = false;
+
             try
             {
                 DateTime Ends = DateTime.Now.AddMinutes(1);
@@ -839,9 +871,10 @@ namespace RBX_Alt_Manager
                 {
                     Launcher.Refresh();
 
-                    if (Launcher.HasExited || Launcher.MainWindowHandle != IntPtr.Zero) break;
+                    if (Launcher.HasExited) break;
+                    if (Launcher.MainWindowHandle != IntPtr.Zero) { Window = true; break; }
 
-                    await Task.Delay(250);
+                    await Task.Delay(100);
                 }
             }
             catch { } // the process may already be gone
@@ -849,6 +882,8 @@ namespace RBX_Alt_Manager
             {
                 Launcher?.Dispose();
                 AccountManager.Instance.NextAccount(Turn);
+
+                try { Started?.Invoke(Window); } catch { }
             }
         }
 
