@@ -4,6 +4,7 @@ using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.UI;
 using RestSharp;
 using System;
+using System.Threading;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -132,6 +133,39 @@ namespace RBX_Alt_Manager
 
         public RestRequest MakeRequest(string url, Method method = Method.Get) => NeedsLogin ? new RestRequest(url, method) : new RestRequest(url, method).AddCookie(".ROBLOSECURITY", SecurityToken, "/", ".roblox.com");
 
+        /// <summary>
+        /// Sends an authentication request, and sends it again when Roblox says "too many requests" (429), has a
+        /// server error (5xx) or cannot be reached. Launching many accounts in a row asks for a token and a ticket for
+        /// each, and Roblox's rate limit used to fail some of them with an HTTP error. Off the interface thread it waits
+        /// 1, 2 then 4 seconds (or what Roblox's Retry-After asks, at most 10); on the interface thread it does not wait.
+        /// </summary>
+        private RestResponse ExecuteRetrying(RestRequest Request, string What)
+        {
+            int Tries = Ui.Dispatcher?.CheckAccess() == true ? 1 : 4;
+
+            for (int Attempt = 1; ; Attempt++)
+            {
+                RestResponse Response = AccountManager.AuthClient.Execute(Request);
+                int Status = (int)Response.StatusCode;
+                bool Transient = Status == 429 || Status >= 500 || Status == 0 || Response.ErrorException != null;
+
+                if (!Transient || Attempt >= Tries) return Response;
+
+                TimeSpan Wait = TimeSpan.FromSeconds(1 << (Attempt - 1));
+                string RetryAfter = Response.Headers?.FirstOrDefault(x => string.Equals(x.Name, "Retry-After", StringComparison.OrdinalIgnoreCase))?.Value as string;
+
+                if (int.TryParse(RetryAfter, out int Seconds) && Seconds > 0) Wait = TimeSpan.FromSeconds(Math.Min(Seconds, 10));
+
+                Wait += TimeSpan.FromMilliseconds(Retries.Next(0, 400)); // accounts that hit the limit together do not all come back together
+
+                Program.Logger.Info($"Roblox answered {(Status == 0 ? Response.ErrorException?.Message : Status.ToString())} when {Username} asked for {What}; trying again in {Wait.TotalSeconds:0.#}s ({Attempt} of {Tries - 1})");
+
+                Thread.Sleep(Wait);
+            }
+        }
+
+        private static readonly Random Retries = new Random();
+
         public bool GetAuthTicket(out string Ticket) => GetAuthTicket(out Ticket, out _);
 
         /// <summary>Asks Roblox for a one-time launch ticket. On failure, Failure holds Roblox's reply so the user sees why.</summary>
@@ -158,7 +192,7 @@ namespace RBX_Alt_Manager
                     .AddHeader("User-Agent", Http.UserAgent)
                     .AddStringBody("{}", ContentType.Json);
 
-                RestResponse response = AccountManager.AuthClient.Execute(request);
+                RestResponse response = ExecuteRetrying(request, "the launch ticket");
 
                 string Header(string Name) => response.Headers?.FirstOrDefault(x => string.Equals(x.Name, Name, StringComparison.OrdinalIgnoreCase))?.Value as string;
 
@@ -204,7 +238,7 @@ namespace RBX_Alt_Manager
 
             RestRequest request = MakeRequest("v1/authentication-ticket/", Method.Post).AddHeader("Referer", "https://www.roblox.com/games/4924922222/Brookhaven-RP");
 
-            RestResponse response = AccountManager.AuthClient.Execute(request);
+            RestResponse response = ExecuteRetrying(request, "a security token");
 
             if (response.StatusCode != HttpStatusCode.Forbidden)
             {
