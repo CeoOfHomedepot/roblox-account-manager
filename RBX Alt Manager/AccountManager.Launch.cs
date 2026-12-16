@@ -188,6 +188,10 @@ namespace RBX_Alt_Manager
                         if (!string.IsNullOrEmpty(account.GetField("SavedJobId"))) JobId = account.GetField("SavedJobId");
                     }
 
+                    await WaitForRobloxUpdate(Token, Index, Count);
+
+                    if (Token.IsCancellationRequested) break;
+
                     Progress.Report(Token, Index + 0.4, Count == 1 ? "Starting Roblox…" : $"{Index + 1} of {Count}  ·  starting {DisplayName(account)}");
 
                     string Result;
@@ -258,6 +262,45 @@ namespace RBX_Alt_Manager
             // One account failing is worth a message of its own, as it always was; several are listed on the progress card.
             if (Count == 1 && FailedInFull.Count == 1)
                 MessageBox.Show(FailedInFull[0].Substring(FailedInFull[0].IndexOf('\n') + 1), "Could not start " + Who, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        /// <summary>The longest a launch waits for Roblox to finish updating before it starts the next account anyway.</summary>
+        private static readonly TimeSpan LongestRobloxUpdate = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// Waits while Roblox's own installer is running. When a new Roblox version is out, the first account's Roblox
+        /// hands its launch to RobloxPlayerInstaller and closes, which let the next account go at once; its Roblox then
+        /// started a second installer, which stopped with "another RobloxPlayerInstaller is running" and that account
+        /// never joined. The installer starts the waiting account's game itself once it is done.
+        /// </summary>
+        private async Task WaitForRobloxUpdate(CancellationTokenSource Token, int Index, int Count)
+        {
+            if (!RobloxIsUpdating()) return;
+
+            Program.Logger.Info("Roblox is updating: waiting for its installer to finish before starting the next account");
+
+            System.Diagnostics.Stopwatch Waited = System.Diagnostics.Stopwatch.StartNew();
+            string Where = Count == 1 ? string.Empty : $"{Index} of {Count} started  ·  ";
+
+            while (!Token.IsCancellationRequested && Waited.Elapsed < LongestRobloxUpdate && RobloxIsUpdating())
+            {
+                Progress.Report(Token, Index, $"{Where}Roblox is updating, the next account starts once it is done ({(int)Waited.Elapsed.TotalSeconds}s)");
+
+                await Task.Delay(500);
+            }
+
+            if (Waited.Elapsed >= LongestRobloxUpdate) Program.Logger.Warn($"Roblox's installer was still running after {LongestRobloxUpdate.TotalMinutes} minutes; launching anyway");
+            else
+                await Task.Delay(MinimumJoinGap); // the updated Roblox is starting the game it was asked for; let it get going first
+        }
+
+        private static bool RobloxIsUpdating()
+        {
+            System.Diagnostics.Process[] Installers = System.Diagnostics.Process.GetProcessesByName("RobloxPlayerInstaller");
+
+            foreach (System.Diagnostics.Process Installer in Installers) Installer.Dispose();
+
+            return Installers.Length > 0;
         }
 
         /// <summary>
