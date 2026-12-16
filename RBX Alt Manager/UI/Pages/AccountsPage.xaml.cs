@@ -976,18 +976,19 @@ namespace RBX_Alt_Manager.UI
             Point At = AccountsView.PointFromScreen(new Point(Cursor.X, Cursor.Y));
             Rect Shown = Viewport();
 
-            if (At.X < Shown.Left - 40 || At.X > Shown.Right + 40) { AutoScrollPending = 0; return; } // off to the side: the drag is going elsewhere
+            if (At.X < Shown.Left - 300 || At.X > Shown.Right + 300) { AutoScrollPending = 0; return; } // far off to the side: the drag is going elsewhere
 
             double Zone = Math.Min(80, Shown.Height / 4), Depth = 0;
 
             if (At.Y < Shown.Top + Zone) Depth = -(Shown.Top + Zone - At.Y) / Zone;
             else if (At.Y > Shown.Bottom - Zone) Depth = (At.Y - (Shown.Bottom - Zone)) / Zone;
 
-            if (Depth == 0 || At.Y < Shown.Top - 120 || At.Y > Shown.Bottom + 120) { AutoScrollPending = 0; return; }
+            if (Depth == 0) { AutoScrollPending = 0; return; }
 
-            Depth = Math.Max(-2, Math.Min(2, Depth));
+            // It keeps going however far above or below the list the pointer goes; past the edge it only stops getting faster.
+            Depth = Math.Max(-3, Math.Min(3, Depth));
 
-            double Pixels = Math.Sign(Depth) * (10 + 40 * Math.Abs(Depth) * Math.Abs(Depth)); // per tick (30 ms): about 1600 pixels a second at the edge, more past it
+            double Pixels = Math.Sign(Depth) * (20 + 60 * Math.Abs(Depth) * Math.Abs(Depth)); // per tick (30 ms): about 2700 pixels a second at the edge, up to about 18000 far past it
             double Before = Scroller.VerticalOffset;
 
             if (Scroller.CanContentScroll)
