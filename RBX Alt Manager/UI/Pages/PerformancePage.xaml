@@ -53,6 +53,7 @@
         <Border Grid.Row="3" Style="{StaticResource Card}" Padding="4">
             <Grid>
                 <ListView x:Name="InstanceList" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended"
+                          VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                           SizeChanged="InstanceList_SizeChanged" MouseDoubleClick="InstanceList_MouseDoubleClick">
                     <ListView.View>
                         <GridView x:Name="Columns" AllowsColumnReorder="False">
