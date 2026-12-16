@@ -147,7 +147,10 @@ namespace RBX_Alt_Manager
             {
                 RestResponse Response = AccountManager.AuthClient.Execute(Request);
                 int Status = (int)Response.StatusCode;
-                bool Transient = Status == 429 || Status >= 500 || Status == 0 || Response.ErrorException != null;
+                // Only "too many requests", a server error or no answer at all is worth asking again. Any other reply is Roblox's
+                // answer: the security token in particular always comes back with a 403, and RestSharp sets ErrorException
+                // for every reply that is not a success, so retrying on that made each launch wait about 15 seconds.
+                bool Transient = Status == 429 || Status >= 500 || Status == 0;
 
                 if (!Transient || Attempt >= Tries) return Response;
 
@@ -169,11 +172,16 @@ namespace RBX_Alt_Manager
         public bool GetAuthTicket(out string Ticket) => GetAuthTicket(out Ticket, out _);
 
         /// <summary>Asks Roblox for a one-time launch ticket. On failure, Failure holds Roblox's reply so the user sees why.</summary>
-        public bool GetAuthTicket(out string Ticket, out string Failure)
+        public bool GetAuthTicket(out string Ticket, out string Failure) => GetAuthTicket(out Ticket, out Failure, null);
+
+        /// <summary>As GetAuthTicket, using a security token the caller has just fetched instead of asking Roblox for another.</summary>
+        private bool GetAuthTicket(out string Ticket, out string Failure, string KnownToken)
         {
             Ticket = string.Empty;
 
-            if (!GetCSRFToken(out string Token))
+            string Token = KnownToken;
+
+            if (string.IsNullOrEmpty(Token) && !GetCSRFToken(out Token))
             {
                 Failure = Token;
                 return false;
@@ -623,7 +631,7 @@ namespace RBX_Alt_Manager
             if (AccountManager.ShuffleJobID && string.IsNullOrEmpty(JobID))
                 JobID = await Utilities.GetRandomJobId(PlaceID);
 
-            if (GetAuthTicket(out string Ticket, out string TicketFailure))
+            if (GetAuthTicket(out string Ticket, out string TicketFailure, Token))
             {
                 if (AccountManager.General.Get<bool>("AutoCloseLastProcess"))
                 {
