@@ -978,7 +978,7 @@ namespace RBX_Alt_Manager.UI
 
             if (At.X < Shown.Left - 40 || At.X > Shown.Right + 40) { AutoScrollPending = 0; return; } // off to the side: the drag is going elsewhere
 
-            double Zone = Math.Min(56, Shown.Height / 4), Depth = 0;
+            double Zone = Math.Min(80, Shown.Height / 4), Depth = 0;
 
             if (At.Y < Shown.Top + Zone) Depth = -(Shown.Top + Zone - At.Y) / Zone;
             else if (At.Y > Shown.Bottom - Zone) Depth = (At.Y - (Shown.Bottom - Zone)) / Zone;
@@ -987,7 +987,7 @@ namespace RBX_Alt_Manager.UI
 
             Depth = Math.Max(-2, Math.Min(2, Depth));
 
-            double Pixels = Math.Sign(Depth) * (3 + 16 * Math.Abs(Depth) * Math.Abs(Depth)); // per tick; up to about 2000 pixels a second past the edge
+            double Pixels = Math.Sign(Depth) * (10 + 40 * Math.Abs(Depth) * Math.Abs(Depth)); // per tick (30 ms): about 1600 pixels a second at the edge, more past it
             double Before = Scroller.VerticalOffset;
 
             if (Scroller.CanContentScroll)
