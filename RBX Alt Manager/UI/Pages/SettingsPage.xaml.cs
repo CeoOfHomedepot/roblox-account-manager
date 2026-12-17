@@ -487,7 +487,14 @@ namespace RBX_Alt_Manager.UI
                 "Settings, logins and installed versions are kept." +
                 (RobloxCache.RobloxIsRunning() ? "\n\nRoblox is open: files it is using are skipped. Close Roblox first to clear everything." : ""),
                 RobloxCache.ClearCache, "cache files");
-            Row(Other, "Roblox cache", "Frees disk space and can fix games that load broken textures or sounds.", ClearCache);
+            Row(Other, "Roblox cache", "Frees disk space, can fix games that load broken textures or sounds, and may improve performance slightly.", ClearCache);
+
+            Toggle(Other, "Tell me when the cache is large", "Shows a card in the sidebar offering to clear the cache once it grows past the size below.", General, "CacheWarning", On =>
+            {
+                if (On) MainWindow.Instance?.CheckCacheSize();
+                else MainWindow.Instance?.HideCacheNotice();
+            });
+            Number(Other, "Large means more than (MB)", null, General, "CacheWarningMB", 256, 102400, 2048);
         }
 
         /// <summary>Asks, then runs a clear on a background thread and says what it freed.</summary>
@@ -509,6 +516,7 @@ namespace RBX_Alt_Manager.UI
                 if (R.FilesSkipped > 0) Message += $"\n\n{R.FilesSkipped} files are in use and were kept. Close Roblox and clear again to remove them.";
 
                 Program.Logger.Info($"{Title}: deleted {R.FilesDeleted} files ({R.BytesFreed} bytes), skipped {R.FilesSkipped}");
+                if (Clear == RobloxCache.ClearCache) MainWindow.Instance?.HideCacheNotice();
                 MessageBox.Show(Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception x)

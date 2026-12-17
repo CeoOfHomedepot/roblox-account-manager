@@ -113,6 +113,8 @@ namespace RBX_Alt_Manager
             if (!General.Exists("SavePasswords")) General.Set("SavePasswords", "true");
             if (!General.Exists("ServerRegionFormat")) General.Set("ServerRegionFormat", "<city>, <countryCode>", "Visit http://ip-api.com/json/1.1.1.1 to see available format options");
             if (!General.Exists("MaxRecentGames")) General.Set("MaxRecentGames", "8");
+            if (!General.Exists("CacheWarning")) General.Set("CacheWarning", "true");
+            if (!General.Exists("CacheWarningMB")) General.Set("CacheWarningMB", "2048");
             if (!General.Exists("ShuffleChoosesLowestServer")) General.Set("ShuffleChoosesLowestServer", "false");
             if (!General.Exists("ShufflePageCount")) General.Set("ShufflePageCount", "5");
             if (!General.Exists("IPApiLink")) General.Set("IPApiLink", "http://ip-api.com/json/<ip>");

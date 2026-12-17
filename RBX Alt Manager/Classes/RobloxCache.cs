@@ -51,6 +51,31 @@ namespace RBX_Alt_Manager.Classes
             return Any;
         }
 
+        /// <summary>The total size of the cache in bytes. Unreadable files are left out.</summary>
+        public static long MeasureCache() => MeasureCache(LocalRoblox, TempRoblox);
+
+        public static long MeasureCache(string Local, string Temp)
+        {
+            long Total = 0;
+            EnumerationOptions All = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+
+            foreach (string Folder in CacheFolders(Local, Temp))
+            {
+                if (!Directory.Exists(Folder)) continue;
+
+                try { foreach (FileInfo Info in new DirectoryInfo(Folder).EnumerateFiles("*", All)) Total += Info.Length; }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { }
+            }
+
+            foreach (string File in CacheFiles(Local))
+            {
+                try { FileInfo Info = new FileInfo(File); if (Info.Exists) Total += Info.Length; }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { }
+            }
+
+            return Total;
+        }
+
         public static Result ClearCache() => ClearCache(LocalRoblox, TempRoblox);
 
         public static Result ClearCache(string Local, string Temp)
