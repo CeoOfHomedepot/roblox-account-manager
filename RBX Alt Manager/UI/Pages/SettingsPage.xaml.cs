@@ -463,15 +463,63 @@ namespace RBX_Alt_Manager.UI
             Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time. Not used while a window layout is on (Settings, Launching).", Watcher, "SaveWindowPositions",
                 On => RobloxWatcher.RememberWindowPositions = On);
 
+            StackPanel LogButtons = new StackPanel { Orientation = Orientation.Horizontal };
             Button Logs = new Button { Content = "Open folder" };
+            Button ClearLogs = new Button { Content = "Clear", Margin = new Thickness(8, 0, 0, 0) };
+            LogButtons.Children.Add(Logs);
+            LogButtons.Children.Add(ClearLogs);
+
             Logs.Click += (s, e) =>
             {
-                string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "logs");
+                string Folder = RobloxCache.LogsFolder;
 
                 if (Directory.Exists(Folder)) Process.Start("explorer.exe", $"\"{Folder}\"");
                 else MessageBox.Show("Roblox has not written any logs on this PC yet.", "Roblox Watcher", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
-            Row(Other, "Roblox logs", "The log files the watcher reads.", Logs);
+            ClearLogs.Click += (s, e) => RunClear(ClearLogs, "Clear Roblox logs",
+                "Delete Roblox's log files?\n\nLogs of Roblox windows that are still open are kept.",
+                RobloxCache.ClearLogs, "log files");
+            Row(Other, "Roblox logs", "The log files the watcher reads.", LogButtons);
+
+            Button ClearCache = new Button { Content = "Clear" };
+            ClearCache.Click += (s, e) => RunClear(ClearCache, "Clear Roblox cache",
+                "Delete Roblox's cache (downloaded game assets, sounds and images)?\n\nRoblox downloads them again when needed, so the next game may load slower. " +
+                "Settings, logins and installed versions are kept." +
+                (RobloxCache.RobloxIsRunning() ? "\n\nRoblox is open: files it is using are skipped. Close Roblox first to clear everything." : ""),
+                RobloxCache.ClearCache, "cache files");
+            Row(Other, "Roblox cache", "Frees disk space and can fix games that load broken textures or sounds.", ClearCache);
+        }
+
+        /// <summary>Asks, then runs a clear on a background thread and says what it freed.</summary>
+        private static async void RunClear(Button Source, string Title, string Question, Func<RobloxCache.Result> Clear, string What)
+        {
+            if (MessageBox.Show(Question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            object Content = Source.Content;
+            Source.IsEnabled = false;
+            Source.Content = "Clearing...";
+
+            try
+            {
+                RobloxCache.Result R = await System.Threading.Tasks.Task.Run(Clear);
+
+                string Message = R.FilesDeleted == 0 && R.FilesSkipped == 0
+                    ? $"There were no {What} to delete."
+                    : $"Deleted {R.FilesDeleted} {What}, freeing {RobloxCache.FormatSize(R.BytesFreed)}.";
+                if (R.FilesSkipped > 0) Message += $"\n\n{R.FilesSkipped} files are in use and were kept. Close Roblox and clear again to remove them.";
+
+                Program.Logger.Info($"{Title}: deleted {R.FilesDeleted} files ({R.BytesFreed} bytes), skipped {R.FilesSkipped}");
+                MessageBox.Show(Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception x)
+            {
+                MessageBox.Show($"That did not work.\n\n{x.Message}", Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Source.Content = Content;
+                Source.IsEnabled = true;
+            }
         }
 
         private void BuildDeveloper(StackPanel Body)
