@@ -178,8 +178,8 @@ server for the number that matters there.
 
 ## Not done yet
 
-* Choosing paths. The client uses the paths its configuration lists; measuring every entry and exit and picking
-  the best two before a session is the next phase.
+* Measuring the last leg. The client now picks its exit and paths from continuous measurements of every hop
+  between itself and the exits, but nothing measures from an exit to the game server.
 * Nothing has been run on a real server or carried real game traffic. CI runs `install.sh` on a GitHub runner
   with real systemd (first install, reload, withdrawing a token, installing again, refreshing the ranges); the
   firewall step found no ufw or firewalld there, so opening the port is untested. `deploy.ps1` has only been

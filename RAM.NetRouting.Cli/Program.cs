@@ -48,6 +48,9 @@ namespace RAM.NetRouting.Cli
         --relay <file>     Your own relays (ram-relayd, see relay-server/README.md). The file is JSON and
                            holds your token, so keep it in relay-secrets/ (which git ignores):
                              { ""token"": ""..."", ""exit"": 1, ""paths"": [""198.51.100.4:41820"", ""203.0.113.9:41820""] }
+                           Or list all your relays and let the best exit and two paths be chosen from
+                           continuous measurements, afresh for every new connection:
+                             { ""token"": ""..."", ""exits"": [{ ""id"": 1, ""address"": ""203.0.113.9:41820"" }], ""entries"": [""198.51.100.4:41820""] }
                            Every packet is sent on each path (an entry relay, or the exit itself) and the
                            exit drops the duplicates. A path can also say how to reach its relay:
                              { ""relay"": ""203.0.113.9:41820"", ""via"": ""adapter:192.168.43.12"" }
@@ -202,7 +205,11 @@ namespace RAM.NetRouting.Cli
 
         private static async Task<int> PathsAsync(Dictionary<string, string?> options)
         {
-            if (CreateBackend(options) is not RelayBackend relay) throw new FormatException("paths needs a relay configuration: --relay <file>.");
+            IRouteBackend? backend = CreateBackend(options);
+
+            if (backend is RelayNetworkBackend network) return await NetworkAsync(network).ConfigureAwait(false);
+
+            if (backend is not RelayBackend relay) throw new FormatException("paths needs a relay configuration: --relay <file>.");
 
             await using (relay.ConfigureAwait(false))
             {
@@ -219,6 +226,40 @@ namespace RAM.NetRouting.Cli
 
                     return 1;
                 }
+            }
+
+            return 0;
+        }
+
+        /// <summary>A list of relays: what each hop measures, every way to every exit, and what a session would get.</summary>
+        private static async Task<int> NetworkAsync(RelayNetworkBackend network)
+        {
+            await using (network.ConfigureAwait(false))
+            {
+                Console.WriteLine($"Measuring {network.Name} for five seconds ...");
+
+                await Task.Delay(5000).ConfigureAwait(false);
+
+                Console.WriteLine("Hops:");
+
+                foreach (RelayHopMeasurement hop in network.GetMeasurements()) Console.WriteLine($"  {hop}");
+
+                IReadOnlyList<RelayRoute> routes = network.GetRoutes();
+
+                Console.WriteLine(routes.Count == 0 ? "No way to any exit works." : "Ways to an exit, best first (cost = round trip + 2 x jitter + 10 per percent lost):");
+
+                foreach (RelayRoute route in routes) Console.WriteLine($"  {route}");
+
+                RelaySelection? choice = network.Choose();
+
+                if (choice == null)
+                {
+                    Console.WriteLine("Check that the relays are running and their UDP port is open, and the token: a relay stays silent to a token it does not know.");
+
+                    return 1;
+                }
+
+                Console.WriteLine($"A session started now would use: {choice}");
             }
 
             return 0;
@@ -247,6 +288,10 @@ namespace RAM.NetRouting.Cli
             RelayBackend? relays = relay as RelayBackend;
 
             if (multipath != null) multipath.Log += message => Print(ConsoleColor.Gray, message);
+
+            RelayNetworkBackend? relayNetwork = relay as RelayNetworkBackend;
+
+            if (relayNetwork != null) relayNetwork.Log += message => Print(ConsoleColor.Gray, message);
 
             if (relays != null)
             {
@@ -318,6 +363,13 @@ namespace RAM.NetRouting.Cli
                         if (multipath != null) Print(ConsoleColor.DarkGray, multipath.GetStatistics().ToString());
                         if (relays != null) Print(ConsoleColor.DarkGray, relays.GetStatistics().ToString());
 
+                        if (relayNetwork != null)
+                        {
+                            foreach ((string route, RelayStatistics statistics) in relayNetwork.GetStatistics()) Print(ConsoleColor.DarkGray, $"{route}: {statistics}");
+
+                            if (relayNetwork.Choose() is RelaySelection next) Print(ConsoleColor.DarkGray, $"best now: {next}");
+                        }
+
                         nextStatistics = Environment.TickCount64 + 10000;
                     }
 
@@ -356,7 +408,10 @@ namespace RAM.NetRouting.Cli
             {
                 if (string.IsNullOrEmpty(relayConfiguration) || !File.Exists(relayConfiguration)) throw new FormatException($"Relay configuration file not found: {relayConfiguration}");
 
-                return new RelayBackend(RelayOptions.Load(relayConfiguration));
+                // A file with "exits" lists relays to choose from; one with "paths" names the paths to use.
+                return RelayNetworkOptions.IsNetwork(File.ReadAllText(relayConfiguration))
+                    ? new RelayNetworkBackend(RelayNetworkOptions.Load(relayConfiguration))
+                    : new RelayBackend(RelayOptions.Load(relayConfiguration));
             }
 
             if (multipath) return CreateMultipath(options, multipathRelay);

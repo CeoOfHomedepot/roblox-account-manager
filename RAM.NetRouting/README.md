@@ -20,6 +20,7 @@ single-hop relay (`ram-relay`, C#), which is still here until it is removed.
 | WinDivert binding | Struct layout, filter strings and checksum helper verified against the real `WinDivert.dll`; opening a handle unelevated returns the expected "needs administrator" error |
 | WireGuard backend | Compiled and tested where Rust is installed, and always by CI (see [Building](#building)) |
 | Relay backend (`RelayBackend`) for `ram-relayd` | Tested against the real relay program on loopback: two hops, two entries at once, lossy and failing paths, a restarting exit, wrong and withdrawn tokens. Its frames are checked byte for byte against vectors computed independently of both programs. **Not run against a relay on another machine** |
+| Choosing among relays (`RelayNetworkBackend`) | Tested with two exits and two entries (real relay programs) whose roads from the client are made longer, lossy or dead: the nearest are chosen, a dead relay is not, a running connection keeps its roads while the next gets the new best. **Only on loopback** |
 | Capture scope: Roblox's addresses and processes only | The filter is evaluated by WinDivert's own code in the tests (what it would and would not capture). Routing by process name is tested with a real second process |
 | Multipath: client, wire format, exit relay (`ram-relay`) | Built and tested on loopback: routes that lose packets, die, break and come back, a relay that restarts, wrong keys, replayed traffic. The relay's self-test also runs on Linux in CI. **Not run across a real network**, and the second-adapter route has only been exercised on the loopback adapter |
 | **Capturing real traffic with the driver loaded** | **Run once**, on 2026-12-14: one real Roblox session through an exit relay on the same PC (`relay-server/tools/local-test.ps1`). In about 100 seconds 10,787 packets went out through the relay and 15,950 came back and were injected; none was dropped or blocked, and every connection's first packet was already attributed to the Roblox process. Not yet tried: a relay on another machine, several clients at once, a long session |
@@ -166,8 +167,36 @@ What happens when things go wrong:
 send their first packet at once instead of waiting for the exit to answer first (`RelayOptions.TrustFor`, 30
 seconds). If the exit turns out to be gone, that connection is declared lost about two seconds later.
 
-Not there yet: choosing the best two paths from measurements instead of using the ones listed, and measuring
-through each entry to each exit. Those are the next phases.
+### Letting the measurements choose
+
+Instead of naming the paths, list every relay you have and let `RelayNetworkBackend` choose:
+
+```json
+{
+  "token_file": "user1.token",
+  "exits":   [ { "id": 1, "address": "203.0.113.9:41820" }, { "id": 2, "address": "198.51.100.7:41820" } ],
+  "entries": [ "198.51.100.4:41820", "192.0.2.33:41820" ]
+}
+```
+
+* Every relay is probed once a second from this PC, and every entry is asked what it measures towards each exit
+  (entries probe their exits themselves). Each hop keeps its last 32 results: round trip, jitter, loss.
+* A way to an exit is either straight to it, or through an entry: this PC to the entry plus the entry to the exit.
+  Its cost is the round trip, plus twice the jitter, plus 10 for every percent lost, added up over its hops. A
+  hop that loses half of what it is sent, or has not answered, is not used at all.
+* **When a connection starts** it gets the exit with the cheapest way to it and the two cheapest ways to that exit
+  (`"paths"` changes how many; `"exit"` pins one exit).
+* **A connection keeps its exit and paths until it ends.** The game server knows the client by the exit, so a
+  running game is never moved; the next connection chooses afresh.
+* Because the relays have just answered probes, a connection sends its first packet at once.
+
+`ram-netroute paths --relay <file>` prints all of it without administrator rights: every hop, every way to every
+exit with its cost, and what a connection started now would get. `GetMeasurements()`, `GetRoutes()` and `Choose()`
+give the same to a program.
+
+What this does not measure is the last leg, from an exit to the game server, and so not whether relaying beats
+the direct route for a given server. Exits are compared by how well they can be reached, not by how near they are
+to the server a game ends up on.
 
 ## Multipath
 

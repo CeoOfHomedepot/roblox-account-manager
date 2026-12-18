@@ -111,6 +111,9 @@ namespace RAM.NetRouting.Backends.Relay
             return channel;
         }
 
+        /// <summary>Told by whoever has just had an answer from these relays some other way: sessions opened now need not wait for one.</summary>
+        internal void NoteAnswer() => Volatile.Write(ref _lastAnswer, Environment.TickCount64);
+
         private async Task<Session> OpenSessionAsync(ISessionUser user, CancellationToken cancellationToken)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);

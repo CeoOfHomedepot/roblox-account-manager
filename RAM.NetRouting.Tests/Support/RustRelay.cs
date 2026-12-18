@@ -290,6 +290,9 @@ namespace RAM.NetRouting.Tests.Support
         /// <summary>Nothing gets through in either direction: a cable pulled somewhere along the way.</summary>
         public volatile bool Dead;
 
+        /// <summary>Everything from the relay arrives this many milliseconds late: a longer road.</summary>
+        public volatile int DelayMs;
+
         /// <summary>The path cannot even be opened: the adapter is gone, the proxy refuses.</summary>
         public volatile bool Unpluggable;
 
@@ -355,7 +358,21 @@ namespace RAM.NetRouting.Tests.Support
 
                 if (_owner.Dead || _owner.LoseInbound(type, sequence)) return;
 
-                _sink.OnDatagram(path, buffer, offset, length);
+                int delay = _owner.DelayMs;
+
+                if (delay <= 0)
+                {
+                    _sink.OnDatagram(path, buffer, offset, length);
+
+                    return;
+                }
+
+                // The buffer goes back to its owner now, so what arrives later is a copy, with the same room in front.
+                byte[] copy = new byte[64 + length];
+
+                buffer.AsSpan(offset, length).CopyTo(copy.AsSpan(64));
+
+                _ = Task.Delay(delay).ContinueWith(_ => { if (Volatile.Read(ref _closed) == 0) _sink.OnDatagram(path, copy, 64, length); });
             }
 
             public void OnPathFaulted(int path, RouterException error) => _sink.OnPathFaulted(path, error);
