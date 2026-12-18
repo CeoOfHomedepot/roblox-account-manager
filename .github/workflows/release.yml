@@ -1,8 +1,9 @@
 # Publishes every change that reaches master as a release, which is what the app's updater installs
 # (RBX Alt Manager/Classes/Updater.cs) and what its update log shows.
 #
-# Each release gets the version <major>.<minor>.<run number>: the first two numbers come from <VersionPrefix> in the
-# project file, the third counts up by itself. The release notes are the titles of the commits since the release before,
+# Each release gets the version <major>.<minor>.<n>: the first two numbers come from <VersionPrefix> in the project file,
+# and n counts the commits on master since <VersionPrefix> last changed, so a new series starts at .0 (4.1.0, 4.1.1, ...)
+# and running the workflow again for the same commit gives the same version. The release notes are the titles of the commits since the release before,
 # so a commit title is what users read in the update log. Write it for them.
 #
 # A push that only touches documentation does not make a release. To skip one on purpose, put [skip ci] in the commit message.
@@ -68,7 +69,15 @@ jobs:
             exit 1
           fi
 
-          version="$series.${{ github.run_number }}"
+          # The commit that last changed <VersionPrefix> starts the series at .0
+          base=$(git log -1 --format=%H -G'<VersionPrefix>' -- "$PROJECT")
+
+          if [ -z "$base" ]; then
+            echo "::error::Could not find the commit that set <VersionPrefix>."
+            exit 1
+          fi
+
+          version="$series.$(git rev-list --count --first-parent "$base..HEAD")"
 
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
