@@ -84,11 +84,9 @@ namespace RBX_Alt_Manager
 
             try
             {
-                string LogConfigPath = Path.Combine(Environment.CurrentDirectory, "log4.config");
-
-                if (!File.Exists(LogConfigPath)) File.WriteAllBytes(LogConfigPath, Resources.log4);
-
-                log4net.Config.XmlConfigurator.Configure(new FileInfo(LogConfigPath));
+                // Always the configuration built into the app: a log4.config next to it (often in Downloads) could send the log anywhere
+                using (MemoryStream LogConfig = new MemoryStream(Resources.log4))
+                    log4net.Config.XmlConfigurator.Configure(LogManager.GetRepository(System.Reflection.Assembly.GetExecutingAssembly()), LogConfig);
             }
             catch { }
 

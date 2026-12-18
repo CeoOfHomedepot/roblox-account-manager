@@ -316,6 +316,8 @@ namespace RBX_Alt_Manager.Classes
 
                 File.Move(Part, Target, true);
 
+                RememberDownload(Target, Hash);
+
                 Staged = Release;
 
                 Program.Logger.Info($"Updater: version {Display(Release.Version)} is downloaded and will be installed when the app closes.");
@@ -673,8 +675,44 @@ namespace RBX_Alt_Manager.Classes
 
         private static string[] ForwardedArguments() => Environment.GetCommandLineArgs().Skip(1).Where(Argument => Argument != FailedFlag).ToArray();
 
+        /// <summary>
+        /// Where the hash of the update this app downloaded is kept: outside the app's folder, which may be Downloads,
+        /// where a website could drop a fake "….update.exe" of its own.
+        /// </summary>
+        private static string DownloadRecordPath => Path.Combine(LocalFiles.AppDataFolder, "update.sha256");
+
+        private static void RememberDownload(string Staged, string Hash) =>
+            File.WriteAllLines(DownloadRecordPath, new[] { Hash, Path.GetFullPath(Staged) });
+
+        /// <summary>
+        /// Whether the staged "….update.exe" is the exact file this app downloaded: the hash recorded at download time
+        /// matches and it has no "came from the internet" mark (the app's own downloads never get one, a browser's always do).
+        /// </summary>
+        private static bool IsOwnDownload(string Staged)
+        {
+            try
+            {
+                if (LocalFiles.CameFromInternet(Staged) || !File.Exists(DownloadRecordPath)) return false;
+
+                string[] Record = File.ReadAllLines(DownloadRecordPath);
+
+                return Record.Length >= 2
+                    && string.Equals(Record[1], Path.GetFullPath(Staged), StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(Record[0], LocalFiles.Sha256Of(Staged), StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
         private static bool StartInstaller(bool Relaunch, string[] Forward)
         {
+            // Never run a "….update.exe" the app did not download itself; delete it instead, and a real update is downloaded again
+            if (!IsOwnDownload(StagedPath(Environment.ProcessPath)))
+            {
+                TryDelete(StagedPath(Environment.ProcessPath));
+
+                return false;
+            }
+
             ProcessStartInfo Info = new ProcessStartInfo(StagedPath(Environment.ProcessPath))
             {
                 UseShellExecute = false,

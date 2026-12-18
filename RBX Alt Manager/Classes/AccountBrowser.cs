@@ -89,12 +89,39 @@ namespace RBX_Alt_Manager.Classes
 
         public static string RuntimeDownloadLink => RuntimeDownloadUrl;
 
+        /// <summary>
+        /// BrowserConfig.json runs its scripts inside signed-in Roblox pages, so it is only read from the app's data folder
+        /// (%LOCALAPPDATA%\Roblox Account Manager), where websites can't drop files. One found next to the app, where they
+        /// can, is moved there only if the user says it is theirs, and never if it was downloaded from the internet.
+        /// </summary>
         private static BrowserConfig LoadConfig()
         {
-            string ConfigPath = Path.Combine(Environment.CurrentDirectory, "BrowserConfig.json");
             BrowserConfig Loaded = null;
 
-            try { if (File.Exists(ConfigPath)) File.ReadAllText(ConfigPath).TryParseJson(out Loaded); } catch { }
+            try
+            {
+                string ConfigPath = Path.Combine(LocalFiles.AppDataFolder, "BrowserConfig.json");
+                string NextToApp = Path.Combine(Environment.CurrentDirectory, "BrowserConfig.json");
+
+                if (File.Exists(NextToApp) && !File.Exists(ConfigPath))
+                {
+                    if (LocalFiles.CameFromInternet(NextToApp))
+                    {
+                        Program.Logger.Warn($"Ignored {NextToApp}: it was downloaded from the internet");
+
+                        MessageBox.Show($"A BrowserConfig.json next to the app was ignored because it was downloaded from the internet:\n\n{NextToApp}\n\nIt could run scripts in your signed-in Roblox pages. If you made it yourself, copy its contents into a new file at:\n\n{ConfigPath}", "Browser", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    else if (MessageBox.Ask($"A BrowserConfig.json was found next to the app:\n\n{NextToApp}\n\nIt runs its scripts in your signed-in Roblox pages, so only use it if you made it yourself. If you use it, it is moved into the app's data folder.", "Browser", "Use this browser configuration?", "Use it", "Ignore it", MessageBoxIcon.Warning))
+                        File.Move(NextToApp, ConfigPath);
+                }
+
+                if (File.Exists(ConfigPath)) File.ReadAllText(ConfigPath).TryParseJson(out Loaded);
+
+                // Remote debugging lets any program on the PC read every cookie in the browser. Checked anywhere in each entry,
+                // because the entries are joined with spaces and one entry can hold several switches.
+                Loaded?.CustomArguments?.RemoveAll(Argument => Argument == null || Argument.Contains("remote-debugging", StringComparison.OrdinalIgnoreCase) || Argument.Contains("remote-allow-origins", StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception x) { Program.Logger.Error($"Could not read BrowserConfig.json: {x.Message}"); }
 
             return Loaded;
         }

@@ -303,8 +303,8 @@ namespace RBX_Alt_Manager.UI
             StackPanel Servers = Section(Body, "Servers");
 
             Toggle(Servers, "Shuffle chooses the lowest server", "With shuffle on, join the emptiest server instead of a random one.", General, "ShuffleChoosesLowestServer");
-            Text(Servers, "Region format", "How a server's region is written in the Servers list. Fields such as <city> and <countryCode> come from ip-api.com.", General, "ServerRegionFormat", 220,
-                Comment: "Visit http://ip-api.com/json to see available format options");
+            Text(Servers, "Region format", "How a server's region is written in the Servers list. Fields such as <city> and <countryCode> come from ipwho.is, which is asked over https where each game server is.", General, "ServerRegionFormat", 220,
+                Comment: "Visit https://ipwho.is to see available format options");
             Number(Servers, "Recent games to remember", null, General, "MaxRecentGames", 1, 30, 8);
 
             StackPanel Client = Section(Body, "Roblox client");
