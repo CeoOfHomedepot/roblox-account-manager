@@ -397,7 +397,7 @@ namespace RBX_Alt_Manager
             return Added;
         }
 
-        /// <summary>Adds accounts that were imported without a cookie. They stay in the list as "sign in needed" until their owner signs in.</summary>
+        /// <summary>Adds accounts transferred from another account manager. Those without a cookie stay in the list as "sign in needed" until their owner signs in.</summary>
         public static void AddImported(List<Account> Imported)
         {
             lock (ListLock)

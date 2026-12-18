@@ -14,25 +14,23 @@ namespace RBX_Alt_Manager.Classes
     /// <summary>
     /// Brings accounts over from an existing copy of the original Roblox Account Manager (ic3w0lf22/roblox-account-manager).
     ///
-    /// Nothing happens without the user agreeing first: the PC is not even searched until they say yes.
-    /// The account details are taken (username, user id, alias, description, group and custom fields) along with any
-    /// saved password, which is only used to fill in the login form. Cookies are deliberately left behind, so every
-    /// imported account has to be signed in to again by its owner (see <see cref="ReloginDialog"/>).
+    /// On the very first start (empty list) the PC is searched for the original; only if a copy with account data is
+    /// found does the app ask whether to transfer it. Nothing is read from the original's file until the user agrees.
+    /// Everything is taken: username, user id, alias, description, group, custom fields, saved password and the cookie,
+    /// so transferred accounts are signed in straight away. An account whose cookie is missing in the original is added
+    /// as "sign in needed" (see <see cref="ReloginDialog"/>). The original and its files are never changed.
     /// </summary>
     internal static class LegacyImport
     {
         private const string DataFile = "AccountData.json";
         private const string OfferedSetting = "ImportOffered";
-        private const string Caption = "Import accounts";
+        private const string Caption = "Transfer accounts";
 
         private static readonly string[] ExeNames = { "Roblox Account Manager.exe", "RBX Alt Manager.exe" };
 
         private static bool Busy;
 
-        /// <summary>
-        /// The parts of an account that are copied. The original's file also holds SecurityToken (the cookie);
-        /// it has no property here, so it is never read into an object, kept or written anywhere.
-        /// </summary>
+        /// <summary>The parts of an account in the original's file that are copied.</summary>
         private sealed class ImportedAccount
         {
             public string Username { get; set; }
@@ -42,9 +40,14 @@ namespace RBX_Alt_Manager.Classes
             public string Password { get; set; }
             public string Group { get; set; }
             public Dictionary<string, string> Fields { get; set; }
+            public string SecurityToken { get; set; }
+            public string BrowserTrackerID { get; set; }
         }
 
-        /// <summary>On the very first start with an empty list, asks once whether to import. Declining leaves a clean slate.</summary>
+        /// <summary>
+        /// On the very first start with an empty list, looks for the original in the background and, only if a copy with
+        /// account data is found, asks once whether to transfer its accounts and cookies. Nothing is shown otherwise.
+        /// </summary>
         public static void OfferOnFirstRun()
         {
             if (AccountManager.AccountsList.Count > 0 || AccountManager.General.Get<bool>(OfferedSetting)) return;
@@ -52,11 +55,14 @@ namespace RBX_Alt_Manager.Classes
             AccountManager.General.Set(OfferedSetting, "true");
             AccountManager.SaveSettings();
 
-            _ = Run();
+            _ = Run(FirstRun: true);
         }
 
-        /// <summary>The whole flow: ask for permission, find the original, copy the details, offer to sign in. Call on the interface thread.</summary>
-        public static async Task Run()
+        /// <summary>
+        /// The whole flow: find the original, ask, copy the accounts with their cookies. Call on the interface thread.
+        /// FirstRun searches first and stays silent when nothing is found; otherwise (the Settings button) it asks first and offers a folder picker.
+        /// </summary>
+        public static async Task Run(bool FirstRun = false)
         {
             if (Busy) return;
 
@@ -64,36 +70,61 @@ namespace RBX_Alt_Manager.Classes
 
             try
             {
-                if (!MessageBox.Ask(
-                    "This looks on this PC for the original Roblox Account Manager and copies your account list into this one: usernames, aliases, descriptions, groups and custom fields.\n\n" +
-                    "Cookies are not copied. For your security you sign in to each account again, and this app walks you through them one by one. Passwords the original had saved are copied so the sign-in window can fill them in for you.\n\n" +
-                    "The original and its files are not changed. If you would rather not, you start with an empty list.",
-                    Caption, "Bring your accounts over from Roblox Account Manager?", "Import my accounts", "Start fresh"))
-                    return;
+                string Folder;
 
-                List<string> Installs = await Task.Run(FindInstalls);
-                string Folder = Installs.FirstOrDefault();
-
-                // Several copies (old downloads, backups): say which one was picked and let the user point at another.
-                if (Installs.Count > 1 && !MessageBox.Ask(
-                    $"{Installs.Count} folders with account data were found. This one {(IsOriginal(Folder) ? "holds the original Roblox Account Manager and " : "")}was used most recently:\n\n{Folder}",
-                    Caption, "Import from this folder?", "Use this folder", "Choose another"))
+                if (FirstRun)
                 {
-                    Folder = PickFolder();
+                    List<string> Found = await Task.Run(FindInstalls);
 
-                    if (Folder == null) return;
+                    // A genuine copy of the original is required here, so a stray AccountData.json (for example an old copy of this app) does not trigger a prompt on first start.
+                    Folder = Found.FirstOrDefault(IsOriginal);
+
+                    if (Folder == null)
+                    {
+                        Program.Logger.Info("First start: no copy of the original Roblox Account Manager with accounts was found");
+
+                        return;
+                    }
+
+                    if (!MessageBox.Ask(
+                        $"The original Roblox Account Manager is on this PC with saved accounts:\n\n{Folder}\n\n" +
+                        "Transferring copies every account with its cookie, so they are signed in here straight away, along with aliases, descriptions, groups, custom fields and saved passwords.\n\n" +
+                        "The original and its files are not changed. You can also do this later from Settings.",
+                        Caption, "Transfer your accounts from Roblox Account Manager?", "Transfer my accounts", "Start fresh"))
+                        return;
                 }
-
-                if (Folder == null)
+                else
                 {
                     if (!MessageBox.Ask(
-                        "It is a portable app, so it can be in any folder. You can point to the folder that holds its Roblox Account Manager.exe and AccountData.json.",
-                        Caption, "The original Roblox Account Manager was not found", "Choose its folder", "Start fresh", MessageBoxIcon.Warning))
+                        "This looks on this PC for the original Roblox Account Manager and copies every account into this one with its cookie, so they are signed in straight away, along with aliases, descriptions, groups, custom fields and saved passwords.\n\n" +
+                        "Accounts already in your list are skipped; if one of them is not signed in yet, it gets the original's cookie. The original and its files are not changed.",
+                        Caption, "Transfer your accounts from Roblox Account Manager?", "Transfer my accounts", "Cancel"))
                         return;
 
-                    Folder = PickFolder();
+                    List<string> Installs = await Task.Run(FindInstalls);
+                    Folder = Installs.FirstOrDefault();
 
-                    if (Folder == null) return;
+                    // Several copies (old downloads, backups): say which one was picked and let the user point at another.
+                    if (Installs.Count > 1 && !MessageBox.Ask(
+                        $"{Installs.Count} folders with account data were found. This one {(IsOriginal(Folder) ? "holds the original Roblox Account Manager and " : "")}was used most recently:\n\n{Folder}",
+                        Caption, "Transfer from this folder?", "Use this folder", "Choose another"))
+                    {
+                        Folder = PickFolder();
+
+                        if (Folder == null) return;
+                    }
+
+                    if (Folder == null)
+                    {
+                        if (!MessageBox.Ask(
+                            "It is a portable app, so it can be in any folder. You can point to the folder that holds its Roblox Account Manager.exe and AccountData.json.",
+                            Caption, "The original Roblox Account Manager was not found", "Choose its folder", "Cancel", MessageBoxIcon.Warning))
+                            return;
+
+                        Folder = PickFolder();
+
+                        if (Folder == null) return;
+                    }
                 }
 
                 List<ImportedAccount> Accounts = ReadAccounts(Folder, out string Problem);
@@ -105,29 +136,43 @@ namespace RBX_Alt_Manager.Classes
                     return;
                 }
 
-                int Added = Add(Accounts, out int AlreadyHere);
+                int Added = Add(Accounts, out int AlreadyHere, out int SignedIn, out int CookiesFilled);
                 string From = $"From: {Folder}";
 
-                Program.Logger.Info($"Imported {Added} account(s) without cookies from {Folder} ({AlreadyHere} already in the list)");
+                Program.Logger.Info($"Transferred {Added} account(s) ({SignedIn} with a cookie) from {Folder}; {AlreadyHere} already in the list, {CookiesFilled} of those got the original's cookie");
 
                 if (Added == 0)
                 {
-                    MessageBox.Show((AlreadyHere > 0 ? $"All {AlreadyHere} accounts in it are already in your list." : "Its account list is empty.") + $"\n\n{From}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    string Text = AlreadyHere == 0 ? "Its account list is empty."
+                        : $"All {AlreadyHere} accounts in it are already in your list." + (CookiesFilled > 0 ? $" {CookiesFilled} of them were not signed in and are now, with the original's cookie." : "");
+
+                    MessageBox.Show($"{Text}\n\n{From}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                    return;
+                }
+
+                int Waiting = Added - SignedIn;
+                string Summary = $"{From}\n\n" +
+                    (SignedIn > 0 ? $"{SignedIn} {(SignedIn == 1 ? "is" : "are")} signed in with the cookie from the original.\n" : "") +
+                    (AlreadyHere > 0 ? $"{AlreadyHere} were skipped because they are already in your list{(CookiesFilled > 0 ? $" ({CookiesFilled} of them got the original's cookie)" : "")}.\n" : "");
+
+                if (Waiting == 0)
+                {
+                    MessageBox.Show(Summary.TrimEnd(), Caption, $"Transferred {Added} account{(Added == 1 ? "" : "s")}", MessageBoxButtons.OK, MessageBoxIcon.Information, false, out _);
 
                     return;
                 }
 
                 if (MessageBox.Ask(
-                    $"{From}\n\n" + (AlreadyHere > 0 ? $"{AlreadyHere} were skipped because they are already in your list.\n\n" : "") +
-                    "They are in your list now but not signed in yet. Signing in opens one window per account with the username, and the password if it was saved, already filled in; you can also do it later from the Accounts page.",
-                    Caption, $"Imported {Added} account{(Added == 1 ? "" : "s")}", "Sign in now", "Later", MessageBoxIcon.Information))
+                    Summary + $"\n{Waiting} had no cookie in the original, so {(Waiting == 1 ? "it needs" : "they need")} signing in. Signing in opens one window per account with the username, and the password if it was saved, already filled in; you can also do it later from the Accounts page.",
+                    Caption, $"Transferred {Added} account{(Added == 1 ? "" : "s")}", "Sign in now", "Later", MessageBoxIcon.Information))
                     ReloginDialog.Open(AccountManager.AccountsList.Where(Account => Account.NeedsLogin).ToList());
             }
             catch (Exception x)
             {
-                Program.Logger.Error($"Import from the original account manager failed: {x}");
+                Program.Logger.Error($"Transfer from the original account manager failed: {x}");
 
-                MessageBox.Show($"The import did not finish.\n\n{x.Message}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show($"The transfer did not finish.\n\n{x.Message}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally { Busy = false; }
         }
@@ -291,21 +336,37 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        /// <summary>Adds the accounts that are not in the list yet, without a cookie. Returns how many were added.</summary>
-        private static int Add(List<ImportedAccount> Imported, out int AlreadyHere)
+        /// <summary>
+        /// Adds the accounts that are not in the list yet, with their cookie when the original had one. Returns how many were added.
+        /// SignedIn is how many of those came with a cookie; CookiesFilled is how many accounts already here, not signed in, got the original's cookie.
+        /// </summary>
+        private static int Add(List<ImportedAccount> Imported, out int AlreadyHere, out int SignedIn, out int CookiesFilled)
         {
             List<Account> New = new List<Account>();
 
-            AlreadyHere = 0;
+            AlreadyHere = SignedIn = CookiesFilled = 0;
 
             foreach (ImportedAccount Source in Imported)
             {
                 bool Same(Account Other) => (Source.UserID > 0 && Other.UserID == Source.UserID) || string.Equals(Other.Username, Source.Username, StringComparison.OrdinalIgnoreCase);
 
+                string Cookie = Source.SecurityToken?.Trim();
+
                 if (AccountManager.AccountsList.ToArray().FirstOrDefault(Same) is Account Existing)
                 {
-                    // Already here (for example from an earlier import): only fill in a saved password it does not have yet.
+                    // Already here (for example from an earlier import without cookies): fill in what it is missing, never overwrite.
                     if (string.IsNullOrEmpty(Existing.Password) && !string.IsNullOrEmpty(Source.Password)) Existing.Password = Source.Password;
+
+                    if (Existing.NeedsLogin && !string.IsNullOrEmpty(Cookie))
+                    {
+                        Existing.SecurityToken = Cookie;
+                        Existing.Valid = true;
+                        if (Existing.UserID <= 0 && Source.UserID > 0) Existing.UserID = Source.UserID;
+                        if (string.IsNullOrEmpty(Existing.BrowserTrackerID)) Existing.BrowserTrackerID = Source.BrowserTrackerID;
+                        Existing.NotifyChanged();
+
+                        CookiesFilled++;
+                    }
 
                     AlreadyHere++;
                     continue;
@@ -319,12 +380,16 @@ namespace RBX_Alt_Manager.Classes
                     Username = Source.Username.Trim(),
                     UserID = Source.UserID,
                     Group = string.IsNullOrEmpty(Source.Group) ? "Default" : Source.Group,
-                    Fields = Source.Fields != null ? new Dictionary<string, string>(Source.Fields) : new Dictionary<string, string>()
+                    Fields = Source.Fields != null ? new Dictionary<string, string>(Source.Fields) : new Dictionary<string, string>(),
+                    SecurityToken = string.IsNullOrEmpty(Cookie) ? null : Cookie,
+                    BrowserTrackerID = Source.BrowserTrackerID
                 };
 
                 Created.Alias = Source.Alias ?? string.Empty;
                 Created.Description = Source.Description ?? string.Empty;
                 Created.Password = Source.Password ?? string.Empty;
+
+                if (!Created.NeedsLogin) SignedIn++;
 
                 New.Add(Created);
             }
