@@ -550,7 +550,28 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            JObject Location = JObject.Parse(await Http.Client.GetStringAsync(AccountManager.General.Get<string>("IPApiLink").Replace("<ip>", Address), Token));
+            string Lookup = AccountManager.General.Get<string>("IPApiLink");
+
+            if (string.IsNullOrEmpty(Lookup)) Lookup = AccountManager.DefaultRegionLookup;
+
+            if (!Lookup.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || !Lookup.Contains("<ip>"))
+            {
+                Server.region = "Region lookup needs an https:// address with <ip> in it";
+                return;
+            }
+
+            JObject Location = JObject.Parse(await Http.Client.GetStringAsync(Lookup.Replace("<ip>", Uri.EscapeDataString(Address)), Token));
+
+            // ipwho.is names some fields differently from ip-api.com; keep the old names working in saved region formats
+            void Alias(string Old, JToken Value) { if (Location[Old] == null && Value != null) Location[Old] = Value; }
+
+            Alias("countryCode", Location["country_code"]);
+            Alias("regionName", Location["region"]);
+            Alias("lat", Location["latitude"]);
+            Alias("lon", Location["longitude"]);
+            Alias("isp", Location["connection"]?["isp"]);
+            Alias("org", Location["connection"]?["org"]);
+            Alias("timezone", Location["timezone"] is JObject Zone ? Zone["id"] : null);
 
             Location["address"] = Address;
             Location["port"] = (Join["joinScript"] as JObject)?["ServerPort"]?.Value<string>() ?? string.Empty;

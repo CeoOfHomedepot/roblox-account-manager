@@ -26,6 +26,7 @@ namespace RBX_Alt_Manager.Classes
 
         const string TimestampRegex = @"[\d+\-]+T[\d+:]+\.\w+Z,[\d.+]+,\w+,\d+[\s+]?";
 
+        // Built in, not downloaded: the app used to replace these at every start with a list from the original author's GitHub
         private static readonly Dictionary<string, string> Matches = new Dictionary<string, string>{
             { "DataModelInit", @"\[FLog::UGCGameController\] UGCGameController, initialized DataModel\((\w+)\)" },
             { "DataModelInit2", @"\[FLog::SurfaceController\] SurfaceController\[_:1\]::start dataModel\((\w+)\)" },
@@ -35,32 +36,6 @@ namespace RBX_Alt_Manager.Classes
             { "ReturnToApp1", @"\[FLog::SingleSurfaceApp\] returnToLuaApp: \.\.\. App not yet initialized, returning from game\." },
             { "ReturnToApp2", @"\[FLog::SingleSurfaceApp\] returnToLuaApp: \.\.\. App has been initialized, returning from game\." }
         };
-
-        public static async void UpdateMatches()
-        {
-            try
-            {
-                {
-                    string MatchList = await Http.Client.GetStringAsync("https://github.com/ic3w0lf22/Roblox-Account-Manager/raw/master/RBX%20Alt%20Manager/Resources/WatcherRegexMatches.txt");
-
-                    foreach (string Line in MatchList.Split('\n'))
-                    {
-                        int Split = Line.IndexOf('='); if (Split < 0) continue;
-
-                        string Name = Line.Substring(0, Split);
-                        string Value = Line.Substring(Split + 1);
-
-                        if (Matches.ContainsKey(Name)) Matches.Remove(Name);
-
-                        Matches.Add(Name, Value);
-                    }
-                }
-            }
-            catch (Exception exception)
-            {
-                Program.Logger.Error($"Couldn't update \"Matches\" dictionary: {exception}");
-            }
-        }
 
         public RobloxProcess(Process process)
         {
@@ -226,6 +201,8 @@ namespace RBX_Alt_Manager.Classes
             Program.Logger.Info($"Attempting to find LogFile for {RbxProcess.Id}, retries: {LogFileRetries}");
 
             LogFileRetries += 1;
+
+            if (!RobloxWatcher.EnsureHandle()) return;
 
             ProcessStartInfo handle = new ProcessStartInfo(RobloxWatcher.HandlePath)
             {

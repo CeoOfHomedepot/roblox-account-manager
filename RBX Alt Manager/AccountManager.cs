@@ -66,6 +66,8 @@ namespace RBX_Alt_Manager
         public static IniSection General;
         public static IniSection Developer;
         public static IniSection WebServer;
+
+        public const string DefaultRegionLookup = "https://ipwho.is/<ip>";
         public static IniSection AccountControl;
         public static IniSection Watcher;
         public static IniSection Prompts;
@@ -116,7 +118,9 @@ namespace RBX_Alt_Manager
             if (!General.Exists("CacheWarningMB")) General.Set("CacheWarningMB", "2048");
             if (!General.Exists("ShuffleChoosesLowestServer")) General.Set("ShuffleChoosesLowestServer", "false");
             if (!General.Exists("ShufflePageCount")) General.Set("ShufflePageCount", "5");
-            if (!General.Exists("IPApiLink")) General.Set("IPApiLink", "http://ip-api.com/json/<ip>");
+            // Server regions are looked up over https. The old default (ip-api.com) only offers plain http for free, which
+            // anyone on the network can read and change; a saved copy of that default moves to the new one.
+            if (!General.Exists("IPApiLink") || General.Get("IPApiLink") == "http://ip-api.com/json/<ip>") General.Set("IPApiLink", DefaultRegionLookup);
             if (!General.Exists("AutoCookieRefresh")) General.Set("AutoCookieRefresh", "true");
             if (!General.Exists("AutoCloseLastProcess")) General.Set("AutoCloseLastProcess", "true");
             if (!General.Exists("ShowPresence")) General.Set("ShowPresence", "true");
@@ -197,7 +201,6 @@ namespace RBX_Alt_Manager
             SaveSettings();
 
             RecentGamesLoad = Task.Run(LoadRecentGames);
-            Task.Run(RobloxProcess.UpdateMatches);
 
             if (General.Get<bool>("AutoCookieRefresh"))
                 Instance.StartCookieRefresh();

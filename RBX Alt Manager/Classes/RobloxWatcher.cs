@@ -27,7 +27,38 @@ namespace RBX_Alt_Manager.Classes
             public int Bottom;
         }
 
-        public static readonly string HandlePath = Path.Combine(Environment.CurrentDirectory, "handle.bin");
+        // Not next to the app: that folder is often Downloads, where a website could drop a "handle.bin" of its own
+        public static string HandlePath => Path.Combine(LocalFiles.AppDataFolder, "handle.exe");
+
+        private static string HandleHash;
+
+        /// <summary>
+        /// Makes sure the Handle program on disk is exactly the one built into the app, writing it again if it is missing or
+        /// was changed. Call right before running it. Returns false if it could not be written.
+        /// </summary>
+        public static bool EnsureHandle()
+        {
+            try
+            {
+                byte[] Expected = Properties.Resources.handle;
+
+                HandleHash ??= LocalFiles.Sha256Of(Expected);
+
+                if (File.Exists(HandlePath) && LocalFiles.Sha256Of(HandlePath) == HandleHash) return true;
+
+                if (File.Exists(HandlePath)) Program.Logger.Warn($"{HandlePath} was not the Handle built into the app; writing it again");
+
+                File.WriteAllBytes(HandlePath, Expected);
+
+                return LocalFiles.Sha256Of(HandlePath) == HandleHash;
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Could not write {HandlePath}: {x.Message}");
+
+                return false;
+            }
+        }
 
         public static HashSet<int> Seen = new HashSet<int>();
         public static List<RobloxProcess> Instances = new List<RobloxProcess>();

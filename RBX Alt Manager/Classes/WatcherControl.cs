@@ -42,10 +42,7 @@ namespace RBX_Alt_Manager.Classes
 
             if (Settings.Get<bool>("Enabled"))
             {
-                if (!File.Exists(RobloxWatcher.HandlePath))
-                    try { File.WriteAllBytes(RobloxWatcher.HandlePath, Resources.handle); } catch (Exception x) { Program.Logger.Error($"Could not write {RobloxWatcher.HandlePath}: {x.Message}"); }
-
-                if (RobloxWatcher.IsHandleEulaAccepted()) Run(true); // the licence prompt is only shown when the watcher is switched on by hand
+                if (RobloxWatcher.IsHandleEulaAccepted() && RobloxWatcher.EnsureHandle()) Run(true); // the licence prompt is only shown when the watcher is switched on by hand
             }
         }
 
@@ -63,8 +60,7 @@ namespace RBX_Alt_Manager.Classes
         {
             if (On)
             {
-                if (!File.Exists(RobloxWatcher.HandlePath))
-                    File.WriteAllBytes(RobloxWatcher.HandlePath, Resources.handle);
+                if (!RobloxWatcher.EnsureHandle()) return false;
 
                 if (!RobloxWatcher.IsHandleEulaAccepted() && Utilities.YesNoPrompt("Roblox Watcher", "This feature uses SysInternals Handle which requires you to accept a EULA.", "Do you want to continue?"))
                     using (Process Eula = Process.Start(new ProcessStartInfo { FileName = RobloxWatcher.HandlePath, Arguments = "-p 99999", UseShellExecute = false }))
