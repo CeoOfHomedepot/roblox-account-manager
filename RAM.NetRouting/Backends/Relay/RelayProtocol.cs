@@ -32,6 +32,11 @@ namespace RAM.NetRouting.Backends.Relay
         Info = 9,
 
         InfoReply = 10,
+
+        /// <summary>Client to exit: asks how far the game server at the header's address is from the exit, by ping.</summary>
+        Measure = 11,
+
+        MeasureReply = 12,
     }
 
     public enum RelayRejectReason : byte

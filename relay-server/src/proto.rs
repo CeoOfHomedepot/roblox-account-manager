@@ -66,6 +66,9 @@ pub enum FrameType {
     /// Client to entry: asks what the entry has measured towards each of its exits.
     Info = 9,
     InfoReply = 10,
+    /// Client to exit: asks how far the game server at `address` is from the exit, by ping. Leaves no session.
+    Measure = 11,
+    MeasureReply = 12,
 }
 
 impl FrameType {
@@ -81,6 +84,8 @@ impl FrameType {
             8 => FrameType::ProbeReply,
             9 => FrameType::Info,
             10 => FrameType::InfoReply,
+            11 => FrameType::Measure,
+            12 => FrameType::MeasureReply,
             _ => return None,
         })
     }
@@ -557,7 +562,7 @@ mod tests {
     fn frames_of_another_version_type_or_path_are_not_frames() {
         let (_, _, frame) = sample();
 
-        for (index, value) in [(0usize, 0xD6u8), (1, 1), (2, 0), (2, 11), (3, MAX_PATHS as u8)] {
+        for (index, value) in [(0usize, 0xD6u8), (1, 1), (2, 0), (2, 13), (3, MAX_PATHS as u8)] {
             let mut altered = frame.clone();
 
             altered[index] = value;

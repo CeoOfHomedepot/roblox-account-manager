@@ -206,6 +206,7 @@ fn run(options: &HashMap<String, Option<String>>) -> Result<ExitCode, Failure> {
     }
 
     let handle = relay.handle();
+    let can_ping = relay.can_ping();
 
     #[cfg(unix)]
     {
@@ -223,6 +224,10 @@ fn run(options: &HashMap<String, Option<String>>) -> Result<ExitCode, Failure> {
 
     // The port actually bound, which is not the configured one when that was 0 ("any free port").
     eprintln!("listening on {}", handle.address);
+
+    if !can_ping && summary.contains("role exit") || !can_ping && summary.contains("role both") {
+        eprintln!("this exit cannot ping game servers (no unprivileged ping socket; on Linux set net.ipv4.ping_group_range), so clients will not be told how far the servers are from here; relaying is not affected");
+    }
 
     let stats_every: u64 = number(options, "stats-every", 0)?;
 

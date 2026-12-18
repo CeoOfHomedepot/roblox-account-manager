@@ -194,9 +194,11 @@ Instead of naming the paths, list every relay you have and let `RelayNetworkBack
 exit with its cost, and what a connection started now would get. `GetMeasurements()`, `GetRoutes()` and `Choose()`
 give the same to a program.
 
-What this does not measure is the last leg, from an exit to the game server, and so not whether relaying beats
-the direct route for a given server. Exits are compared by how well they can be reached, not by how near they are
-to the server a game ends up on.
+The last leg, from an exit to the game server, is measured by the exit itself: asked by a client, an exit pings
+that server once a second (only servers on its allowlist, and only while someone keeps asking). `GetServerLeg`
+gives the result, and the manager adds it to the round trip to the exit to show the whole relayed ping beside the
+direct one. Exits are still *chosen* by how well they can be reached, not by how near they are to the server a
+game ends up on: the server is not known until the game has started, and by then the exit is fixed.
 
 ## Multipath
 
@@ -420,9 +422,10 @@ One Roblox client, one game, routed with `--force` through a local exit (2026-12
 
 ## What is not done
 
-* **Nothing measures from an exit to the game server.** The Network page shows the direct ping (by ICMP) next to
-  the round trip to the exit, which is not the whole relayed path. Until the exit can measure its own leg, the
-  two figures cannot be subtracted to say what relaying saved.
+* **The relayed ping is two measurements added up**: this PC to the exit (the relay protocol's own ping) and the
+  exit to the game server (ICMP ping by the exit). The direct ping is ICMP from this PC. They are comparable but
+  not the same kind of packet as the game's, and a server that does not answer pings gives no figure at all.
+  Whether Roblox's game servers answer pings from a relay has not been tried.
 * **The Network page has not been seen on screen.** It compiles, and the helper mode of the real exe was run, but
   the page was not opened: the test copy of the manager would not start next to a running one.
 * **A router fault is fail-open.** If the capture handle dies, WinDivert stops diverting and all traffic, isolated

@@ -128,6 +128,11 @@ jobs:
           rustc --version
           rustup target add x86_64-unknown-linux-musl
 
+      # An exit measures how far game servers are with ping, through a socket that needs no special rights where
+      # the kernel allows it. install.sh sets this on a server; here it is set for the tests.
+      - name: Allow unprivileged ping
+        run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
+
       - name: Test
         run: cargo test --release --locked
 

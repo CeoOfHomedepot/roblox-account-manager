@@ -247,6 +247,27 @@ namespace RAM.NetRouting.Tests
             Assert.Null(network.Backend.Choose());
         }
 
+        [RelayFact]
+        public async Task The_exits_are_asked_how_far_a_game_server_is_once_someone_wants_to_know()
+        {
+            await using Network network = new Network(pinned: 1);
+
+            await ChoiceAsync(network, s => s.Paths.Count >= 1, "a way to the exit");
+
+            long before = network.Exit1.Stat("received");
+
+            // Asking is what starts it. The answer is null until an exit has pinged the server a few times; an exit
+            // that cannot ping (this one, on Windows) says it knows nothing, and null is what the caller keeps getting.
+            Assert.Null(network.Backend.GetServerLeg(Wire.Loopback));
+
+            await Wire.UntilAsync(() => network.Exit1.Stat("received") > before + 10, "the exit to be asked");
+            await Task.Delay(100);
+
+            Assert.Equal(0, network.Exit1.Stat("refused"));
+            Assert.Equal(0, network.Exit1.Stat("exit_sessions_opened"));
+            Assert.Null(network.Backend.GetServerLeg(Wire.Loopback));
+        }
+
         [Fact]
         public void A_list_of_relays_is_read_from_a_configuration_file()
         {

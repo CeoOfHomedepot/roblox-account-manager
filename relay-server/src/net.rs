@@ -33,6 +33,17 @@ pub fn bind(address: SocketAddrV4) -> io::Result<UdpSocket> {
     Ok(UdpSocket::from_std(socket.into()))
 }
 
+/// A socket for ICMP echo ("ping") that needs no special rights. Linux has these when the kernel setting
+/// net.ipv4.ping_group_range includes the relay's group; elsewhere, and where that is not set, this fails and
+/// the relay goes without.
+pub fn ping_socket() -> io::Result<UdpSocket> {
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::ICMPV4))?;
+
+    socket.set_nonblocking(true)?;
+
+    Ok(UdpSocket::from_std(socket.into()))
+}
+
 pub fn local_address(socket: &UdpSocket) -> io::Result<SocketAddrV4> {
     match socket.local_addr()? {
         SocketAddr::V4(address) => Ok(address),

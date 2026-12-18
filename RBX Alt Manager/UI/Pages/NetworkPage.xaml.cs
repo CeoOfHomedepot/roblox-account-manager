@@ -26,6 +26,7 @@ namespace RBX_Alt_Manager.UI
             public string Route { get; set; }
             public string Direct { get; set; }
             public string Relay { get; set; }
+            public string Saved { get; set; }
             public string Jitter { get; set; }
             public string Loss { get; set; }
         }
@@ -113,7 +114,8 @@ namespace RBX_Alt_Manager.UI
                             Server = Connection.Server,
                             Route = Connection.Route == "Relay" ? "Relays" : Connection.Route == "Pending" ? "Deciding…" : Connection.Route,
                             Direct = Ms(Connection.DirectPingMs),
-                            Relay = Ms(Connection.RelayPingMs),
+                            Relay = Connection.RelayedPingMs != null ? Ms(Connection.RelayedPingMs) : Connection.RelayPingMs != null ? $"exit {Ms(Connection.RelayPingMs)} + ?" : string.Empty,
+                            Saved = Connection.DirectPingMs is double Direct && Connection.RelayedPingMs is double Relayed ? (Direct - Relayed).ToString("+0.#;-0.#;0", CultureInfo.CurrentCulture) + " ms" : string.Empty,
                             Jitter = Ms(Connection.DirectJitterMs),
                             Loss = Connection.DirectLossPercent == null && Connection.RelayLossPercent == null ? string.Empty : $"{Percent(Connection.DirectLossPercent)} / {Percent(Connection.RelayLossPercent)}",
                         });

@@ -118,8 +118,8 @@ say "Checking the configuration"
 runuser -u ramrelay -- /usr/local/bin/ram-relayd check --config "$ETC/relay.toml" || die "the configuration in $ETC/relay.toml is not valid; the relay was not (re)started"
 
 if [ "$SYSCTL" -eq 1 ]; then
-    say "Raising the limit on UDP socket buffers to 8 MB (/etc/sysctl.d/90-ram-relay.conf)"
-    printf '# ram-relayd: room for bursts of game traffic. Remove this file and reboot to undo.\nnet.core.rmem_max = 8388608\nnet.core.wmem_max = 8388608\n' > /etc/sysctl.d/90-ram-relay.conf
+    say "Raising the limit on UDP socket buffers to 8 MB and allowing unprivileged ping (/etc/sysctl.d/90-ram-relay.conf)"
+    printf '# ram-relayd: room for bursts of game traffic, and permission to ping game servers without special rights\n# (an exit measures how far they are). Remove this file and reboot to undo.\nnet.core.rmem_max = 8388608\nnet.core.wmem_max = 8388608\nnet.ipv4.ping_group_range = 0 2147483647\n' > /etc/sysctl.d/90-ram-relay.conf
     sysctl -q -p /etc/sysctl.d/90-ram-relay.conf || echo "    (could not be applied now; it will be at the next boot)"
 fi
 

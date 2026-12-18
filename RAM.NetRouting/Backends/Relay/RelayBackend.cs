@@ -58,6 +58,9 @@ namespace RAM.NetRouting.Backends.Relay
 
         public RouteBackendKind Kind => RouteBackendKind.Relay;
 
+        /// <summary>The number of the exit this backend's sessions belong to.</summary>
+        public ushort Exit => _options.Exit;
+
         /// <summary>Paths going up and down, and what the relays refuse. Never contains the token.</summary>
         public event Action<string>? Log;
 

@@ -318,6 +318,14 @@ namespace RAM.NetRouting.Service
                     {
                         described.RelayPingMs = relayPing;
                         described.RelayLossPercent = relayLoss;
+
+                        // The last leg, from the exit to this server, as the exit itself measures it.
+                        if (backend is RelayNetworkBackend exits && exits.GetServerLeg(connection.RemoteAddress) is RelayHopMeasurement leg && leg.LossPercent < 100)
+                        {
+                            described.ExitToServerMs = Math.Round(leg.RoundTripMs, 1);
+
+                            if (relayPing != null) described.RelayedPingMs = Math.Round(relayPing.Value + leg.RoundTripMs, 1);
+                        }
                     }
 
                     instance.Connections.Add(described);

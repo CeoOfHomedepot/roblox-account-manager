@@ -53,12 +53,20 @@
                                     <DataTemplate><TextBlock Text="{Binding Direct}" /></DataTemplate>
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
-                            <GridViewColumn Width="100">
+                            <GridViewColumn Width="130">
                                 <GridViewColumn.Header>
-                                    <GridViewColumnHeader Content="To the exit" ToolTip="From this PC to the exit relay and back over the best path in use. The last leg, from the exit to the game server, is not measured yet." />
+                                    <GridViewColumnHeader Content="Relayed ping" ToolTip="The whole relayed path and back: from this PC to the exit relay, plus from the exit to the game server (which the exit measures with ping). Shown as 'exit 12 ms + ?' while the exit's part is not known." />
                                 </GridViewColumn.Header>
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate><TextBlock Text="{Binding Relay}" /></DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Width="90">
+                                <GridViewColumn.Header>
+                                    <GridViewColumnHeader Content="Saved" ToolTip="Direct ping minus relayed ping. Positive: the relays are the faster way to this server. Negative: the direct route is." />
+                                </GridViewColumn.Header>
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate><TextBlock Text="{Binding Saved}" /></DataTemplate>
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
                             <GridViewColumn Width="100">

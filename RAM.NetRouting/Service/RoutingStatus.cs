@@ -86,6 +86,12 @@ namespace RAM.NetRouting.Service
         /// </summary>
         public double? RelayPingMs { get; set; }
 
+        /// <summary>From the exit relay to the game server and back, as the exit measures it by ping; null while unknown.</summary>
+        public double? ExitToServerMs { get; set; }
+
+        /// <summary>The whole relayed path, there and back: <see cref="RelayPingMs"/> plus <see cref="ExitToServerMs"/>. Null until both are known.</summary>
+        public double? RelayedPingMs { get; set; }
+
         /// <summary>The share of the exit's packets lost on every path at once, i.e. what multipath did not save.</summary>
         public double? RelayLossPercent { get; set; }
     }
@@ -112,7 +118,7 @@ namespace RAM.NetRouting.Service
             public DateTime Started = DateTime.UtcNow;
             public DateTime LastSeen = DateTime.UtcNow;
             public string Route = string.Empty;
-            public readonly List<double> Direct = new List<double>(), DirectJitter = new List<double>(), DirectLoss = new List<double>(), Relay = new List<double>(), RelayLoss = new List<double>();
+            public readonly List<double> Direct = new List<double>(), DirectJitter = new List<double>(), DirectLoss = new List<double>(), Relay = new List<double>(), RelayLoss = new List<double>(), Relayed = new List<double>();
         }
 
         private readonly string _path;
@@ -149,6 +155,7 @@ namespace RAM.NetRouting.Service
                     if (connection.DirectLossPercent is double loss) open.DirectLoss.Add(loss);
                     if (connection.RelayPingMs is double relay) open.Relay.Add(relay);
                     if (connection.RelayLossPercent is double relayLoss) open.RelayLoss.Add(relayLoss);
+                    if (connection.RelayedPingMs is double relayed) open.Relayed.Add(relayed);
                 }
             }
 
@@ -184,6 +191,11 @@ namespace RAM.NetRouting.Service
                 ["direct_loss_percent"] = Average(open.DirectLoss),
                 ["relay_ping_to_exit_ms"] = Average(open.Relay),
                 ["relay_loss_percent"] = Average(open.RelayLoss),
+
+                // The whole relayed path (to the exit, and from the exit to the server), and what it saved over the
+                // direct route: positive means the relays were faster. Null when either side could not be measured.
+                ["relayed_ping_ms"] = Average(open.Relayed),
+                ["saved_ms"] = Average(open.Direct) is double direct && Average(open.Relayed) is double viaRelays ? Math.Round(direct - viaRelays, 1) : null,
             };
 
             try { File.AppendAllText(_path, JsonSerializer.Serialize(record) + Environment.NewLine); }

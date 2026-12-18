@@ -178,8 +178,10 @@ server for the number that matters there.
 
 ## Not done yet
 
-* Measuring the last leg. The client now picks its exit and paths from continuous measurements of every hop
-  between itself and the exits, but nothing measures from an exit to the game server.
+* Choosing an exit by the server. An exit tells a client how far a game server is from it (ICMP ping, only to
+  allowlisted addresses, needs `net.ipv4.ping_group_range`, which `install.sh` sets). That is shown and logged,
+  but exits are still chosen by how well the client reaches them: the game server is only known once the game
+  has started.
 * Nothing has been run on a real server or carried real game traffic. CI runs `install.sh` on a GitHub runner
   with real systemd (first install, reload, withdrawing a token, installing again, refreshing the ranges); the
   firewall step found no ufw or firewalld there, so opening the port is untested. `deploy.ps1` has only been

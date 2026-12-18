@@ -1015,3 +1015,96 @@ fn the_client_helper_refuses_anything_not_sealed_for_it() {
 
     assert!(client::receive_on(&socket, &master.user_key(7).mac(), WAIT).is_err());
 }
+
+// ---- how far the game server is from the exit ------------------------------------------------------------------
+
+fn measured(payload: &[u8]) -> (u16, u16, u32) {
+    (u16::from_be_bytes([payload[0], payload[1]]), u16::from_be_bytes([payload[2], payload[3]]), u32::from_be_bytes(payload[4..8].try_into().unwrap()))
+}
+
+#[test]
+fn an_exit_says_how_far_a_game_server_is_from_it() {
+    let master = MasterKey::generate();
+    let exit = start(local(Role::Exit, &master));
+    let client = Client::new(&master.token(7), 1).unwrap();
+    let server: SocketAddrV4 = "127.0.0.1:55000".parse().unwrap(); // nothing has to listen there: it is pinged, not sent to
+    let room = [0u8; ram_relayd::relay::MEASURE_RECORD];
+    let mut sequence = 0;
+
+    let mut ask = || {
+        sequence += 1;
+
+        client.send(exit.address(), &Frame { server: Some(server), ..Frame::new(FrameType::Measure, 0, sequence) }.carrying(&room)).unwrap();
+
+        let (header, payload) = expect(&client, 0);
+
+        assert_eq!(header.kind, FrameType::MeasureReply);
+        assert_eq!(payload.len(), ram_relayd::relay::MEASURE_RECORD);
+        assert_eq!(header.address, u32::from(*server.ip()));
+
+        measured(&payload)
+    };
+
+    // The first answer comes at once and says "nothing yet": asking is what starts the measuring.
+    assert_eq!(ask().0, 0);
+
+    if cfg!(target_os = "linux") && ram_relayd::net::ping_socket().is_ok() {
+        let mut latest = (0, 0, 0);
+
+        until("the exit to have pinged the server a few times", || {
+            std::thread::sleep(Duration::from_millis(200));
+
+            latest = ask();
+            latest.0 >= 3
+        });
+
+        let (_, loss_permille, round_trip_us) = latest;
+
+        assert_eq!(loss_permille, 0);
+        assert!(round_trip_us > 0 && round_trip_us < 200_000, "round trip {round_trip_us} us");
+    } else {
+        // No unprivileged ping here (Windows, or a Linux that does not allow it): the exit says it knows nothing
+        // rather than making something up, and relays as before.
+        std::thread::sleep(Duration::from_millis(1500));
+
+        assert_eq!(ask().0, 0);
+    }
+
+    assert_eq!(exit.stats().exit_sessions_opened, 0);
+}
+
+#[test]
+fn an_exit_pings_only_servers_on_its_allowlist_and_an_entry_pings_nothing() {
+    let master = MasterKey::generate();
+    let mut config = local(Role::Exit, &master);
+
+    config.allow = Allowlist::parse("128.116.0.0/17").unwrap();
+
+    let exit = start(config);
+    let entry = start(entry_for(&master, &[(1, exit.address())]));
+    let client = Client::new(&master.token(7), 2).unwrap();
+    let room = [0u8; ram_relayd::relay::MEASURE_RECORD];
+
+    // Somebody's server that is not a game server: the exit will not be made to ping it.
+    let elsewhere: SocketAddrV4 = "8.8.8.8:55000".parse().unwrap();
+
+    client.send(exit.address(), &Frame { server: Some(elsewhere), ..Frame::new(FrameType::Measure, 0, 1) }.carrying(&room)).unwrap();
+
+    let (header, payload) = expect(&client, 0);
+
+    assert_eq!((header.kind, reject_reason(&payload)), (FrameType::Reject, RejectReason::DestinationNotAllowed));
+
+    // An entry is not where game traffic leaves from, so what it would measure is of no use.
+    let game: SocketAddrV4 = "128.116.1.2:55000".parse().unwrap();
+
+    client.send(entry.address(), &Frame { server: Some(game), ..Frame::new(FrameType::Measure, 1, 1) }.carrying(&room)).unwrap();
+
+    let (header, payload) = expect(&client, 1);
+
+    assert_eq!((header.kind, reject_reason(&payload)), (FrameType::Reject, RejectReason::WrongRole));
+
+    // A question too short to hold the answer gets none: the relay never sends more than it was sent.
+    std::thread::sleep(Duration::from_millis(1100));
+    client.send(exit.address(), &Frame { server: Some(game), ..Frame::new(FrameType::Measure, 0, 2) }).unwrap();
+    silent(&client, 0);
+}

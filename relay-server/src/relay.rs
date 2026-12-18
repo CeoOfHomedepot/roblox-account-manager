@@ -45,7 +45,15 @@ pub const MAX_ECHO: usize = 32;
 /// The largest frame that crosses an ordinary 1500-byte network in one piece.
 const UNFRAGMENTED: usize = 1500 - 28;
 
+/// Bytes in a [`FrameType::MeasureReply`]: samples (2), loss in thousandths (2), round trip in microseconds (4),
+/// jitter in microseconds (4).
+pub const MEASURE_RECORD: usize = 12;
+
 const LISTENER: Token = Token(0);
+const PINGS: Token = Token(usize::MAX);
+const MAX_TARGETS: usize = 64;
+const TARGET_KEPT: Duration = Duration::from_secs(30);
+const PING_INTERVAL: Duration = Duration::from_secs(1);
 const TICK: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(50);
 const CLOSING_LINGER: Duration = Duration::from_secs(3);
@@ -291,6 +299,15 @@ impl ExitPeer {
         sequence
     }
 
+    /// The same for an answer that only carries the low 16 bits of the number, as a ping does.
+    fn answered_short(&mut self, sequence: u16, now: Instant) {
+        let full = self.probes[sequence as usize % PROBE_WINDOW].sequence;
+
+        if full as u16 == sequence {
+            self.answered(full, now);
+        }
+    }
+
     fn answered(&mut self, sequence: u32, now: Instant) {
         let probe = &mut self.probes[sequence as usize % PROBE_WINDOW];
 
@@ -364,6 +381,12 @@ pub struct Relay {
     peers: Vec<ExitPeer>,
     last_probe: Option<Instant>,
 
+    /// Exit: the socket pings to game servers go out on, where the system allows one, and the servers being
+    /// measured because a client asked lately.
+    pings: Option<UdpSocket>,
+    targets: Vec<(ExitPeer, Instant)>,
+    last_ping: Option<Instant>,
+
     stats: Arc<Stats>,
     stop: Arc<AtomicBool>,
     reload: Arc<AtomicBool>,
@@ -379,6 +402,13 @@ impl Relay {
         let address = net::local_address(&socket)?;
 
         poll.registry().register(&mut socket, LISTENER, Interest::READABLE)?;
+
+        // Measuring the way to a game server is an extra: an exit that may not open a ping socket still relays.
+        let pings = if config.role.is_exit() {
+            net::ping_socket().and_then(|mut pings| poll.registry().register(&mut pings, PINGS, Interest::READABLE).map(|()| pings)).ok()
+        } else {
+            None
+        };
 
         Ok(Relay {
             users: Users::new(config.master.clone(), config.revoked.clone(), config.limits.packets_per_second, config.limits.burst),
@@ -396,6 +426,9 @@ impl Relay {
             exit_free: Vec::new(),
             entry_sessions: HashMap::new(),
             last_probe: None,
+            pings,
+            targets: Vec::new(),
+            last_ping: None,
             stats: Arc::new(Stats::default()),
             stop: Arc::new(AtomicBool::new(false)),
             reload: Arc::new(AtomicBool::new(false)),
@@ -443,6 +476,7 @@ impl Relay {
             for event in events.iter() {
                 match event.token() {
                     LISTENER => self.serve_listener(&mut incoming, now),
+                    PINGS => self.serve_pings(now),
                     Token(number) => self.serve_session(number - 1, &mut scratch, now),
                 }
             }
@@ -517,7 +551,7 @@ impl Relay {
             count(&self.stats.large);
         }
 
-        let from_client = matches!(header.kind, FrameType::ClientData | FrameType::Ping | FrameType::Close | FrameType::Probe | FrameType::Info);
+        let from_client = matches!(header.kind, FrameType::ClientData | FrameType::Ping | FrameType::Close | FrameType::Probe | FrameType::Info | FrameType::Measure);
 
         // The relays' own identity is for measuring each other and nothing else.
         if header.user == RELAY_USER && !matches!(header.kind, FrameType::Probe | FrameType::ProbeReply) {
@@ -563,7 +597,8 @@ impl Relay {
             }
 
             FrameType::ProbeReply => self.probe_answered(&header, from, now),
-            FrameType::InfoReply => {}
+            FrameType::Measure => self.answer_measure(&header, frame, from, now),
+            FrameType::InfoReply | FrameType::MeasureReply => {}
         }
     }
 
@@ -638,6 +673,128 @@ impl Relay {
 
         if room >= 1 {
             self.reply(FrameType::InfoReply, header, &answer[..length], from, proto::unix_time());
+        }
+    }
+
+    /// Whether this exit can measure the way to game servers at all (the system let it open a ping socket).
+    pub fn can_ping(&self) -> bool {
+        self.pings.is_some()
+    }
+
+    /// Tells a client how far a game server is from this exit, and keeps measuring that server for as long as
+    /// someone keeps asking. Only servers the exit may send game traffic to are ever pinged, and never more
+    /// often than once a second each, whoever asks and however often.
+    fn answer_measure(&mut self, header: &Header, frame: &[u8], from: SocketAddrV4, now: Instant) {
+        if !self.config.role.is_exit() {
+            return self.refuse(header, from, RejectReason::WrongRole, now);
+        }
+
+        if !self.is_current(header) {
+            return self.refuse(header, from, RejectReason::ClockDifference, now);
+        }
+
+        if !self.config.allow.contains(header.address) {
+            return self.refuse(header, from, RejectReason::DestinationNotAllowed, now);
+        }
+
+        // As with every question: the answer is never longer than what was asked with.
+        if proto::payload(frame).len() < MEASURE_RECORD {
+            return;
+        }
+
+        let address = SocketAddrV4::new(Ipv4Addr::from(header.address), 0);
+
+        let position = match self.targets.iter().position(|(target, _)| target.address == address) {
+            Some(position) => position,
+            None => {
+                if self.targets.len() >= MAX_TARGETS {
+                    // The one nobody has asked about for longest makes room.
+                    if let Some(oldest) = (0..self.targets.len()).min_by_key(|&index| self.targets[index].1) {
+                        self.targets.swap_remove(oldest);
+                    }
+                }
+
+                self.targets.push((ExitPeer::new(0, address), now));
+                self.targets.len() - 1
+            }
+        };
+
+        self.targets[position].1 = now;
+
+        let measured = if self.pings.is_some() { self.targets[position].0.measurement(now) } else { ExitMeasurement::default() };
+        let mut record = [0u8; MEASURE_RECORD];
+
+        record[0..2].copy_from_slice(&measured.samples.to_be_bytes());
+        record[2..4].copy_from_slice(&measured.loss_permille.to_be_bytes());
+        record[4..8].copy_from_slice(&measured.round_trip_us.to_be_bytes());
+        record[8..12].copy_from_slice(&measured.jitter_us.to_be_bytes());
+
+        // Like `reply`, but saying which server the figures are for: a client may ask about several.
+        let Some(mac) = self.users.mac(header.user) else { return };
+        let answer = Header { kind: FrameType::MeasureReply, time: proto::unix_time(), port: 0, ..*header };
+
+        self.out.push(&self.socket, from, |buffer| {
+            buffer[HEADER_LEN..HEADER_LEN + MEASURE_RECORD].copy_from_slice(&record);
+
+            proto::write_frame(buffer, &answer, MEASURE_RECORD, mac)
+        });
+    }
+
+    fn ping_targets(&mut self, now: Instant) {
+        self.targets.retain(|(_, wanted)| now.saturating_duration_since(*wanted) < TARGET_KEPT);
+
+        let Some(pings) = &self.pings else { return };
+
+        if self.targets.is_empty() || self.last_ping.is_some_and(|last| now.saturating_duration_since(last) < PING_INTERVAL) {
+            return;
+        }
+
+        self.last_ping = Some(now);
+
+        for (target, _) in &mut self.targets {
+            let sequence = target.sent(now) as u16;
+
+            // An ICMP echo request: type 8, code 0, checksum, identifier, sequence number.
+            let mut packet = [8u8, 0, 0, 0, 0x52, 0x41, 0, 0, b'r', b'a', b'm', b'-', b'p', b'i', b'n', b'g'];
+
+            packet[6..8].copy_from_slice(&sequence.to_be_bytes());
+
+            let sum: u32 = packet.chunks(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]]) as u32).sum();
+            let folded = (sum & 0xFFFF) + (sum >> 16);
+            let checksum = !((folded & 0xFFFF) + (folded >> 16)) as u16;
+
+            packet[2..4].copy_from_slice(&checksum.to_be_bytes());
+
+            let _ = pings.send_to(&packet, SocketAddr::V4(target.address));
+        }
+    }
+
+    fn serve_pings(&mut self, now: Instant) {
+        let mut buffer = [0u8; 256];
+
+        for _ in 0..SESSION_DATAGRAMS {
+            let Some(pings) = &self.pings else { return };
+
+            let (length, from) = match pings.recv_from(&mut buffer) {
+                Ok((length, SocketAddr::V4(from))) => (length, from),
+                Ok(_) => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return,
+                Err(error) if net::is_passing(&error) => continue,
+                Err(_) => return,
+            };
+
+            // Some systems hand over the IP header as well; the echo reply follows it.
+            let start = if length > 20 && buffer[0] >> 4 == 4 { (buffer[0] & 0x0F) as usize * 4 } else { 0 };
+
+            if length < start + 8 || buffer[start] != 0 {
+                continue; // not an echo reply
+            }
+
+            let sequence = u16::from_be_bytes([buffer[start + 6], buffer[start + 7]]);
+
+            if let Some((target, _)) = self.targets.iter_mut().find(|(target, _)| target.address.ip() == from.ip()) {
+                target.answered_short(sequence, now);
+            }
         }
     }
 
@@ -1057,6 +1214,8 @@ impl Relay {
         if self.config.role.is_entry() {
             self.probe_exits(now);
         }
+
+        self.ping_targets(now);
     }
 
     /// Takes over what can change while sessions are running: who is revoked, the limits, where an exit may

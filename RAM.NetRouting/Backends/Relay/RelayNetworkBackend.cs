@@ -231,12 +231,15 @@ namespace RAM.NetRouting.Backends.Relay
         private const int Window = 32;
         private const int InfoRecord = 14;
         private const int MaxExits = 32;
+        private const int MeasureRecord = 12;
+        private const int MaxWatched = 16;
 
         private readonly RelayNetworkOptions _options;
         private readonly Hop[] _hops;
         private readonly ConcurrentDictionary<string, RelayBackend> _backends = new ConcurrentDictionary<string, RelayBackend>();
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
         private readonly long _started = Environment.TickCount64;
+        private readonly ConcurrentDictionary<uint, long> _watched = new ConcurrentDictionary<uint, long>();
         private string? _lastChoice;
         private int _disposed;
 
@@ -274,6 +277,31 @@ namespace RAM.NetRouting.Backends.Relay
                 foreach ((ushort _, RelayHopMeasurement onward) in hop.Onward()) result.Add(onward);
 
             return result;
+        }
+
+        /// <summary>
+        /// How far a game server is from the exit that sessions are using (or would use): the last leg of the relayed
+        /// path, measured by the exit itself with ping. Asking is what makes the exits measure that server, so the
+        /// first answers are null; it stays measured for as long as someone keeps asking. Null too when the exit
+        /// cannot ping (it says so when it starts) or the server does not answer pings.
+        /// </summary>
+        public RelayHopMeasurement? GetServerLeg(uint serverAddress)
+        {
+            if (_watched.Count < MaxWatched || _watched.ContainsKey(serverAddress)) _watched[serverAddress] = Environment.TickCount64;
+
+            // The exits games are on now; failing that, the one a new game would get.
+            List<ushort> exits = _backends.Values.Where(backend => backend.GetStatistics().Sessions > 0).Select(backend => backend.Exit).Distinct().ToList();
+
+            if (exits.Count == 0 && Choose() is RelaySelection selection) exits.Add(selection.Exit);
+
+            foreach (ushort exit in exits)
+            {
+                RelayHopMeasurement? leg = _hops.FirstOrDefault(hop => hop.ExitId == exit)?.ServerLeg(serverAddress);
+
+                if (leg != null && leg.Samples > 0) return leg;
+            }
+
+            return null;
         }
 
         /// <summary>Every way to every exit that works right now, cheapest first.</summary>
@@ -425,6 +453,7 @@ namespace RAM.NetRouting.Backends.Relay
             private readonly byte[] _buffer = new byte[64 + RelayFrame.Overhead + 1 + MaxExits * InfoRecord];
             private readonly object _gate = new object();
             private Dictionary<ushort, RelayHopMeasurement> _onward = new Dictionary<ushort, RelayHopMeasurement>();
+            private readonly Dictionary<uint, RelayHopMeasurement> _serverLegs = new Dictionary<uint, RelayHopMeasurement>();
             private IDatagramPath? _path;
             private IPEndPoint? _endpoint;
             private uint _sequence;
@@ -501,6 +530,26 @@ namespace RAM.NetRouting.Backends.Relay
 
                             Send(RelayFrameType.Info, sequence, 1 + MaxExits * InfoRecord);
                         }
+                        else
+                        {
+                            // An exit is asked how far each game server in use is from it.
+                            long now = Environment.TickCount64;
+
+                            foreach (KeyValuePair<uint, long> watched in _owner._watched)
+                            {
+                                if (now - watched.Value > 30000)
+                                {
+                                    _owner._watched.TryRemove(watched.Key, out _);
+                                    _serverLegs.Remove(watched.Key);
+
+                                    continue;
+                                }
+
+                                _buffer.AsSpan(64 + RelayFrame.HeaderLength, MeasureRecord).Clear();
+
+                                Send(RelayFrameType.Measure, sequence, MeasureRecord, watched.Key);
+                            }
+                        }
                     }
                 }
                 catch (OperationCanceledException) { throw; }
@@ -512,9 +561,9 @@ namespace RAM.NetRouting.Backends.Relay
                 }
             }
 
-            private void Send(RelayFrameType type, uint sequence, int payloadLength)
+            private void Send(RelayFrameType type, uint sequence, int payloadLength, uint address = 0)
             {
-                RelayHeader header = new RelayHeader { Type = type, User = _owner._options.Token.User, Session = _session, Sequence = sequence, Time = RelayFrame.UnixTime(), PayloadLength = payloadLength };
+                RelayHeader header = new RelayHeader { Type = type, User = _owner._options.Token.User, Session = _session, Sequence = sequence, Time = RelayFrame.UnixTime(), Address = address, PayloadLength = payloadLength };
 
                 _path?.Send(_buffer, 64, RelayFrame.Write(_buffer.AsSpan(64), in header, _owner._options.Token));
             }
@@ -556,9 +605,28 @@ namespace RAM.NetRouting.Backends.Relay
 
                     lock (_gate) _onward = onward;
                 }
+                else if (header.Type == RelayFrameType.MeasureReply && payload.Length >= MeasureRecord)
+                {
+                    RelayHopMeasurement leg = new RelayHopMeasurement
+                    {
+                        Hop = $"exit {ExitId} to game server {Packets.Ipv4Udp.ToIPAddress(header.Address)}",
+                        Samples = BinaryPrimitives.ReadUInt16BigEndian(payload),
+                        LossPercent = BinaryPrimitives.ReadUInt16BigEndian(payload.Slice(2)) / 10.0,
+                        RoundTripMs = BinaryPrimitives.ReadUInt32BigEndian(payload.Slice(4)) / 1000.0,
+                        JitterMs = BinaryPrimitives.ReadUInt32BigEndian(payload.Slice(8)) / 1000.0,
+                    };
+
+                    lock (_gate) _serverLegs[header.Address] = leg;
+                }
             }
 
             public void OnPathFaulted(int path, RouterException error) => Close();
+
+            /// <summary>What this exit last said about the way from it to a game server; null if it has said nothing.</summary>
+            public RelayHopMeasurement? ServerLeg(uint serverAddress)
+            {
+                lock (_gate) return _serverLegs.TryGetValue(serverAddress, out RelayHopMeasurement? leg) ? leg : null;
+            }
 
             /// <summary>What an entry says about each exit, as of its last answer.</summary>
             public (ushort Exit, RelayHopMeasurement Measurement)[] Onward()

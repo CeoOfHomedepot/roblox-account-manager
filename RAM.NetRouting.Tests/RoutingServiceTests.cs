@@ -177,7 +177,7 @@ namespace RAM.NetRouting.Tests
                             Pid = 56060,
                             Connections =
                             {
-                                new ConnectionStatus { LocalPort = 54105, Server = "128.116.48.33:52236", Route = "Relay", DirectPingMs = direct, DirectJitterMs = 2, DirectLossPercent = 0, RelayPingMs = relay, RelayLossPercent = 0 },
+                                new ConnectionStatus { LocalPort = 54105, Server = "128.116.48.33:52236", Route = "Relay", DirectPingMs = direct, DirectJitterMs = 2, DirectLossPercent = 0, RelayPingMs = relay, RelayLossPercent = 0, ExitToServerMs = 4, RelayedPingMs = relay + 4 },
                                 new ConnectionStatus { LocalPort = 54106, Server = "128.116.30.33:63625", Route = "Pending" },
                             },
                         },
@@ -197,6 +197,10 @@ namespace RAM.NetRouting.Tests
                 Assert.Contains("\"server\":\"128.116.48.33:52236\"", line);
                 Assert.Contains("\"direct_ping_ms\":42", line);
                 Assert.Contains("\"relay_ping_to_exit_ms\":32", line);
+
+                // The whole relayed path was 36 ms against 42 direct: the relays saved 6.
+                Assert.Contains("\"relayed_ping_ms\":36", line);
+                Assert.Contains("\"saved_ms\":6", line);
 
                 // No process ID, no local port, nothing about the account.
                 Assert.DoesNotContain("56060", line);
