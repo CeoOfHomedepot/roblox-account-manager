@@ -5,6 +5,8 @@ using Sodium;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -17,12 +19,32 @@ namespace RBX_Alt_Manager
         private readonly static string SaveFilePath = Path.Combine(Environment.CurrentDirectory, "AccountData.json");
         private readonly static object saveLock = new object();
 
+        /// <summary>Saving everything unencrypted, for people who asked for it by creating this file next to the app.</summary>
+        private static string NoEncryptionMarker => Path.Combine(Environment.CurrentDirectory, "NoEncryption.IUnderstandTheRisks.iautamor");
+
+        /// <summary>
+        /// The account file exists but could not be read (for example it belongs to another Windows user). Nothing is saved
+        /// this session, so the file is never replaced by an empty or different list.
+        /// </summary>
+        private static bool SavingBlocked;
+
+        /// <summary>The next save also rewrites the backup, so accounts that were just removed don't stay in it.</summary>
+        private static bool RefreshBackup;
+
         private static readonly byte[] Entropy = new byte[] { 0x52, 0x4f, 0x42, 0x4c, 0x4f, 0x58, 0x20, 0x41, 0x43, 0x43, 0x4f, 0x55, 0x4e, 0x54, 0x20, 0x4d, 0x41, 0x4e, 0x41, 0x47, 0x45, 0x52, 0x20, 0x7c, 0x20, 0x3a, 0x29, 0x20, 0x7c, 0x20, 0x42, 0x52, 0x4f, 0x55, 0x47, 0x48, 0x54, 0x20, 0x54, 0x4f, 0x20, 0x59, 0x4f, 0x55, 0x20, 0x42, 0x55, 0x59, 0x20, 0x69, 0x63, 0x33, 0x77, 0x30, 0x6c, 0x66 };
 
         /// <summary>Reads the account file. Returns false only when the file needs a password and the prompt was cancelled.</summary>
         private static bool LoadAccounts()
         {
-            bool EnteredPassword = false;
+            bool EnteredPassword = false, WasPlaintext = false;
+
+            if (File.Exists(NoEncryptionMarker))
+            {
+                Program.Logger.Warn("Account encryption is turned off by NoEncryption.IUnderstandTheRisks.iautamor");
+
+                MessageBox.Show($"Your accounts are being saved WITHOUT encryption, because this file exists:\n\n{NoEncryptionMarker}\n\nAnything that can read the folder can take your accounts. Delete that file and restart to turn encryption back on.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+
             byte[] Data = File.Exists(SaveFilePath) ? File.ReadAllBytes(SaveFilePath) : Array.Empty<byte>();
 
             if (Data.Length > 0)
@@ -40,12 +62,19 @@ namespace RBX_Alt_Manager
                     try { AccountsList = JsonConvert.DeserializeObject<List<Account>>(Encoding.UTF8.GetString(ProtectedData.Unprotect(Data, Entropy, DataProtectionScope.CurrentUser))); }
                     catch (CryptographicException e)
                     {
-                        try { AccountsList = JsonConvert.DeserializeObject<List<Account>>(Encoding.UTF8.GetString(Data)); }
+                        try
+                        {
+                            AccountsList = JsonConvert.DeserializeObject<List<Account>>(Encoding.UTF8.GetString(Data));
+                            WasPlaintext = AccountsList != null;
+                        }
                         catch
                         {
                             File.WriteAllBytes(SaveFilePath + ".bak", Data);
+                            RestrictToCurrentUser(SaveFilePath + ".bak");
 
-                            MessageBox.Show($"Failed to load accounts!\nA backup file was created in case the data can be recovered.\n\n{e.Message}");
+                            SavingBlocked = true;
+
+                            MessageBox.Show($"Failed to load accounts!\nA backup file was created in case the data can be recovered.\n\nThe file may be damaged, or it was saved by a different Windows user (only the Windows user who saved it can open it). Until it loads, nothing is saved, so it is not overwritten.\n\n{e.Message}");
                         }
                     }
             }
@@ -75,12 +104,20 @@ namespace RBX_Alt_Manager
                         string Decoded = Encoding.UTF8.GetString(ProtectedData.Unprotect(BackupData, Entropy, DataProtectionScope.CurrentUser));
 
                         AccountsList = JsonConvert.DeserializeObject<List<Account>>(Decoded);
+                        SavingBlocked = false; // the backup is good, so saving over the unreadable file is what the user asked for
                     }
                     catch
                     {
-                        try { AccountsList = JsonConvert.DeserializeObject<List<Account>>(Encoding.UTF8.GetString(BackupData)); }
+                        try
+                        {
+                            AccountsList = JsonConvert.DeserializeObject<List<Account>>(Encoding.UTF8.GetString(BackupData));
+                            WasPlaintext = AccountsList != null;
+                            SavingBlocked = false;
+                        }
                         catch { MessageBox.Show("Failed to load backup file!", "Roblox Account Manager", MessageBoxButtons.OKCancel, MessageBoxIcon.Error); }
                     }
+
+                    AccountsList ??= new List<Account>();
                 }
             }
 
@@ -89,11 +126,31 @@ namespace RBX_Alt_Manager
             if (EnteredPassword)
             {
                 // Keep the locked original, then rewrite the file with the standard Windows (DPAPI) protection.
-                try { File.Copy(SaveFilePath, $"{SaveFilePath}.password-locked", true); } catch (Exception x) { Program.Logger.Error($"Could not keep a copy of the password-locked file: {x.Message}"); }
+                try
+                {
+                    File.Copy(SaveFilePath, $"{SaveFilePath}.password-locked", true);
+                    RestrictToCurrentUser($"{SaveFilePath}.password-locked");
+                }
+                catch (Exception x) { Program.Logger.Error($"Could not keep a copy of the password-locked file: {x.Message}"); }
 
                 SaveAccounts(true, true);
                 FlushAccounts();
             }
+            else if (WasPlaintext && !File.Exists(NoEncryptionMarker))
+            {
+                // An unencrypted account file is either left over from the "NoEncryption" option or was put there by someone else
+                Program.Logger.Warn("AccountData.json was not encrypted; encrypting it now");
+
+                MessageBox.Show("Your account file was not encrypted, so it has been encrypted now.\n\nIf you did not save it that way yourself, check the account list: another program may have replaced it.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+                RefreshBackup = true; // the backup may be a plain copy too
+                SaveAccounts(true, true);
+                FlushAccounts();
+            }
+
+            // Files saved by older versions were readable by every program of every Windows user on this PC that could open the folder
+            foreach (string Copy in new[] { SaveFilePath, $"{SaveFilePath}.backup", $"{SaveFilePath}.password-locked", $"{SaveFilePath}.bak", $"{SaveFilePath}.old" })
+                if (File.Exists(Copy)) RestrictToCurrentUser(Copy);
 
             // The most recently used account that is signed in (imported accounts have no cookie until their owner signs in).
             foreach (Account account in AccountsList)
@@ -189,6 +246,12 @@ namespace RBX_Alt_Manager
 
         private static void WriteAccounts()
         {
+            if (SavingBlocked)
+            {
+                Program.Logger.Warn("Not saving accounts: the account file could not be read this session");
+                return;
+            }
+
             lock (saveLock)
             {
                 string SaveData = null;
@@ -199,25 +262,79 @@ namespace RBX_Alt_Manager
 
                 byte[] Output;
 
-                if (File.Exists(Path.Combine(Environment.CurrentDirectory, "NoEncryption.IUnderstandTheRisks.iautamor")))
-                    Output = Encoding.UTF8.GetBytes(SaveData);
+                bool Encrypt = !File.Exists(NoEncryptionMarker);
+
+                // CurrentUser: only this Windows user can decrypt it (LocalMachine, used before, let every user of the PC do so).
+                // Files saved the old way still load: Unprotect reads both.
+                if (Encrypt)
+                    Output = ProtectedData.Protect(Encoding.UTF8.GetBytes(SaveData), Entropy, DataProtectionScope.CurrentUser);
                 else
-                    Output = ProtectedData.Protect(Encoding.UTF8.GetBytes(SaveData), Entropy, DataProtectionScope.LocalMachine);
+                    Output = Encoding.UTF8.GetBytes(SaveData);
 
                 FileInfo Current = new FileInfo(SaveFilePath);
                 FileInfo Backup = new FileInfo($"{SaveFilePath}.backup");
 
-                if (Current.Exists && Current.Length > 0 && (!Backup.Exists || (DateTime.Now - Backup.LastWriteTime).TotalHours > 8))
+                if (RefreshBackup)
+                {
+                    RefreshBackup = false;
+
+                    // Accounts that were removed must not live on in the backup; with no accounts left there is nothing to back up
+                    if (AccountsList.Count == 0) { if (Backup.Exists) Backup.Delete(); }
+                    else WriteRestricted(Backup.FullName, Output);
+                }
+                else if (Current.Exists && Current.Length > 0 && (!Backup.Exists || (DateTime.Now - Backup.LastWriteTime).TotalHours > 8) && !(Encrypt && IsPlainJson(Current.FullName)))
+                {
                     File.Copy(Current.FullName, Backup.FullName, true);
+                    RestrictToCurrentUser(Backup.FullName);
+                }
 
                 // Write to a temporary file and swap it in, so a crash or power cut mid-write can never leave a half-written account file.
                 string TempPath = $"{SaveFilePath}.tmp";
 
-                using (var Stream = new FileStream(TempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-                    Stream.Write(Output, 0, Output.Length);
+                WriteRestricted(TempPath, Output);
 
-                File.Move(TempPath, SaveFilePath, true);
+                File.Move(TempPath, SaveFilePath, true); // the moved file keeps the temporary file's owner-only permissions
             }
+        }
+
+        private static void WriteRestricted(string Path, byte[] Data)
+        {
+            using (var Stream = new FileStream(Path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                Stream.Write(Data, 0, Data.Length);
+
+            RestrictToCurrentUser(Path);
+        }
+
+        private static bool IsPlainJson(string Path)
+        {
+            try
+            {
+                using FileStream Stream = File.OpenRead(Path);
+
+                int First = Stream.ReadByte();
+
+                return First == '[' || First == '{';
+            }
+            catch (IOException) { return false; }
+        }
+
+        /// <summary>
+        /// Lets only this Windows user (and the system, for backup programs) open the file, instead of whatever the folder
+        /// allows, which for folders like C:\RAM is every user of the PC. Best effort: some drives (FAT32, network shares) have no permissions.
+        /// </summary>
+        internal static void RestrictToCurrentUser(string Path)
+        {
+            try
+            {
+                FileSecurity Security = new FileSecurity();
+
+                Security.SetAccessRuleProtection(true, false); // drop the permissions inherited from the folder
+                Security.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User, FileSystemRights.FullControl, AccessControlType.Allow));
+                Security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+
+                new FileInfo(Path).SetAccessControl(Security);
+            }
+            catch (Exception x) { Program.Logger.Warn($"Could not limit who can read {Path}: {x.Message}"); }
         }
     }
 }

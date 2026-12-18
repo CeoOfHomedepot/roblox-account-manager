@@ -351,6 +351,8 @@ namespace RBX_Alt_Manager
 
             if (!account.Valid) return null;
 
+            if (!General.Get<bool>("SavePasswords")) Password = ""; // Settings > Accounts > Save passwords
+
             account.Password = Password;
 
             Account exists;
@@ -414,7 +416,31 @@ namespace RBX_Alt_Manager
                     AccountsList.Remove(account);
 
             RaiseAccountsChanged();
-            SaveAccounts();
+
+            // Saved now, even when no accounts are left (a normal save skips an empty list), and the backup is rewritten
+            // too, so the removed accounts' cookies don't stay on disk.
+            RefreshBackup = true;
+            SaveAccounts(true, true);
+            FlushAccounts();
+        }
+
+        /// <summary>Clears every saved password (when "Save passwords" is turned off) and saves at once.</summary>
+        public static int ForgetPasswords()
+        {
+            int Cleared = 0;
+
+            lock (ListLock)
+                foreach (Account account in AccountsList)
+                    if (!string.IsNullOrEmpty(account.Password)) { account.Password = ""; Cleared++; }
+
+            if (Cleared > 0)
+            {
+                RefreshBackup = true;
+                SaveAccounts(true, true);
+                FlushAccounts();
+            }
+
+            return Cleared;
         }
 
         /// <summary>Moves accounts to just before (or after) another account in the list, and into its group.</summary>
