@@ -525,6 +525,7 @@ namespace RBX_Alt_Manager
 
         public RestResponse BlockUserId(string UserID, bool SkipPinCheck = false, HttpListenerContext Context = null, bool Unblock = false)
         {
+            if (!AccountManager.IsUserId(UserID)) throw new ArgumentException("Invalid UserId"); // goes into the URL path below
             if (Context != null) Context.Response.StatusCode = 401;
             if (!SkipPinCheck && !CheckPin(true)) throw new Exception("Pin Locked");
             if (!GetCSRFToken(out string Token)) throw new Exception("Invalid X-CSRF-Token");

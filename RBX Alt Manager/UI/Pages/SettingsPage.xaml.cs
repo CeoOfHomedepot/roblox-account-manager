@@ -558,7 +558,7 @@ namespace RBX_Alt_Manager.UI
 
             TextBox Password = null;
 
-            Password = Text(Server, "Password", "At least 6 characters: letters, numbers and spaces only. Do not reuse a real password.", WebServer, "Password", 220, Value =>
+            Password = Text(Server, "Password", "Every request except /Running must send it. At least 6 characters: letters, numbers and spaces only. Do not reuse a real password.", WebServer, "Password", 220, Value =>
             {
                 string Cleaned = Regex.Replace(Value, "[^0-9a-zA-Z ]", string.Empty);
 
@@ -570,7 +570,6 @@ namespace RBX_Alt_Manager.UI
                 Password.CaretIndex = Math.Min(Caret, Cleaned.Length);
             });
 
-            Toggle(Server, "Every request requires the password", null, WebServer, "EveryRequestRequiresPassword");
             Toggle(Server, "Allow GetCookie", "Hands out account cookies. Anything that can reach the web server can then take over your accounts.", WebServer, "AllowGetCookie");
             Toggle(Server, "Allow GetAccounts", null, WebServer, "AllowGetAccounts");
             Toggle(Server, "Allow LaunchAccount", null, WebServer, "AllowLaunchAccount");

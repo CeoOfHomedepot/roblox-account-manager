@@ -10,6 +10,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using WebSocketSharp.Net.WebSockets;
@@ -26,6 +28,7 @@ namespace RBX_Alt_Manager.Nexus
     /// </summary>
     public static class NexusServer
     {
+        private const int MaxElements = 200; // script-made controls; more than this are ignored
         private const int MaxOutputLines = 500; // older lines are dropped so a chatty script cannot grow memory without limit
 
         private static readonly string ACFile = Path.Combine(Environment.CurrentDirectory, "AccountControlData.json");
@@ -202,6 +205,49 @@ namespace RBX_Alt_Manager.Nexus
                 catch (Exception x) { Program.Logger.Error($"Failed to send to {account.Username}: {x.Message}"); }
         }
 
+        /// <summary>
+        /// This install's Account Control key: random, made the first time it is needed and kept in the settings. The Nexus.lua
+        /// that "Get Nexus.lua" saves sends it, which lets a client connect from another PC (and proves it is not a web page).
+        /// </summary>
+        public static string ConnectionKey
+        {
+            get
+            {
+                lock (KeyLock)
+                {
+                    string Key = Settings.Get("ConnectionKey");
+
+                    if (string.IsNullOrEmpty(Key) || Key.Length < 32)
+                    {
+                        Key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+
+                        Settings.Set("ConnectionKey", Key);
+                        AccountManager.SaveSettings();
+                    }
+
+                    return Key;
+                }
+            }
+        }
+
+        private static readonly object KeyLock = new object();
+
+        public static bool IsConnectionKey(string Sent) =>
+            !string.IsNullOrEmpty(Sent) && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(Sent), Encoding.UTF8.GetBytes(ConnectionKey));
+
+        private static DateTime LastRefusalLogged = DateTime.MinValue;
+
+        /// <summary>Logs a refused connection, at most once every 10 seconds so a flood of them can't fill the output.</summary>
+        public static void LogRefusal(string Message)
+        {
+            if ((DateTime.Now - LastRefusalLogged).TotalSeconds < 10) return;
+
+            LastRefusalLogged = DateTime.Now;
+
+            Program.Logger.Warn($"Account Control: {Message}");
+            LogMessage(Message);
+        }
+
         public static ControlledAccount Find(string Username)
         {
             lock (Accounts) return Accounts.FirstOrDefault(Each => Each.Username == Username);
@@ -336,6 +382,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             Ui.Post(() =>
             {
+                if (Elements.Count >= MaxElements) return;
                 if (Element.Kind != CommandCreateElement.NewLine && Elements.Any(Existing => Existing.Name == Element.Name)) return;
 
                 Elements.Add(Element);

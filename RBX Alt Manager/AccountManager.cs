@@ -85,7 +85,6 @@ namespace RBX_Alt_Manager
         private static Mutex rbxMultiMutex;
 
         private WebServer AltManagerWS;
-        private string WSPassword { get; set; }
 
         private AccountManager() { }
 
@@ -140,7 +139,6 @@ namespace RBX_Alt_Manager
             if (!WebServer.Exists("AllowLaunchAccount")) WebServer.Set("AllowLaunchAccount", "false");
             if (!WebServer.Exists("AllowAccountEditing")) WebServer.Set("AllowAccountEditing", "false");
             if (!WebServer.Exists("Password")) WebServer.Set("Password", "");
-            if (!WebServer.Exists("EveryRequestRequiresPassword")) WebServer.Set("EveryRequestRequiresPassword", "false");
             if (!WebServer.Exists("AllowExternalConnections")) WebServer.Set("AllowExternalConnections", "false");
 
             if (!AccountControl.Exists("AllowExternalConnections")) AccountControl.Set("AllowExternalConnections", "false");
@@ -159,7 +157,6 @@ namespace RBX_Alt_Manager
 
             AppDomain.CurrentDomain.ProcessExit += (s, e) => FlushAccounts(); // covers Environment.Exit paths that skip the normal shutdown
 
-            Instance.WSPassword = WebServer.Get("Password");
 
             PerformanceManager.Start();
 

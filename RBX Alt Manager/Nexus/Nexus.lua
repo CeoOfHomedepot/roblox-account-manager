@@ -226,10 +226,17 @@ do -- Nexus
             if self.Terminated then break end
 
             if not Host then
-                Host = 'localhost:5242'
+                Host = RAM_NexusHost or 'localhost:5242'
             end
 
-            local Success, Socket = pcall(WSConnect, ('ws://%s/Nexus?name=%s&id=%s&jobId=%s'):format(Host, LocalPlayer.Name, LocalPlayer.UserId, game.JobId))
+            local Url = ('ws://%s/Nexus?name=%s&id=%s&jobId=%s'):format(Host, LocalPlayer.Name, LocalPlayer.UserId, game.JobId)
+
+            -- This PC's Account Control key, written into the file by "Get Nexus.lua"; needed to connect from another PC
+            if RAM_NexusKey then
+                Url = Url .. '&key=' .. RAM_NexusKey
+            end
+
+            local Success, Socket = pcall(WSConnect, Url)
 
             if not Success then task.wait(12) continue end
 

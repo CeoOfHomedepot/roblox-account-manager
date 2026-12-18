@@ -4,7 +4,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace RBX_Alt_Manager
 {
@@ -30,21 +33,26 @@ namespace RBX_Alt_Manager
             }
 
             if (!request.IsLocal && !WebServer.Get<bool>("AllowExternalConnections")) return Reply("External connections are not allowed", false, 401, string.Empty);
+
+            // Web pages in a browser on this PC can send requests to localhost too. Browsers mark those requests with
+            // Origin or Sec-Fetch-Site (other than "none", which is the user typing the address); scripts and programs don't.
+            if (IsFromWebPage(request)) return Reply("Requests from web pages are not allowed", false, 403, "Forbidden");
+
+            // Only localhost or an IP address: a made-up name pointed at 127.0.0.1 is how a page gets around the browser's own checks (DNS rebinding)
+            if (!(request.Url.IsLoopback || request.Url.HostNameType == UriHostNameType.IPv4 || request.Url.HostNameType == UriHostNameType.IPv6)) return Reply("Invalid host", false, 400, "Invalid host");
+
             if (AbsolutePath == "/favicon.ico") return ""; // always return nothing
 
             if (AbsolutePath == "/Running") return Reply("Roblox Account Manager is running", true, Raw: "true");
 
-            string Body = new StreamReader(request.InputStream).ReadToEnd();
+            // Every other request needs the password. It only counts when one of 6+ characters is set; leaving it out never passes.
+            if (!PasswordMatches(request.Headers["X-RAM-Password"] ?? request.QueryString["Password"])) return Reply("Invalid Password, make sure your password contains 6 or more characters", false, 401, "Invalid Password");
+
+            if (request.ContentLength64 > MaxBodyLength) return Reply("Request body too large", false, 413, "Too large");
+
+            string Body = ReadBody(request);
             string Method = AbsolutePath.Substring(1);
             string Account = request.QueryString["Account"];
-            string Password = request.QueryString["Password"];
-
-            // A password only counts when one of 6+ characters is set and the request sends exactly that; leaving it out never passes
-            bool PasswordValid = !string.IsNullOrEmpty(WSPassword) && WSPassword.Length >= 6 && Password == WSPassword;
-
-            if (WebServer.Get<bool>("EveryRequestRequiresPassword") && !PasswordValid) return Reply("Invalid Password, make sure your password contains 6 or more characters", false, 401, "Invalid Password");
-
-            if ((Method == "GetCookie" || Method == "GetAccounts" || Method == "LaunchAccount" || Method == "FollowUser") && !PasswordValid) return Reply("Invalid Password, make sure your password contains 6 or more characters", false, 401, "Invalid Password");
 
             if (Method == "GetAccounts")
             {
@@ -61,7 +69,7 @@ namespace RBX_Alt_Manager
                 if (!WebServer.Get<bool>("AllowGetAccounts")) return Reply("Method `GetAccountsJson` not allowed", false, 401, "Method not allowed");
 
                 string GroupFilter = request.QueryString["Group"];
-                bool ShowCookies = PasswordValid && request.QueryString["IncludeCookies"] == "true" && WebServer.Get<bool>("AllowGetCookie");
+                bool ShowCookies = request.QueryString["IncludeCookies"] == "true" && WebServer.Get<bool>("AllowGetCookie");
 
                 List<object> Objects = new List<object>();
 
@@ -143,6 +151,8 @@ namespace RBX_Alt_Manager
             if (Method == "GetAlias") return Reply(account.Alias, true);
             if (Method == "GetDescription") return Reply(account.Description, true);
 
+            if ((Method == "BlockUser" || Method == "UnblockUser") && !IsUserId(request.QueryString["UserId"])) return Reply("Invalid UserId", false, Raw: "Invalid UserId");
+
             if (Method == "BlockUser" && !string.IsNullOrEmpty(request.QueryString["UserId"]))
                 try
                 {
@@ -170,13 +180,19 @@ namespace RBX_Alt_Manager
 
             if (Method == "SetServer" && !string.IsNullOrEmpty(request.QueryString["PlaceId"]) && !string.IsNullOrEmpty(request.QueryString["JobId"]))
             {
-                string RSP = account.SetServer(Convert.ToInt64(request.QueryString["PlaceId"]), request.QueryString["JobId"], out bool Success);
+                if (!long.TryParse(request.QueryString["PlaceId"], out long SetPlaceId)) return Reply("Invalid PlaceId provided", false, Raw: "Invalid PlaceId");
+
+                string RSP = account.SetServer(SetPlaceId, request.QueryString["JobId"], out bool Success);
 
                 return Reply(RSP, Success);
             }
 
             if (Method == "SetRecommendedServer")
             {
+                long RecommendedPlaceId = RBX_Alt_Manager.ServerList.CurrentPlaceID;
+
+                if (!string.IsNullOrEmpty(request.QueryString["PlaceId"]) && !long.TryParse(request.QueryString["PlaceId"], out RecommendedPlaceId)) return Reply("Invalid PlaceId provided", false, Raw: "Invalid PlaceId");
+
                 int attempts = 0;
                 string res = "-1";
 
@@ -194,7 +210,7 @@ namespace RBX_Alt_Manager
 
                     attempts++;
 
-                    res = account.SetServer(!string.IsNullOrEmpty(request.QueryString["PlaceId"]) ? Convert.ToInt64(request.QueryString["PlaceId"]) : RBX_Alt_Manager.ServerList.CurrentPlaceID, server.id, out bool iSuccess);
+                    res = account.SetServer(RecommendedPlaceId, server.id, out bool iSuccess);
 
                     if (iSuccess)
                         return Reply(res, iSuccess);
@@ -261,5 +277,42 @@ namespace RBX_Alt_Manager
 
             return Reply("404 not found", false, 404);
         }
+
+        private const int MaxBodyLength = 64 * 1024;
+
+        private static bool IsFromWebPage(HttpListenerRequest Request)
+        {
+            string FetchSite = Request.Headers["Sec-Fetch-Site"];
+
+            return !string.IsNullOrEmpty(Request.Headers["Origin"]) || (!string.IsNullOrEmpty(FetchSite) && FetchSite != "none");
+        }
+
+        /// <summary>Compares against the saved password (read each time, so a change in Settings applies at once) in constant time.</summary>
+        private static bool PasswordMatches(string Sent)
+        {
+            string Saved = WebServer.Get("Password");
+
+            if (string.IsNullOrEmpty(Saved) || Saved.Length < 6 || string.IsNullOrEmpty(Sent)) return false;
+
+            return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(Sent), Encoding.UTF8.GetBytes(Saved));
+        }
+
+        /// <summary>Reads at most <see cref="MaxBodyLength"/> characters of the body, even when the sender gave no length.</summary>
+        private static string ReadBody(HttpListenerRequest Request)
+        {
+            if (!Request.HasEntityBody) return string.Empty;
+
+            using StreamReader Reader = new StreamReader(Request.InputStream, Request.ContentEncoding ?? Encoding.UTF8);
+
+            char[] Buffer = new char[MaxBodyLength];
+            int Total = 0, Read;
+
+            while (Total < Buffer.Length && (Read = Reader.Read(Buffer, Total, Buffer.Length - Total)) > 0) Total += Read;
+
+            return new string(Buffer, 0, Total);
+        }
+
+        /// <summary>A Roblox user id: digits only, so nothing else can end up in the Roblox URL it is put into.</summary>
+        internal static bool IsUserId(string Value) => long.TryParse(Value, NumberStyles.None, CultureInfo.InvariantCulture, out long Id) && Id > 0;
     }
 }
