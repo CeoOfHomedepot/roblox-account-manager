@@ -78,7 +78,67 @@ public static class Utilities
 
     public static double ToRobloxTick(this DateTime Date) => ((Date - Epoch).Ticks / TimeSpan.TicksPerSecond) + ((double)Date.Millisecond / 1000);
 
-    public static string GetCommandLine(this Process process)
+    /// <summary>
+    /// The command line a process was started with. Read straight from Windows, which takes about a millisecond;
+    /// the WMI query this used to be took about 400 ms per process, and a launch asked it once for every open Roblox.
+    /// WMI is still used if Windows will not answer directly.
+    /// </summary>
+    public static string GetCommandLine(this Process process) => ReadCommandLine(process.Id) ?? GetCommandLineWmi(process);
+
+    private const uint ProcessQueryLimitedInformation = 0x1000;
+    private const int ProcessCommandLineInformation = 60;
+    private const int StatusInfoLengthMismatch = unchecked((int)0xC0000004);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr Handle, int InformationClass, IntPtr Information, int Length, out int ReturnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint Access, bool InheritHandle, int ProcessId);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr Handle);
+
+    private static string ReadCommandLine(int ProcessId)
+    {
+        IntPtr Handle = OpenProcess(ProcessQueryLimitedInformation, false, ProcessId);
+
+        if (Handle == IntPtr.Zero) return null;
+
+        try
+        {
+            int Length = 8192;
+
+            for (int Attempt = 0; Attempt < 3; Attempt++)
+            {
+                IntPtr Buffer = Marshal.AllocHGlobal(Length);
+
+                try
+                {
+                    int Status = NtQueryInformationProcess(Handle, ProcessCommandLineInformation, Buffer, Length, out int Needed);
+
+                    if (Status == 0)
+                    {
+                        // A UNICODE_STRING: its length in bytes, then (after padding) a pointer to the text, which lies inside Buffer.
+                        int Bytes = (ushort)Marshal.ReadInt16(Buffer);
+                        IntPtr Text = Marshal.ReadIntPtr(Buffer, IntPtr.Size);
+
+                        return Text == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUni(Text, Bytes / 2);
+                    }
+
+                    if (Status == StatusInfoLengthMismatch && Needed > Length) { Length = Needed; continue; }
+
+                    return null;
+                }
+                finally { Marshal.FreeHGlobal(Buffer); }
+            }
+
+            return null;
+        }
+        catch (Exception x) when (x is EntryPointNotFoundException || x is DllNotFoundException) { return null; }
+        finally { CloseHandle(Handle); }
+    }
+
+    private static string GetCommandLineWmi(Process process)
     {
         using ManagementObjectSearcher searcher = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + process.Id);
         using ManagementObjectCollection objects = searcher.Get();

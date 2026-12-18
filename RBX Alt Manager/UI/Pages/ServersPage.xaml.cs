@@ -102,24 +102,7 @@ namespace RBX_Alt_Manager.UI
         #region Shared helpers
 
         /// <summary>The place in the launch panel, which may be typed as an id, a game link or the name of a recent game.</summary>
-        private static bool TryGetLaunchPlace(out long PlaceId)
-        {
-            string Text = (AccountManager.State.PlaceId ?? string.Empty).Trim();
-
-            if (long.TryParse(Text, out PlaceId)) return true;
-
-            Match Link = Regex.Match(Text, @"\/games\/(\d+)");
-
-            if (Link.Success && long.TryParse(Link.Groups[1].Value, out PlaceId)) return true;
-
-            Game Recent;
-
-            lock (AccountManager.RecentGames) Recent = AccountManager.RecentGames.FirstOrDefault(Each => Each?.Details?.filteredName == Text);
-
-            PlaceId = Recent?.Details?.placeId ?? 0;
-
-            return PlaceId > 0;
-        }
+        private static bool TryGetLaunchPlace(out long PlaceId) => AccountManager.State.TryGetPlace(out PlaceId);
 
         /// <summary>The place the Servers tab works on: the "other place" box when it is filled in, otherwise the launch panel's.</summary>
         private bool TryGetListedPlace(out long PlaceId)
@@ -305,7 +288,7 @@ namespace RBX_Alt_Manager.UI
 
                         foreach (ServerData Server in Page.data)
                         {
-                            Server.id = Server.name;
+                            // Keep Roblox's job id: name is only filled in for servers this account owns, and is often empty.
                             Server.type = "VIP";
 
                             ServerList.servers.Add(Server);
@@ -407,7 +390,7 @@ namespace RBX_Alt_Manager.UI
 
         private void Use(ServerData Server)
         {
-            AccountManager.State.JobId = Server.type == "VIP" ? "VIP:" + Server.accessCode : Server.id;
+            AccountManager.State.JobId = Server.JoinsByAccessCode ? "VIP:" + Server.accessCode : Server.id;
 
             ServersStatus.Text = "Server put in the launch panel";
         }
@@ -425,7 +408,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Joiner == null) return;
 
-            bool Vip = Server.type == "VIP";
+            bool Vip = Server.JoinsByAccessCode;
 
             if (!Vip && TryGetOtherPlace(out long OtherPlace))
             {
@@ -537,10 +520,15 @@ namespace RBX_Alt_Manager.UI
         // Asks Roblox for the server's join details (which include its address) without launching, then looks the address up.
         private static async Task ResolveRegion(Account Viewer, ServerData Server, bool ViaLobby, long PlaceId, CancellationToken Token)
         {
-            RestRequest Request = Viewer.MakeRequest("v1/join-game-instance", Method.Post).AddHeader("Content-Type", "application/json");
+            RestRequest Request;
 
-            if (ViaLobby) Request.AddJsonBody(new { gameId = Server.id, placeId = PlaceId, isTeleport = true });
-            else Request.AddJsonBody(new { gameId = Server.id, placeId = PlaceId });
+            if (Server.JoinsByAccessCode) // a private server only gives its address to a request that carries its access code
+                Request = Viewer.MakeRequest("v1/join-private-game", Method.Post).AddJsonBody(new { placeId = PlaceId, accessCode = Server.accessCode, linkCode = string.Empty });
+            else if (string.IsNullOrEmpty(Server.id)) { Server.region = "No job id"; return; }
+            else if (ViaLobby) Request = Viewer.MakeRequest("v1/join-game-instance", Method.Post).AddJsonBody(new { gameId = Server.id, placeId = PlaceId, isTeleport = true });
+            else Request = Viewer.MakeRequest("v1/join-game-instance", Method.Post).AddJsonBody(new { gameId = Server.id, placeId = PlaceId });
+
+            Request.AddHeader("Content-Type", "application/json");
 
             RestResponse Response = await AccountManager.GameJoinClient.ExecuteAsync(Request, Token);
 

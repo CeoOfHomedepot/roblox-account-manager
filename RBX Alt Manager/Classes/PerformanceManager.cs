@@ -19,6 +19,13 @@ namespace RBX_Alt_Manager.Classes
         public long RamMB;
         public long CommittedMB;
         public string Status;
+
+        /// <summary>No account could be matched to this instance; UserID is 0.</summary>
+        public bool Unmatched;
+        /// <summary>The account's FPS cap or graphics level changed since this instance started, which only a restart applies.</summary>
+        public bool NeedsRestart;
+        /// <summary>The instance was launched from the manager this session, so a restart can rejoin its server.</summary>
+        public bool CanRejoin;
     }
 
     /// <summary>
@@ -51,6 +58,10 @@ namespace RBX_Alt_Manager.Classes
             public Account Account;
             public int ResolveAttempts;
             public DateTime NextResolve;
+            public bool GameClient;      // launched with a ticket and a place to join (not Roblox's helper process)
+            public string TrackerID;
+            public string LaunchSignature; // the launch-only settings it started with; null when not known
+            public bool NeedsRestart;
 
             public PerformanceLimiter Limiter;
             public DateTime NextOpenAttempt;
@@ -88,6 +99,25 @@ namespace RBX_Alt_Manager.Classes
         private static readonly Dictionary<int, Instance> Instances = new Dictionary<int, Instance>();
         private static readonly ConcurrentDictionary<long, JoinInfo> LastJoins = new ConcurrentDictionary<long, JoinInfo>();
         private static readonly ConcurrentDictionary<long, DateTime> LastRestarts = new ConcurrentDictionary<long, DateTime>();
+
+        private sealed class LaunchRecord
+        {
+            public long UserID;
+            public Account Account;
+            public DateTime At;
+            public string LaunchSignature;
+        }
+
+        // The launches of this session by browser tracker id. Two accounts can carry the same id (copied or imported data),
+        // so the account that actually launched with it last is the one its instance belongs to.
+        private static readonly ConcurrentDictionary<string, LaunchRecord> Launches = new ConcurrentDictionary<string, LaunchRecord>();
+
+        // Roblox reads its shared settings files once, while starting. A launch that needs other values waits until the
+        // last instance we wrote them for has started, so it can never pick up the next account's FPS cap or graphics.
+        private static readonly SemaphoreSlim LaunchFiles = new SemaphoreSlim(1, 1);
+        private static DateTime LastFilesWrite = DateTime.MinValue;
+        private static string LastFilesSignature;
+        private const int MaxWaitForStartSeconds = 25;
         private static readonly object Sync = new object();
 
         private static Timer TickTimer;
@@ -161,27 +191,81 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
+        /// <summary>The settings Roblox only reads while starting, as one comparable string.</summary>
+        public static string LaunchSignatureOf(PerformanceSettings Settings) =>
+            Settings == null ? "-" : $"{(Settings.FpsCapOnLaunch ? Settings.FpsCap : 0)}|{(Settings.LowGraphicsOnLaunch ? 1 : 0)}";
+
         /// <summary>Called by an account right before it launches Roblox.</summary>
-        public static void BeforeLaunch(Account Launching, long PlaceID, string JobID, bool FollowUser, bool JoinVIP)
+        public static async Task BeforeLaunch(Account Launching, long PlaceID, string JobID, bool FollowUser, bool JoinVIP)
         {
             if (Store == null || Launching == null) return;
 
             LastJoins[Launching.UserID] = new JoinInfo { PlaceID = PlaceID, JobID = JobID, FollowUser = FollowUser, JoinVIP = JoinVIP };
 
-            RobloxGraphicsSettings.PrepareForLaunch(Store.GetEffective(Launching.UserID), Store);
+            PerformanceSettings Settings = Store.GetEffective(Launching.UserID);
+            string Signature = LaunchSignatureOf(Settings);
+
+            await LaunchFiles.WaitAsync();
+
+            try
+            {
+                if (LastFilesSignature != null && LastFilesSignature != Signature)
+                    await WaitForLastLaunchToStart();
+
+                RobloxGraphicsSettings.PrepareForLaunch(Settings, Store);
+
+                try { ClientSettingsPatcher.ApplyPerformanceFps(Settings != null && Settings.FpsCapOnLaunch ? Settings.FpsCap : (int?)null, Store); }
+                catch (Exception x) { Program.Logger.Error($"Could not set the FPS cap for {Launching.Username}'s launch: {x.Message}"); }
+
+                LastFilesSignature = Signature;
+                LastFilesWrite = DateTime.Now;
+            }
+            finally { LaunchFiles.Release(); }
+
+            if (!string.IsNullOrEmpty(Launching.BrowserTrackerID))
+                Launches[Launching.BrowserTrackerID] = new LaunchRecord { UserID = Launching.UserID, Account = Launching, At = DateTime.UtcNow, LaunchSignature = Signature };
+        }
+
+        /// <summary>Waits until a Roblox instance started after the last settings write has a window (it has read its settings by then).</summary>
+        private static async Task WaitForLastLaunchToStart()
+        {
+            DateTime Since = LastFilesWrite, Ends = DateTime.Now.AddSeconds(MaxWaitForStartSeconds);
+
+            if ((DateTime.Now - Since).TotalSeconds > MaxWaitForStartSeconds) return;
+
+            while (DateTime.Now < Ends)
+            {
+                bool Started = false;
+
+                foreach (Process Found in Process.GetProcessesByName("RobloxPlayerBeta"))
+                {
+                    using (Found)
+                    {
+                        try { Started |= Found.StartTime >= Since && Found.MainWindowHandle != IntPtr.Zero; }
+                        catch (Exception x) when (x is System.ComponentModel.Win32Exception || x is InvalidOperationException) { }
+                    }
+                }
+
+                if (Started) return;
+
+                await Task.Delay(400);
+            }
         }
 
         public static List<PerformanceInstanceInfo> Snapshot()
         {
             lock (Sync)
-                return Instances.Values.Where(Running => Running.Account != null).Select(Running => new PerformanceInstanceInfo
+                return Instances.Values.Where(Running => Running.Account != null || (Running.GameClient && Running.ResolveAttempts > 0)).Select(Running => new PerformanceInstanceInfo
                 {
                     Pid = Running.Pid,
-                    UserID = Running.Account.UserID,
+                    UserID = Running.Account?.UserID ?? 0,
                     CpuPercent = Running.CpuPercent,
                     RamMB = Running.RamMB,
                     CommittedMB = Running.CommittedMB,
-                    Status = Running.Status
+                    Status = Running.Status,
+                    Unmatched = Running.Account == null,
+                    NeedsRestart = Running.NeedsRestart,
+                    CanRejoin = Running.Account != null && LastJoins.ContainsKey(Running.Account.UserID)
                 }).ToList();
         }
 
@@ -324,7 +408,9 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Matches new instances to accounts through the browser tracker id on their command line.</summary>
         private static void ResolveAccounts(List<Instance> Current, DateTime Now)
         {
-            List<Instance> Pending = Current.Where(Running => Running.Account == null && Running.ResolveAttempts < 20 && Now >= Running.NextResolve).ToList();
+            // No limit on tries: an instance that cannot be matched yet (accounts still loading, or added later) is looked at
+            // again less and less often, instead of being dropped from the Performance page for good.
+            List<Instance> Pending = Current.Where(Running => Running.Account == null && Now >= Running.NextResolve).ToList();
 
             if (Pending.Count == 0) return;
 
@@ -348,18 +434,44 @@ namespace RBX_Alt_Manager.Classes
             foreach (Instance Running in Pending)
             {
                 Running.ResolveAttempts++;
-                Running.NextResolve = Now.AddSeconds(Running.ResolveAttempts < 5 ? 2 : 15);
+                Running.NextResolve = Now.AddSeconds(Running.ResolveAttempts < 5 ? 2 : Running.ResolveAttempts < 40 ? 15 : 60);
 
-                if (Accounts == null || !CommandLines.TryGetValue(Running.Pid, out string CommandLine)) continue;
+                if (!CommandLines.TryGetValue(Running.Pid, out string CommandLine) || CommandLine == null) continue;
 
-                string TrackerID = RobloxCommandLine.GetTrackerId(CommandLine);
+                Running.GameClient = RobloxCommandLine.IsGameClient(CommandLine);
+                Running.TrackerID = RobloxCommandLine.GetTrackerId(CommandLine);
 
-                if (string.IsNullOrEmpty(TrackerID)) continue;
+                if (!Running.GameClient) { Running.NextResolve = DateTime.MaxValue; continue; } // Roblox's helper process: never an account's
 
-                Running.Account = Accounts.FirstOrDefault(Candidate => Candidate.BrowserTrackerID == TrackerID);
+                if (Accounts == null || string.IsNullOrEmpty(Running.TrackerID))
+                {
+                    Running.Status = "Not launched from the manager, so its account is unknown";
+                    continue;
+                }
+
+                Running.Account = MatchAccount(Running, Accounts);
 
                 if (Running.Account != null) Running.Status = "Off";
+                else Running.Status = "No account in the manager has this instance's launch id";
             }
+        }
+
+        private static Account MatchAccount(Instance Running, List<Account> Accounts)
+        {
+            // A launch from this session is the surest match: it also tells two accounts that share a tracker id apart.
+            if (Launches.TryGetValue(Running.TrackerID, out LaunchRecord Launch) && Launch.At <= Running.StartTime.AddSeconds(5) && (Running.StartTime - Launch.At).TotalMinutes < 10)
+            {
+                Running.LaunchSignature = Launch.LaunchSignature;
+
+                return Accounts.FirstOrDefault(Candidate => Candidate.UserID == Launch.UserID) ?? Launch.Account;
+            }
+
+            List<Account> Sharing = Accounts.Where(Candidate => Candidate.BrowserTrackerID == Running.TrackerID).ToList();
+
+            if (Sharing.Count > 1)
+                Program.Logger.Warn($"Roblox {Running.Pid} carries a launch id shared by {string.Join(", ", Sharing.Select(Each => Each.Username))}; it was launched before the manager started, so it is shown under {Sharing[0].Username}. Relaunching those accounts gives each its own id.");
+
+            return Sharing.FirstOrDefault();
         }
 
         private static void UpdateStats(Instance Running, DateTime Now)
@@ -391,6 +503,18 @@ namespace RBX_Alt_Manager.Classes
 
             if (Running.Account == null) return;
 
+            Running.NeedsRestart = Running.LaunchSignature != null && Running.LaunchSignature != LaunchSignatureOf(Wanted);
+
+            if (Running.NeedsRestart && Running.Restarting) Running.NeedsRestart = false;
+
+            Evaluate(Running, Now, Focused, Wanted);
+
+            if (Running.NeedsRestart && !Running.Restarting)
+                Running.Status += " · FPS cap or graphics changed: restart to apply";
+        }
+
+        private static void Evaluate(Instance Running, DateTime Now, IntPtr Focused, PerformanceSettings Wanted)
+        {
             if (Wanted == null)
             {
                 RemoveLimits(Running);
@@ -457,6 +581,33 @@ namespace RBX_Alt_Manager.Classes
                 TryRestart(Running, Now);
         }
 
+        /// <summary>
+        /// Closes the given accounts' instances and joins them back to the same server, so settings Roblox only reads while
+        /// starting (FPS cap, graphics) take effect. Only instances launched from the manager this session can be rejoined.
+        /// </summary>
+        /// <returns>How many instances were restarted, and how many could not be because their server is not known.</returns>
+        public static (int Restarted, int Skipped) RestartToApply(IEnumerable<long> UserIDs, bool OnlyIfNeeded)
+        {
+            HashSet<long> Wanted = new HashSet<long>(UserIDs);
+            int Restarted = 0, Skipped = 0;
+            DateTime Now = DateTime.UtcNow;
+
+            lock (Sync)
+                foreach (Instance Running in Instances.Values.ToList())
+                {
+                    if (Running.Account == null || !Wanted.Contains(Running.Account.UserID) || Running.Restarting) continue;
+                    if (OnlyIfNeeded && !Running.NeedsRestart) continue;
+
+                    if (!LastJoins.ContainsKey(Running.Account.UserID)) { Skipped++; continue; }
+
+                    LastRestarts[Running.Account.UserID] = Now;
+                    Restart(Running, "Restarting to apply new settings");
+                    Restarted++;
+                }
+
+            return (Restarted, Skipped);
+        }
+
         private static void RemoveLimits(Instance Running)
         {
             if (Running.AppliedSignature == null) return;
@@ -472,16 +623,19 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Running.Window == IntPtr.Zero) return;
 
-            string Signature = $"{Wanted.WindowMode}:{Wanted.WindowWidth}x{Wanted.WindowHeight}";
+            string Signature = $"{Wanted.MinimizeWindow}:{Wanted.WindowSize}:{Wanted.WindowWidth}x{Wanted.WindowHeight}";
 
             if (Running.WindowSignature == Signature) return; // done once, so the player can still restore or resize the window
 
             Running.WindowSignature = Signature;
 
-            if (Wanted.WindowMode == PerformanceWindowMode.Minimize)
+            // Sized first, so a window that is also minimized opens at that size when restored.
+            // With a window layout on, the layout decides each window's size and place.
+            if (!WindowArranger.Enabled)
+                PerformanceLimiter.ResizeWindow(Running.Window, Wanted.WindowSize, Wanted.WindowWidth, Wanted.WindowHeight);
+
+            if (Wanted.MinimizeWindow)
                 PerformanceLimiter.MinimizeWindow(Running.Window);
-            else if (Wanted.WindowMode == PerformanceWindowMode.Resize)
-                PerformanceLimiter.ResizeWindow(Running.Window, Wanted.WindowWidth, Wanted.WindowHeight);
         }
 
         private static void UpdateMute(Instance Running, bool WantMute, DateTime Now)
@@ -538,10 +692,20 @@ namespace RBX_Alt_Manager.Classes
             if (LastRestarts.TryGetValue(Owner.UserID, out DateTime Last) && (Now - Last).TotalSeconds < MinSecondsBetweenRestarts) return;
 
             LastRestarts[Owner.UserID] = Now;
-            Running.Restarting = true;
-            Running.Status = "Restarting (memory limit reached)";
 
             Program.Logger.Info($"Restarting {Running.Pid} ({Owner.Username}): {Running.CommittedMB} MB committed");
+
+            Restart(Running, "Restarting (memory limit reached)");
+        }
+
+        private static void Restart(Instance Running, string Status)
+        {
+            Account Owner = Running.Account;
+
+            if (!LastJoins.TryGetValue(Owner.UserID, out JoinInfo Join)) return;
+
+            Running.Restarting = true;
+            Running.Status = Status;
 
             int Pid = Running.Pid;
 
@@ -568,9 +732,9 @@ namespace RBX_Alt_Manager.Classes
 
                     string Result = await Owner.JoinServer(Join.PlaceID, Join.JobID, Join.FollowUser, Join.JoinVIP);
 
-                    Program.Logger.Info($"Rejoin for {Owner.Username} after memory restart: {Result}");
+                    Program.Logger.Info($"Rejoin for {Owner.Username} after restart: {Result}");
                 }
-                catch (Exception x) { Program.Logger.Error($"Failed to rejoin {Owner.Username} after memory restart: {x}"); }
+                catch (Exception x) { Program.Logger.Error($"Failed to rejoin {Owner.Username} after restart: {x}"); }
             });
         }
 

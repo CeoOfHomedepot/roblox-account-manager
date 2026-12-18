@@ -7,11 +7,25 @@ using System.Linq;
 
 namespace RBX_Alt_Manager.Classes
 {
+    /// <summary>The old single window choice, read from settings saved before Minimize and Size were separate.</summary>
     public enum PerformanceWindowMode
     {
         Unchanged,
         Minimize,
         Resize
+    }
+
+    public enum PerformanceWindowSize
+    {
+        Unchanged,
+        /// <summary>Fills the screen the window is on.</summary>
+        Full,
+        /// <summary>1280×720, or less on a smaller screen.</summary>
+        Medium,
+        /// <summary>The smallest size Windows and Roblox let the window have.</summary>
+        Smallest,
+        /// <summary>WindowWidth × WindowHeight.</summary>
+        Custom
     }
 
     /// <summary>
@@ -22,7 +36,7 @@ namespace RBX_Alt_Manager.Classes
         public ProcessPriorityClass Priority = ProcessPriorityClass.Idle;
 
         /// <summary>Seconds to leave a freshly launched instance alone so it can load and join at full speed.</summary>
-        public int ApplyDelaySeconds = 20;
+        public int ApplyDelaySeconds = 1;
         /// <summary>Lift the limits while the instance's window is the one being used.</summary>
         public bool PauseWhileFocused = true;
 
@@ -48,7 +62,9 @@ namespace RBX_Alt_Manager.Classes
         public bool RestartOnHighRam;
         public int RestartRamMB = 2500;
 
-        public PerformanceWindowMode WindowMode = PerformanceWindowMode.Unchanged;
+        public bool MinimizeWindow;
+        public PerformanceWindowSize WindowSize = PerformanceWindowSize.Unchanged;
+        /// <summary>Used by the Custom size.</summary>
         public int WindowWidth = 320;
         public int WindowHeight = 240;
 
@@ -66,10 +82,21 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Changes whenever any value changes, so a running instance knows to re-apply.</summary>
         public string Signature() => JsonConvert.SerializeObject(this);
 
+        /// <summary>Settings saved before Minimize and Size were separate kept both in one value: turned into the new ones while loading, never written.</summary>
+        [JsonProperty("WindowMode")]
+        private PerformanceWindowMode LegacyWindowMode
+        {
+            set
+            {
+                if (value == PerformanceWindowMode.Minimize) MinimizeWindow = true;
+                else if (value == PerformanceWindowMode.Resize) WindowSize = PerformanceWindowSize.Custom;
+            }
+        }
+
         public void Sanitize()
         {
             if (!Enum.IsDefined(typeof(ProcessPriorityClass), Priority) || Priority == ProcessPriorityClass.RealTime) Priority = ProcessPriorityClass.Normal;
-            if (!Enum.IsDefined(typeof(PerformanceWindowMode), WindowMode)) WindowMode = PerformanceWindowMode.Unchanged;
+            if (!Enum.IsDefined(typeof(PerformanceWindowSize), WindowSize)) WindowSize = PerformanceWindowSize.Unchanged;
 
             ApplyDelaySeconds = Clamp(ApplyDelaySeconds, 0, 600);
             CpuCapPercent = Clamp(CpuCapPercent, 1, 100);
@@ -121,6 +148,10 @@ namespace RBX_Alt_Manager.Classes
         public bool CloseLeftoverCrashHandlers;
         /// <summary>Set once the mute option has been used, see PerformanceManager.UpdateMute.</summary>
         public bool MuteUsed;
+        /// <summary>Set while ClientAppSettings.json holds an FPS target written for a Performance Mode launch, so the next launch without a cap puts the player's own value back.</summary>
+        public bool FpsFlagWritten;
+        /// <summary>Set once saved limits still on the old 20 second start delay have been moved to the new 1 second default.</summary>
+        public bool StartDelayUpdated;
 
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public SavedGraphics NormalGraphics;
         /// <summary>Values we wrote for Performance Mode launches, so they are never mistaken for the player's own.</summary>
@@ -157,6 +188,22 @@ namespace RBX_Alt_Manager.Classes
                 Entry.Custom?.Sanitize();
 
                 if (Entry.Preset != null && !Enum.IsDefined(typeof(PerformancePreset), Entry.Preset.Value)) Entry.Preset = null;
+            }
+
+            // The start delay used to default to 20 seconds. Settings still on that are moved to the new default once;
+            // a delay the user picked themselves (anything but 20) is kept, and so is 20 if it is chosen again later.
+            if (!Store.StartDelayUpdated)
+            {
+                const int OldDefault = 20;
+
+                if (Store.Default.ApplyDelaySeconds == OldDefault) Store.Default.ApplyDelaySeconds = new PerformanceSettings().ApplyDelaySeconds;
+
+                foreach (AccountPerformance Entry in Store.Accounts.Values)
+                    if (Entry?.Custom != null && Entry.Custom.ApplyDelaySeconds == OldDefault) Entry.Custom.ApplyDelaySeconds = new PerformanceSettings().ApplyDelaySeconds;
+
+                Store.StartDelayUpdated = true;
+
+                if (File.Exists(FilePath)) Store.Save();
             }
 
             return Store;

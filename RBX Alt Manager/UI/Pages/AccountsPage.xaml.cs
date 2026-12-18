@@ -1,4 +1,4 @@
-using RBX_Alt_Manager.Classes;
+﻿using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.Nexus;
 using System;
 using System.Collections;
@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -21,6 +22,7 @@ namespace RBX_Alt_Manager.UI
     public partial class AccountsPage : UserControl
     {
         private const string DragFormat = "RAM.Accounts";
+        private const string GroupDragFormat = "RAM.AccountGroup";
 
         private readonly AccountOrder Order = new AccountOrder();
         private readonly DispatcherTimer PresenceTimer, PresenceSettle;
@@ -28,6 +30,7 @@ namespace RBX_Alt_Manager.UI
         private ListCollectionView View;
         private List<Account> ViewSource; // the list instance View was built over; the manager swaps it when loading or sorting
         private bool ShowGroups;
+        private bool ShowCards; // the list is drawn as cards, or as the table
         private string GroupShown; // the group picked in the filter; null shows every group
         private bool ShowingHidden; // the tab that is open: the accounts that were hidden (see HiddenAccounts), or all the others
         private AccountGroup MenuGroup; // the group whose header the context menu was opened on, if it was opened on one
@@ -36,6 +39,11 @@ namespace RBX_Alt_Manager.UI
 
         private Point? DragOrigin;
         private Account DeferredSelect;
+        private System.Windows.Controls.Primitives.ToggleButton DraggedHeader; // the group header pressed, when the drag would move a whole group
+        private IDataObject ActiveDrag; // what is being dragged out of this list, while it is
+        private DropMarkerAdorner DropMarker;
+        private readonly DispatcherTimer AutoScrollTimer;
+        private double AutoScrollPending; // rows scrolled by part, while the table scrolls a whole row at a time
 
         public AccountsPage()
         {
@@ -44,6 +52,7 @@ namespace RBX_Alt_Manager.UI
             IniSection General = AccountManager.General;
 
             ShowGroups = !General.Exists("ShowGroups") || General.Get<bool>("ShowGroups");
+            ShowCards = !General.Exists(LayoutSetting) || General.Get(LayoutSetting) != "Table";
 
             HideUsernamesBox.IsChecked = AccountManager.State.HideUsernames;
             ApplyHideUsernames();
@@ -57,7 +66,15 @@ namespace RBX_Alt_Manager.UI
             PresenceSettle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3.5) };
             PresenceSettle.Tick += async (s, e) => { PresenceSettle.Stop(); await UpdatePresence(); };
 
+            AutoScrollTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(30) };
+            AutoScrollTimer.Tick += AutoScroll_Tick;
+
+            (ShowCards ? CardsButton : TableButton).IsChecked = true;
+
+            if (ShowCards) ApplyLayout(); // the page is written as the table
+
             RebuildView();
+            InitializeLaunchCard();
 
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
@@ -72,6 +89,7 @@ namespace RBX_Alt_Manager.UI
 
             RefreshView();
             ShowRecentGames();
+            LaunchCardLoaded();
 
             PresenceTimer.Interval = TimeSpan.FromMinutes(Math.Max(1, AccountManager.General.Get<int>("PresenceUpdateRate")));
             PresenceTimer.Start();
@@ -85,6 +103,8 @@ namespace RBX_Alt_Manager.UI
             AccountManager.AccountsChanged -= QueueRefresh;
             AccountManager.RecentGamesChanged -= QueueRecentGames;
             AccountGroups.Changed -= GroupCollapseChanged;
+
+            LaunchCardUnloaded();
 
             PresenceTimer.Stop();
             PresenceSettle.Stop();
@@ -158,6 +178,96 @@ namespace RBX_Alt_Manager.UI
                 View.Filter = Row => HiddenAccounts.IsHidden((Account)Row) == Hidden && (Group == null || GroupOf((Account)Row) == Group) && (Search.Length == 0 || Matches((Account)Row, Search));
             }
         }
+
+        #region Cards or table
+
+        // The same list is drawn two ways: as cards (the templates are in the page's resources), or as the table (its GridView).
+        // Everything else about it stays as it is: the selection, groups, tabs, dragging and the right-click menu work in both.
+
+        private const string LayoutSetting = "AccountLayout"; // in [General]: "Cards" or "Table"
+
+        private void Layout_Checked(object sender, RoutedEventArgs e)
+        {
+            bool Cards = ReferenceEquals(sender, CardsButton);
+
+            if (View == null || Cards == ShowCards) return; // ticked while the page is still being built
+
+            ShowCards = Cards;
+
+            AccountManager.General.Set(LayoutSetting, Cards ? "Cards" : "Table");
+            AccountManager.SaveSettings();
+
+            ApplyLayout();
+        }
+
+        private void ApplyLayout()
+        {
+            List<Account> Kept = AccountsView.SelectedItems.OfType<Account>().ToList();
+
+            DeselectingUnseen = true; // the same accounts are selected afterwards, so nothing needs telling in between
+
+            try
+            {
+                AccountsView.ItemsSource = null; // the rows are built again from nothing, in the other layout
+
+                if (ShowCards)
+                {
+                    AccountsView.View = null;
+                    AccountsView.ItemContainerStyle = (Style)FindResource("AccountCardItem");
+                    AccountsView.ItemTemplate = (DataTemplate)FindResource("AccountCard");
+                    AccountsView.ItemsPanel = (ItemsPanelTemplate)FindResource("AccountCardPanel");
+                }
+                else
+                {
+                    AccountsView.ItemTemplate = null;
+                    AccountsView.ClearValue(ItemsControl.ItemsPanelProperty);
+                    AccountsView.ItemContainerStyle = (Style)FindResource("GridRow");
+                    AccountsView.View = Columns;
+                }
+
+                // The card panel leaves out the cards that are off screen by itself, and needs the list to scroll by pixel around it.
+                VirtualizingPanel.SetIsVirtualizingWhenGrouping(AccountsView, !ShowCards);
+                ScrollViewer.SetCanContentScroll(AccountsView, !ShowCards);
+
+                AccountsView.ItemsSource = View;
+
+                if (View != null)
+                    foreach (Account Row in Kept)
+                        if (View.Contains(Row)) AccountsView.SelectedItems.Add(Row);
+            }
+            finally { DeselectingUnseen = false; }
+
+            if (!ShowCards && IsLoaded) FitColumns();
+        }
+
+        // The button on a card: join with that account alone, or sign in to it when it has no cookie yet.
+        private void CardAction_Click(object sender, RoutedEventArgs e)
+        {
+            if (!((sender as FrameworkElement)?.DataContext is Account Target)) return;
+
+            // Selecting it first is what clicking its card would do: the Launch panel takes the place saved on the account, if it has one.
+            if (AccountsView.SelectedItems.Count != 1 || !ReferenceEquals(AccountsView.SelectedItem, Target))
+            {
+                AccountsView.SelectedItems.Clear();
+                AccountsView.SelectedItem = Target;
+            }
+
+            if (Target.NeedsLogin) ReloginDialog.Open(new List<Account> { Target });
+            else if (ReferenceEquals(AccountManager.SelectedAccount, Target)) AccountManager.Instance.JoinServer();
+        }
+
+        // A click on a card's button is the button's alone: it must not start a drag, hold back the selection or count as a double-click on the card.
+        private static bool OnButton(object Source, ListViewItem Row)
+        {
+            DependencyObject Current = Source as DependencyObject;
+
+            while (Current != null && !ReferenceEquals(Current, Row) && !(Current is System.Windows.Controls.Primitives.ButtonBase))
+                Current = Current is Visual ? VisualTreeHelper.GetParent(Current) : LogicalTreeHelper.GetParent(Current);
+
+            return Current is System.Windows.Controls.Primitives.ButtonBase;
+        }
+
+        #endregion
 
         #region Tabs
 
@@ -234,7 +344,7 @@ namespace RBX_Alt_Manager.UI
         {
             List<string> Names;
 
-            try { Names = ViewSource.Where(OnThisTab).Select(GroupOf).Distinct().OrderBy(Name => Name, StringComparer.CurrentCulture).ToList(); } // same order as the list
+            try { Names = ViewSource.Where(OnThisTab).Select(GroupOf).Distinct().OrderBy(Name => Name, Comparer<string>.Create(AccountGroups.Compare)).ToList(); } // same order as the list
             catch (InvalidOperationException) { return; } // the list changed on another thread mid-read; the refresh that follows comes back here
 
             bool Vanished = GroupShown != null && !Names.Contains(GroupShown); // the group being shown was emptied, renamed or removed
@@ -389,6 +499,8 @@ namespace RBX_Alt_Manager.UI
 
         private void FitColumns()
         {
+            if (ShowCards) return; // the table is not on screen
+
             double Others = Columns.Columns.Where(Each => Each != DescriptionColumn).Sum(Each => Each.ActualWidth);
             double Free = AccountsView.ActualWidth - Others - SystemParameters.VerticalScrollBarWidth - 14;
 
@@ -415,13 +527,7 @@ namespace RBX_Alt_Manager.UI
         }
 
         /// <summary>What to call an account on screen: its username, or its alias (or a masked name) while usernames are hidden.</summary>
-        private static string DisplayName(Account Named)
-        {
-            if (!AccountManager.State.HideUsernames) return Named.Username;
-            if (!string.IsNullOrEmpty(Named.Alias)) return Named.Alias;
-
-            return (Named.Username.Length > 2 ? Named.Username.Substring(0, 2) : "") + "****";
-        }
+        private static string DisplayName(Account Named) => AccountManager.DisplayName(Named);
 
         #endregion
 
@@ -467,6 +573,7 @@ namespace RBX_Alt_Manager.UI
         private void ShowSelection()
         {
             SelectionTitle.Text = Selected.Count == 0 ? "No account selected" : Selected.Count == 1 ? DisplayName(Selected[0]) : $"{Selected.Count} accounts selected";
+            JoinButton.Content = Selected.Count > 1 ? $"Launch {Selected.Count} accounts" : "Join server";
 
             PerformanceCard.Show(Selected);
         }
@@ -482,7 +589,9 @@ namespace RBX_Alt_Manager.UI
 
         private void AccountsView_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
-            if (RowAt(e.OriginalSource) == null) return;
+            ListViewItem Row = RowAt(e.OriginalSource);
+
+            if (Row == null || OnButton(e.OriginalSource, Row)) return;
 
             AliasBox.Focus(); // double-click a row to edit it
             AliasBox.SelectAll();
@@ -548,14 +657,53 @@ namespace RBX_Alt_Manager.UI
             return Current as ListViewItem;
         }
 
+        // The group header (the toggle at the top of a group) a press or a drag is over, if any.
+        private static System.Windows.Controls.Primitives.ToggleButton HeaderAt(object Source)
+        {
+            DependencyObject Current = Source as DependencyObject;
+
+            while (Current != null && !(Current is ListViewItem) && !(Current is GroupItem))
+            {
+                if (Current is System.Windows.Controls.Primitives.ToggleButton Toggle && Toggle.TemplatedParent is GroupItem) return Toggle;
+
+                Current = Current is Visual ? VisualTreeHelper.GetParent(Current) : LogicalTreeHelper.GetParent(Current);
+            }
+
+            return null;
+        }
+
+        // Every group there is, on either tab, for saving the whole group order at once.
+        private bool TryAllGroups(out List<string> Groups)
+        {
+            try { Groups = AccountManager.AccountsList.Where(Row => Row != null).Select(GroupOf).Distinct().ToList(); return true; }
+            catch (InvalidOperationException) { Groups = null; return false; } // the list changed on another thread mid-read
+        }
+
+        private static string GroupNameOf(FrameworkElement Element) => ((Element?.DataContext as CollectionViewGroup)?.Name as AccountGroup)?.Name;
+
         private void AccountsView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             DragOrigin = null;
             DeferredSelect = null;
+            DraggedHeader = null;
 
             ListViewItem Row = RowAt(e.OriginalSource);
 
-            if (Row == null) return; // a header, the scroll bar or empty space
+            if (Row == null)
+            {
+                // A group's header: dragging it moves the whole group. A click without a drag still collapses or expands it.
+                var Header = ShowGroups ? HeaderAt(e.OriginalSource) : null;
+
+                if (Header != null && GroupNameOf(Header) != null && e.ClickCount == 1)
+                {
+                    DragOrigin = e.GetPosition(AccountsView);
+                    DraggedHeader = Header;
+                }
+
+                return; // otherwise the scroll bar or empty space
+            }
+
+            if (OnButton(e.OriginalSource, Row)) return; // a card's button
 
             DragOrigin = e.GetPosition(AccountsView);
 
@@ -580,6 +728,7 @@ namespace RBX_Alt_Manager.UI
 
             DragOrigin = null;
             DeferredSelect = null;
+            DraggedHeader = null;
         }
 
         private void AccountsView_PreviewMouseMove(object sender, MouseEventArgs e)
@@ -590,34 +739,340 @@ namespace RBX_Alt_Manager.UI
 
             if (Math.Abs(Moved.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(Moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
 
-            List<Account> Dragged = Selected.ToList();
+            DataObject Data = null;
+
+            if (DraggedHeader != null)
+            {
+                string Group = GroupNameOf(DraggedHeader);
+
+                // Taking the mouse away from the header first means letting go does not also collapse or expand it.
+                DraggedHeader.ReleaseMouseCapture();
+
+                if (Group != null) Data = new DataObject(GroupDragFormat, Group);
+            }
+            else
+            {
+                List<Account> Dragged = Selected.ToList();
+
+                if (Dragged.Count > 0) Data = new DataObject(DragFormat, Dragged);
+            }
 
             DragOrigin = null;
             DeferredSelect = null;
+            DraggedHeader = null;
 
-            if (Dragged.Count > 0)
-                DragDrop.DoDragDrop(AccountsView, new DataObject(DragFormat, Dragged), DragDropEffects.Move);
+            if (Data == null) return;
+
+            ActiveDrag = Data;
+            AutoScrollPending = 0;
+            AutoScrollTimer.Start();
+
+            try { DragDrop.DoDragDrop(AccountsView, Data, DragDropEffects.Move); }
+            finally
+            {
+                AutoScrollTimer.Stop();
+                ActiveDrag = null;
+                ShowDropMarker(null);
+            }
         }
+
+        #region Where a drag would land
+
+        private enum DropKind { None, Before, After, IntoGroup }
+
+        private sealed class DropPlan
+        {
+            public DropKind Kind;
+            public Account Target; // the account the dragged ones go next to
+            public string Group; // the group they go into, or the group a dragged group goes next to
+            public Point From, To; // the line drawn where they will land
+            public Rect Box; // or the outline drawn round a group's header, for IntoGroup
+        }
+
+        private static readonly DropPlan NoDrop = new DropPlan { Kind = DropKind.None };
+
+        private Rect BoundsOf(FrameworkElement Element) => Element.TransformToAncestor(AccountsView).TransformBounds(new Rect(Element.RenderSize));
+
+        // The part of the list the rows scroll in, in the list's own coordinates.
+        private Rect Viewport()
+        {
+            ScrollViewer Scroller = ListScroller();
+
+            if (Scroller == null) return new Rect(AccountsView.RenderSize);
+
+            Rect Outer = Scroller.TransformToAncestor(AccountsView).TransformBounds(new Rect(Scroller.RenderSize));
+
+            // The table's column headers sit above the rows, inside the scroller.
+            if (!ShowCards && Ui.Descendants<GridViewHeaderRowPresenter>(Scroller).FirstOrDefault() is GridViewHeaderRowPresenter Headers && Headers.IsVisible)
+            {
+                double Top = Headers.TransformToAncestor(AccountsView).TransformBounds(new Rect(Headers.RenderSize)).Bottom;
+
+                if (Top > Outer.Top && Top < Outer.Bottom) Outer = new Rect(Outer.Left, Top, Outer.Width, Outer.Bottom - Top);
+            }
+
+            return Outer;
+        }
+
+        private static double DistanceTo(Rect Box, Point At)
+        {
+            double X = Math.Max(Math.Max(Box.Left - At.X, 0), At.X - Box.Right);
+            double Y = Math.Max(Math.Max(Box.Top - At.Y, 0), At.Y - Box.Bottom);
+
+            return X * X + Y * Y;
+        }
+
+        private DropPlan PlanDrop(Point At, IDataObject Data)
+        {
+            if (View == null || Data == null) return NoDrop;
+
+            Rect Shown = Viewport();
+
+            if (Data.GetDataPresent(GroupDragFormat)) return PlanGroupDrop(At, Data.GetData(GroupDragFormat) as string, Shown);
+            if (!(Data.GetData(DragFormat) is List<Account> Dragged) || Dragged.Count == 0) return NoDrop;
+
+            // Over a group's header: into that group, at its top.
+            if (ShowGroups && HeaderAt(AccountsView.InputHitTest(At)) is FrameworkElement Header && GroupNameOf(Header) is string Into)
+            {
+                CollectionViewGroup Group = View.Groups?.OfType<CollectionViewGroup>().FirstOrDefault(Each => (Each.Name as AccountGroup)?.Name == Into);
+                Account First = Group?.Items.OfType<Account>().FirstOrDefault(Row => !Dragged.Contains(Row));
+
+                if (First == null && Dragged.All(Row => GroupOf(Row) == Into)) return NoDrop; // the whole group is what is being dragged
+
+                return new DropPlan { Kind = DropKind.IntoGroup, Target = First, Group = Into, Box = BoundsOf(Header) };
+            }
+
+            // Otherwise next to the account nearest the pointer: rows above or below it, cards to its left or right.
+            ListViewItem Nearest = null;
+            Rect NearestBox = Rect.Empty;
+            double Best = double.MaxValue;
+
+            foreach (ListViewItem Row in Ui.Descendants<ListViewItem>(AccountsView))
+            {
+                if (!Row.IsVisible || !(Row.DataContext is Account)) continue;
+
+                Rect Box = BoundsOf(Row);
+
+                if (!Box.IntersectsWith(Shown)) continue;
+
+                double Distance = DistanceTo(Box, At);
+
+                if (Distance < Best) { Best = Distance; Nearest = Row; NearestBox = Box; }
+            }
+
+            if (Nearest == null || !(Nearest.DataContext is Account Target) || Dragged.Contains(Target)) return NoDrop;
+
+            DropPlan Plan = new DropPlan { Target = Target, Group = GroupOf(Target) };
+
+            if (ShowCards)
+            {
+                Plan.Kind = At.X < NearestBox.Left + NearestBox.Width / 2 ? DropKind.Before : DropKind.After;
+
+                double X = Plan.Kind == DropKind.Before ? NearestBox.Left - 2 : NearestBox.Right + 2;
+
+                Plan.From = new Point(X, NearestBox.Top + 4);
+                Plan.To = new Point(X, NearestBox.Bottom - 4);
+            }
+            else
+            {
+                Plan.Kind = At.Y < NearestBox.Top + NearestBox.Height / 2 ? DropKind.Before : DropKind.After;
+
+                double Y = Plan.Kind == DropKind.Before ? NearestBox.Top : NearestBox.Bottom;
+
+                Plan.From = new Point(NearestBox.Left + 4, Y);
+                Plan.To = new Point(Math.Min(NearestBox.Right, Shown.Right) - 4, Y);
+            }
+
+            return Plan;
+        }
+
+        // A dragged group goes before the group under the pointer when it is being moved up, after it when moved down.
+        private DropPlan PlanGroupDrop(Point At, string Dragged, Rect Shown)
+        {
+            if (Dragged == null || !ShowGroups) return NoDrop;
+
+            GroupItem Nearest = null;
+            Rect NearestBox = Rect.Empty;
+            double Best = double.MaxValue;
+
+            foreach (GroupItem Group in Ui.Descendants<GroupItem>(AccountsView))
+            {
+                if (!Group.IsVisible || GroupNameOf(Group) == null) continue;
+
+                Rect Box = BoundsOf(Group);
+
+                if (!Box.IntersectsWith(Shown)) continue;
+
+                double Distance = At.Y < Box.Top ? Box.Top - At.Y : At.Y > Box.Bottom ? At.Y - Box.Bottom : 0;
+
+                if (Distance < Best) { Best = Distance; Nearest = Group; NearestBox = Box; }
+            }
+
+            string Target = GroupNameOf(Nearest);
+
+            if (Target == null || Target == Dragged) return NoDrop;
+
+            bool After = AccountGroups.Compare(Dragged, Target) < 0;
+
+            // The far edge of a long group may be off screen: the line is kept where it can be seen.
+            double Y = After ? Math.Min(NearestBox.Bottom, Shown.Bottom - 2) : Math.Max(NearestBox.Top + 4, Shown.Top + 2);
+
+            return new DropPlan
+            {
+                Kind = After ? DropKind.After : DropKind.Before,
+                Group = Target,
+                From = new Point(NearestBox.Left + 6, Y),
+                To = new Point(Math.Min(NearestBox.Right, Shown.Right) - 6, Y)
+            };
+        }
+
+        private void ShowDropMarker(DropPlan Plan)
+        {
+            if (DropMarker == null)
+            {
+                if (Plan == null || Plan.Kind == DropKind.None) return;
+
+                AdornerLayer Layer = AdornerLayer.GetAdornerLayer(AccountsView);
+
+                if (Layer == null) return;
+
+                DropMarker = new DropMarkerAdorner(AccountsView);
+                Layer.Add(DropMarker);
+            }
+
+            if (Plan == null || Plan.Kind == DropKind.None) DropMarker.Hide();
+            else if (Plan.Kind == DropKind.IntoGroup) DropMarker.ShowBox(Plan.Box, Viewport());
+            else DropMarker.ShowLine(Plan.From, Plan.To, Viewport());
+        }
+
+        #endregion
+
+        #region Scrolling while dragging
+
+        // Holding a drag near the top or bottom of the list scrolls it, faster the closer to (or further past) the edge.
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out NativePoint Point);
+
+        private struct NativePoint { public int X, Y; }
+
+        private ScrollViewer CachedScroller;
+
+        private ScrollViewer ListScroller()
+        {
+            if (CachedScroller == null || !CachedScroller.IsDescendantOf(AccountsView))
+                CachedScroller = Ui.Descendants<ScrollViewer>(AccountsView).FirstOrDefault();
+
+            return CachedScroller;
+        }
+
+        private void AutoScroll_Tick(object sender, EventArgs e)
+        {
+            if (ActiveDrag == null || !IsLoaded || !GetCursorPos(out NativePoint Cursor)) return;
+
+            ScrollViewer Scroller = ListScroller();
+
+            if (Scroller == null || PresentationSource.FromVisual(AccountsView) == null) return;
+
+            Point At = AccountsView.PointFromScreen(new Point(Cursor.X, Cursor.Y));
+            Rect Shown = Viewport();
+
+            if (At.X < Shown.Left - 300 || At.X > Shown.Right + 300) { AutoScrollPending = 0; return; } // far off to the side: the drag is going elsewhere
+
+            double Zone = Math.Min(80, Shown.Height / 4), Depth = 0;
+
+            if (At.Y < Shown.Top + Zone) Depth = -(Shown.Top + Zone - At.Y) / Zone;
+            else if (At.Y > Shown.Bottom - Zone) Depth = (At.Y - (Shown.Bottom - Zone)) / Zone;
+
+            if (Depth == 0) { AutoScrollPending = 0; return; }
+
+            // It keeps going however far above or below the list the pointer goes; past the edge it only stops getting faster.
+            Depth = Math.Max(-3, Math.Min(3, Depth));
+
+            double Pixels = Math.Sign(Depth) * (20 + 60 * Math.Abs(Depth) * Math.Abs(Depth)); // per tick (30 ms): about 2700 pixels a second at the edge, up to about 18000 far past it
+            double Before = Scroller.VerticalOffset;
+
+            if (Scroller.CanContentScroll)
+            {
+                // The table scrolls a row at a time: whole rows are let through as the pixels add up.
+                double RowHeight = Ui.Descendants<ListViewItem>(AccountsView).FirstOrDefault(Row => Row.IsVisible)?.ActualHeight ?? 30;
+
+                AutoScrollPending += Pixels / Math.Max(RowHeight, 16);
+
+                int Rows = (int)AutoScrollPending;
+
+                if (Rows == 0) return;
+
+                AutoScrollPending -= Rows;
+                Scroller.ScrollToVerticalOffset(Before + Rows);
+            }
+            else Scroller.ScrollToVerticalOffset(Before + Pixels);
+
+            // The rows moved under a pointer that did not: show where the drop would now land.
+            Scroller.UpdateLayout();
+
+            if (Scroller.VerticalOffset != Before) ShowDropMarker(PlanDrop(At, ActiveDrag));
+        }
+
+        #endregion
 
         private void AccountsView_DragOver(object sender, DragEventArgs e)
         {
-            e.Effects = e.Data.GetDataPresent(DragFormat) ? DragDropEffects.Move : e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text) ? DragDropEffects.Copy : DragDropEffects.None;
+            if (e.Data.GetDataPresent(DragFormat) || e.Data.GetDataPresent(GroupDragFormat))
+            {
+                DropPlan Plan = PlanDrop(e.GetPosition(AccountsView), e.Data);
+
+                e.Effects = Plan.Kind == DropKind.None ? DragDropEffects.None : DragDropEffects.Move;
+
+                ShowDropMarker(Plan);
+            }
+            else e.Effects = e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text) ? DragDropEffects.Copy : DragDropEffects.None;
+
             e.Handled = true;
+        }
+
+        private void AccountsView_DragLeave(object sender, DragEventArgs e)
+        {
+            // Raised too when the pointer only passes from one row to the next; the marker goes only once it has left the list.
+            if (!new Rect(AccountsView.RenderSize).Contains(e.GetPosition(AccountsView))) ShowDropMarker(null);
         }
 
         private void AccountsView_Drop(object sender, DragEventArgs e)
         {
             e.Handled = true;
 
+            DropPlan Plan = e.Data.GetDataPresent(DragFormat) || e.Data.GetDataPresent(GroupDragFormat) ? PlanDrop(e.GetPosition(AccountsView), e.Data) : NoDrop;
+
+            ShowDropMarker(null);
+
+            if (e.Data.GetData(GroupDragFormat) is string DraggedGroup)
+            {
+                if (Plan.Kind != DropKind.None && TryAllGroups(out List<string> Groups) && AccountGroups.MoveGroup(DraggedGroup, Plan.Group, Plan.Kind == DropKind.After, Groups))
+                {
+                    View?.Refresh();
+                    UpdateGroupFilter();
+                }
+
+                return;
+            }
+
             if (e.Data.GetData(DragFormat) is List<Account> Dragged)
             {
-                // Dropping on a row moves the accounts to its place and into its group.
-                if (RowAt(e.OriginalSource)?.DataContext is Account Target)
+                switch (Plan.Kind)
                 {
-                    AccountManager.MoveAccounts(Dragged, Target);
+                    case DropKind.Before:
+                    case DropKind.After:
+                        AccountManager.MoveAccounts(Dragged, Plan.Target, Plan.Kind == DropKind.After);
+                        break;
 
-                    if (ShowingHidden) HiddenAccounts.KeepHidden(Dragged); // leaving a hidden group for one that is not must not put them on the main list
+                    case DropKind.IntoGroup:
+                        if (Plan.Target != null) AccountManager.MoveAccounts(Dragged, Plan.Target);
+                        else AccountManager.MoveAccountsToGroup(Dragged, Plan.Group);
+                        break;
+
+                    default: return;
                 }
+
+                if (ShowingHidden) HiddenAccounts.KeepHidden(Dragged); // leaving a hidden group for one that is not must not put them on the main list
 
                 return;
             }
@@ -797,13 +1252,9 @@ namespace RBX_Alt_Manager.UI
 
         private void ShowRecentGames()
         {
-            Game[] Recent;
-
-            lock (AccountManager.RecentGames) Recent = AccountManager.RecentGames.ToArray();
-
             string Typed = AccountManager.State.PlaceId; // replacing the list must not wipe what is in the box
 
-            PlaceBox.ItemsSource = Recent.Reverse().Select(Each => Each?.Details?.filteredName).Where(Name => !string.IsNullOrEmpty(Name)).Distinct().ToList();
+            PlaceBox.ItemsSource = AccountManager.RecentGamesNewestFirst().Select(AccountManager.RecentGameLabel).Where(Label => !string.IsNullOrEmpty(Label)).Distinct().ToList();
 
             AccountManager.State.PlaceId = Typed;
             PlaceBox.Text = Typed;
@@ -830,6 +1281,13 @@ namespace RBX_Alt_Manager.UI
         private void Join_Click(object sender, RoutedEventArgs e)
         {
             if (NeedSelection()) AccountManager.Instance.JoinServer();
+        }
+
+        private void CloseAllRoblox_Click(object sender, RoutedEventArgs e)
+        {
+            if (!Utilities.YesNoPrompt("Close all Roblox", "Close every Roblox window?", "Every Roblox client is closed, including ones still loading, and accounts waiting to launch are not started.", true, false)) return;
+
+            AccountManager.Instance.CloseAllRoblox();
         }
 
         private async void Follow_Click(object sender, RoutedEventArgs e)
@@ -1129,7 +1587,7 @@ namespace RBX_Alt_Manager.UI
 
                 int Result;
 
-                if (GroupFirst && (Result = string.Compare(Left.Group, Right.Group, StringComparison.CurrentCulture)) != 0) return Result;
+                if (GroupFirst && (Result = AccountGroups.Compare(Left.Group, Right.Group)) != 0) return Result;
 
                 if (Column != null)
                 {

@@ -7,7 +7,7 @@ namespace RBX_Alt_Manager.UI
 {
     /// <summary>
     /// Which accounts are kept off the main account list, for when the screen is being shared. They are listed on the
-    /// Accounts page's Hidden tab instead, and left out of the other pages that name or count accounts.
+    /// Accounts page's Hidden tab instead, and left out of the Dashboard's figures. The Performance page still lists them.
     /// An account is hidden either on its own (Account.Hidden, saved with the account) or because its whole group is:
     /// a hidden group also hides the accounts that are moved into it later. Hidden groups are kept in the settings file.
     /// Only used from the interface thread.

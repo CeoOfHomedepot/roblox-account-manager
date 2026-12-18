@@ -84,7 +84,19 @@ namespace RBX_Alt_Manager.UI
 
             if (Store == null) return;
 
-            PerformanceSettingsDialog Editor = new PerformanceSettingsDialog("Default settings", "Used by every account without its own settings.", Store.Default.Clone(), false);
+            // Accounts on a preset (Main, Balanced, Background) do not use the default settings, which is easy to miss once a main account is marked.
+            List<Account> All;
+
+            try { All = AccountManager.AccountsList?.ToList() ?? new List<Account>(); } catch (System.InvalidOperationException) { All = new List<Account>(); }
+
+            int UsingDefault = All.Count(Each => Store.GetPreset(Each.UserID) == PerformancePreset.Default);
+            int OnPreset = All.Count(Each => Store.GetPreset(Each.UserID) is PerformancePreset.Main or PerformancePreset.Balanced or PerformancePreset.Background);
+
+            string Editing = $"Used by accounts with Performance Mode on and no preset or settings of their own: {UsingDefault} right now.";
+
+            if (OnPreset > 0) Editing += $" {OnPreset} account{(OnPreset == 1 ? " is" : "s are")} on Main, Balanced or Background and {(OnPreset == 1 ? "is" : "are")} not changed by this.";
+
+            PerformanceSettingsDialog Editor = new PerformanceSettingsDialog("Default settings", Editing, Store.Default.Clone(), false);
 
             Show(Editor, Owner);
 
@@ -93,6 +105,70 @@ namespace RBX_Alt_Manager.UI
             lock (Store) Store.Default = Editor.Settings;
 
             PerformanceManager.SettingsChanged();
+        }
+
+        /// <summary>
+        /// Restarts the accounts' running Roblox and joins the same server again, so an FPS cap or graphics change takes effect.
+        /// </summary>
+        /// <param name="OnlyIfNeeded">Leave out instances that already run with their account's current settings.</param>
+        public static void RestartToApply(List<Account> Accounts, bool OnlyIfNeeded)
+        {
+            if (Accounts == null || Accounts.Count == 0) return;
+
+            HashSet<long> Ids = new HashSet<long>(Accounts.Select(Each => Each.UserID));
+            List<PerformanceInstanceInfo> Running = PerformanceManager.Snapshot().Where(Each => !Each.Unmatched && Ids.Contains(Each.UserID) && (!OnlyIfNeeded || Each.NeedsRestart)).ToList();
+
+            if (Running.Count == 0)
+            {
+                MessageBox.Show(OnlyIfNeeded ? "None of these accounts' Roblox needs a restart: they already run with their current FPS cap and graphics." : "None of these accounts is running.",
+                    Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                return;
+            }
+
+            int Rejoinable = Running.Count(Each => Each.CanRejoin);
+
+            if (Rejoinable == 0)
+            {
+                MessageBox.Show("These Roblox windows were not launched from the manager since it was opened, so it does not know which server to put them back in.\n\nClose them and launch the accounts again to apply the new FPS cap and graphics.",
+                    Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                return;
+            }
+
+            string Names = string.Join(", ", Accounts.Where(Each => Running.Any(Instance => Instance.UserID == Each.UserID && Instance.CanRejoin)).Select(DisplayName).Take(5));
+
+            if (MessageBox.Show($"Close and rejoin the same server for {Rejoinable} Roblox window{(Rejoinable == 1 ? "" : "s")} ({Names}{(Rejoinable > 5 ? ", ..." : "")})?\n\nRoblox only reads the FPS cap and graphics level while starting, so this is how a change reaches a running game.",
+                    Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            (int _, int Skipped) = PerformanceManager.RestartToApply(Ids, OnlyIfNeeded);
+
+            if (Skipped > 0)
+                MessageBox.Show($"{Skipped} window{(Skipped == 1 ? " was" : "s were")} not launched from the manager since it was opened, so {(Skipped == 1 ? "it was" : "they were")} left running. Relaunch {(Skipped == 1 ? "it" : "them")} to apply the change.",
+                    Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        /// <summary>Asks before marking a main account, since that moves every account without a preset of its own to Background.</summary>
+        public static bool ConfirmMain(Account Target)
+        {
+            PerformanceStore Store = PerformanceManager.Store;
+
+            if (Store == null || Target == null) return false;
+
+            List<Account> All;
+
+            try { All = AccountManager.AccountsList?.ToList() ?? new List<Account>(); } catch (System.InvalidOperationException) { All = new List<Account>(); }
+
+            List<Account> Moving = All.Where(Each => Each.UserID != Target.UserID && Store.IsAutomatic(Each.UserID) && Store.GetPreset(Each.UserID) != PerformancePreset.Background).ToList();
+
+            if (Moving.Count == 0) return true;
+
+            string Names = string.Join(", ", Moving.Select(DisplayName).Take(6)) + (Moving.Count > 6 ? $" and {Moving.Count - 6} more" : "");
+
+            return MessageBox.Show($"Marking {DisplayName(Target)} as the main account also switches {Moving.Count} other account{(Moving.Count == 1 ? "" : "s")} to the Background preset " +
+                                   $"(low priority, 10 FPS, lowest graphics, muted, small window), because {(Moving.Count == 1 ? "it has" : "they have")} no preset of {(Moving.Count == 1 ? "its" : "their")} own:\n\n{Names}\n\n" +
+                                   "To keep an account as it is, pick a preset for it in the sidebar. Continue?",
+                                   Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
         }
 
         private static void Show(PerformanceSettingsDialog Editor, Window Owner)

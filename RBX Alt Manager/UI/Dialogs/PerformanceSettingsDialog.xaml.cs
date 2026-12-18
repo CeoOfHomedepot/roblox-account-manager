@@ -87,7 +87,8 @@ namespace RBX_Alt_Manager.UI
             DiskBox.IsChecked = Source.LowIoPriority;
             GpuBox.IsChecked = Source.LowGpuPriority;
 
-            WindowBox.SelectedIndex = (int)Source.WindowMode;
+            MinimizeBox.IsChecked = Source.MinimizeWindow;
+            SizeBox.SelectedIndex = (int)Source.WindowSize;
             WidthNumber.Value = Source.WindowWidth;
             HeightNumber.Value = Source.WindowHeight;
             MuteBox.IsChecked = Source.Mute;
@@ -119,7 +120,8 @@ namespace RBX_Alt_Manager.UI
                 HardRamLimitMB = (int)HardNumber.Value,
                 LowIoPriority = DiskBox.IsChecked == true,
                 LowGpuPriority = GpuBox.IsChecked == true,
-                WindowMode = (PerformanceWindowMode)Math.Max(0, WindowBox.SelectedIndex),
+                MinimizeWindow = MinimizeBox.IsChecked == true,
+                WindowSize = (PerformanceWindowSize)Math.Max(0, SizeBox.SelectedIndex),
                 WindowWidth = (int)WidthNumber.Value,
                 WindowHeight = (int)HeightNumber.Value,
                 Mute = MuteBox.IsChecked == true,
@@ -135,11 +137,11 @@ namespace RBX_Alt_Manager.UI
             return Edited;
         }
 
-        private void WindowBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void SizeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (SizeRow == null) return; // raised while the window is still being built
 
-            SizeRow.IsEnabled = WindowBox.SelectedIndex == (int)PerformanceWindowMode.Resize;
+            SizeRow.Visibility = SizeBox.SelectedIndex == (int)PerformanceWindowSize.Custom ? Visibility.Visible : Visibility.Collapsed;
         }
 
         // The theme leaves the text of a disabled box at full brightness, which makes it look editable.

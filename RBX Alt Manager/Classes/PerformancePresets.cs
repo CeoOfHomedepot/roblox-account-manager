@@ -109,7 +109,7 @@ namespace RBX_Alt_Manager.Classes
             else if (Preset == PerformancePreset.Background)
             {
                 Built.Priority = ProcessPriorityClass.Idle;
-                Built.ApplyDelaySeconds = 20; // lets the client load and join at full speed first
+                Built.ApplyDelaySeconds = 1; // a moment for the client to start at full speed first
                 Built.PauseWhileFocused = true; // so the account is still usable when its window is clicked
                 Built.EfficiencyMode = true;
                 Built.LowMemoryPriority = true;
@@ -117,9 +117,8 @@ namespace RBX_Alt_Manager.Classes
                 Built.LowGpuPriority = true;
                 Built.TrimRam = true;
                 Built.TrimIntervalSeconds = 45;
-                Built.WindowMode = PerformanceWindowMode.Resize;
-                Built.WindowWidth = 320;
-                Built.WindowHeight = 240;
+                Built.MinimizeWindow = true;
+                Built.WindowSize = PerformanceWindowSize.Smallest; // also the size it opens at when restored
                 Built.Mute = true;
                 Built.LowGraphicsOnLaunch = true;
                 Built.FpsCap = BackgroundFps;
@@ -172,6 +171,54 @@ namespace RBX_Alt_Manager.Classes
             if (Settings.Mute) Parts.Add("muted");
 
             return string.Join(" · ", Parts);
+        }
+
+        public static string WindowSizeName(PerformanceSettings Settings) => Settings.WindowSize switch
+        {
+            PerformanceWindowSize.Full => "full size",
+            PerformanceWindowSize.Medium => "medium",
+            PerformanceWindowSize.Smallest => "smallest",
+            PerformanceWindowSize.Custom => $"{Settings.WindowWidth}×{Settings.WindowHeight}",
+            _ => null
+        };
+
+        public static string DescribeWindow(PerformanceSettings Settings)
+        {
+            string Size = WindowSizeName(Settings);
+
+            if (Settings.MinimizeWindow) return Size == null ? "minimized" : $"minimized ({Size} when restored)";
+
+            return Size ?? "unchanged";
+        }
+
+        /// <summary>Every setting on its own line, for tooltips and the Accounts page's sidebar.</summary>
+        public static List<string> Details(PerformanceSettings Settings)
+        {
+            if (Settings == null) return new List<string> { "No limits: Roblox runs the way Windows normally runs it." };
+
+            int Cores = Settings.LimitCores ? Count(Settings.CoreMask) : CoreCount;
+
+            List<string> Lines = new List<string>
+            {
+                $"CPU priority: {PriorityName(Settings.Priority)}",
+                $"Cores: {(Cores >= CoreCount ? "all" : $"{Cores} of {CoreCount}")}",
+                $"CPU cap: {(Settings.CpuCapEnabled && Settings.CpuCapPercent < 100 ? $"{Settings.CpuCapPercent}% of the PC" : "none")}",
+                $"Efficiency mode: {(Settings.EfficiencyMode ? "on" : "off")}",
+                $"GPU priority: {(Settings.LowGpuPriority ? "low" : "normal")}",
+                $"Memory and disk priority: {(Settings.LowMemoryPriority || Settings.LowIoPriority ? "low" : "normal")}",
+                $"FPS cap: {(Settings.FpsCapOnLaunch ? Settings.FpsCap.ToString() : "Roblox's own")} (applies at launch)",
+                $"Graphics: {(Settings.LowGraphicsOnLaunch ? "lowest" : "unchanged")} (applies at launch)",
+                $"Sound: {(Settings.Mute ? "muted" : "on")}",
+                $"Window: {DescribeWindow(Settings)}"
+            };
+
+            if (Settings.TrimRam) Lines.Add($"Frees unused memory every {Settings.TrimIntervalSeconds}s");
+            if (Settings.HardRamLimit) Lines.Add($"Memory limit: {Settings.HardRamLimitMB:N0} MB");
+            if (Settings.RestartOnHighRam) Lines.Add($"Restarts above {Settings.RestartRamMB:N0} MB");
+            if (Settings.PauseWhileFocused) Lines.Add("Limits lifted while its window is in use");
+            if (Settings.ApplyDelaySeconds > 0) Lines.Add($"Limits start {Settings.ApplyDelaySeconds}s after launch");
+
+            return Lines;
         }
     }
 }

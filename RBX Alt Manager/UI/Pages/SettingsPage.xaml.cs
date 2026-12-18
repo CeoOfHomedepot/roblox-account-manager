@@ -291,12 +291,14 @@ namespace RBX_Alt_Manager.UI
 
             NumberBox Delay = null;
 
-            Toggle(Launch, "Async launching", "When several accounts are launched, wait until each one has opened before starting the next, instead of waiting a fixed time.", General, "AsyncJoin",
+            Toggle(Launch, "Async launching", "When several accounts are launched, always wait until each one has opened before starting the next, however long that takes.", General, "AsyncJoin",
                 On => Delay.IsEnabled = !On);
-            Delay = Number(Launch, "Launch delay (seconds)", "The fixed wait between accounts when async launching is off.", General, "AccountJoinDelay", 0, 60, 8);
+            Delay = Number(Launch, "Launch delay (seconds)", "The longest wait between accounts when async launching is off. The next account starts as soon as the last one's Roblox window opens (at least 2 seconds apart).", General, "AccountJoinDelay", 0, 60, 8);
             Delay.IsEnabled = !General.Get<bool>("AsyncJoin");
 
             Toggle(Launch, "Close the account's old client first", "Launching an account that is already in a game closes its running Roblox client before the new one opens.", General, "AutoCloseLastProcess");
+
+            BuildWindowLayout(Section(Body, "Window layout", "Where each account's Roblox window goes when it opens."));
 
             StackPanel Servers = Section(Body, "Servers");
 
@@ -366,6 +368,47 @@ namespace RBX_Alt_Manager.UI
             ShowCustom();
         }
 
+        private void BuildWindowLayout(StackPanel Layout)
+        {
+            string[] Names = { "Off", "Grid: fill each row", "Fit all on screen" };
+            ComboBox Mode = new ComboBox { Width = 180, ItemsSource = Names, SelectedIndex = (int)WindowArranger.Mode };
+
+            Row(Layout, "Layout", "Grid keeps the size below and puts as many windows in a row as fit, then starts the next row. Fit all shrinks every window so they all fit on the screen together.", Mode);
+
+            NumberBox Width = Number(Layout, "Window width", "Used by Grid.", General, "WindowLayoutWidth", 100, 10000, WindowArranger.DefaultWidth);
+            NumberBox Height = Number(Layout, "Window height", "Used by Grid.", General, "WindowLayoutHeight", 100, 10000, WindowArranger.DefaultHeight);
+
+            int Count = Math.Max(1, WindowArranger.Screens().Count);
+            NumberBox Screen = Number(Layout, "Screen", Count == 1 ? "Screen 1 is your main screen." : $"1 is your main screen; the other {Count - 1} are numbered left to right.", General, "WindowLayoutScreen", 1, Math.Max(Count, 1), 1);
+            NumberBox Gap = Number(Layout, "Gap between windows (pixels)", null, General, "WindowLayoutGap", 0, 200, 0);
+
+            Button Arrange = new Button { Content = "Arrange now" };
+            Arrange.Click += (s, e) => WindowArranger.ArrangeAll();
+            Row(Layout, "Open windows", "Puts every Roblox window that is already open into the layout.", Arrange);
+
+            void ShowState()
+            {
+                WindowLayoutMode Current = WindowArranger.Mode;
+
+                Width.IsEnabled = Height.IsEnabled = Current == WindowLayoutMode.Grid;
+                Screen.IsEnabled = Gap.IsEnabled = Arrange.IsEnabled = Current != WindowLayoutMode.Off;
+            }
+
+            Mode.SelectionChanged += (s, e) =>
+            {
+                bool WasOff = !WindowArranger.Enabled;
+
+                General.Set("WindowLayout", ((WindowLayoutMode)Math.Max(0, Mode.SelectedIndex)).ToString());
+                AccountManager.SaveSettings();
+
+                if (WasOff && WindowArranger.Enabled) WindowArranger.Reset();
+
+                ShowState();
+            };
+
+            ShowState();
+        }
+
         private void BuildWatcher(StackPanel Body)
         {
             StackPanel Main = Section(Body, "Roblox Watcher", "Keeps an eye on running Roblox clients through their log files and can close the ones that are stuck or misbehaving.");
@@ -417,18 +460,74 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(Other, "Ignore clients that were already open", "Clients that were running before the account manager started are left alone.", Watcher, "IgnoreExistingProcesses",
                 On => RobloxWatcher.IgnoreExistingProcesses = On);
-            Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time.", Watcher, "SaveWindowPositions",
+            Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time. Not used while a window layout is on (Settings, Launching).", Watcher, "SaveWindowPositions",
                 On => RobloxWatcher.RememberWindowPositions = On);
 
+            StackPanel LogButtons = new StackPanel { Orientation = Orientation.Horizontal };
             Button Logs = new Button { Content = "Open folder" };
+            Button ClearLogs = new Button { Content = "Clear", Margin = new Thickness(8, 0, 0, 0) };
+            LogButtons.Children.Add(Logs);
+            LogButtons.Children.Add(ClearLogs);
+
             Logs.Click += (s, e) =>
             {
-                string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "logs");
+                string Folder = RobloxCache.LogsFolder;
 
                 if (Directory.Exists(Folder)) Process.Start("explorer.exe", $"\"{Folder}\"");
                 else MessageBox.Show("Roblox has not written any logs on this PC yet.", "Roblox Watcher", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
-            Row(Other, "Roblox logs", "The log files the watcher reads.", Logs);
+            ClearLogs.Click += (s, e) => RunClear(ClearLogs, "Clear Roblox logs",
+                "Delete Roblox's log files?\n\nLogs of Roblox windows that are still open are kept.",
+                RobloxCache.ClearLogs, "log files");
+            Row(Other, "Roblox logs", "The log files the watcher reads.", LogButtons);
+
+            Button ClearCache = new Button { Content = "Clear" };
+            ClearCache.Click += (s, e) => RunClear(ClearCache, "Clear Roblox cache",
+                "Delete Roblox's cache (downloaded game assets, sounds and images)?\n\nRoblox downloads them again when needed, so the next game may load slower. " +
+                "Settings, logins and installed versions are kept." +
+                (RobloxCache.RobloxIsRunning() ? "\n\nRoblox is open: files it is using are skipped. Close Roblox first to clear everything." : ""),
+                RobloxCache.ClearCache, "cache files");
+            Row(Other, "Roblox cache", "Frees disk space, can fix games that load broken textures or sounds, and may improve performance slightly.", ClearCache);
+
+            Toggle(Other, "Tell me when the cache is large", "Shows a card in the sidebar offering to clear the cache once it grows past the size below.", General, "CacheWarning", On =>
+            {
+                if (On) MainWindow.Instance?.CheckCacheSize();
+                else MainWindow.Instance?.HideCacheNotice();
+            });
+            Number(Other, "Large means more than (MB)", null, General, "CacheWarningMB", 256, 102400, 2048);
+        }
+
+        /// <summary>Asks, then runs a clear on a background thread and says what it freed.</summary>
+        private static async void RunClear(Button Source, string Title, string Question, Func<RobloxCache.Result> Clear, string What)
+        {
+            if (MessageBox.Show(Question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            object Content = Source.Content;
+            Source.IsEnabled = false;
+            Source.Content = "Clearing...";
+
+            try
+            {
+                RobloxCache.Result R = await System.Threading.Tasks.Task.Run(Clear);
+
+                string Message = R.FilesDeleted == 0 && R.FilesSkipped == 0
+                    ? $"There were no {What} to delete."
+                    : $"Deleted {R.FilesDeleted} {What}, freeing {RobloxCache.FormatSize(R.BytesFreed)}.";
+                if (R.FilesSkipped > 0) Message += $"\n\n{R.FilesSkipped} files are in use and were kept. Close Roblox and clear again to remove them.";
+
+                Program.Logger.Info($"{Title}: deleted {R.FilesDeleted} files ({R.BytesFreed} bytes), skipped {R.FilesSkipped}");
+                if (Clear == RobloxCache.ClearCache) MainWindow.Instance?.HideCacheNotice();
+                MessageBox.Show(Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception x)
+            {
+                MessageBox.Show($"That did not work.\n\n{x.Message}", Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Source.Content = Content;
+                Source.IsEnabled = true;
+            }
         }
 
         private void BuildDeveloper(StackPanel Body)

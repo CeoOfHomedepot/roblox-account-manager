@@ -1,9 +1,10 @@
-using Newtonsoft.Json;
+﻿using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.UI;
 using RestSharp;
 using System;
+using System.Threading;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -32,6 +33,10 @@ namespace RBX_Alt_Manager
         public string SecurityToken;
         public string Username { get; set; }
         public DateTime LastUse { get => _LastUse; set { _LastUse = value; NotifyChanged(nameof(LastUse)); } }
+        private string _DisplayName;
+        /// <summary>The name Roblox shows for the account, which its owner can change. Looked up for the account cards; empty until then.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string DisplayName { get => _DisplayName; set { if (_DisplayName == value) return; _DisplayName = value; NotifyChanged(nameof(DisplayName)); } }
         private string _Alias = "";
         private string _Description = "";
         private string _Password = "";
@@ -116,6 +121,7 @@ namespace RBX_Alt_Manager
             {
                 Username = Data.Name;
                 UserID = Data.UserId;
+                DisplayName = Data.DisplayName;
 
                 Valid = true;
 
@@ -127,14 +133,55 @@ namespace RBX_Alt_Manager
 
         public RestRequest MakeRequest(string url, Method method = Method.Get) => NeedsLogin ? new RestRequest(url, method) : new RestRequest(url, method).AddCookie(".ROBLOSECURITY", SecurityToken, "/", ".roblox.com");
 
+        /// <summary>
+        /// Sends an authentication request, and sends it again when Roblox says "too many requests" (429), has a
+        /// server error (5xx) or cannot be reached. Launching many accounts in a row asks for a token and a ticket for
+        /// each, and Roblox's rate limit used to fail some of them with an HTTP error. Off the interface thread it waits
+        /// 1, 2 then 4 seconds (or what Roblox's Retry-After asks, at most 10); on the interface thread it does not wait.
+        /// </summary>
+        private RestResponse ExecuteRetrying(RestRequest Request, string What)
+        {
+            int Tries = Ui.Dispatcher?.CheckAccess() == true ? 1 : 4;
+
+            for (int Attempt = 1; ; Attempt++)
+            {
+                RestResponse Response = AccountManager.AuthClient.Execute(Request);
+                int Status = (int)Response.StatusCode;
+                // Only "too many requests", a server error or no answer at all is worth asking again. Any other reply is Roblox's
+                // answer: the security token in particular always comes back with a 403, and RestSharp sets ErrorException
+                // for every reply that is not a success, so retrying on that made each launch wait about 15 seconds.
+                bool Transient = Status == 429 || Status >= 500 || Status == 0;
+
+                if (!Transient || Attempt >= Tries) return Response;
+
+                TimeSpan Wait = TimeSpan.FromSeconds(1 << (Attempt - 1));
+                string RetryAfter = Response.Headers?.FirstOrDefault(x => string.Equals(x.Name, "Retry-After", StringComparison.OrdinalIgnoreCase))?.Value as string;
+
+                if (int.TryParse(RetryAfter, out int Seconds) && Seconds > 0) Wait = TimeSpan.FromSeconds(Math.Min(Seconds, 10));
+
+                Wait += TimeSpan.FromMilliseconds(Retries.Next(0, 400)); // accounts that hit the limit together do not all come back together
+
+                Program.Logger.Info($"Roblox answered {(Status == 0 ? Response.ErrorException?.Message : Status.ToString())} when {Username} asked for {What}; trying again in {Wait.TotalSeconds:0.#}s ({Attempt} of {Tries - 1})");
+
+                Thread.Sleep(Wait);
+            }
+        }
+
+        private static readonly Random Retries = new Random();
+
         public bool GetAuthTicket(out string Ticket) => GetAuthTicket(out Ticket, out _);
 
         /// <summary>Asks Roblox for a one-time launch ticket. On failure, Failure holds Roblox's reply so the user sees why.</summary>
-        public bool GetAuthTicket(out string Ticket, out string Failure)
+        public bool GetAuthTicket(out string Ticket, out string Failure) => GetAuthTicket(out Ticket, out Failure, null);
+
+        /// <summary>As GetAuthTicket, using a security token the caller has just fetched instead of asking Roblox for another.</summary>
+        private bool GetAuthTicket(out string Ticket, out string Failure, string KnownToken)
         {
             Ticket = string.Empty;
 
-            if (!GetCSRFToken(out string Token))
+            string Token = KnownToken;
+
+            if (string.IsNullOrEmpty(Token) && !GetCSRFToken(out Token))
             {
                 Failure = Token;
                 return false;
@@ -153,7 +200,7 @@ namespace RBX_Alt_Manager
                     .AddHeader("User-Agent", Http.UserAgent)
                     .AddStringBody("{}", ContentType.Json);
 
-                RestResponse response = AccountManager.AuthClient.Execute(request);
+                RestResponse response = ExecuteRetrying(request, "the launch ticket");
 
                 string Header(string Name) => response.Headers?.FirstOrDefault(x => string.Equals(x.Name, Name, StringComparison.OrdinalIgnoreCase))?.Value as string;
 
@@ -199,7 +246,7 @@ namespace RBX_Alt_Manager
 
             RestRequest request = MakeRequest("v1/authentication-ticket/", Method.Post).AddHeader("Referer", "https://www.roblox.com/games/4924922222/Brookhaven-RP");
 
-            RestResponse response = AccountManager.AuthClient.Execute(request);
+            RestResponse response = ExecuteRetrying(request, "a security token");
 
             if (response.StatusCode != HttpStatusCode.Forbidden)
             {
@@ -570,23 +617,42 @@ namespace RBX_Alt_Manager
         {
             if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}";
 
-            if (string.IsNullOrEmpty(BrowserTrackerID))
-            {
-                Random r = new Random();
+            int Turn = AccountManager.Instance.CurrentLaunchTurn;
 
-                BrowserTrackerID = r.Next(100000, 175000).ToString() + r.Next(100000, 900000).ToString(); // oh god this is ugly
+            DateTime Asked = DateTime.UtcNow; // Close all Roblox pressed after this means: do not start the game
+
+            Stopwatch Timing = Stopwatch.StartNew(); // logged once Roblox has a window, to show where a slow launch spent its time
+            List<string> Steps = new List<string>();
+            long Mark = 0;
+
+            void Step(string Name)
+            {
+                long Now = Timing.ElapsedMilliseconds;
+                Steps.Add($"{Name} {Now - Mark} ms");
+                Mark = Now;
             }
 
+            EnsureOwnTrackerID();
+
             try { ClientSettingsPatcher.PatchSettings(); } catch (Exception Ex) { Program.Logger.Error($"Failed to patch ClientAppSettings: {Ex}"); }
-            try { PerformanceManager.BeforeLaunch(this, PlaceID, JobID, FollowUser, JoinVIP); } catch (Exception Ex) { Program.Logger.Error($"Failed to prepare Performance Mode for launch: {Ex}"); }
+            try { await PerformanceManager.BeforeLaunch(this, PlaceID, JobID, FollowUser, JoinVIP); } catch (Exception Ex) { Program.Logger.Error($"Failed to prepare Performance Mode for launch: {Ex}"); }
+
+            Step("settings");
 
             if (!GetCSRFToken(out string Token)) return $"ERROR: Account Session Expired, re-add the account or try again. (Invalid X-CSRF-Token)\n{Token}";
 
-            if (AccountManager.ShuffleJobID && string.IsNullOrEmpty(JobID))
-                JobID = await Utilities.GetRandomJobId(PlaceID);
+            Step("security token");
 
-            if (GetAuthTicket(out string Ticket, out string TicketFailure))
+            if (AccountManager.ShuffleJobID && string.IsNullOrEmpty(JobID))
             {
+                JobID = await Utilities.GetRandomJobId(PlaceID);
+                Step("shuffle server");
+            }
+
+            if (GetAuthTicket(out string Ticket, out string TicketFailure, Token))
+            {
+                Step("launch ticket");
+
                 if (AccountManager.General.Get<bool>("AutoCloseLastProcess"))
                 {
                     try
@@ -612,7 +678,7 @@ namespace RBX_Alt_Manager
                     catch (Exception x) { Program.Logger.Error($"An error occured attempting to close {Username}'s last process(es): {x}"); }
                 }
 
-                string LinkCode = string.IsNullOrEmpty(JobID) ? string.Empty : Regex.Match(JobID, "privateServerLinkCode=(.+)")?.Groups[1]?.Value;
+                string LinkCode = string.IsNullOrEmpty(JobID) ? string.Empty : Regex.Match(JobID, @"privateServerLinkCode=([^&\s]+)")?.Groups[1]?.Value;
                 string AccessCode = JobID;
 
                 if (!string.IsNullOrEmpty(LinkCode))
@@ -643,6 +709,14 @@ namespace RBX_Alt_Manager
                                 AccessCode = Code;
                             }
                         }
+                    }
+
+                    // When the page did not spell the access code out, the link code alone is what Roblox's own Play button sends.
+                    // Without this the whole link would be passed on as if it were a public server's job id.
+                    if (!JoinVIP)
+                    {
+                        JoinVIP = true;
+                        AccessCode = string.Empty;
                     }
                 }
 
@@ -708,6 +782,10 @@ namespace RBX_Alt_Manager
                 }
                 else
                 {
+                    if (AccountManager.ClosedAllAt >= Asked) return "ERROR: Stopped by Close all Roblox";
+
+                    Step("close last process / private server");
+
                     await Task.Run(() => // prevents roblox launcher hanging our main process
                     {
                         try
@@ -721,11 +799,20 @@ namespace RBX_Alt_Manager
                             else
                                 LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{(string.IsNullOrEmpty(JobID) ? "" : "Job")}&browserTrackerId={BrowserTrackerID}&placeId={PlaceID}{(string.IsNullOrEmpty(JobID) ? "" : ("&gameId=" + JobID))}&isPlayTogetherGame=false{(AccountManager.IsTeleport ? "&isTeleport=true" : "")}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
                             Process Launcher = Process.Start(LaunchInfo);
-                            
-                            Launcher.WaitForExit();
 
-                            AccountManager.Instance.NextAccount();
+                            Step("start Roblox");
 
+                            // The roblox-player: link is handled by RobloxPlayerBeta.exe itself, so the process started here is
+                            // usually the game, which runs until it is closed. Waiting for it to exit held up every other
+                            // account, whatever the join delay was. The next account (with "wait for Roblox" joining) may go
+                            // once this one's window is up, or after a minute at most.
+                            string Name = Username;
+
+                            _ = Task.Run(() => SignalWhenStarted(Launcher, Turn, Window =>
+                            {
+                                Steps.Add($"{(Window ? "Roblox window" : "Roblox, no window seen")} {Timing.ElapsedMilliseconds - Mark} ms");
+                                Program.Logger.Info($"Launch timing for {Name}: {Timing.ElapsedMilliseconds} ms in all ({string.Join(", ", Steps)})");
+                            }));
                             _ = Task.Run(AdjustWindowPosition);
                         }
                         catch (Exception x)
@@ -743,8 +830,71 @@ namespace RBX_Alt_Manager
                 return $"ERROR: Roblox would not give {Username} a launch ticket, so the game could not start.\n\nRoblox replied: {TicketFailure}";
         }
 
+        /// <summary>
+        /// Gives the account a browser tracker id no other account has. Its Roblox instances are told apart by this id,
+        /// so two accounts sharing one (copied or imported account data) had their windows, settings and
+        /// "close last process" mixed up.
+        /// </summary>
+        private void EnsureOwnTrackerID()
+        {
+            List<Account> Others;
+
+            try { Others = AccountManager.AccountsList?.Where(Other => !ReferenceEquals(Other, this) && Other.UserID != UserID).ToList() ?? new List<Account>(); }
+            catch (InvalidOperationException) { Others = new List<Account>(); }
+
+            if (!string.IsNullOrEmpty(BrowserTrackerID) && !Others.Any(Other => Other.BrowserTrackerID == BrowserTrackerID)) return;
+
+            HashSet<string> Taken = new HashSet<string>(Others.Select(Other => Other.BrowserTrackerID).Where(Id => !string.IsNullOrEmpty(Id)));
+            Random r = new Random();
+            string Fresh;
+
+            do Fresh = r.Next(100000, 175000).ToString() + r.Next(100000, 900000).ToString();
+            while (Taken.Contains(Fresh));
+
+            if (!string.IsNullOrEmpty(BrowserTrackerID)) Program.Logger.Info($"{Username} shared its launch id with another account; it has been given its own");
+
+            BrowserTrackerID = Fresh;
+
+            AccountManager.SaveAccounts();
+        }
+
+        /// <summary>Tells the launch queue it may start the next account once Roblox has a window, has exited, or a minute has passed.</summary>
+        private static async Task SignalWhenStarted(Process Launcher, int Turn, Action<bool> Started = null)
+        {
+            bool Window = false;
+
+            try
+            {
+                DateTime Ends = DateTime.Now.AddMinutes(1);
+
+                while (Launcher != null && DateTime.Now < Ends)
+                {
+                    Launcher.Refresh();
+
+                    if (Launcher.HasExited) break;
+                    if (Launcher.MainWindowHandle != IntPtr.Zero) { Window = true; break; }
+
+                    await Task.Delay(100);
+                }
+            }
+            catch { } // the process may already be gone
+            finally
+            {
+                Launcher?.Dispose();
+                AccountManager.Instance.NextAccount(Turn);
+
+                try { Started?.Invoke(Window); } catch { }
+            }
+        }
+
         public async void AdjustWindowPosition()
         {
+            if (WindowArranger.Enabled) // the window layout decides where windows go instead of saved positions
+            {
+                WindowArranger.ExpectWindow();
+                return;
+            }
+
             if (!RobloxWatcher.RememberWindowPositions)
                 return;
 

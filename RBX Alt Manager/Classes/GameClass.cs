@@ -18,15 +18,37 @@ namespace RBX_Alt_Manager
 
         public Game(long PlaceId, string Name)
         {
-            if (Batch.PlaceDetails.TryGetValue(PlaceId, out GameDetails ExistingDetails) && !string.IsNullOrEmpty(ImageUrl))
-                Details = ExistingDetails;
-            else
-                Task.Run(async () =>
-                {
-                    ImageUrl = await Batch.GetGameIcon(PlaceId);
+            Task.Run(async () =>
+            {
+                GameDetails Found = null;
 
-                    Details = Batch.PlaceDetails.ContainsKey(PlaceId) ? Batch.PlaceDetails[PlaceId] : (Details == null /* Recent/Favorite Games save the details, only updates if available */ ? GameDetails.Unknown(PlaceId, Name) : Details);
-                });
+                try { Found = await Batch.GetPlaceDetails(PlaceId); }
+                catch (Exception x) { Program.Logger.Error($"Could not look up place {PlaceId}: {x.Message}"); }
+
+                try { ImageUrl = await Batch.GetGameIcon(PlaceId); }
+                catch (Exception x) { Program.Logger.Error($"Could not get the icon of place {PlaceId}: {x.Message}"); }
+
+                // Recent and favourite games come with saved details: those stay unless Roblox gave newer ones.
+                // Details is always set in the end, so nothing waiting for it waits forever.
+                Details = Found ?? Details ?? GameDetails.Unknown(PlaceId, Name);
+            });
+        }
+
+        /// <summary>True when the name of this place was never found (it was saved as "Unknown").</summary>
+        [JsonIgnore] public bool HasUnknownName => Details == null || string.IsNullOrWhiteSpace(Details.name) || Details.name == "Unknown";
+
+        /// <summary>Asks Roblox again for the details of a place whose name is unknown. True when they were found.</summary>
+        public async Task<bool> RefreshDetails()
+        {
+            if (Details == null || Details.placeId <= 0 || !HasUnknownName) return false;
+
+            GameDetails Found = await Batch.GetPlaceDetails(Details.placeId);
+
+            if (Found == null || string.IsNullOrWhiteSpace(Found.name)) return false;
+
+            Details = Found;
+
+            return true;
         }
 
         public async Task WaitForDetails(int Delay = 60)

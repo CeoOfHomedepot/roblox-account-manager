@@ -10,7 +10,7 @@ using System.Windows.Controls;
 
 namespace RBX_Alt_Manager.UI
 {
-    public enum AppPage { Dashboard, Accounts, Servers, Performance, Control, Settings }
+    public enum AppPage { Dashboard, Accounts, Servers, Performance, Control, Settings, Logs }
 
     /// <summary>
     /// The app's one window: a sidebar and the page it selects.
@@ -43,7 +43,8 @@ namespace RBX_Alt_Manager.UI
                 { AppPage.Servers, NavServers },
                 { AppPage.Performance, NavPerformance },
                 { AppPage.Control, NavControl },
-                { AppPage.Settings, NavSettings }
+                { AppPage.Settings, NavSettings },
+                { AppPage.Logs, NavLogs }
             };
 
             RestoreSize();
@@ -64,7 +65,90 @@ namespace RBX_Alt_Manager.UI
             AccountManager.Instance.OnWindowShown();
 
             ShowUpdateNotice();
+
+            // The cache is measured shortly after start-up, then every half hour while the app is open.
+            System.Windows.Threading.DispatcherTimer CacheTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
+            CacheTimer.Tick += (s, e2) => CheckCacheSize();
+            CacheTimer.Start();
+            Dispatcher.BeginInvoke(new Action(CheckCacheSize), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         }
+
+        #region Roblox cache
+
+        private const string CacheSnoozeKey = "CacheWarningSnoozedUntil";
+        private bool CheckingCache;
+
+        /// <summary>Shows the cache card when the cache is over the size set in Settings, unless it is turned off or was put off with "Not now".</summary>
+        public async void CheckCacheSize()
+        {
+            if (CheckingCache || CacheNotice.Visibility == Visibility.Visible) return;
+
+            IniSection General = AccountManager.General;
+
+            if (!General.Get<bool>("CacheWarning")) return;
+            if (DateTime.TryParse(General.Get(CacheSnoozeKey), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime Until) && DateTime.UtcNow < Until) return;
+
+            long Limit = (long)Math.Max(1, General.Get<double>("CacheWarningMB")) * 1024 * 1024;
+
+            CheckingCache = true;
+            try
+            {
+                long Size = await System.Threading.Tasks.Task.Run(RobloxCache.MeasureCache);
+
+                if (Size < Limit) return;
+
+                CacheNoticeTitle.Text = "Roblox cache is large";
+                CacheNoticeText.Text = $"We've noticed your Roblox cache is {RobloxCache.FormatSize(Size)}, larger than normal. Clearing it frees space and may improve performance slightly. Would you like to clear it?";
+                CacheNoticeButtons.Visibility = Visibility.Visible;
+                CacheNoticeClear.IsEnabled = true;
+                CacheNoticeClear.Content = "Clear";
+                CacheNotice.Visibility = Visibility.Visible;
+            }
+            catch (Exception x) { Program.Logger.Error($"Could not measure the Roblox cache: {x.Message}"); }
+            finally { CheckingCache = false; }
+        }
+
+        private async void CacheNoticeClear_Click(object sender, RoutedEventArgs e)
+        {
+            CacheNoticeClear.IsEnabled = false;
+            CacheNoticeClear.Content = "Clearing...";
+
+            try
+            {
+                RobloxCache.Result R = await System.Threading.Tasks.Task.Run(RobloxCache.ClearCache);
+
+                Program.Logger.Info($"Clear Roblox cache (sidebar): deleted {R.FilesDeleted} files ({R.BytesFreed} bytes), skipped {R.FilesSkipped}");
+
+                CacheNoticeTitle.Text = "Cache cleared";
+                CacheNoticeText.Text = $"Freed {RobloxCache.FormatSize(R.BytesFreed)}." +
+                    (R.FilesSkipped > 0 ? $" {R.FilesSkipped} files were in use by Roblox and were kept." : "");
+                CacheNoticeButtons.Visibility = Visibility.Collapsed;
+
+                await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(6));
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Could not clear the Roblox cache: {x.Message}");
+            }
+
+            CacheNotice.Visibility = Visibility.Collapsed;
+        }
+
+        private void CacheNoticeLater_Click(object sender, RoutedEventArgs e)
+        {
+            AccountManager.General.Set(CacheSnoozeKey, DateTime.UtcNow.AddDays(3).ToString("o", CultureInfo.InvariantCulture));
+            AccountManager.SaveSettings();
+
+            CacheNotice.Visibility = Visibility.Collapsed;
+        }
+
+        /// <summary>Hides the card, for when the cache was cleared or the warning turned off elsewhere.</summary>
+        public void HideCacheNotice()
+        {
+            if (CacheNoticeButtons.Visibility == Visibility.Visible) CacheNotice.Visibility = Visibility.Collapsed;
+        }
+
+        #endregion
 
         #region Updates
 
@@ -155,6 +239,7 @@ namespace RBX_Alt_Manager.UI
                 case AppPage.Performance: return new PerformancePage();
                 case AppPage.Control: return new ControlPage();
                 case AppPage.Settings: return new SettingsPage();
+                case AppPage.Logs: return new LogsPage();
                 default: return new AccountsPage();
             }
         }

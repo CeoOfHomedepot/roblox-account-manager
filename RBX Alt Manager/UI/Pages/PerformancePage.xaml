@@ -24,14 +24,26 @@
         </DockPanel>
 
         <TextBlock Grid.Row="1" Style="{StaticResource Hint}" Margin="0,4,0,14"
-                   Text="Tick an account to turn Performance Mode on for it. The limits apply to its Roblox window whenever it is running. Presets and the main account are chosen in the Accounts page's sidebar; changing an account's Advanced settings here switches it to Custom." />
+                   Text="Tick an account to turn Performance Mode on for it. The limits apply to its Roblox window whenever it is running. Presets and the main account are chosen in the Accounts page's sidebar; changing an account's Advanced settings here switches it to Custom. Hover the Settings column to see every limit an account gets. CPU, GPU and window limits change a running game straight away; an FPS cap or graphics change needs a restart." />
 
         <!-- Actions on the selected rows -->
         <DockPanel Grid.Row="2" Margin="0,0,0,10">
             <Button Content="Enable selected" Style="{StaticResource AccentButton}" Click="Enable_Click" />
             <Button Content="Disable selected" Margin="8,0,0,0" Click="Disable_Click" />
             <Button Content="Advanced settings" Margin="8,0,0,0" Click="Advanced_Click"
-                    ToolTip="Give the highlighted accounts their own limits instead of the default settings.&#x0a;With no account highlighted, this edits the ticked ones." />
+                    ToolTip="Give the highlighted accounts their own limits instead of the default settings." />
+            <Button x:Name="RestartButton" Content="Restart to apply" Margin="8,0,0,0" Click="Restart_Click" Visibility="Collapsed"
+                    ToolTipService.ShowDuration="30000"
+                    ToolTip="Roblox only reads the FPS cap and graphics level while starting.&#x0a;This closes the Roblox windows whose account settings changed and joins them back to the same server.&#x0a;With rows highlighted, only those are restarted." />
+
+            <StackPanel Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="Group by" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ComboBox x:Name="GroupByBox" Width="140" SelectionChanged="GroupBy_SelectionChanged" AutomationProperties.Name="Group the list by">
+                    <ComboBoxItem Content="Preset" />
+                    <ComboBoxItem Content="Account group" />
+                    <ComboBoxItem Content="Nothing" />
+                </ComboBox>
+            </StackPanel>
 
             <TextBlock x:Name="SummaryText" Style="{StaticResource Hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                        HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,0,4,0" />
@@ -41,6 +53,7 @@
         <Border Grid.Row="3" Style="{StaticResource Card}" Padding="4">
             <Grid>
                 <ListView x:Name="InstanceList" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended"
+                          VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                           SizeChanged="InstanceList_SizeChanged" MouseDoubleClick="InstanceList_MouseDoubleClick">
                     <ListView.View>
                         <GridView x:Name="Columns" AllowsColumnReorder="False">
@@ -48,16 +61,33 @@
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
                                         <!-- One-way: a click goes through Enabled_Click, which saves it and re-reads the row. -->
-                                        <CheckBox IsChecked="{Binding Enabled, Mode=OneWay}" Click="Enabled_Click" MinWidth="0" MinHeight="0" Padding="0"
+                                        <CheckBox IsChecked="{Binding Enabled, Mode=OneWay}" Click="Enabled_Click" MinWidth="0" MinHeight="0" Padding="0" IsEnabled="{Binding CanToggle}"
                                                   VerticalAlignment="Center" ToolTip="Performance Mode for this account" />
                                     </DataTemplate>
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
-                            <GridViewColumn Header="PID (Username)" Width="210" DisplayMemberBinding="{Binding Label}" />
-                            <GridViewColumn Header="Preset" Width="124">
+                            <GridViewColumn Header="PID (Username)" Width="200">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding Profile}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="{Binding Label}" ToolTip="{Binding LabelTip}" TextTrimming="CharacterEllipsis" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Header="Preset" Width="130">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <!-- A coloured badge per preset, so accounts on the same settings are easy to spot -->
+                                        <Border Background="{Binding Badge}" CornerRadius="9" Padding="8,1,8,2" HorizontalAlignment="Left">
+                                            <TextBlock Text="{Binding Profile}" Foreground="White" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        </Border>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Header="Settings" Width="230">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Settings}" ToolTip="{Binding SettingsTip}" ToolTipService.ShowDuration="30000" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </DataTemplate>
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
@@ -103,12 +133,17 @@
                         </GridView>
                     </ListView.View>
 
+                    <ListView.GroupStyle>
+                        <GroupStyle ContainerStyle="{StaticResource ListGroupItem}" />
+                    </ListView.GroupStyle>
+
                     <ListView.ContextMenu>
                         <ContextMenu>
                             <MenuItem Header="Enable" Click="Enable_Click" />
                             <MenuItem Header="Disable" Click="Disable_Click" />
                             <Separator />
                             <MenuItem Header="Advanced Settings..." Click="Advanced_Click" />
+                            <MenuItem Header="Restart and rejoin to apply settings" Click="RestartSelected_Click" />
                         </ContextMenu>
                     </ListView.ContextMenu>
                 </ListView>

@@ -24,6 +24,24 @@
             </StackPanel>
 
             <StackPanel DockPanel.Dock="Bottom">
+                <!-- Only shown when Roblox's cache has grown past the size set in Settings (Roblox Watcher, Other). -->
+                <Border x:Name="CacheNotice" Style="{StaticResource Card}" Padding="12,10,12,12" Margin="0,0,0,8" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock x:Name="CacheNoticeTitle" Text="Roblox cache is large" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="CacheNoticeText" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,10" />
+                        <Grid x:Name="CacheNoticeButtons">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="CacheNoticeClear" Style="{StaticResource AccentWideButton}" Content="Clear" Click="CacheNoticeClear_Click" />
+                            <Button Grid.Column="2" Style="{StaticResource WideButton}" Content="Not now" Click="CacheNoticeLater_Click"
+                                    ToolTip="Ask again in 3 days" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
                 <!-- Only shown when there is something to say about updates: one is ready or available, or the app has just been updated. -->
                 <Border x:Name="UpdateNotice" Style="{StaticResource Card}" Padding="12,10,12,12" Margin="0,0,0,8" Visibility="Collapsed">
                     <StackPanel>
@@ -33,6 +51,7 @@
                     </StackPanel>
                 </Border>
 
+                <RadioButton x:Name="NavLogs" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE756;" Content="Logs" Checked="Nav_Checked" />
                 <Button x:Name="NavUpdateLog" Style="{StaticResource NavButton}" Tag="&#xE8FD;" Content="Update log" Click="UpdateLog_Click" />
                 <RadioButton x:Name="NavSettings" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE713;" Content="Settings" Checked="Nav_Checked" />
             </StackPanel>

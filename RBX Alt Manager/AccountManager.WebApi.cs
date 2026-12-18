@@ -39,25 +39,21 @@ namespace RBX_Alt_Manager
             string Account = request.QueryString["Account"];
             string Password = request.QueryString["Password"];
 
-            if (WebServer.Get<bool>("EveryRequestRequiresPassword") && (WSPassword.Length < 6 || Password != WSPassword)) return Reply("Invalid Password, make sure your password contains 6 or more characters", false, 401, "Invalid Password");
+            // A password only counts when one of 6+ characters is set and the request sends exactly that; leaving it out never passes
+            bool PasswordValid = !string.IsNullOrEmpty(WSPassword) && WSPassword.Length >= 6 && Password == WSPassword;
 
-            if ((Method == "GetCookie" || Method == "GetAccounts" || Method == "LaunchAccount" || Method == "FollowUser") && ((WSPassword != null && WSPassword.Length < 6) || (Password != null && Password != WSPassword))) return Reply("Invalid Password, make sure your password contains 6 or more characters", false, 401, "Invalid Password");
+            if (WebServer.Get<bool>("EveryRequestRequiresPassword") && !PasswordValid) return Reply("Invalid Password, make sure your password contains 6 or more characters", false, 401, "Invalid Password");
+
+            if ((Method == "GetCookie" || Method == "GetAccounts" || Method == "LaunchAccount" || Method == "FollowUser") && !PasswordValid) return Reply("Invalid Password, make sure your password contains 6 or more characters", false, 401, "Invalid Password");
 
             if (Method == "GetAccounts")
             {
                 if (!WebServer.Get<bool>("AllowGetAccounts")) return Reply("Method `GetAccounts` not allowed", false, 401, "Method not allowed");
 
-                string Names = "";
                 string GroupFilter = request.QueryString["Group"];
+                string Names = string.Join(",", AccountsList.Where(acc => string.IsNullOrEmpty(GroupFilter) || acc.Group == GroupFilter).Select(acc => acc.Username));
 
-                foreach (Account acc in AccountsList)
-                {
-                    if (!string.IsNullOrEmpty(GroupFilter) && acc.Group != GroupFilter) continue;
-
-                    Names += acc.Username + ",";
-                }
-
-                return Reply(Names.Remove(Names.Length - 1), true, Raw: Names.Remove(Names.Length - 1));
+                return Reply(Names, true, Raw: Names);
             }
 
             if (Method == "GetAccountsJson")
@@ -65,7 +61,7 @@ namespace RBX_Alt_Manager
                 if (!WebServer.Get<bool>("AllowGetAccounts")) return Reply("Method `GetAccountsJson` not allowed", false, 401, "Method not allowed");
 
                 string GroupFilter = request.QueryString["Group"];
-                bool ShowCookies = WSPassword.Length >= 6 && Password != WSPassword && request.QueryString["IncludeCookies"] == "true" && WebServer.Get<bool>("AllowGetCookie");
+                bool ShowCookies = PasswordValid && request.QueryString["IncludeCookies"] == "true" && WebServer.Get<bool>("AllowGetCookie");
 
                 List<object> Objects = new List<object>();
 
@@ -246,7 +242,7 @@ namespace RBX_Alt_Manager
             }
             if (Method == "SetDescription" && !string.IsNullOrEmpty(Body))
             {
-                if (!WebServer.Get<bool>("AllowAccountEditing")) Reply("Method `SetDescription` not allowed", false, Raw: "Method not allowed");
+                if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `SetDescription` not allowed", false, 401, "Method not allowed");
 
                 account.Description = Body;
                 account.NotifyChanged();

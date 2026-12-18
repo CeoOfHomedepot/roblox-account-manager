@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.UI.Theming;
 using System;
@@ -427,16 +427,12 @@ namespace RBX_Alt_Manager.UI.Widgets
         {
             if (List == null) return;
 
-            Game[] Recent;
-
-            lock (AccountManager.RecentGames) Recent = AccountManager.RecentGames.ToArray();
-
             List.Children.Clear();
 
-            foreach (Game Each in Recent.Reverse().Where(Each => Each?.Details != null && Each.Details.placeId > 0).GroupBy(Each => Each.Details.placeId).Select(Same => Same.First()))
+            foreach (Game Each in AccountManager.RecentGamesNewestFirst())
             {
                 long PlaceId = Each.Details.placeId;
-                string Name = string.IsNullOrWhiteSpace(Each.Details.filteredName) ? PlaceId.ToString(CultureInfo.InvariantCulture) : Each.Details.filteredName;
+                string Name = Each.HasUnknownName || string.IsNullOrWhiteSpace(Each.Details.name) ? $"Place {PlaceId.ToString(CultureInfo.InvariantCulture)}" : Each.Details.name;
 
                 Button Row = new Button { Style = Shared("WidgetRow"), Content = new TextBlock { Text = Name, TextTrimming = TextTrimming.CharacterEllipsis }, ToolTip = $"Set {Name} as the place to join" };
 
