@@ -69,6 +69,7 @@ namespace RBX_Alt_Manager.Classes
 
             public string AppliedSignature; // null while no limits are on the process
             public List<string> Failed = new List<string>();
+            public DateTime NextGpuRetry;
             public string WindowSignature;
             public DateTime LastTrim = DateTime.UtcNow;
 
@@ -193,7 +194,7 @@ namespace RBX_Alt_Manager.Classes
 
         /// <summary>The settings Roblox only reads while starting, as one comparable string.</summary>
         public static string LaunchSignatureOf(PerformanceSettings Settings) =>
-            Settings == null ? "-" : $"{(Settings.FpsCapOnLaunch ? Settings.FpsCap : 0)}|{(Settings.LowGraphicsOnLaunch ? 1 : 0)}";
+            Settings == null ? "-" : $"{(Settings.FpsCapOnLaunch ? Settings.FpsCap : 0)}|{(Settings.LowGraphicsOnLaunch ? 1 : 0)}|{ClientSettingsPatcher.FlagsSignature(Settings)}";
 
         /// <summary>Called by an account right before it launches Roblox.</summary>
         public static async Task BeforeLaunch(Account Launching, long PlaceID, string JobID, bool FollowUser, bool JoinVIP)
@@ -216,6 +217,9 @@ namespace RBX_Alt_Manager.Classes
 
                 try { ClientSettingsPatcher.ApplyPerformanceFps(Settings != null && Settings.FpsCapOnLaunch ? Settings.FpsCap : (int?)null, Store); }
                 catch (Exception x) { Program.Logger.Error($"Could not set the FPS cap for {Launching.Username}'s launch: {x.Message}"); }
+
+                try { ClientSettingsPatcher.ApplyPerformanceFlags(Settings, Store); }
+                catch (Exception x) { Program.Logger.Error($"Could not set the FastFlags for {Launching.Username}'s launch: {x.Message}"); }
 
                 LastFilesSignature = Signature;
                 LastFilesWrite = DateTime.Now;
@@ -552,22 +556,23 @@ namespace RBX_Alt_Manager.Classes
 
             if (Wanted.PauseWhileFocused && Running.Window != IntPtr.Zero && Running.Window == Focused && !PerformanceLimiter.IsMinimized(Running.Window))
             {
-                RemoveLimits(Running);
+                // The limits come off while the window is in use, but boosts stay: that is when they matter most.
+                PerformanceSettings Paused = Wanted.WhilePaused();
+
+                if (!Paused.Boosts) RemoveLimits(Running);
+                else
+                {
+                    ApplyIfChanged(Running, Paused, "paused:" + Paused.Signature(), Now);
+                    RetryGpuPriority(Running, Paused, Age, Now);
+                }
+
                 Running.Status = "Paused (window is focused)";
 
                 return;
             }
 
-            string Signature = Wanted.Signature();
-
-            if (Running.AppliedSignature != Signature)
-            {
-                Running.Failed = Running.Limiter.Apply(Wanted);
-                Running.AppliedSignature = Signature;
-                Running.LastTrim = Now;
-
-                Program.Logger.Info($"Performance Mode applied to {Running.Pid} ({Running.Account.Username}){(Running.Failed.Count > 0 ? $", could not set: {string.Join(", ", Running.Failed)}" : "")}");
-            }
+            ApplyIfChanged(Running, Wanted, Wanted.Signature(), Now);
+            RetryGpuPriority(Running, Wanted, Age, Now);
 
             if (Wanted.TrimRam && (Now - Running.LastTrim).TotalSeconds >= Wanted.TrimIntervalSeconds)
             {
@@ -607,6 +612,37 @@ namespace RBX_Alt_Manager.Classes
 
             return (Restarted, Skipped);
         }
+
+        private static void ApplyIfChanged(Instance Running, PerformanceSettings Settings, string Signature, DateTime Now)
+        {
+            if (Running.AppliedSignature == Signature) return;
+
+            Running.Failed = Running.Limiter.Apply(Settings);
+            Running.AppliedSignature = Signature;
+            Running.LastTrim = Now;
+            Running.NextGpuRetry = Now.AddSeconds(GpuRetryEverySeconds);
+
+            Program.Logger.Info($"Performance Mode applied to {Running.Pid} ({Running.Account.Username}){(Running.Failed.Count > 0 ? $", could not set: {string.Join(", ", Running.Failed)}" : "")}");
+        }
+
+        /// <summary>
+        /// Windows only takes a GPU priority once the process has opened the graphics card, which Roblox does a moment after
+        /// it starts. Limits applied before that would otherwise never get it, so it is tried again for a few minutes.
+        /// </summary>
+        private static void RetryGpuPriority(Instance Running, PerformanceSettings Settings, double Age, DateTime Now)
+        {
+            if (!Running.Failed.Contains(PerformanceLimiter.GpuPriorityFailure) || Age > GpuRetryForSeconds || Now < Running.NextGpuRetry) return;
+
+            Running.NextGpuRetry = Now.AddSeconds(GpuRetryEverySeconds);
+
+            if (!Running.Limiter.ApplyGpuPriority(Settings)) return;
+
+            Running.Failed.Remove(PerformanceLimiter.GpuPriorityFailure);
+
+            Program.Logger.Info($"GPU priority set on {Running.Pid} ({Running.Account.Username}) after the graphics card was opened");
+        }
+
+        private const int GpuRetryEverySeconds = 5, GpuRetryForSeconds = 180;
 
         private static void RemoveLimits(Instance Running)
         {

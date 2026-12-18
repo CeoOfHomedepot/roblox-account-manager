@@ -76,6 +76,121 @@ namespace RBX_Alt_Manager.Classes
         }
 
         /// <summary>
+        /// The FastFlags a launch with these settings wants, by name. Every one is on the allowlist Roblox has read from
+        /// ClientAppSettings.json since September 2025; flags off that list are ignored by Roblox. Values are strings
+        /// ("True", "1"), the form Roblox's own flag files use. Empty for an account that is not in Performance Mode.
+        /// </summary>
+        public static SortedDictionary<string, string> PerformanceFlags(PerformanceSettings Settings)
+        {
+            SortedDictionary<string, string> Flags = new SortedDictionary<string, string>(StringComparer.Ordinal);
+
+            if (Settings == null) return Flags;
+
+            if (Settings.DisableAntiAliasing) Flags["FIntDebugForceMSAASamples"] = "1"; // one sample per pixel: no MSAA
+
+            if (Settings.LowerTextureQuality)
+            {
+                Flags["DFFlagTextureQualityOverrideEnabled"] = "True";
+                Flags["DFIntTextureQualityOverride"] = Math.Max(0, Math.Min(3, Settings.TextureQuality)).ToString();
+            }
+
+            if (Settings.RemoveGrass)
+            {
+                Flags["FIntFRMMinGrassDistance"] = "0";
+                Flags["FIntFRMMaxGrassDistance"] = "0";
+            }
+
+            if (Settings.PauseLightingUpdates) Flags["DFFlagDebugPauseVoxelizer"] = "True";
+
+            string Api = Settings.GraphicsApi switch
+            {
+                RobloxGraphicsApi.Direct3D11 => "FFlagDebugGraphicsPreferD3D11",
+                RobloxGraphicsApi.Vulkan => "FFlagDebugGraphicsPreferVulkan",
+                RobloxGraphicsApi.OpenGL => "FFlagDebugGraphicsPreferOpenGL",
+                _ => null
+            };
+
+            if (Api != null) Flags[Api] = "True";
+
+            return Flags;
+        }
+
+        /// <summary>One comparable string for the flags a launch wants, so launches that differ wait for each other.</summary>
+        public static string FlagsSignature(PerformanceSettings Settings) => string.Join(",", PerformanceFlags(Settings).Select(Flag => $"{Flag.Key}={Flag.Value}"));
+
+        /// <summary>
+        /// Gives the next Roblox launch the FastFlags of its account's Performance Mode settings, and puts the player's
+        /// own values back for flags an earlier launch set but this one does not want. Roblox reads the file once, while
+        /// starting, so each launch gets its own flags. Call right after <see cref="PatchSettings"/>.
+        /// </summary>
+        public static void ApplyPerformanceFlags(PerformanceSettings Settings, PerformanceStore Store)
+        {
+            if (Store == null) return;
+
+            SortedDictionary<string, string> Wanted = PerformanceFlags(Settings);
+
+            lock (Store)
+                if (Wanted.Count == 0 && Store.FlagsWritten.Count == 0) return; // never touch the file for someone who does not use the flags
+
+            DirectoryInfo VersionFolder = FindVersionFolder();
+
+            if (VersionFolder == null) { Program.Logger.Error("Can't write Performance Mode FastFlags: no installed Roblox version folder was found"); return; }
+
+            DirectoryInfo SettingsFolder = new DirectoryInfo(Path.Combine(VersionFolder.FullName, "ClientSettings"));
+
+            if (!SettingsFolder.Exists) SettingsFolder.Create();
+
+            string SettingsFN = Path.Combine(SettingsFolder.FullName, "ClientAppSettings.json");
+            string CustomFN = AccountManager.General.Exists("CustomClientSettings") ? AccountManager.General.Get<string>("CustomClientSettings") : string.Empty;
+            bool UsesCustomFile = !string.IsNullOrEmpty(CustomFN) && File.Exists(CustomFN);
+
+            string Before = File.Exists(SettingsFN) ? File.ReadAllText(SettingsFN) : null;
+            JObject Json = Before != null && Before.TryParseJson(out JObject Existing) ? Existing : new JObject();
+
+            lock (Store)
+            {
+                Merge(Json, Wanted, Store, UsesCustomFile);
+            }
+
+            string After = Json.ToString(Newtonsoft.Json.Formatting.None);
+
+            if (After != Before) File.WriteAllText(SettingsFN, After);
+
+            Store.Save();
+        }
+
+        /// <summary>
+        /// Puts <paramref name="Wanted"/> into <paramref name="Settings"/> and restores the player's values of flags that were
+        /// written for an earlier launch. With a custom settings file, PatchSettings has just copied the player's own file
+        /// in, so there is nothing to restore and the file's values are not recorded as the player's.
+        /// </summary>
+        public static void Merge(JObject Settings, IDictionary<string, string> Wanted, PerformanceStore Store, bool UsesCustomFile)
+        {
+            if (!UsesCustomFile)
+            {
+                foreach (string Name in Store.FlagsWritten.Where(Name => !Wanted.ContainsKey(Name)).ToList())
+                {
+                    if (Store.PlayerFlags.TryGetValue(Name, out JToken Own)) Settings[Name] = Own.DeepClone();
+                    else Settings.Remove(Name);
+
+                    Store.PlayerFlags.Remove(Name);
+                }
+
+                // The first time a flag is written, whatever the file held for it is the player's own value.
+                foreach (string Name in Wanted.Keys.Where(Name => !Store.FlagsWritten.Contains(Name)))
+                {
+                    if (Settings.TryGetValue(Name, out JToken Own)) Store.PlayerFlags[Name] = Own.DeepClone();
+                    else Store.PlayerFlags.Remove(Name);
+                }
+            }
+            else Store.PlayerFlags.Clear();
+
+            foreach (KeyValuePair<string, string> Flag in Wanted) Settings[Flag.Key] = Flag.Value;
+
+            Store.FlagsWritten = Wanted.Keys.ToList();
+        }
+
+        /// <summary>
         /// The version folder of the Roblox install that roblox-player: links open, or null.
         /// Roblox leaves old registry entries behind when it updates (roblox\DefaultIcon can name a folder it has since
         /// deleted), so the link's own command is asked first, and the newest installed version folder is the last resort.

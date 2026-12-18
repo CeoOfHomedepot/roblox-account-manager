@@ -55,7 +55,7 @@ namespace RBX_Alt_Manager.UI
 
             MaxHeight = Math.Max(360, SystemParameters.WorkArea.Height - 24); // the cards scroll on a small screen
 
-            DimWhenDisabled(CapNumber, TrimNumber, RestartNumber, HardNumber, FpsNumber, CoresButton, SizeRow);
+            DimWhenDisabled(CapNumber, TrimNumber, RestartNumber, HardNumber, FpsNumber, CoresButton, SizeRow, TextureQualityBox);
 
             Fill(Initial ?? new PerformanceSettings());
         }
@@ -70,7 +70,7 @@ namespace RBX_Alt_Manager.UI
 
             CapBox.IsChecked = Source.CpuCapEnabled;
             CapNumber.Value = Source.CpuCapPercent;
-            EfficiencyBox.IsChecked = Source.EfficiencyMode;
+            PowerBox.SelectedIndex = Source.EfficiencyMode ? 1 : Source.FullSpeed ? 2 : 0;
             CoresBox.IsChecked = Source.LimitCores;
 
             CoreMask = (Source.LimitCores ? Source.CoreMask : ulong.MaxValue) & AllCores;
@@ -85,7 +85,7 @@ namespace RBX_Alt_Manager.UI
             HardNumber.Value = Source.HardRamLimitMB;
 
             DiskBox.IsChecked = Source.LowIoPriority;
-            GpuBox.IsChecked = Source.LowGpuPriority;
+            GpuBox.SelectedIndex = Math.Max(0, Math.Min(3, (int)Source.GpuPriority - 1));
 
             MinimizeBox.IsChecked = Source.MinimizeWindow;
             SizeBox.SelectedIndex = (int)Source.WindowSize;
@@ -96,6 +96,13 @@ namespace RBX_Alt_Manager.UI
             LowGraphicsBox.IsChecked = Source.LowGraphicsOnLaunch;
             FpsBox.IsChecked = Source.FpsCapOnLaunch;
             FpsNumber.Value = Source.FpsCap;
+
+            AntiAliasingBox.IsChecked = Source.DisableAntiAliasing;
+            TexturesBox.IsChecked = Source.LowerTextureQuality;
+            TextureQualityBox.SelectedIndex = Math.Max(0, Math.Min(3, Source.TextureQuality));
+            GrassBox.IsChecked = Source.RemoveGrass;
+            LightingBox.IsChecked = Source.PauseLightingUpdates;
+            ApiBox.SelectedIndex = (int)Source.GraphicsApi;
 
             PauseBox.IsChecked = Source.PauseWhileFocused;
             DelayNumber.Value = Source.ApplyDelaySeconds;
@@ -108,7 +115,8 @@ namespace RBX_Alt_Manager.UI
                 Priority = Priorities[Math.Max(0, PriorityBox.SelectedIndex)],
                 CpuCapEnabled = CapBox.IsChecked == true,
                 CpuCapPercent = (int)CapNumber.Value,
-                EfficiencyMode = EfficiencyBox.IsChecked == true,
+                EfficiencyMode = PowerBox.SelectedIndex == 1,
+                FullSpeed = PowerBox.SelectedIndex == 2,
                 LimitCores = CoresBox.IsChecked == true && CoreMask != 0, // no cores chosen would leave nothing to run on
                 CoreMask = CoreMask,
                 TrimRam = TrimBox.IsChecked == true,
@@ -119,7 +127,7 @@ namespace RBX_Alt_Manager.UI
                 HardRamLimit = HardBox.IsChecked == true,
                 HardRamLimitMB = (int)HardNumber.Value,
                 LowIoPriority = DiskBox.IsChecked == true,
-                LowGpuPriority = GpuBox.IsChecked == true,
+                GpuPriority = (GpuPriorityLevel)(Math.Max(0, GpuBox.SelectedIndex) + 1),
                 MinimizeWindow = MinimizeBox.IsChecked == true,
                 WindowSize = (PerformanceWindowSize)Math.Max(0, SizeBox.SelectedIndex),
                 WindowWidth = (int)WidthNumber.Value,
@@ -128,6 +136,12 @@ namespace RBX_Alt_Manager.UI
                 LowGraphicsOnLaunch = LowGraphicsBox.IsChecked == true,
                 FpsCapOnLaunch = FpsBox.IsChecked == true,
                 FpsCap = (int)FpsNumber.Value,
+                DisableAntiAliasing = AntiAliasingBox.IsChecked == true,
+                LowerTextureQuality = TexturesBox.IsChecked == true,
+                TextureQuality = Math.Max(0, TextureQualityBox.SelectedIndex),
+                RemoveGrass = GrassBox.IsChecked == true,
+                PauseLightingUpdates = LightingBox.IsChecked == true,
+                GraphicsApi = (RobloxGraphicsApi)Math.Max(0, ApiBox.SelectedIndex),
                 PauseWhileFocused = PauseBox.IsChecked == true,
                 ApplyDelaySeconds = (int)DelayNumber.Value
             };

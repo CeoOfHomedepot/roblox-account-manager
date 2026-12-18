@@ -74,8 +74,13 @@
                             </DockPanel>
 
                             <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="EfficiencyBox" Content="Efficiency mode (Windows power saving)"
-                                          ToolTip="Tells Windows this instance is background work: lower clock speeds and efficiency cores where the CPU has them." />
+                                <ComboBox x:Name="PowerBox" DockPanel.Dock="Right" Width="170" ToolTipService.ShowDuration="20000"
+                                          ToolTip="Let Windows decide: Windows slows an instance down by itself when its window is minimized or hidden and silent.&#x0a;Efficiency mode: background work. Lower clock speeds, efficiency cores where the CPU has them,&#x0a;and its requests for a faster system timer are ignored.&#x0a;Full speed: never slowed down or moved to efficiency cores, even when minimized. For the account you play on.">
+                                    <ComboBoxItem Content="Let Windows decide" />
+                                    <ComboBoxItem Content="Efficiency mode" />
+                                    <ComboBoxItem Content="Full speed" />
+                                </ComboBox>
+                                <TextBlock Text="Windows power" Style="{StaticResource FieldLabel}" />
                             </DockPanel>
 
                             <DockPanel Style="{StaticResource Row}">
@@ -120,8 +125,14 @@
                             </DockPanel>
 
                             <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="GpuBox" Content="Low graphics card (GPU) priority"
-                                          ToolTip="Lets other programs use the graphics card first." />
+                                <ComboBox x:Name="GpuBox" DockPanel.Dock="Right" Width="170" ToolTipService.ShowDuration="20000"
+                                          ToolTip="How the graphics card ranks this instance's work against other programs.&#x0a;Low lets everything else go first. High puts it ahead of other programs, for the account you play on.">
+                                    <ComboBoxItem Content="Low" />
+                                    <ComboBoxItem Content="Normal" />
+                                    <ComboBoxItem Content="Above normal" />
+                                    <ComboBoxItem Content="High" />
+                                </ComboBox>
+                                <TextBlock Text="Graphics card (GPU) priority" Style="{StaticResource FieldLabel}" />
                             </DockPanel>
 
                             <DockPanel Style="{StaticResource Row}">
@@ -131,7 +142,7 @@
 
                             <DockPanel Style="{StaticResource Row}">
                                 <CheckBox x:Name="PauseBox" Content="Pause limits while the window is in use"
-                                          ToolTip="Lifts the limits while this instance's window is the one you are using, and puts them back when you switch away." />
+                                          ToolTip="Lifts the limits while this instance's window is the one you are using, and puts them back when you switch away.&#x0a;Boosts (priority above normal, full speed, GPU priority above normal) stay on." />
                             </DockPanel>
 
                             <DockPanel Style="{StaticResource Row}" ToolTipService.ShowDuration="20000"
@@ -139,6 +150,51 @@
                                 <TextBlock DockPanel.Dock="Right" Text="sec" Style="{StaticResource Unit}" />
                                 <ui:NumberBox x:Name="DelayNumber" DockPanel.Dock="Right" Width="76" Minimum="0" Maximum="600" />
                                 <TextBlock Text="Wait after launch before limiting" Style="{StaticResource FieldLabel}" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Roblox FastFlags" Style="{StaticResource SectionTitle}" Margin="0,0,0,2" />
+                            <TextBlock Text="Only flags Roblox still accepts. Set when Roblox launches." Style="{StaticResource Hint}" Margin="0,0,0,2" />
+
+                            <DockPanel Style="{StaticResource Row}">
+                                <CheckBox x:Name="AntiAliasingBox" Content="Turn off anti-aliasing"
+                                          ToolTip="Draws each pixel once instead of several times to smooth edges.&#x0a;Edges look more jagged; the graphics card does much less work.&#x0a;Flag: FIntDebugForceMSAASamples = 1" />
+                            </DockPanel>
+
+                            <DockPanel Style="{StaticResource Row}">
+                                <ComboBox x:Name="TextureQualityBox" DockPanel.Dock="Right" Width="120"
+                                          IsEnabled="{Binding IsChecked, ElementName=TexturesBox}">
+                                    <ComboBoxItem Content="Lowest" />
+                                    <ComboBoxItem Content="Low" />
+                                    <ComboBoxItem Content="Medium" />
+                                    <ComboBoxItem Content="High" />
+                                </ComboBox>
+                                <CheckBox x:Name="TexturesBox" Content="Lower texture quality to"
+                                          ToolTip="Loads smaller textures, which saves graphics memory and RAM.&#x0a;Flags: DFFlagTextureQualityOverrideEnabled, DFIntTextureQualityOverride" />
+                            </DockPanel>
+
+                            <DockPanel Style="{StaticResource Row}">
+                                <CheckBox x:Name="GrassBox" Content="Remove grass"
+                                          ToolTip="Stops Roblox drawing grass on terrain.&#x0a;Flags: FIntFRMMinGrassDistance = 0, FIntFRMMaxGrassDistance = 0" />
+                            </DockPanel>
+
+                            <DockPanel Style="{StaticResource Row}">
+                                <CheckBox x:Name="LightingBox" Content="Pause lighting updates"
+                                          ToolTip="Stops Roblox rebuilding its lighting as things move, which saves CPU.&#x0a;Lighting can look out of date, for example during a day and night cycle.&#x0a;Flag: DFFlagDebugPauseVoxelizer" />
+                            </DockPanel>
+
+                            <DockPanel Style="{StaticResource Row}">
+                                <ComboBox x:Name="ApiBox" DockPanel.Dock="Right" Width="120" ToolTipService.ShowDuration="20000"
+                                          ToolTip="The graphics API Roblox draws with. Automatic lets Roblox choose.&#x0a;Vulkan is much faster on some PCs and crashes on others (for example when minimized),&#x0a;so try a change on one account first.&#x0a;Flags: FFlagDebugGraphicsPreferD3D11, FFlagDebugGraphicsPreferVulkan, FFlagDebugGraphicsPreferOpenGL">
+                                    <ComboBoxItem Content="Automatic" />
+                                    <ComboBoxItem Content="Direct3D 11" />
+                                    <ComboBoxItem Content="Vulkan" />
+                                    <ComboBoxItem Content="OpenGL" />
+                                </ComboBox>
+                                <TextBlock Text="Graphics API" Style="{StaticResource FieldLabel}" />
                             </DockPanel>
                         </StackPanel>
                     </Border>

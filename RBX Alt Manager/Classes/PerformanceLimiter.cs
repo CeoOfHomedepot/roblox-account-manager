@@ -55,13 +55,15 @@ namespace RBX_Alt_Manager.Classes
 
             if (!SetCores(Settings.LimitCores ? Settings.CoreMask : ulong.MaxValue)) Failed.Add("cores");
 
-            if (!SetEfficiencyMode(Settings.EfficiencyMode)) Failed.Add("efficiency mode");
+            if (!SetPowerMode(Settings.EfficiencyMode ? PowerMode.Efficiency : Settings.FullSpeed ? PowerMode.FullSpeed : PowerMode.Automatic))
+                Failed.Add(Settings.FullSpeed && !Settings.EfficiencyMode ? "full speed" : "efficiency mode");
 
             if (!SetMemoryPriority(Settings.LowMemoryPriority ? MEMORY_PRIORITY_VERY_LOW : MEMORY_PRIORITY_NORMAL)) Failed.Add("memory priority");
 
             if (!SetIoPriority(Settings.LowIoPriority ? IO_PRIORITY_VERY_LOW : IO_PRIORITY_NORMAL)) Failed.Add("disk priority");
 
-            if (!SetGpuPriority(Settings.LowGpuPriority ? GPU_PRIORITY_BELOW_NORMAL : GPU_PRIORITY_NORMAL) && Settings.LowGpuPriority) Failed.Add("GPU priority");
+            // Windows refuses this until the process has opened the graphics card, so PerformanceManager retries it for a while.
+            if (!ApplyGpuPriority(Settings) && Settings.GpuPriority != GpuPriorityLevel.Normal) Failed.Add(GpuPriorityFailure);
 
             bool WantCap = Settings.CpuCapEnabled && Settings.CpuCapPercent < 100;
 
@@ -82,12 +84,17 @@ namespace RBX_Alt_Manager.Classes
             return Failed;
         }
 
+        /// <summary>The name <see cref="Apply"/> reports when Windows refuses the GPU priority.</summary>
+        public const string GpuPriorityFailure = "GPU priority";
+
+        public bool ApplyGpuPriority(PerformanceSettings Settings) => SetGpuPriority((int)Settings.GpuPriority);
+
         /// <summary>Puts every setting back to the Windows default.</summary>
         public void Revert()
         {
             SetPriorityClass(Handle, (uint)ProcessPriorityClass.Normal);
             SetCores(ulong.MaxValue);
-            SetEfficiencyMode(false);
+            SetPowerMode(PowerMode.Automatic);
             SetMemoryPriority(MEMORY_PRIORITY_NORMAL);
             SetIoPriority(IO_PRIORITY_NORMAL);
             SetGpuPriority(GPU_PRIORITY_NORMAL);
@@ -114,17 +121,36 @@ namespace RBX_Alt_Manager.Classes
             return SetProcessAffinityMask(Handle, new UIntPtr(Wanted));
         }
 
-        private bool SetEfficiencyMode(bool Enabled)
+        private enum PowerMode
         {
-            // ControlMask 0 hands the decision back to Windows, which is the state a process starts in.
-            PROCESS_POWER_THROTTLING_STATE State = new PROCESS_POWER_THROTTLING_STATE
-            {
-                Version = 1,
-                ControlMask = Enabled ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED : 0,
-                StateMask = Enabled ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED : 0
-            };
+            /// <summary>Windows decides, from whether the window is in front, visible or playing sound. The state a process starts in.</summary>
+            Automatic,
+            /// <summary>EcoQoS: lower clock speeds, efficiency cores, and its requests for a faster system timer ignored.</summary>
+            Efficiency,
+            /// <summary>HighQoS: never slowed down or moved to efficiency cores, even when minimized, and its timer requests always honoured.</summary>
+            FullSpeed
+        }
 
-            return SetProcessInformation(Handle, ProcessPowerThrottling, ref State, Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
+        private bool SetPowerMode(PowerMode Mode)
+        {
+            // A bit set in ControlMask takes that decision away from Windows; the same bit in StateMask turns the
+            // throttling on, and leaving it clear turns it off. ControlMask 0 hands everything back to Windows.
+            uint Control = Mode == PowerMode.Automatic ? 0 : PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+            uint State = Mode == PowerMode.Efficiency ? Control : 0;
+
+            if (SetPowerThrottling(Control, State)) return true;
+
+            // Windows 10 before 21H2 has no timer setting and refuses the whole call when it is included.
+            uint Timer = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+
+            return Mode != PowerMode.Automatic && SetPowerThrottling(Control & ~Timer, State & ~Timer);
+        }
+
+        private bool SetPowerThrottling(uint Control, uint State)
+        {
+            PROCESS_POWER_THROTTLING_STATE Info = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = Control, StateMask = State };
+
+            return SetProcessInformation(Handle, ProcessPowerThrottling, ref Info, Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
         }
 
         private bool SetMemoryPriority(uint Priority) => SetProcessInformation(Handle, ProcessMemoryPriority, ref Priority, sizeof(uint));
@@ -279,6 +305,7 @@ namespace RBX_Alt_Manager.Classes
         private const int ProcessIoPriority = 33;         // PROCESSINFOCLASS (ntdll)
 
         private const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
+        private const uint PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION = 0x4;
 
         private const uint MEMORY_PRIORITY_VERY_LOW = 1;
         private const uint MEMORY_PRIORITY_NORMAL = 5;
@@ -286,8 +313,7 @@ namespace RBX_Alt_Manager.Classes
         private const int IO_PRIORITY_VERY_LOW = 0;
         private const int IO_PRIORITY_NORMAL = 2;
 
-        private const int GPU_PRIORITY_BELOW_NORMAL = 1;  // D3DKMT_SCHEDULINGPRIORITYCLASS
-        private const int GPU_PRIORITY_NORMAL = 2;
+        private const int GPU_PRIORITY_NORMAL = 2;        // D3DKMT_SCHEDULINGPRIORITYCLASS
 
         private const int JobObjectExtendedLimitInformation = 9;
         private const int JobObjectCpuRateControlInformation = 15;

@@ -25,6 +25,10 @@ namespace RBX_Alt_Manager.Classes
     {
         public const int MainFps = 240, BalancedFps = 60, BackgroundFps = 10;
         public const int DefaultMainShare = 75;
+        /// <summary>Texture quality (0 lowest to 3 high) for the account being played, for a middle-of-the-road account, and for background accounts.</summary>
+        public const int MainTextureQuality = 2, BalancedTextureQuality = 1, BackgroundTextureQuality = 0;
+        /// <summary>High, not the realtime level above it, which could hold up Windows' own drawing of the desktop.</summary>
+        public const GpuPriorityLevel MainGpuPriority = GpuPriorityLevel.High;
 
         /// <summary>Windows hands out affinity as one 64-bit mask, so cores past the 64th are left to Windows.</summary>
         public static int CoreCount => Math.Min(Environment.ProcessorCount, 64);
@@ -87,18 +91,29 @@ namespace RBX_Alt_Manager.Classes
                 CoreMask = AllCores,
                 CpuCapEnabled = false,
                 EfficiencyMode = false,
+                FullSpeed = false,
                 LowMemoryPriority = false,
                 LowIoPriority = false,
-                LowGpuPriority = false,
+                GpuPriority = GpuPriorityLevel.Normal,
                 TrimRam = false,
                 FpsCapOnLaunch = true,
-                FpsCap = BalancedFps
+                FpsCap = BalancedFps,
+                // Every preset uses the allowlisted FastFlags; only how far textures drop differs.
+                DisableAntiAliasing = true,
+                LowerTextureQuality = true,
+                TextureQuality = BalancedTextureQuality,
+                RemoveGrass = true,
+                PauseLightingUpdates = true,
+                GraphicsApi = RobloxGraphicsApi.Automatic // helps on some PCs and crashes on others, so never forced
             };
 
             if (Preset == PerformancePreset.Main)
             {
                 Built.Priority = ProcessPriorityClass.High; // never RealTime: that can starve Windows itself
                 Built.FpsCap = MainFps;
+                Built.TextureQuality = MainTextureQuality;
+                Built.FullSpeed = true; // never moved to efficiency cores or slowed down to save power
+                Built.GpuPriority = MainGpuPriority;
 
                 if (ReserveCores && CoreCount >= 2)
                 {
@@ -114,7 +129,7 @@ namespace RBX_Alt_Manager.Classes
                 Built.EfficiencyMode = true;
                 Built.LowMemoryPriority = true;
                 Built.LowIoPriority = true;
-                Built.LowGpuPriority = true;
+                Built.GpuPriority = GpuPriorityLevel.Low;
                 Built.TrimRam = true;
                 Built.TrimIntervalSeconds = 45;
                 Built.MinimizeWindow = true;
@@ -122,6 +137,7 @@ namespace RBX_Alt_Manager.Classes
                 Built.Mute = true;
                 Built.LowGraphicsOnLaunch = true;
                 Built.FpsCap = BackgroundFps;
+                Built.TextureQuality = BackgroundTextureQuality;
 
                 if (CoreCount >= 2)
                 {
@@ -166,6 +182,8 @@ namespace RBX_Alt_Manager.Classes
             };
 
             if (Settings.EfficiencyMode) Parts.Add("Efficiency mode");
+            if (Settings.FullSpeed) Parts.Add("Full speed");
+            if (Settings.GpuPriority > GpuPriorityLevel.Normal) Parts.Add($"GPU {GpuPriorityName(Settings.GpuPriority).ToLower()}");
             if (Settings.FpsCapOnLaunch) Parts.Add($"{Settings.FpsCap} FPS");
             if (Settings.LowGraphicsOnLaunch) Parts.Add("lowest graphics");
             if (Settings.Mute) Parts.Add("muted");
@@ -181,6 +199,44 @@ namespace RBX_Alt_Manager.Classes
             PerformanceWindowSize.Custom => $"{Settings.WindowWidth}×{Settings.WindowHeight}",
             _ => null
         };
+
+        public static string GpuPriorityName(GpuPriorityLevel Priority) => Priority switch
+        {
+            GpuPriorityLevel.Low => "Low",
+            GpuPriorityLevel.AboveNormal => "Above normal",
+            GpuPriorityLevel.High => "High",
+            _ => "Normal"
+        };
+
+        public static string TextureQualityName(int Quality) => Quality switch
+        {
+            0 => "lowest",
+            1 => "low",
+            2 => "medium",
+            _ => "high"
+        };
+
+        public static string GraphicsApiName(RobloxGraphicsApi Api) => Api switch
+        {
+            RobloxGraphicsApi.Direct3D11 => "Direct3D 11",
+            RobloxGraphicsApi.Vulkan => "Vulkan",
+            RobloxGraphicsApi.OpenGL => "OpenGL",
+            _ => "automatic"
+        };
+
+        /// <summary>The FastFlag options in one line, such as "no anti-aliasing, lowest textures, no grass".</summary>
+        public static string DescribeFlags(PerformanceSettings Settings)
+        {
+            List<string> Parts = new List<string>();
+
+            if (Settings.DisableAntiAliasing) Parts.Add("no anti-aliasing");
+            if (Settings.LowerTextureQuality) Parts.Add($"{TextureQualityName(Settings.TextureQuality)} textures");
+            if (Settings.RemoveGrass) Parts.Add("no grass");
+            if (Settings.PauseLightingUpdates) Parts.Add("paused lighting updates");
+            if (Settings.GraphicsApi != RobloxGraphicsApi.Automatic) Parts.Add(GraphicsApiName(Settings.GraphicsApi));
+
+            return Parts.Count == 0 ? "none" : string.Join(", ", Parts);
+        }
 
         public static string DescribeWindow(PerformanceSettings Settings)
         {
@@ -203,11 +259,12 @@ namespace RBX_Alt_Manager.Classes
                 $"CPU priority: {PriorityName(Settings.Priority)}",
                 $"Cores: {(Cores >= CoreCount ? "all" : $"{Cores} of {CoreCount}")}",
                 $"CPU cap: {(Settings.CpuCapEnabled && Settings.CpuCapPercent < 100 ? $"{Settings.CpuCapPercent}% of the PC" : "none")}",
-                $"Efficiency mode: {(Settings.EfficiencyMode ? "on" : "off")}",
-                $"GPU priority: {(Settings.LowGpuPriority ? "low" : "normal")}",
+                $"Windows power: {(Settings.EfficiencyMode ? "efficiency mode" : Settings.FullSpeed ? "full speed" : "Windows decides")}",
+                $"GPU priority: {GpuPriorityName(Settings.GpuPriority).ToLower()}",
                 $"Memory and disk priority: {(Settings.LowMemoryPriority || Settings.LowIoPriority ? "low" : "normal")}",
                 $"FPS cap: {(Settings.FpsCapOnLaunch ? Settings.FpsCap.ToString() : "Roblox's own")} (applies at launch)",
                 $"Graphics: {(Settings.LowGraphicsOnLaunch ? "lowest" : "unchanged")} (applies at launch)",
+                $"FastFlags: {DescribeFlags(Settings)} (applies at launch)",
                 $"Sound: {(Settings.Mute ? "muted" : "on")}",
                 $"Window: {DescribeWindow(Settings)}"
             };

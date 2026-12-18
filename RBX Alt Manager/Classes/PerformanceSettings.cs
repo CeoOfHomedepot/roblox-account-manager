@@ -1,4 +1,5 @@
 ﻿using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -28,6 +29,24 @@ namespace RBX_Alt_Manager.Classes
         Custom
     }
 
+    /// <summary>How the graphics card ranks an instance's work. The values are Windows' own (D3DKMT_SCHEDULINGPRIORITYCLASS).</summary>
+    public enum GpuPriorityLevel
+    {
+        Low = 1,
+        Normal = 2,
+        AboveNormal = 3,
+        High = 4
+    }
+
+    /// <summary>The graphics API Roblox is asked to use. Automatic leaves the choice to Roblox.</summary>
+    public enum RobloxGraphicsApi
+    {
+        Automatic,
+        Direct3D11,
+        Vulkan,
+        OpenGL
+    }
+
     /// <summary>
     /// One set of limits that Performance Mode puts on a Roblox instance.
     /// </summary>
@@ -49,9 +68,15 @@ namespace RBX_Alt_Manager.Classes
         public int CpuCapPercent = DefaultCpuCap();
 
         public bool EfficiencyMode = true;
+        /// <summary>The opposite of efficiency mode: Windows never slows this instance down or moves it to efficiency cores to save power.</summary>
+        public bool FullSpeed;
         public bool LowMemoryPriority = true;
         public bool LowIoPriority = true;
-        public bool LowGpuPriority = true;
+        public GpuPriorityLevel GpuPriority = GpuPriorityLevel.Low;
+
+        /// <summary>Settings saved before GPU priority had levels kept it as one tick box: turned into a level while loading, never written.</summary>
+        [JsonProperty("LowGpuPriority")]
+        private bool LegacyLowGpuPriority { set => GpuPriority = value ? GpuPriorityLevel.Low : GpuPriorityLevel.Normal; }
 
         public bool TrimRam = true;
         public int TrimIntervalSeconds = 45;
@@ -73,6 +98,17 @@ namespace RBX_Alt_Manager.Classes
         public bool LowGraphicsOnLaunch;
         public bool FpsCapOnLaunch;
         public int FpsCap = 15;
+
+        // FastFlags on Roblox's allowlist, written to ClientAppSettings.json just before launch (see ClientSettingsPatcher).
+        /// <summary>No multisample anti-aliasing.</summary>
+        public bool DisableAntiAliasing = true;
+        public bool LowerTextureQuality = true;
+        /// <summary>0 = lowest, 1 = low, 2 = medium, 3 = high.</summary>
+        public int TextureQuality = 0;
+        public bool RemoveGrass = true;
+        /// <summary>Stops Roblox rebuilding its lighting grid as things move, which saves CPU.</summary>
+        public bool PauseLightingUpdates = true;
+        public RobloxGraphicsApi GraphicsApi = RobloxGraphicsApi.Automatic;
 
         /// <summary>About three quarters of one core, so an instance stays responsive on any CPU.</summary>
         public static int DefaultCpuCap() => Math.Max(5, Math.Min(100, (int)Math.Round(75.0 / Environment.ProcessorCount)));
@@ -97,6 +133,9 @@ namespace RBX_Alt_Manager.Classes
         {
             if (!Enum.IsDefined(typeof(ProcessPriorityClass), Priority) || Priority == ProcessPriorityClass.RealTime) Priority = ProcessPriorityClass.Normal;
             if (!Enum.IsDefined(typeof(PerformanceWindowSize), WindowSize)) WindowSize = PerformanceWindowSize.Unchanged;
+            if (!Enum.IsDefined(typeof(RobloxGraphicsApi), GraphicsApi)) GraphicsApi = RobloxGraphicsApi.Automatic;
+            if (!Enum.IsDefined(typeof(GpuPriorityLevel), GpuPriority)) GpuPriority = GpuPriorityLevel.Normal;
+            if (EfficiencyMode) FullSpeed = false; // the two ask Windows for opposite things
 
             ApplyDelaySeconds = Clamp(ApplyDelaySeconds, 0, 600);
             CpuCapPercent = Clamp(CpuCapPercent, 1, 100);
@@ -106,6 +145,32 @@ namespace RBX_Alt_Manager.Classes
             WindowWidth = Clamp(WindowWidth, 160, 7680);
             WindowHeight = Clamp(WindowHeight, 120, 4320);
             FpsCap = Clamp(FpsCap, 1, 1000);
+            TextureQuality = Clamp(TextureQuality, 0, 3);
+        }
+
+        /// <summary>True when the settings raise the instance above what Windows gives it by itself.</summary>
+        public bool Boosts => Priority is ProcessPriorityClass.AboveNormal or ProcessPriorityClass.High || FullSpeed || GpuPriority > GpuPriorityLevel.Normal;
+
+        /// <summary>
+        /// What to apply while "pause limits while the window is in use" is in effect: every limit off, every boost kept,
+        /// so an account set up to run faster does not slow down at the moment it is being played.
+        /// </summary>
+        public PerformanceSettings WhilePaused()
+        {
+            PerformanceSettings Paused = Clone();
+
+            if (!(Priority is ProcessPriorityClass.AboveNormal or ProcessPriorityClass.High)) Paused.Priority = ProcessPriorityClass.Normal;
+            if (GpuPriority < GpuPriorityLevel.Normal) Paused.GpuPriority = GpuPriorityLevel.Normal;
+
+            Paused.LimitCores = false;
+            Paused.CpuCapEnabled = false;
+            Paused.EfficiencyMode = false;
+            Paused.LowMemoryPriority = false;
+            Paused.LowIoPriority = false;
+            Paused.TrimRam = false;
+            Paused.HardRamLimit = false;
+
+            return Paused;
         }
 
         private static int Clamp(int Value, int Min, int Max) => Math.Max(Min, Math.Min(Max, Value));
@@ -152,6 +217,13 @@ namespace RBX_Alt_Manager.Classes
         public bool FpsFlagWritten;
         /// <summary>Set once saved limits still on the old 20 second start delay have been moved to the new 1 second default.</summary>
         public bool StartDelayUpdated;
+        /// <summary>Set once settings saved before the FastFlag, full speed and GPU level options existed have been given values that suit them.</summary>
+        public bool FastFlagsAdded;
+
+        /// <summary>The FastFlags in ClientAppSettings.json that hold values written for a Performance Mode launch.</summary>
+        public List<string> FlagsWritten = new List<string>();
+        /// <summary>The player's own values of those flags, put back when a launch no longer wants them. A flag missing here was not in the file.</summary>
+        public Dictionary<string, JToken> PlayerFlags = new Dictionary<string, JToken>();
 
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public SavedGraphics NormalGraphics;
         /// <summary>Values we wrote for Performance Mode launches, so they are never mistaken for the player's own.</summary>
@@ -176,6 +248,8 @@ namespace RBX_Alt_Manager.Classes
             Store.Accounts ??= new Dictionary<long, AccountPerformance>();
             Store.WrittenGraphics ??= new List<SavedGraphics>();
             Store.WrittenGraphics.RemoveAll(Written => Written == null);
+            Store.FlagsWritten ??= new List<string>();
+            Store.PlayerFlags ??= new Dictionary<string, JToken>();
 
             Store.Default.Sanitize();
 
@@ -206,8 +280,31 @@ namespace RBX_Alt_Manager.Classes
                 if (File.Exists(FilePath)) Store.Save();
             }
 
+            // Settings saved before the FastFlag, full speed and GPU levels options existed load with the flags on at the
+            // lowest texture quality and no boosts. That suits limited accounts, but an account's own settings that boost it
+            // (no efficiency mode or CPU cap, priority Normal or above) belong to an account someone plays on, so it gets
+            // what the Main preset has: medium textures, full speed and high GPU priority.
+            if (!Store.FastFlagsAdded)
+            {
+                foreach (AccountPerformance Entry in Store.Accounts.Values)
+                    if (Entry?.Custom != null && IsBoosted(Entry.Custom))
+                    {
+                        Entry.Custom.TextureQuality = PerformancePresets.MainTextureQuality;
+                        Entry.Custom.FullSpeed = true;
+                        Entry.Custom.GpuPriority = PerformancePresets.MainGpuPriority;
+                    }
+
+                Store.FastFlagsAdded = true;
+
+                if (File.Exists(FilePath)) Store.Save();
+            }
+
             return Store;
         }
+
+        private static bool IsBoosted(PerformanceSettings Settings) =>
+            !Settings.EfficiencyMode && !Settings.CpuCapEnabled
+            && Settings.Priority is ProcessPriorityClass.Normal or ProcessPriorityClass.AboveNormal or ProcessPriorityClass.High;
 
         public void Save()
         {
