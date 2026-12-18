@@ -12,6 +12,8 @@
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- packages.lock.json pins every package to the exact version and hash restored before; the release build refuses anything else -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <SelfContained>false</SelfContained>
 
     <Nullable>disable</Nullable>

@@ -332,3 +332,5 @@ __pycache__/
 *.xsd.cs
 
 # OpenCover UI anal
+# Release signing keys must never be committed (see tools/ReleaseSigner)
+*.private.key
