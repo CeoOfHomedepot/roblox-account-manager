@@ -16,8 +16,8 @@ namespace RBX_Alt_Manager.Properties
         /// <summary>The default logging configuration.</summary>
         public static byte[] log4 => Read("log4.config");
 
-        /// <summary>The Nexus.lua loader script for Account Control.</summary>
-        public static string NexusLoader => Encoding.UTF8.GetString(Read("NexusLoader.lua"));
+        /// <summary>Nexus.lua, the Account Control client script, as shipped with this version of the app.</summary>
+        public static string Nexus => Encoding.UTF8.GetString(Read("Nexus.lua"));
 
         private static byte[] Read(string Name)
         {

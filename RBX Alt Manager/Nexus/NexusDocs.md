@@ -20,6 +20,7 @@ Nexus.MessageReceived:Connect(print)
 
 ## \<void\> Nexus:Connect(\<string\> [optional] Host = 'localhost:5242')
 ### Attempts to connect to the websocket server, this is done automatically when the script is executed
+### The Host defaults to the port in the Nexus.lua that "Get Nexus.lua" saved. That file also holds this PC's private key, which a client on another PC needs in order to connect. Connections from web pages are always refused
 ### Example
 
 ## \<void\> Nexus:Stop()
@@ -44,6 +45,7 @@ Nexus:Log('asd', workspace)
 
 ## \<void\> Nexus:Echo(\<variant\> ...)
 ### Send a message every client connected to the server
+### Messages that start with `execute` are not passed on: only Account Control itself can make accounts run scripts
 ### Example
 ```lua
 Nexus:Echo('hello to all accounts!')

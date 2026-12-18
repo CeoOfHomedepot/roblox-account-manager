@@ -13,9 +13,14 @@ function WebserverSettings:SetPassword(Password) self.Password = Password end
 local HttpService = game:GetService'HttpService'
 local Request = (syn and syn.request) or request or (http and http.request) or http_request
 
+-- Every request except /Running needs the web server password; it goes in a header so it stays out of URLs and logs
+local function Headers()
+    return { ['X-RAM-Password'] = WebserverSettings.Password or '' }
+end
+
 local function GET(Method, Account, ...)
     local Arguments = {...}
-    local Url = 'http://localhost:' .. WebserverSettings.Port .. '/' .. Method .. '?Account=' .. Account
+    local Url = 'http://localhost:' .. WebserverSettings.Port .. '/' .. Method .. '?Account=' .. HttpService:UrlEncode(Account)
 
     for Index, Parameter in pairs(Arguments) do
         if typeof(Parameter) == 'boolean' then continue end
@@ -23,13 +28,10 @@ local function GET(Method, Account, ...)
         Url = Url .. '&' .. Parameter
     end
 
-    if WebserverSettings.Password and #WebserverSettings.Password >= 6 then
-        Url = Url .. '&Password=' .. WebserverSettings.Password
-    end
-    
     local Response = Request {
         Method = 'GET',
-        Url = Url
+        Url = Url,
+        Headers = Headers()
     }
 
     if Response.StatusCode ~= 200 then return false end
@@ -39,20 +41,17 @@ end
 
 local function POST(Method, Account, Body, ...)
     local Arguments = {...}
-    local Url = 'http://localhost:' .. WebserverSettings.Port .. '/' .. Method .. '?Account=' .. Account
+    local Url = 'http://localhost:' .. WebserverSettings.Port .. '/' .. Method .. '?Account=' .. HttpService:UrlEncode(Account)
 
     for Index, Parameter in pairs(Arguments) do
-        Url = '&' .. Url .. Parameter
+        Url = Url .. '&' .. Parameter
     end
 
-    if WebserverSettings.Password and #WebserverSettings.Password >= 6 then
-        Url = Url .. '&Password=' .. WebserverSettings.Password
-    end
-    
     local Response = Request {
         Method = 'POST',
         Url = Url,
-        Body = Body
+        Body = Body,
+        Headers = Headers()
     }
 
     if Response.StatusCode ~= 200 then return false end
@@ -87,9 +86,9 @@ function Account:UnblockUser(Argument)
     if typeof(Argument) == 'string' then
         return GET('UnblockUser', self.Username, 'UserId=' .. Argument)
     elseif typeof(Argument) == 'Instance' and Argument:IsA'Player' then
-        return self:BlockUser(tostring(Argument.UserId))
+        return self:UnblockUser(tostring(Argument.UserId))
     elseif typeof(Argument) == 'number' then
-        return self:BlockUser(tostring(Argument))
+        return self:UnblockUser(tostring(Argument))
     end
 end
 function Account:GetBlockedList() return GET('GetBlockedList', self.Username) end
@@ -106,9 +105,9 @@ function Account:SetField(Field, Value) return GET('SetField', self.Username, 'F
 function Account:RemoveField(Field) return GET('RemoveField', self.Username, 'Field=' .. HttpService:UrlEncode(Field)) end
 
 function Account:SetServer(PlaceId, JobId) return GET('SetServer', self.Username, 'PlaceId=' .. PlaceId, 'JobId=' .. JobId) end
-function Account:SetRecommendedServer(PlaceId) return GET('SetServer', self.Username, 'PlaceId=' .. PlaceId) end
+function Account:SetRecommendedServer(PlaceId) return GET('SetRecommendedServer', self.Username, PlaceId and ('PlaceId=' .. PlaceId)) end
 
-function Account:ImportCookie(Token) return GET('ImportCookie', 'Cookie=' .. Token) end
+function Account:ImportCookie(Token) return GET('ImportCookie', '', 'Cookie=' .. HttpService:UrlEncode(Token)) end
 function Account:GetCookie() return GET('GetCookie', self.Username) end
 function Account:LaunchAccount(PlaceId, JobId, FollowUser, JoinVip) -- if you want to follow someone, PlaceId must be their user id
     return GET('LaunchAccount', self.Username, 'PlaceId=' .. PlaceId, JobId and ('JobId=' .. JobId), FollowUser and 'FollowUser=true', JoinVip and 'JoinVIP=true')

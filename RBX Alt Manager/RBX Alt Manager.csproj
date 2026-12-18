@@ -100,7 +100,7 @@
     <!-- Files the app writes to disk on demand (log4.config on first run); read straight from the assembly so they are never held in memory. -->
     <None Remove="log4.config" />
     <EmbeddedResource Include="Resources\handle.exe" LogicalName="handle.exe" />
-    <EmbeddedResource Include="Resources\NexusLoader.lua" LogicalName="NexusLoader.lua" />
+    <EmbeddedResource Include="Nexus\Nexus.lua" LogicalName="Nexus.lua" />
     <EmbeddedResource Include="log4.config" LogicalName="log4.config" />
   </ItemGroup>
 

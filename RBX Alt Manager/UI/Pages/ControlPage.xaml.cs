@@ -674,7 +674,7 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                File.WriteAllText(Target, Properties.Resources.NexusLoader);
+                File.WriteAllText(Target, NexusScript());
 
                 Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{Target}\"") { UseShellExecute = false })?.Dispose();
             }
@@ -685,6 +685,17 @@ namespace RBX_Alt_Manager.UI
                 MessageBox.Show($"Nexus.lua could not be saved to {Target}.\n\n{x.Message}", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
+
+        /// <summary>
+        /// The whole Nexus.lua with this PC's port and Account Control key written in at the top. Nothing is downloaded when
+        /// it runs, so only the code shipped with this app ever runs in the Roblox clients.
+        /// </summary>
+        private static string NexusScript() =>
+            "-- Nexus.lua for Roblox Account Manager. Saved by \"Get Nexus.lua\"; keep it private, the key below lets a script control your accounts.\n" +
+            "-- To use it on another PC, change localhost to this PC's address (and turn on external connections in Account Control).\n" +
+            $"local RAM_NexusHost = 'localhost:{NexusServer.Port}'\n" +
+            $"local RAM_NexusKey = '{NexusServer.ConnectionKey}'\n\n" +
+            Properties.Resources.Nexus;
 
         private void NexusDocs_Click(object sender, RoutedEventArgs e) => Utilities.OpenUrl(DocsUrl);
 

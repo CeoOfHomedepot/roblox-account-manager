@@ -332,7 +332,7 @@
 
                         <TextBlock Text="Connecting your accounts" Style="{StaticResource SectionTitle}" />
                         <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
-                                   Text="Download Nexus.lua into your executor's autoexec folder. Each account connects when it joins a game, while Account Control is started." />
+                                   Text="Download Nexus.lua into your executor's autoexec folder. Each account connects when it joins a game, while Account Control is started. The file holds this PC's private key, so get it again after updating and keep it to yourself." />
                         <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                             <Button Content="Get Nexus.lua" Click="NexusDownload_Click" ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
                             <Button Content="Documentation" Margin="8,0,0,0" Click="NexusDocs_Click" />

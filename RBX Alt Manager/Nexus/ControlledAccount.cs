@@ -92,8 +92,12 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (string.IsNullOrEmpty(Message)) return;
 
-            if (Message.TryParseJson(out Command command))
+            if (Message.TryParseJson(out Command command) && command?.Name != null)
             {
+                command.Payload ??= new System.Collections.Generic.Dictionary<string, string>();
+
+                string Value(string Key) => command.Payload.TryGetValue(Key, out string Found) ? Found : null;
+
 #if DEBUG
                 if (command.Name != "ping")
                     Console.WriteLine($"{command.Name}: {Message}");
@@ -105,22 +109,28 @@ namespace RBX_Alt_Manager.Nexus
                     ClientCanReceive = true;
                 }
                 else if (command.Name == "Log")
-                    NexusServer.LogMessage(command.Payload["Content"]);
+                    NexusServer.LogMessage(Value("Content"));
                 else if (command.Name == "GetText")
-                    SendMessage($"ElementText:{NexusServer.GetTextFromElement(command.Payload["Name"])}");
-                else if (command.Name == "SetRelaunch" && double.TryParse(command.Payload["Seconds"], out double Delay))
+                    SendMessage($"ElementText:{NexusServer.GetTextFromElement(Value("Name"))}");
+                else if (command.Name == "SetRelaunch" && double.TryParse(Value("Seconds"), out double Delay))
                 {
                     Logger.Info($"Relaunch Delay for {Username} has been set to {Delay} through Nexus");
                     RelaunchDelay = Delay;
                 }
-                else if (command.Name == "SetAutoRelaunch" && !string.IsNullOrEmpty(command.Payload["Content"]) && bool.TryParse(command.Payload["Content"], out bool bRelaunch))
+                else if (command.Name == "SetAutoRelaunch" && bool.TryParse(Value("Content"), out bool bRelaunch))
                     AutoRelaunch = bRelaunch;
-                else if (command.Name == "SetPlaceId" && !string.IsNullOrEmpty(command.Payload["Content"]) && long.TryParse(command.Payload["Content"], out long lPlaceId))
+                else if (command.Name == "SetPlaceId" && long.TryParse(Value("Content"), out long lPlaceId))
                     PlaceId = lPlaceId;
-                else if (command.Name == "SetJobId" && !string.IsNullOrEmpty(command.Payload["Content"]))
-                    JobId = command.Payload["Content"];
-                else if (command.Name == "Echo" && !string.IsNullOrEmpty(command.Payload["Content"]))
-                    NexusServer.EmitMessage(command.Payload["Content"], true);
+                else if (command.Name == "SetJobId" && !string.IsNullOrEmpty(Value("Content")))
+                    JobId = Value("Content");
+                else if (command.Name == "Echo" && !string.IsNullOrEmpty(Value("Content")))
+                {
+                    // One client may message the others, but not make them run code: only Account Control itself sends "execute"
+                    if (IsExecute(Value("Content")))
+                        NexusServer.LogRefusal($"{Username} tried to make every account run a script through Echo; that is not allowed.");
+                    else
+                        NexusServer.EmitMessage(Value("Content"), true);
+                }
                 else if (Enum.TryParse(command.Name, out CommandCreateElement elementType))
                 {
                     if (elementType != CommandCreateElement.NewLine && !(command.Payload.ContainsKey("Name") && command.Payload.ContainsKey("Content")))
@@ -159,6 +169,14 @@ namespace RBX_Alt_Manager.Nexus
                     NexusServer.AddElement(Element);
                 }
             }
+        }
+
+        /// <summary>Whether Nexus.lua would run this message as a script: its first word (before a space) is "execute", in any case.</summary>
+        private static bool IsExecute(string Message)
+        {
+            int Space = Message.IndexOf(' ');
+
+            return string.Equals(Space >= 0 ? Message.Substring(0, Space) : Message, "execute", StringComparison.OrdinalIgnoreCase);
         }
 
         public void SendMessage(string Message)
