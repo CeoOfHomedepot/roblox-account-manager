@@ -34,6 +34,14 @@ namespace RBX_Alt_Manager
         [STAThread]
         static void Main(params string[] Arguments)
         {
+            // The elevated copy that does the relay routing is not the manager: no window, no accounts, no update check.
+            if (Arguments.Length > 0 && Arguments[0] == NetworkRouting.HelperSwitch)
+            {
+                Environment.Exit(NetworkRouting.RunHelper(Arguments));
+
+                return;
+            }
+
             // Installing an update comes before everything else: either this copy was started to do it, or one is waiting and goes in now.
             if (Updater.RunInstaller(Arguments) || Updater.StartMainExeInstead(Arguments) || Updater.InstallDownloadedUpdate(Arguments)) return;
 

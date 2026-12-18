@@ -288,6 +288,7 @@ namespace RBX_Alt_Manager
             FlushAccounts();
 
             PerformanceManager.Shutdown();
+            NetworkRouting.Shutdown();
 
             AltManagerWS?.Stop();
             AutoCookieRefresh?.Dispose();

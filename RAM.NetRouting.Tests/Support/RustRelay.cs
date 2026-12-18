@@ -56,6 +56,8 @@ namespace RAM.NetRouting.Tests.Support
         private readonly List<RustRelay> _relays = new List<RustRelay>();
         private readonly byte[] _masterKey = RandomNumberGenerator.GetBytes(32);
 
+        public byte[] MasterKey => _masterKey;
+
         public string Directory { get; }
 
         public RelayFleet()

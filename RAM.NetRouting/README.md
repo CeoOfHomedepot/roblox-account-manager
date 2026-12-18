@@ -5,7 +5,7 @@ SOCKS5 proxy, a WireGuard tunnel, or over two routes at once to a relay that dro
 ([Multipath](#multipath)), and leaves everything else on the machine untouched. TCP is never captured, so
 asset downloads and API calls over 443 always take the normal route.
 
-This is the engine only. It has no UI and the manager does not call it yet; see [What is not done](#what-is-not-done).
+The manager uses it from its **Network** page; see [In the manager](#in-the-manager).
 
 The relays themselves are [relay-server](../relay-server/README.md) (`ram-relayd`, Rust): entry and exit roles,
 per-user tokens, a Roblox-only allowlist. This engine reaches them with `RelayBackend`; see
@@ -388,6 +388,22 @@ At run time the native files are written to `%ProgramData%\RAM.NetRouting\` when
 administrators-only on every start and each file is hash-checked and held open while it is loaded, because an
 elevated process must not load a DLL that an unelevated one could have replaced.
 
+## In the manager
+
+The **Network** page switches relay routing on and off and shows, for every connection of every Roblox client:
+the game server, the route, the direct ping with its jitter and loss, the round trip to the exit, and the loss that
+two paths did not save. Which account a client belongs to comes from the manager's own tracking.
+
+Routing needs administrator rights and the manager must not have them (Roblox clients it starts would inherit
+them). So the work is done by a second copy of the manager's exe, started elevated with `--netroute-helper`
+(`RoutingHost`): no window, no accounts, only the relay configuration. It sends a status line of JSON over a named
+pipe once a second and takes one instruction, `stop`. Only the manager's user may open the pipe. The helper ends
+when the manager does.
+
+Finished games are appended to `RelaySessions.jsonl` next to the manager, one line each: when, how long, the
+route, the game server and the averaged measurements. No account, user name or process ID is written, and the
+file is not sent anywhere.
+
 ## What the first real session showed
 
 One Roblox client, one game, routed with `--force` through a local exit (2026-12-14):
@@ -404,9 +420,11 @@ One Roblox client, one game, routed with `--force` through a local exit (2026-12
 
 ## What is not done
 
-* **The manager does not use this yet.** It runs unelevated, and Roblox must not be started elevated, so it needs a
-  small elevated helper process that owns the router and takes "route PID x through y" requests, plus per-account
-  proxy/tunnel settings in the UI.
+* **Nothing measures from an exit to the game server.** The Network page shows the direct ping (by ICMP) next to
+  the round trip to the exit, which is not the whole relayed path. Until the exit can measure its own leg, the
+  two figures cannot be subtracted to say what relaying saved.
+* **The Network page has not been seen on screen.** It compiles, and the helper mode of the real exe was run, but
+  the page was not opened: the test copy of the manager would not start next to a running one.
 * **A router fault is fail-open.** If the capture handle dies, WinDivert stops diverting and all traffic, isolated
   clients included, goes out directly. `Faulted` is raised so the caller can close those clients.
 * **Start the router before the clients it should isolate.** Sockets that already exist are picked up from Windows'

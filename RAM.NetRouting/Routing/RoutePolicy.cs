@@ -93,6 +93,9 @@ namespace RAM.NetRouting.Routing
         public string EventFilter => "udp";
     }
 
+    /// <summary>One connection of a routed process, as <see cref="PidRouter.GetConnections"/> reports it.</summary>
+    public readonly record struct RouterConnection(uint ProcessId, ushort LocalPort, uint RemoteAddress, ushort RemotePort, FlowRoute Route);
+
     public enum FlowRoute
     {
         /// <summary>Being decided (probing, or the relay is connecting). Packets are held.</summary>

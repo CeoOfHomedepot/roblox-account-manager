@@ -10,7 +10,7 @@ using System.Windows.Controls;
 
 namespace RBX_Alt_Manager.UI
 {
-    public enum AppPage { Dashboard, Accounts, Servers, Performance, Control, Settings, Logs }
+    public enum AppPage { Dashboard, Accounts, Servers, Performance, Control, Settings, Logs, Network }
 
     /// <summary>
     /// The app's one window: a sidebar and the page it selects.
@@ -44,7 +44,8 @@ namespace RBX_Alt_Manager.UI
                 { AppPage.Performance, NavPerformance },
                 { AppPage.Control, NavControl },
                 { AppPage.Settings, NavSettings },
-                { AppPage.Logs, NavLogs }
+                { AppPage.Logs, NavLogs },
+                { AppPage.Network, NavNetwork }
             };
 
             RestoreSize();
@@ -240,6 +241,7 @@ namespace RBX_Alt_Manager.UI
                 case AppPage.Control: return new ControlPage();
                 case AppPage.Settings: return new SettingsPage();
                 case AppPage.Logs: return new LogsPage();
+                case AppPage.Network: return new NetworkPage();
                 default: return new AccountsPage();
             }
         }

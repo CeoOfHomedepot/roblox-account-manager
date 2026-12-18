@@ -112,6 +112,28 @@ namespace RAM.NetRouting.Routing
         }
 
         /// <summary>
+        /// The connections of routed processes that carried a packet in the last <paramref name="activeWithinMs"/>
+        /// milliseconds: which process, which game server, which way. For showing to the user; not used on the hot path.
+        /// </summary>
+        public IReadOnlyList<RouterConnection> GetConnections(int activeWithinMs = 15000)
+        {
+            List<RouterConnection> result = new List<RouterConnection>();
+            long now = Environment.TickCount64;
+
+            for (int port = 0; port < _sockets.Length; port++)
+            {
+                LocalSocket? socket = Volatile.Read(ref _sockets[port]);
+
+                if (socket == null || socket.IsClosed || now - socket.LastActivity > activeWithinMs) continue;
+
+                foreach (RemoteFlow flow in socket.Flows)
+                    result.Add(new RouterConnection(socket.ProcessId, socket.LocalPort, flow.RemoteAddress, flow.RemotePort, flow.Route));
+            }
+
+            return result;
+        }
+
+        /// <summary>
         /// Loads the driver and starts capturing. Until a process is assigned a route nothing is changed: every
         /// captured packet goes straight back out.
         /// </summary>

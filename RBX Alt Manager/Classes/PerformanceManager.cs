@@ -49,6 +49,9 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>While the Performance page is on screen, instances are tracked even if nothing is enabled.</summary>
         public static bool UiOpen;
 
+        /// <summary>The same for the Network page, which shows which account each routed client belongs to.</summary>
+        public static bool NetworkUiOpen;
+
         private sealed class Instance
         {
             public int Pid;
@@ -278,7 +281,7 @@ namespace RBX_Alt_Manager.Classes
 
             try
             {
-                bool Wanted = UiOpen || Store.AnyEnabled || Store.MuteUsed;
+                bool Wanted = UiOpen || NetworkUiOpen || Store.AnyEnabled || Store.MuteUsed;
 
                 lock (Sync)
                 {

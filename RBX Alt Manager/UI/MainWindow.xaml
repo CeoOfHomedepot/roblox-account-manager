@@ -61,6 +61,7 @@
                 <RadioButton x:Name="NavAccounts" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE716;" Content="Accounts" Checked="Nav_Checked" />
                 <RadioButton x:Name="NavServers" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE7FC;" Content="Servers" Checked="Nav_Checked" />
                 <RadioButton x:Name="NavPerformance" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xEC4A;" Content="Performance" Checked="Nav_Checked" />
+                <RadioButton x:Name="NavNetwork" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE968;" Content="Network" Checked="Nav_Checked" />
                 <RadioButton x:Name="NavControl" GroupName="Nav" Style="{StaticResource NavItem}" Tag="&#xE8AF;" Content="Account Control" Checked="Nav_Checked" />
             </StackPanel>
 
