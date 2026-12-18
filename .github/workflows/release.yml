@@ -2,8 +2,11 @@
 # (RBX Alt Manager/Classes/Updater.cs) and what its update log shows.
 #
 # Each release gets the version <major>.<minor>.<n>: the first two numbers come from <VersionPrefix> in the project file,
-# and n counts the commits on master since <VersionPrefix> last changed, so a new series starts at .0 (4.1.0, 4.1.1, ...)
-# and running the workflow again for the same commit gives the same version. The release notes are the titles of the commits since the release before,
+# and n is how many releases of that series exist already, so a new series starts at .0 (4.1.0, 4.1.1, ...). A run that
+# fails uses up no number, and running the workflow again for a commit that was released reuses that release.
+#
+# The .NET SDK is pinned by global.json, because the packages.lock.json files record what that SDK brings with it. To move
+# to a newer SDK, change global.json and run "dotnet restore --force-evaluate" for both projects, in the same commit. The release notes are the titles of the commits since the release before,
 # so a commit title is what users read in the update log. Write it for them.
 #
 # A push that only touches documentation does not make a release. To skip one on purpose, put [skip ci] in the commit message.
@@ -57,10 +60,12 @@ jobs:
 
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 10.0.x
+          global-json-file: global.json
 
       - name: Work out the version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           series=$(sed -n 's:.*<VersionPrefix>\([0-9][0-9]*\.[0-9][0-9]*\)\..*</VersionPrefix>.*:\1:p' "$PROJECT" | head -n 1)
 
@@ -69,15 +74,15 @@ jobs:
             exit 1
           fi
 
-          # The commit that last changed <VersionPrefix> starts the series at .0
-          base=$(git log -1 --format=%H -G'<VersionPrefix>' -- "$PROJECT")
+          # This commit was released already (the run was started again): same version, and publishing below skips it
+          released=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.target_commitish == \"$GITHUB_SHA\") | .tag_name" | head -n 1)
 
-          if [ -z "$base" ]; then
-            echo "::error::Could not find the commit that set <VersionPrefix>."
-            exit 1
+          if [ -n "$released" ]; then
+            version="${released#v}"
+          else
+            count=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name | startswith(\"v$series.\"))] | length")
+            version="$series.$count"
           fi
-
-          version="$series.$(git rev-list --count --first-parent "$base..HEAD")"
 
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
