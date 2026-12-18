@@ -864,7 +864,7 @@ namespace RBX_Alt_Manager
 
         internal void Load()
         {
-            PlaceId = AccountManager.General.Exists("SavedPlaceId") ? AccountManager.General.Get("SavedPlaceId") : "5315046213";
+            PlaceId = AccountManager.General.Exists("SavedPlaceId") ? AccountManager.General.Get("SavedPlaceId") : "3016661674";
             FollowUser = AccountManager.General.Exists("SavedFollowUser") ? AccountManager.General.Get("SavedFollowUser") : string.Empty;
         }
 
