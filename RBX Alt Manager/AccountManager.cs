@@ -214,26 +214,65 @@ namespace RBX_Alt_Manager
             {
                 if (!Developer.Get<bool>("EnableWebServer")) return;
 
-                string Port = WebServer.Exists("WebServerPort") ? WebServer.Get("WebServerPort") : "7963";
-
-                List<string> Prefixes = new List<string>() { $"http://localhost:{Port}/" };
+                int Port = int.TryParse(WebServer.Get("WebServerPort"), out int Saved) && Saved > 0 && Saved < 65536 ? Saved : 7963;
+                string ThisPC = $"http://localhost:{Port}/";
 
                 if (WebServer.Get<bool>("AllowExternalConnections"))
-                    if (Program.Elevated)
-                        Prefixes.Add($"http://*:{Port}/");
-                    else
-                        using (Process proc = new Process() { StartInfo = new ProcessStartInfo(Environment.ProcessPath, "-adminRequested") { Verb = "runas", UseShellExecute = true } })
-                            try
-                            {
-                                proc.Start();
-                                Environment.Exit(1);
-                            }
-                            catch { }
+                {
+                    // Listening on every address needs Windows' permission for this port (a URL reservation). It is asked for once,
+                    // with one administrator prompt for netsh, instead of running the whole app as administrator as older versions did.
+                    string Network = $"http://+:{Port}/";
 
-                AltManagerWS = new WebServer(SendResponse, Prefixes.ToArray());
+                    AltManagerWS = TryStartWebServer(ThisPC, Network);
+
+                    if (AltManagerWS == null && AllowListeningOnPort(Port)) AltManagerWS = TryStartWebServer(ThisPC, Network);
+
+                    if (AltManagerWS == null)
+                        MessageBox.Show($"The web server could not listen for other devices on port {Port}, so only this PC can use it.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+
+                AltManagerWS ??= new WebServer(SendResponse, ThisPC);
                 AltManagerWS.Run();
             }
             catch (Exception x) { MessageBox.Show($"Failed to start webserver!\n\n{x}", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        }
+
+        /// <summary>Starts the web server on these addresses, or returns null if Windows does not allow this app to listen on them.</summary>
+        private WebServer TryStartWebServer(params string[] Prefixes)
+        {
+            try { return new WebServer(SendResponse, Prefixes); }
+            catch (HttpListenerException x) when (x.ErrorCode == 5) { return null; } // access denied: no URL reservation for this user
+        }
+
+        /// <summary>
+        /// Asks Windows, with one administrator prompt, to let this Windows user (and nobody else) listen on the port from
+        /// other devices. Only the netsh command runs as administrator, never the app. Returns whether it was allowed.
+        /// </summary>
+        private static bool AllowListeningOnPort(int Port)
+        {
+            if (!MessageBox.Ask($"To accept requests from other devices, Windows must allow the web server to listen on port {Port}.\n\nWindows asks for administrator permission once for this; the app itself keeps running without it. Windows Firewall may also need to allow the port.", "Web server", "Allow other devices to connect?", "Allow", "Only this PC"))
+                return false;
+
+            try
+            {
+                string User = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value; // a SID: digits and dashes only
+
+                ProcessStartInfo Info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netsh.exe"), $"http add urlacl url=http://+:{Port}/ sddl=D:(A;;GX;;;{User})")
+                {
+                    Verb = "runas",
+                    UseShellExecute = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+
+                using Process Netsh = Process.Start(Info);
+
+                if (Netsh == null || !Netsh.WaitForExit(60000)) return false;
+
+                Program.Logger.Info($"URL reservation for port {Port}: netsh exited with {Netsh.ExitCode}");
+
+                return true; // even if it already existed (netsh then fails), starting again tells whether it works
+            }
+            catch (System.ComponentModel.Win32Exception) { return false; } // the administrator prompt was declined
         }
 
         private void StartCookieRefresh()

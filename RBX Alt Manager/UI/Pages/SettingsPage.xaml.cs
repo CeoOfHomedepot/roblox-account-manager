@@ -585,7 +585,7 @@ namespace RBX_Alt_Manager.UI
             Toggle(Server, "Allow LaunchAccount", null, WebServer, "AllowLaunchAccount");
             Toggle(Server, "Allow account modification methods", null, WebServer, "AllowAccountEditing");
             Toggle(Server, "Allow external connections", "Accept requests from other devices on your network, not just this PC.", WebServer, "AllowExternalConnections",
-                On => MessageBox.Show("Roblox Account Manager must be restarted to enable this setting\n\nThis setting requires admin privileges", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
+                On => MessageBox.Show("Restart Roblox Account Manager to apply this.\n\nThe first time, Windows asks once for administrator permission to let the web server listen on its port; the app itself does not run as administrator.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
         }
 
         #endregion

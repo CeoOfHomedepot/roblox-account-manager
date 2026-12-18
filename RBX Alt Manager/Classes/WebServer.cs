@@ -23,7 +23,13 @@ namespace RBX_Alt_Manager
                 _listener.Prefixes.Add(s);
 
             _responderMethod = method ?? throw new ArgumentException("method");
-            _listener.Start();
+
+            try { _listener.Start(); }
+            catch
+            {
+                _listener.Close(); // gives the addresses back, so starting again (for example with fewer of them) can work
+                throw;
+            }
         }
 
         public WebServer(Func<HttpListenerContext, string> method, params string[] prefixes) : this(prefixes, method) { }

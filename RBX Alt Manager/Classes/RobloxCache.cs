@@ -61,7 +61,7 @@ namespace RBX_Alt_Manager.Classes
 
             foreach (string Folder in CacheFolders(Local, Temp))
             {
-                if (!Directory.Exists(Folder)) continue;
+                if (!Directory.Exists(Folder) || IsLinked(Folder)) continue;
 
                 try { foreach (FileInfo Info in new DirectoryInfo(Folder).EnumerateFiles("*", All)) Total += Info.Length; }
                 catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { }
@@ -105,6 +105,13 @@ namespace RBX_Alt_Manager.Classes
         {
             if (!Directory.Exists(Folder)) return;
 
+            if (IsLinked(Folder))
+            {
+                Program.Logger.Warn($"Not clearing {Folder}: it or its parent folder is a link to somewhere else");
+                R.FilesSkipped++;
+                return;
+            }
+
             IEnumerable<string> Files;
             try { Files = Directory.EnumerateFiles(Folder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }).ToList(); }
             catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { R.FilesSkipped++; return; }
@@ -122,6 +129,21 @@ namespace RBX_Alt_Manager.Classes
                 }
             }
             catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { }
+        }
+
+        /// <summary>
+        /// Whether the folder, or the folder it is in, is a junction or symbolic link. Links inside the cache are already
+        /// skipped, but one put in place of the cache folder itself would point the clearing at whatever folder it leads to.
+        /// </summary>
+        private static bool IsLinked(string Folder)
+        {
+            try
+            {
+                DirectoryInfo Info = new DirectoryInfo(Folder);
+
+                return Info.Attributes.HasFlag(FileAttributes.ReparsePoint) || (Info.Parent != null && Info.Parent.Attributes.HasFlag(FileAttributes.ReparsePoint));
+            }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { return true; }
         }
 
         private static void DeleteFile(string Path, Result R)
