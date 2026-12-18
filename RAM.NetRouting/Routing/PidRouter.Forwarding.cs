@@ -215,6 +215,14 @@ namespace RAM.NetRouting.Routing
                     return;
                 }
             }
+            else if (Volatile.Read(ref _isolatedRoutes) > 0)
+            {
+                // Game-port UDP whose sender cannot be told (its port is not readable): while any process is isolated
+                // it may be one of them, so it is held back rather than let out with this PC's own address.
+                Interlocked.Increment(ref Statistics._ipv6Blocked);
+
+                return;
+            }
 
             Pass(network, packet, in address);
         }

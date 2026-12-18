@@ -91,9 +91,45 @@ namespace RAM.NetRouting.Packets
         {
             sourcePort = 0;
 
-            if (packet.Length < 48 || (packet[0] >> 4) != 6 || packet[6] != ProtocolUdp) return false;
+            if (packet.Length < 40 || (packet[0] >> 4) != 6) return false;
 
-            sourcePort = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(40));
+            // Extension headers may sit between the IPv6 header and UDP; each says what follows it.
+            byte next = packet[6];
+            int offset = 40;
+
+            for (int headers = 0; next != ProtocolUdp; headers++)
+            {
+                if (headers >= 8 || packet.Length < offset + 8) return false;
+
+                switch (next)
+                {
+                    case 0:  // hop-by-hop options
+                    case 43: // routing
+                    case 60: // destination options
+                        next = packet[offset];
+                        offset += (packet[offset + 1] + 1) * 8;
+                        break;
+
+                    case 44: // fragment: only the first fragment carries the UDP header
+                        if ((BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(offset + 2)) & 0xFFF8) != 0) return false;
+
+                        next = packet[offset];
+                        offset += 8;
+                        break;
+
+                    case 51: // authentication header
+                        next = packet[offset];
+                        offset += (packet[offset + 1] + 2) * 4;
+                        break;
+
+                    default: // encrypted (ESP) or unknown: the port cannot be read
+                        return false;
+                }
+            }
+
+            if (packet.Length < offset + 8) return false;
+
+            sourcePort = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(offset));
 
             return true;
         }

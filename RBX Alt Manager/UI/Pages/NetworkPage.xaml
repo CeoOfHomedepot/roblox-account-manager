@@ -13,7 +13,7 @@
         <TextBlock Text="Network" Style="{StaticResource PageTitle}" />
 
         <TextBlock Grid.Row="1" Style="{StaticResource Hint}" Margin="0,4,0,14" TextWrapping="Wrap"
-                   Text="Sends Roblox's game traffic through relay servers of your own, over two paths at once, so that a packet lost on one path still arrives. Only game traffic of Roblox clients is touched. Routing needs administrator rights, so Windows asks when it starts." />
+                   Text="Sends Roblox's game traffic through relay servers of your own, over two paths at once, so that a packet lost on one path still arrives. Only game traffic of Roblox clients is touched. Routing needs administrator rights, so Windows asks when it starts.&#x0a;It does not hide your IP address from Roblox: logins, the website and downloads always go the normal way, and when routing stops, game traffic does too." />
 
         <!-- Set-up and the switch -->
         <Border Grid.Row="2" Style="{StaticResource Card}" Padding="14,12,14,12" Margin="0,0,0,10">
@@ -27,7 +27,7 @@
 
                 <CheckBox x:Name="AlwaysBox" Margin="0,10,0,0" Click="Always_Click" Content="Always use the relays"
                           ToolTipService.ShowDuration="30000"
-                          ToolTip="On: game traffic always goes through the relays, and is blocked while they cannot be reached.&#x0a;Off: each connection is measured both ways first and uses the relays only when they are faster; if they cannot be reached it goes the normal way." />
+                          ToolTip="On: game traffic always goes through the relays, and is blocked while they cannot be reached. Game servers are not pinged from this PC, so there is no direct ping to compare.&#x0a;Off: each connection is measured both ways first and uses the relays only when they are faster; if they cannot be reached it goes the normal way." />
 
                 <DockPanel Margin="0,12,0,0">
                     <Button x:Name="ToggleButton" DockPanel.Dock="Left" Style="{StaticResource AccentButton}" Content="Start routing" Click="Toggle_Click" MinWidth="120" />
@@ -47,7 +47,7 @@
                             <GridViewColumn Header="Route" Width="90" DisplayMemberBinding="{Binding Route}" />
                             <GridViewColumn Width="100">
                                 <GridViewColumn.Header>
-                                    <GridViewColumnHeader Content="Direct ping" ToolTip="Straight from this PC to the game server and back, measured with ping. Blank when the server does not answer pings." />
+                                    <GridViewColumnHeader Content="Direct ping" ToolTip="Straight from this PC to the game server and back, measured with ping. Blank when the server does not answer pings, and while 'Always use the relays' is on (then this PC sends the server nothing directly)." />
                                 </GridViewColumn.Header>
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate><TextBlock Text="{Binding Direct}" /></DataTemplate>

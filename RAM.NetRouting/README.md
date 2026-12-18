@@ -292,7 +292,7 @@ router.Assign(robloxProcessId, new RoutePolicy(multipath) { ForceIpIsolation = t
 * **A relay that restarts is picked up again** by the sessions it had, without the client reconnecting.
 * **Only holders of the key can use the relay.** Every datagram carries a 16-byte HMAC-SHA256 tag over all of it; to
   anything else the relay stays silent, so it cannot be probed or used to amplify traffic. A recording of old
-  traffic cannot open a session later (the relay compares clocks, within 10 minutes) and cannot redirect a route.
+  traffic cannot open a session later (the relay compares clocks, within 60 seconds by default) and cannot redirect a route.
 * **The relay forwards only to public addresses and only to ports 49152-65535** unless told otherwise, so the key
   cannot be used to reach the server's own network.
 * The payload is not encrypted by the relay protocol. It is the game's own traffic, as it would have crossed the

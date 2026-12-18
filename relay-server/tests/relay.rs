@@ -500,6 +500,62 @@ fn only_servers_a_session_has_sent_to_can_answer_through_it() {
 }
 
 #[test]
+fn a_recording_played_back_at_an_exit_does_not_use_up_its_users_rate() {
+    let master = MasterKey::generate();
+    let server = EchoServer::start().unwrap();
+    let mut config = local(Role::Exit, &master);
+
+    config.limits.packets_per_second = 50;
+    config.limits.burst = 20;
+
+    let exit = start(config);
+    let client = Client::new(&master.token(7), 1).unwrap();
+
+    let recorded = client.send(exit.address(), &Frame::data(0, 1, server.address, b"once")).unwrap();
+
+    assert_eq!(expect(&client, 0).1, b"once");
+
+    // Someone on the way plays the frame back, many times over.
+    for _ in 0..200 {
+        client.send_raw(0, exit.address(), &recorded).unwrap();
+    }
+
+    until("the copies to be dropped as replays", || exit.stats().replayed == 200);
+
+    // The user's own traffic still has its whole rate.
+    for sequence in 2..=11u32 {
+        client.send(exit.address(), &Frame::data(0, sequence, server.address, b"fresh")).unwrap();
+    }
+
+    until("the fresh packets to be forwarded", || exit.stats().forwarded == 11);
+
+    assert_eq!(exit.stats().rate_limited, 0);
+    assert_eq!(server.received(), 11);
+}
+
+#[test]
+fn an_entry_passes_each_frame_on_once_per_path_and_drops_copies_played_back() {
+    let master = MasterKey::generate();
+    let server = EchoServer::start().unwrap();
+    let exit = start(local(Role::Exit, &master));
+    let entry = start(entry_for(&master, &[(1, exit.address())]));
+    let client = Client::new(&master.token(7), 1).unwrap();
+
+    let recorded = client.send(entry.address(), &Frame::data(0, 1, server.address, b"once")).unwrap();
+
+    assert_eq!(expect(&client, 0).1, b"once");
+
+    for _ in 0..50 {
+        client.send_raw(0, entry.address(), &recorded).unwrap();
+    }
+
+    until("the copies to be dropped at the entry", || entry.stats().replayed == 50);
+
+    assert_eq!(entry.stats().relayed_up, 1);
+    assert_eq!(exit.stats().received, 1);
+}
+
+#[test]
 fn a_user_sending_too_fast_is_slowed_and_told() {
     let master = MasterKey::generate();
     let server = EchoServer::start().unwrap();

@@ -105,6 +105,9 @@ counters! {
     forwarded,
     /// Exit: copies dropped because the packet had already been forwarded.
     duplicates,
+    /// Frames dropped before counting towards their user's rate because the same one had already been seen on its
+    /// path: a recording played back, or a packet the network delivered twice.
+    replayed,
     /// Exit: game packets from servers, sent back to their client over every live path.
     returned,
     /// Exit: datagrams from addresses the session had not sent to.
@@ -212,6 +215,9 @@ struct ExitSession {
     socket: UdpSocket,
     paths: [PathSlot; MAX_PATHS],
     window: ReplayWindow,
+    /// The data numbers seen on each path, so that a copy played back on a path is turned down before it counts
+    /// towards the user's rate. (`window` is across paths: it lets each packet through once.)
+    path_windows: [ReplayWindow; MAX_PATHS],
     return_sequence: u32,
     /// When the session was opened, sent with everything so the client can tell a reopened session from the one before.
     opened: u32,
@@ -227,6 +233,8 @@ struct EntrySession {
     exit: u16,
     exit_address: SocketAddrV4,
     paths: [PathSlot; MAX_PATHS],
+    /// The data numbers seen on each path. Every path carries its own copy of each packet, so each has its own window.
+    windows: [ReplayWindow; MAX_PATHS],
     last_activity: Instant,
     closing: Option<Instant>,
 }
@@ -565,6 +573,14 @@ impl Relay {
                 return self.refuse(&header, from, RejectReason::Revoked, now);
             }
 
+            // A frame already seen on its path is dropped before it counts towards the user's rate, so a recording
+            // played back at the relay cannot use the rate up, and is not passed on to an exit either.
+            if self.is_replay(&header) {
+                count(&self.stats.replayed);
+
+                return;
+            }
+
             if !self.users.admit(header.user, now) {
                 count(&self.stats.rate_limited);
 
@@ -600,6 +616,27 @@ impl Relay {
             FrameType::Measure => self.answer_measure(&header, frame, from, now),
             FrameType::InfoReply | FrameType::MeasureReply => {}
         }
+    }
+
+    /// Whether a session frame has already been seen, as far as this relay can tell without remembering it.
+    fn is_replay(&self, header: &Header) -> bool {
+        if !matches!(header.kind, FrameType::ClientData | FrameType::Ping | FrameType::Close) {
+            return false;
+        }
+
+        let key = (header.user, header.session);
+        let path = header.path as usize;
+        let ping = header.kind == FrameType::Ping;
+
+        if header.exit != 0 && header.exit == self.config.id && self.config.role.is_exit() {
+            let Some(session) = self.exit_index.get(&key).and_then(|&index| self.exit_sessions[index].as_ref()) else { return false };
+
+            return if ping { header.sequence <= session.paths[path].highest_ping } else { header.kind == FrameType::ClientData && session.path_windows[path].seen(header.sequence) };
+        }
+
+        let Some(session) = self.entry_sessions.get(&key) else { return false };
+
+        if ping { header.sequence <= session.paths[path].highest_ping } else { header.kind == FrameType::ClientData && session.windows[path].seen(header.sequence) }
     }
 
     /// Counts a refusal and tells the user, if they have not just been told something.
@@ -825,6 +862,13 @@ impl Relay {
         }
 
         let is_ping = header.kind == FrameType::Ping;
+
+        if !is_ping && !session.path_windows[header.path as usize].accept(header.sequence) {
+            count(&self.stats.replayed);
+
+            return;
+        }
+
         let newer = session.paths[header.path as usize].touch(is_ping, header.sequence, from, now);
 
         if newer {
@@ -928,6 +972,7 @@ impl Relay {
             socket,
             paths: [PathSlot::new(now); MAX_PATHS],
             window: ReplayWindow::new(),
+            path_windows: std::array::from_fn(|_| ReplayWindow::new()),
             return_sequence: 0,
             opened: proto::unix_time(),
             last_activity: now,
@@ -1076,7 +1121,7 @@ impl Relay {
                 return self.refuse(header, from, RejectReason::RelayFull, now);
             }
 
-            self.entry_sessions.insert(key, EntrySession { exit, exit_address, paths: [PathSlot::new(now); MAX_PATHS], last_activity: now, closing: None });
+            self.entry_sessions.insert(key, EntrySession { exit, exit_address, paths: [PathSlot::new(now); MAX_PATHS], windows: std::array::from_fn(|_| ReplayWindow::new()), last_activity: now, closing: None });
 
             if let Some(user) = self.users.get(header.user) {
                 user.entry_sessions += 1;
@@ -1101,8 +1146,21 @@ impl Relay {
             return;
         }
 
-        if session.paths[header.path as usize].touch(header.kind == FrameType::Ping, header.sequence, from, now) {
+        let is_ping = header.kind == FrameType::Ping;
+
+        // Each frame is passed on once per path: an older ping or a data number seen before is a copy.
+        if header.kind == FrameType::ClientData && !session.windows[header.path as usize].accept(header.sequence) {
+            count(&self.stats.replayed);
+
+            return;
+        }
+
+        if session.paths[header.path as usize].touch(is_ping, header.sequence, from, now) {
             session.last_activity = now;
+        } else if is_ping {
+            count(&self.stats.replayed);
+
+            return;
         }
 
         if header.kind == FrameType::Close {

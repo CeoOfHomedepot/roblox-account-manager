@@ -60,7 +60,7 @@ impl Default for Limits {
             burst: 8000,
             idle_timeout: Duration::from_secs(60),
             path_timeout: Duration::from_secs(10),
-            max_clock_difference: Duration::from_secs(600),
+            max_clock_difference: Duration::from_secs(60),
         }
     }
 }

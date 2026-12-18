@@ -48,8 +48,10 @@ apart before a session starts, and to stay on the direct route when relaying wou
   and only to ports 49152-65535; without an allowlist it refuses to start. An entry forwards only to the exits
   in its configuration: a frame names an exit by number, so it cannot even ask for another destination.
 * **Rate limits.** Per user: packets per second (every copy counted) and sessions. Per relay: sessions.
-* **No replays.** Old traffic played back cannot open a session (clocks are compared, within 10 minutes), cannot
-  move a path to another address, and a frame made for one exit is refused at every other.
+* **No replays.** Old traffic played back cannot open a session (clocks are compared, within 60 seconds by default), cannot
+  move a path to another address, and a frame made for one exit is refused at every other. Entries and exits
+  both keep a window of numbers seen on each path, and a copy played back is dropped before it counts towards
+  its user's rate, so it can neither use that rate up nor be passed on.
 * **No amplification.** A relay never answers with more than it was sent, and refusals go out at most once a
   second per user.
 * **Tokens can be withdrawn** by number, without restarting anything.

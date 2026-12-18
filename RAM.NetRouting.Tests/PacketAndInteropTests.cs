@@ -101,6 +101,15 @@ namespace RAM.NetRouting.Tests
         }
 
         [Fact]
+        public void The_source_port_is_found_behind_ipv6_extension_headers_but_not_in_a_later_fragment()
+        {
+            Assert.True(Ipv4Udp.TryGetIpv6UdpSourcePort(Wire.UdpV6WithExtensions(51234, 50000), out ushort port));
+            Assert.Equal(51234, port);
+
+            Assert.False(Ipv4Udp.TryGetIpv6UdpSourcePort(Wire.UdpV6WithExtensions(51234, 50000, fragmentOffset: 100), out _));
+        }
+
+        [Fact]
         public void Addresses_convert_to_and_from_their_numeric_form()
         {
             Assert.Equal(0xC0A80132u, Ipv4Udp.ToUInt32(System.Net.IPAddress.Parse("192.168.1.50")));

@@ -258,6 +258,18 @@ namespace RAM.NetRouting.Tests
             await Wire.UntilAsync(() => h.Router.Statistics.Ipv6Blocked == 1, "the IPv6 packet to be dropped");
 
             Assert.Equal(1, h.Divert.Network.SendCount);
+
+            // Extension headers in front of UDP do not get it past.
+            h.Divert.Network.Capture(Wire.UdpV6WithExtensions(h.ClientPort, 50123), Wire.Outbound(ipv6: true));
+
+            await Wire.UntilAsync(() => h.Router.Statistics.Ipv6Blocked == 2, "the IPv6 packet with extension headers to be dropped");
+
+            // Nor does a packet whose sender cannot be read at all, while a process is isolated.
+            h.Divert.Network.Capture(Wire.UdpV6WithExtensions(h.ClientPort, 50123, fragmentOffset: 100), Wire.Outbound(ipv6: true));
+
+            await Wire.UntilAsync(() => h.Router.Statistics.Ipv6Blocked == 3, "the unreadable IPv6 packet to be dropped");
+
+            Assert.Equal(1, h.Divert.Network.SendCount);
         }
 
         // ---- automatic choice between ISP and relay ------------------------------------------------------------

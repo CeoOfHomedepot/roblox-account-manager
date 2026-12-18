@@ -15,6 +15,57 @@ namespace RAM.NetRouting.Tests
     {
         private static string NewPipe() => "ram-netrouting-test-" + Guid.NewGuid().ToString("N");
 
+        [Fact]
+        public async Task Only_the_manager_that_started_the_helper_may_use_its_pipe()
+        {
+            // A configuration that cannot be read: the helper then stays only to report why, which is all this needs.
+            string missing = Path.Combine(Path.GetTempPath(), "ram-netrouting-missing-" + Guid.NewGuid().ToString("N") + ".json");
+
+            async Task<(List<RoutingStatus> Seen, string? Gone)> ConnectAsync(int manager)
+            {
+                string pipe = NewPipe();
+
+                RoutingHost host = new RoutingHost(new RoutingHostOptions { PipeName = pipe, RelayConfiguration = missing, ParentProcessId = manager });
+
+                Task<int> running = host.RunAsync();
+
+                List<RoutingStatus> seen = new List<RoutingStatus>();
+                string? gone = null;
+
+                using (RoutingClient client = new RoutingClient(pipe))
+                {
+                    client.StatusReceived += status => { lock (seen) seen.Add(status); };
+                    client.Disconnected += reason => gone = reason;
+
+                    await client.RunAsync(TimeSpan.FromSeconds(10)).WaitAsync(TimeSpan.FromSeconds(5)).ContinueWith(_ => { });
+                }
+
+                host.Stop();
+                await running;
+
+                return (seen, gone);
+            }
+
+            // Another program of the same user: the helper hangs up without a word.
+            using Process other = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 30 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+
+            try
+            {
+                (List<RoutingStatus> refused, string? gone) = await ConnectAsync(other.Id);
+
+                Assert.Empty(refused);
+                Assert.NotNull(gone);
+            }
+            finally { try { other.Kill(); } catch (InvalidOperationException) { } }
+
+            // The manager itself (here: this test) is told what is going on.
+            using Process self = Process.GetCurrentProcess();
+
+            (List<RoutingStatus> told, _) = await ConnectAsync(self.Id);
+
+            Assert.Contains(told, status => status.State == "failed");
+        }
+
         [RelayFact]
         public async Task The_manager_sees_each_routed_instance_its_server_and_the_paths_in_use_and_can_stop_it()
         {

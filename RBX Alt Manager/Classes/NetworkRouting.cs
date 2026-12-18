@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading.Tasks;
 
@@ -35,6 +36,12 @@ namespace RBX_Alt_Manager
         public static string Message { get; private set; } = "Routing is off.";
 
         public static bool Active => Client != null;
+
+        /// <summary>
+        /// An updated list of Roblox's game addresses, one network per line, read instead of the one built in when it
+        /// sits beside the relay configuration. The exit relays need the same list (relay-server/deploy/roblox-ranges.txt).
+        /// </summary>
+        public const string RangesFileName = "roblox-ranges.txt";
 
         /// <summary>Where finished games are recorded: next to the manager's other data files.</summary>
         public static string SessionLogPath => Path.Combine(Environment.CurrentDirectory, "RelaySessions.jsonl");
@@ -68,11 +75,23 @@ namespace RBX_Alt_Manager
                     return;
                 }
 
+                // The helper is this program, run as administrator. A DLL put beside it would be loaded with those
+                // rights, and a published copy is one file with nothing beside it, so anything there is refused.
+                string Planted = PlantedFiles();
+
+                if (Planted != null)
+                {
+                    Say($"Routing was not started: {Planted} is in the app's folder, and would run with administrator rights. Move the app to a folder of its own, or remove that file.");
+
+                    return;
+                }
+
                 string Pipe = "ram-netrouting-" + Guid.NewGuid().ToString("N");
+                string Ranges = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Configuration)) ?? string.Empty, RangesFileName);
 
                 ProcessStartInfo Helper = new ProcessStartInfo(Environment.ProcessPath) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden };
 
-                foreach (string Argument in new[] { HelperSwitch, Pipe, Path.GetFullPath(Configuration), Environment.ProcessId.ToString(), WindowsIdentity.GetCurrent().User?.Value ?? string.Empty, AlwaysRelay ? "always" : "fallback" })
+                foreach (string Argument in new[] { HelperSwitch, Pipe, Path.GetFullPath(Configuration), Environment.ProcessId.ToString(), WindowsIdentity.GetCurrent().User?.Value ?? string.Empty, AlwaysRelay ? "always" : "fallback", File.Exists(Ranges) ? Ranges : string.Empty })
                     Helper.ArgumentList.Add(Argument);
 
                 try { Process.Start(Helper)?.Dispose(); }
@@ -97,6 +116,21 @@ namespace RBX_Alt_Manager
 
             Program.Logger.Info("Relay routing: helper started");
         }
+
+        /// <summary>The first DLL beside a published (single-file) copy of the app, or null when there is none.</summary>
+        private static string PlantedFiles()
+        {
+            // A build that is not one file (a developer's) has its DLLs beside it by design.
+            if (!string.IsNullOrEmpty(typeof(NetworkRouting).Assembly.Location)) return null;
+
+            try { return Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll").Select(Path.GetFileName).FirstOrDefault(); }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { return "an unreadable folder"; }
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetDefaultDllDirectories(uint Flags);
+
+        private const uint LoadLibrarySearchSystem32 = 0x800, LoadLibrarySearchDllLoadDir = 0x100;
 
         /// <summary>Asks the helper to stop. Normal routing is back the moment it does; games running through a relay lose their connection.</summary>
         public static void Stop() => Client?.RequestStop();
@@ -168,6 +202,10 @@ namespace RBX_Alt_Manager
         {
             if (Arguments.Length < 6) return 2;
 
+            // Running as administrator: DLLs are loaded from Windows' own folder (or by full path), never from the
+            // folder the app is in, which the user can write to.
+            SetDefaultDllDirectories(LoadLibrarySearchSystem32 | LoadLibrarySearchDllLoadDir);
+
             int.TryParse(Arguments[3], out int Parent);
 
             RoutingHost Host = new RoutingHost(new RoutingHostOptions
@@ -177,6 +215,7 @@ namespace RBX_Alt_Manager
                 ParentProcessId = Parent,
                 AllowUser = Arguments[4],
                 Force = Arguments[5] == "always",
+                DestinationsFile = Arguments.Length > 6 && Arguments[6].Length > 0 ? Arguments[6] : null,
             });
 
             return Host.RunAsync().GetAwaiter().GetResult();

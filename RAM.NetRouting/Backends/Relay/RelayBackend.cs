@@ -714,7 +714,7 @@ namespace RAM.NetRouting.Backends.Relay
                 RouterException error = reason switch
                 {
                     RelayRejectReason.ClockDifference => new RouterException(RouterError.RelayProtocol,
-                        $"The relay refused the session because this PC's clock and the relay's differ by about {Math.Abs(difference) / 60} minutes. Set the clock (Windows: Settings, Time & language, Sync now)."),
+                        $"The relay refused the session because this PC's clock and the relay's differ by about {Math.Abs(difference)} seconds (the relay allows 60 by default). Set the clock (Windows: Settings, Time & language, Sync now)."),
                     RelayRejectReason.Revoked => new RouterException(RouterError.RelayAuthentication, "The relay refused the session: this token has been withdrawn."),
                     RelayRejectReason.RelayFull => new RouterException(RouterError.RelayUnreachable, "The relay refused the session: it, or this user on it, has as many sessions as it is set up for."),
                     _ => new RouterException(RouterError.RelayProtocol, "The relay refused the session."),

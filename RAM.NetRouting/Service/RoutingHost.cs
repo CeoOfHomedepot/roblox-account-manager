@@ -7,6 +7,7 @@ using System.IO.Pipes;
 using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -33,8 +34,17 @@ namespace RAM.NetRouting.Service
         /// <summary>Always use the relays and block game traffic when they are gone, instead of falling back to the normal route.</summary>
         public bool Force { get; init; }
 
-        /// <summary>The manager's process: when it is gone, so is the reason to keep routing.</summary>
+        /// <summary>
+        /// The manager's process: when it is gone, so is the reason to keep routing. It is also the only process that
+        /// may use the pipe; others running as the same user are disconnected at once. 0: no such check (tests).
+        /// </summary>
         public int ParentProcessId { get; init; }
+
+        /// <summary>
+        /// The game addresses to route, one network per line (see <see cref="AddressRanges.Parse"/>), instead of the
+        /// list built into this version. Null: the built-in list.
+        /// </summary>
+        public string? DestinationsFile { get; init; }
 
         /// <summary>The user the manager runs as (a SID), who may connect to the pipe. The helper's own user always may.</summary>
         public string? AllowUser { get; init; }
@@ -90,7 +100,16 @@ namespace RAM.NetRouting.Service
                     backend = relays;
                 }
 
-                router = _options.RouterFactory?.Invoke() ?? new PidRouter();
+                RouterOptions routerOptions = new RouterOptions();
+
+                if (!string.IsNullOrEmpty(_options.DestinationsFile))
+                {
+                    routerOptions = new RouterOptions { Destinations = AddressRanges.Parse(File.ReadAllText(_options.DestinationsFile)) };
+
+                    Note($"Game addresses: {routerOptions.Destinations.Ranges.Count} networks from {Path.GetFileName(_options.DestinationsFile)}");
+                }
+
+                router = _options.RouterFactory?.Invoke() ?? new PidRouter(routerOptions);
                 router.Log += (level, message) => Note(level == RouterLogLevel.Info ? message : $"{level}: {message}");
                 router.FlowDecided += decision => Note(decision.ToString());
                 router.Faulted += error => { failure.Error = error.Message; _stop.Cancel(); };
@@ -118,7 +137,9 @@ namespace RAM.NetRouting.Service
                     return 1;
                 }
 
-                _ = Task.Run(() => PingLoopAsync(router!));
+                // Pinging the game servers directly is a comparison for the user, and it goes out from this PC's own
+                // address. With "always use the relays" that is exactly what must not happen, so there is none.
+                if (!_options.Force) _ = Task.Run(() => PingLoopAsync(router!));
 
                 await ServeAsync(() => Describe(router!, backend!)).ConfigureAwait(false);
 
@@ -162,6 +183,17 @@ namespace RAM.NetRouting.Service
                     try
                     {
                         await pipe.WaitForConnectionAsync(_stop.Token).ConfigureAwait(false);
+
+                        // The pipe is open to the manager's user, so any program of that user could connect. Only the
+                        // manager that started this helper is listened to.
+                        if (_options.ParentProcessId > 0 && ClientProcessId(pipe) != _options.ParentProcessId)
+                        {
+                            Note("Refused a connection to the routing helper from a program other than the manager.");
+
+                            pipe.Disconnect();
+
+                            continue;
+                        }
 
                         _ = Task.Run(() => ReadCommandsAsync(pipe));
 
@@ -217,6 +249,11 @@ namespace RAM.NetRouting.Service
 
             return NamedPipeServerStreamAcl.Create(_options.PipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
         }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint processId);
+
+        private static long ClientProcessId(NamedPipeServerStream pipe) => GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint id) ? id : -1;
 
         private async Task ReadCommandsAsync(NamedPipeServerStream pipe)
         {

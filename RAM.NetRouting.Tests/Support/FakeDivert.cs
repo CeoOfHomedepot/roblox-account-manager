@@ -243,6 +243,26 @@ namespace RAM.NetRouting.Tests.Support
             return packet;
         }
 
+        /// <summary>An IPv6 UDP packet with extension headers before the UDP header: hop-by-hop options and a fragment header.</summary>
+        public static byte[] UdpV6WithExtensions(ushort sourcePort, ushort destinationPort, ushort fragmentOffset = 0)
+        {
+            byte[] packet = new byte[40 + 8 + 8 + 8 + 4];
+
+            packet[0] = 0x60;
+            packet[5] = (byte)(packet.Length - 40);
+            packet[6] = 0;      // next header: hop-by-hop options
+            packet[7] = 64;
+            packet[40] = 44;    // then a fragment header
+            packet[41] = 0;     // 8 bytes long
+            packet[48] = 17;    // then UDP
+            packet[50] = (byte)(fragmentOffset >> 5); packet[51] = (byte)(fragmentOffset << 3);
+            packet[56] = (byte)(sourcePort >> 8); packet[57] = (byte)sourcePort;
+            packet[58] = (byte)(destinationPort >> 8); packet[59] = (byte)destinationPort;
+            packet[61] = 12;
+
+            return packet;
+        }
+
         public static WinDivertAddress Outbound(bool ipv6 = false)
         {
             WinDivertAddress address = default;

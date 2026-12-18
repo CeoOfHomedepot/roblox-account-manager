@@ -429,6 +429,11 @@ impl ReplayWindow {
         true
     }
 
+    /// Whether [`ReplayWindow::accept`] would turn this number down, without remembering anything.
+    pub fn seen(&self, sequence: u32) -> bool {
+        self.started && sequence <= self.highest && (self.highest - sequence >= ReplayWindow::SIZE || self.is_marked(sequence))
+    }
+
     pub fn reset(&mut self) {
         *self = ReplayWindow::new();
     }
