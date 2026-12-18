@@ -91,7 +91,7 @@ Press **Customize** to change the board:
 Widgets in the sidebar show under the page list on every page. Widgets only do work while they are on screen. The layout is saved in `Widgets.json`; **Settings > Appearance > Open on the Dashboard** makes the Dashboard the first page.
 
 # Download
-Download [Roblox.Account.Manager.exe](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe) (always the latest version), put it in a folder of its own and run it. Older versions are on the [Releases](https://github.com/CeoOfHomedepot/roblox-account-manager/releases) page.
+Download [Roblox.Account.Manager.exe](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe) (always the latest version) and open it. It installs itself, with no setup steps or questions: it moves into its own folder (`%LOCALAPPDATA%\Programs\Roblox Account Manager`, no administrator rights needed), adds Start Menu and Desktop shortcuts, and opens. After that, open it from either shortcut. To remove it, use **Settings > Apps > Installed apps**; your accounts and settings are kept in that folder. A copy that already has your accounts next to it keeps running from where it is. Older versions are on the [Releases](https://github.com/CeoOfHomedepot/roblox-account-manager/releases) page.
 
 If the application doesn't start, install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
 

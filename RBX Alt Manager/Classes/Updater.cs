@@ -566,7 +566,7 @@ namespace RBX_Alt_Manager.Classes
 
         private static string BackupPath(string Exe) => Sibling(Exe, ".backup.exe");
 
-        private static Version VersionOf(string Exe)
+        internal static Version VersionOf(string Exe)
         {
             try
             {

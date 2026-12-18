@@ -37,6 +37,12 @@ namespace RBX_Alt_Manager
             // Installing an update comes before everything else: either this copy was started to do it, or one is waiting and goes in now.
             if (Updater.RunInstaller(Arguments) || Updater.StartMainExeInstead(Arguments) || Updater.InstallDownloadedUpdate(Arguments)) return;
 
+            // Windows starts the uninstaller from anywhere: the data files it leaves alone are the ones next to the exe.
+            if (Array.IndexOf(Arguments, SelfInstall.UninstallFlag) >= 0) try { Environment.CurrentDirectory = Path.GetDirectoryName(Environment.ProcessPath); } catch { }
+
+            // A fresh download puts itself in its own folder, adds shortcuts and opens from there: no setup, no questions.
+            if (SelfInstall.InstallAndStart(Arguments)) return;
+
             // Start-up can show prompts before the main window exists, so the app only ends when told to until that window is up.
             Application App = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
 
@@ -55,13 +61,13 @@ namespace RBX_Alt_Manager
 
             try { RunningFromTemp = BaseDirectory.StartsWith(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase); } catch { }
 
-            bool FirstRun = !File.Exists(Path.Combine(Environment.CurrentDirectory, "RAMSettings.ini")) && !File.Exists(Path.Combine(Environment.CurrentDirectory, "AccountData.json"));
-
             AccountManager.LoadSettings();
 
             // Drawing on the CPU instead of the graphics card saves roughly 25 MB, and this interface is mostly still.
             if (!AccountManager.General.Get<bool>("HardwareRendering")) System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             AppTheme.Apply(App);
+
+            if (SelfInstall.Uninstall(Arguments)) return;
 
             if (RunningFromTemp)
             {
@@ -75,18 +81,6 @@ namespace RBX_Alt_Manager
                     Elevated = true;
             }
             catch { }
-
-            if (FirstRun)
-            {
-                // First run: warn if we are about to scatter data files into a folder that holds unrelated things.
-                string[] OwnExtensions = { ".exe", ".dll", ".pdb", ".json", ".config", ".ini", ".txt", ".xml", ".log" };
-                int ForeignFiles = 0;
-
-                try { ForeignFiles = new DirectoryInfo(Environment.CurrentDirectory).GetFiles().Count(File => Array.IndexOf(OwnExtensions, File.Extension.ToLowerInvariant()) < 0); } catch { }
-
-                if (ForeignFiles > 1 && !Utilities.YesNoPrompt("Roblox Account Manager", "It is recommended you install Roblox Account Manager to it's own folder", "Skip this check and install here anyways?", false))
-                    Environment.Exit(4);
-            }
 
             try
             {
