@@ -552,14 +552,6 @@ namespace RBX_Alt_Manager.UI
             Teleport.Click += (s, e) => AccountManager.IsTeleport = Teleport.IsChecked == true;
             Row(Launch, "Launch as a teleport", "Tells Roblox the join is a teleport from another place.", Teleport);
 
-            CheckBox OldJoin = Switch(AccountManager.UseOldJoin);
-            OldJoin.Click += (s, e) => AccountManager.UseOldJoin = OldJoin.IsChecked == true;
-            Row(Launch, "Use the old join method", "Starts RobloxPlayerBeta directly from its version folder instead of through the roblox-player link.", OldJoin);
-
-            TextBox Version = new TextBox { Width = 220, Text = AccountManager.CurrentVersion ?? string.Empty };
-            Version.TextChanged += (s, e) => { if (Version.Text.Trim().Length > 0) AccountManager.CurrentVersion = Version.Text.Trim(); };
-            Row(Launch, "Roblox version", "The version folder the old join method starts, for example version-0123456789abcdef.", Version);
-
             StackPanel Server = Section(Body, "Local web server", "Lets other programs on this PC control the account manager. The web server and its port need a restart to change.");
 
             Toggle(Server, "Enable the web server", null, Developer, "EnableWebServer",
@@ -700,6 +692,9 @@ namespace RBX_Alt_Manager.UI
 
         #region Run at start-up
 
+        /// <summary>What the start-up entry runs: the exe, quoted, with -startup so the app finds its data files next to it.</summary>
+        private static string StartupCommand => $"\"{Environment.ProcessPath}\" {Program.StartupFlag}";
+
         private static bool StartsWithWindows()
         {
             try
@@ -708,8 +703,8 @@ namespace RBX_Alt_Manager.UI
                 {
                     if (!(Run?.GetValue(RunValueName) is string Registered)) return false;
 
-                    if (!string.Equals(Registered, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) // the app was moved: point Windows at where it is now
-                        Run.SetValue(RunValueName, Environment.ProcessPath);
+                    if (!string.Equals(Registered, StartupCommand, StringComparison.OrdinalIgnoreCase)) // the app was moved, or the entry is from an older version
+                        Run.SetValue(RunValueName, StartupCommand);
 
                     return true;
                 }
@@ -730,7 +725,7 @@ namespace RBX_Alt_Manager.UI
                 {
                     if (Run == null) return false;
 
-                    if (On) Run.SetValue(RunValueName, Environment.ProcessPath);
+                    if (On) Run.SetValue(RunValueName, StartupCommand);
                     else Run.DeleteValue(RunValueName, false);
 
                     return On;

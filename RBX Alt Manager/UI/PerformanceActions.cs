@@ -64,9 +64,18 @@ namespace RBX_Alt_Manager.UI
 
             foreach (Account Selected in Accounts)
             {
-                if (Editor.Outcome != PerformanceEditOutcome.Saved) { Store.SetCustom(Selected.UserID, null); continue; }
-
                 bool WasOn = Store.IsEnabled(Selected.UserID);
+
+                if (Editor.Outcome != PerformanceEditOutcome.Saved)
+                {
+                    // "Use default settings": drop the account's own values. An account that was on now uses the default
+                    // profile; dropping them alone sent it to Off (or to Background while a main account is marked).
+                    Store.SetCustom(Selected.UserID, null);
+
+                    if (WasOn || TurnOn) Store.SetPreset(Selected.UserID, PerformancePreset.Default);
+
+                    continue;
+                }
 
                 Store.SetCustom(Selected.UserID, Editor.Settings.Clone());
 

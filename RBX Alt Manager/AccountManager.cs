@@ -58,9 +58,7 @@ namespace RBX_Alt_Manager
         public static string CurrentJobId => State.JobId;
 
         public static bool IsTeleport = false;
-        public static bool UseOldJoin = false;
         public static bool ShuffleJobID = false;
-        public static string CurrentVersion;
 
         public static IniFile IniSettings;
         public static IniSection General;
@@ -185,18 +183,6 @@ namespace RBX_Alt_Manager
             State.Load();
 
             Instance.StartWebServer();
-
-            Task.Run(async () =>
-            {
-                try
-                {
-                    string VersionJSON = await Http.Client.GetStringAsync("https://clientsettings.roblox.com/v1/client-version/WindowsPlayer");
-
-                    if (JObject.Parse(VersionJSON).TryGetValue("clientVersionUpload", out JToken token))
-                        CurrentVersion = token.Value<string>();
-                }
-                catch (Exception x) { Program.Logger.Error($"Failed to fetch the current Roblox version: {x.Message}"); }
-            });
 
             SaveSettings();
 

@@ -18,7 +18,7 @@ using System.ComponentModel;
 
 namespace RBX_Alt_Manager
 {
-    public class Account : IComparable<Account>, INotifyPropertyChanged
+    public class Account : INotifyPropertyChanged
     {
         /// <summary>Raised when something the interface shows about this account changes. May come from any thread.</summary>
         public event PropertyChangedEventHandler PropertyChanged;
@@ -48,20 +48,11 @@ namespace RBX_Alt_Manager
         public DateTime LastAttemptedRefresh;
         [JsonIgnore] public DateTime PinUnlocked;
         [JsonIgnore] public DateTime TokenSet;
-        [JsonIgnore] public DateTime LastAppLaunch;
         [JsonIgnore] public string CSRFToken;
         [JsonIgnore] public UserPresence Presence { get => _Presence; set { _Presence = value; NotifyChanged(nameof(Presence)); } }
 
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
-
-        public int CompareTo(Account compareTo)
-        {
-            if (compareTo == null)
-                return 1;
-            else
-                return Group.CompareTo(compareTo.Group);
-        }
 
         public string BrowserTrackerID;
 
@@ -646,7 +637,7 @@ namespace RBX_Alt_Manager
 
             if (AccountManager.ShuffleJobID && string.IsNullOrEmpty(JobID))
             {
-                JobID = await Utilities.GetRandomJobId(PlaceID);
+                JobID = await Utilities.GetRandomJobId(PlaceID, AccountManager.General.Get<bool>("ShuffleChoosesLowestServer"));
                 Step("shuffle server");
             }
 
@@ -704,7 +695,7 @@ namespace RBX_Alt_Manager
 
                         if (result.StatusCode == HttpStatusCode.OK)
                         {
-                            if (ParseAccessCode(response, out string Code))
+                            if (ParseAccessCode(result, out string Code)) // the followed page, not the redirect
                             {
                                 JoinVIP = true;
                                 AccessCode = Code;
@@ -751,81 +742,48 @@ namespace RBX_Alt_Manager
 
                 double LaunchTime = Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
 
-                if (AccountManager.UseOldJoin)
+                if (AccountManager.ClosedAllAt >= Asked) return "ERROR: Stopped by Close all Roblox";
+
+                Step("close last process / private server");
+
+                await Task.Run(() => // prevents roblox launcher hanging our main process
                 {
-                    string RPath = @"C:\Program Files (x86)\Roblox\Versions\" + AccountManager.CurrentVersion;
-
-                    if (!Directory.Exists(RPath))
-                        RPath = Path.Combine(Environment.GetEnvironmentVariable("LocalAppData"), @"Roblox\Versions\" + AccountManager.CurrentVersion);
-
-                    if (!Directory.Exists(RPath))
-                        return "ERROR: Failed to find ROBLOX executable";
-
-                    RPath += @"\RobloxPlayerBeta.exe";
-
-                    AccountManager.Instance.NextAccount();
-
-                    await Task.Run(() =>
+                    try
                     {
-                        ProcessStartInfo Roblox = new ProcessStartInfo(RPath);
-                        
+                        ProcessStartInfo LaunchInfo = new ProcessStartInfo { UseShellExecute = true }; // roblox-player: is a protocol link, it has to go through the shell
+
                         if (JoinVIP)
-                            Roblox.Arguments = string.Format("--app -t {0} -j \"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestPrivateGame&placeId={1}&accessCode={2}&linkCode={3}\"", Ticket, PlaceID, AccessCode, LinkCode);
+                            LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestPrivateGame&placeId={PlaceID}&accessCode={AccessCode}&linkCode={LinkCode}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
                         else if (FollowUser)
-                            Roblox.Arguments = string.Format("--app -t {0} -j \"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestFollowUser&userId={1}\"", Ticket, PlaceID);
+                            LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestFollowUser&userId={PlaceID}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
                         else
-                            Roblox.Arguments = string.Format("--app -t {0} -j \"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{3}&placeId={1}{2}&isPlayTogetherGame=false\"", Ticket, PlaceID, "&gameId=" + JobID, string.IsNullOrEmpty(JobID) ? "" : "Job");
-                    });
+                            LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{(string.IsNullOrEmpty(JobID) ? "" : "Job")}&browserTrackerId={BrowserTrackerID}&placeId={PlaceID}{(string.IsNullOrEmpty(JobID) ? "" : ("&gameId=" + JobID))}&isPlayTogetherGame=false{(AccountManager.IsTeleport ? "&isTeleport=true" : "")}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
+                        Process Launcher = Process.Start(LaunchInfo);
 
-                    _ = Task.Run(AdjustWindowPosition);
+                        Step("start Roblox");
 
-                    return "Success";
-                }
-                else
-                {
-                    if (AccountManager.ClosedAllAt >= Asked) return "ERROR: Stopped by Close all Roblox";
+                        // The roblox-player: link is handled by RobloxPlayerBeta.exe itself, so the process started here is
+                        // usually the game, which runs until it is closed. Waiting for it to exit held up every other
+                        // account, whatever the join delay was. The next account (with "wait for Roblox" joining) may go
+                        // once this one's window is up, or after a minute at most.
+                        string Name = Username;
 
-                    Step("close last process / private server");
-
-                    await Task.Run(() => // prevents roblox launcher hanging our main process
+                        _ = Task.Run(() => SignalWhenStarted(Launcher, Turn, Window =>
+                        {
+                            Steps.Add($"{(Window ? "Roblox window" : "Roblox, no window seen")} {Timing.ElapsedMilliseconds - Mark} ms");
+                            Program.Logger.Info($"Launch timing for {Name}: {Timing.ElapsedMilliseconds} ms in all ({string.Join(", ", Steps)})");
+                        }));
+                        _ = Task.Run(AdjustWindowPosition);
+                    }
+                    catch (Exception x)
                     {
-                        try
-                        {
-                            ProcessStartInfo LaunchInfo = new ProcessStartInfo { UseShellExecute = true }; // roblox-player: is a protocol link, it has to go through the shell
+                        Ui.Invoke(() => MessageBox.Show($"ERROR: Failed to launch Roblox! Try re-installing Roblox.\n\n{x.Message}{x.StackTrace}", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                        AccountManager.Instance.CancelLaunching();
+                        AccountManager.Instance.NextAccount();
+                    }
+                });
 
-                            if (JoinVIP)
-                                LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestPrivateGame&placeId={PlaceID}&accessCode={AccessCode}&linkCode={LinkCode}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
-                            else if (FollowUser)
-                                LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestFollowUser&userId={PlaceID}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
-                            else
-                                LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{(string.IsNullOrEmpty(JobID) ? "" : "Job")}&browserTrackerId={BrowserTrackerID}&placeId={PlaceID}{(string.IsNullOrEmpty(JobID) ? "" : ("&gameId=" + JobID))}&isPlayTogetherGame=false{(AccountManager.IsTeleport ? "&isTeleport=true" : "")}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
-                            Process Launcher = Process.Start(LaunchInfo);
-
-                            Step("start Roblox");
-
-                            // The roblox-player: link is handled by RobloxPlayerBeta.exe itself, so the process started here is
-                            // usually the game, which runs until it is closed. Waiting for it to exit held up every other
-                            // account, whatever the join delay was. The next account (with "wait for Roblox" joining) may go
-                            // once this one's window is up, or after a minute at most.
-                            string Name = Username;
-
-                            _ = Task.Run(() => SignalWhenStarted(Launcher, Turn, Window =>
-                            {
-                                Steps.Add($"{(Window ? "Roblox window" : "Roblox, no window seen")} {Timing.ElapsedMilliseconds - Mark} ms");
-                                Program.Logger.Info($"Launch timing for {Name}: {Timing.ElapsedMilliseconds} ms in all ({string.Join(", ", Steps)})");
-                            }));
-                            _ = Task.Run(AdjustWindowPosition);
-                        }
-                        catch (Exception x)
-                        {
-                            Ui.Invoke(() => MessageBox.Show($"ERROR: Failed to launch Roblox! Try re-installing Roblox.\n\n{x.Message}{x.StackTrace}", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error));
-                            AccountManager.Instance.CancelLaunching();
-                            AccountManager.Instance.NextAccount();
-                        }
-                    });
-
-                    return "Success";
-                }
+                return "Success";
             }
             else
                 return $"ERROR: Roblox would not give {Username} a launch ticket, so the game could not start.\n\nRoblox replied: {TicketFailure}";

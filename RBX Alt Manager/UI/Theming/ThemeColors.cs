@@ -40,8 +40,6 @@ namespace RBX_Alt_Manager.UI.Theming
             return Made;
         }
 
-        public static Color WithAlpha(Color Value, double Alpha) => Color.FromArgb((byte)Math.Round(Math.Max(0, Math.Min(1, Alpha)) * 255), Value.R, Value.G, Value.B);
-
         /// <summary>Multiplies the colour's own transparency, so a see-through colour stays proportionally see-through.</summary>
         public static Color Fade(Color Value, double Factor) => Color.FromArgb((byte)Math.Round(Math.Max(0, Math.Min(1, Value.A / 255d * Factor)) * 255), Value.R, Value.G, Value.B);
 

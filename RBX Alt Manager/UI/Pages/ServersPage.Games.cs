@@ -125,7 +125,11 @@ namespace RBX_Alt_Manager.UI
         // Clicking a game, a place or a favourite puts it in the launch panel.
         private void GameList_Click(object sender, MouseButtonEventArgs e)
         {
-            if (ItemAt<ThumbTile>(e.OriginalSource) is ThumbTile Tile) AccountManager.State.PlaceId = Tile.Id.ToString();
+            if (!(ItemAt<ThumbTile>(e.OriginalSource) is ThumbTile Tile)) return;
+
+            // A server or private server picked for the last place would otherwise go with the new one.
+            AccountManager.State.PlaceId = Tile.Id.ToString();
+            AccountManager.State.JobId = string.Empty;
         }
 
         #endregion
@@ -182,7 +186,8 @@ namespace RBX_Alt_Manager.UI
                 foreach (ThumbTile Tile in Found) Games.Add(Tile);
 
                 GamesNext = Next;
-                GamesMoreButton.Visibility = string.IsNullOrEmpty(Next) || Found.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                // The most-played list is one page: its request takes no page token, so "Load more" only fetched the same games again.
+                GamesMoreButton.Visibility = GamesTerm.Length == 0 || string.IsNullOrEmpty(Next) || Found.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                 GamesStatus.Text = GamesTerm.Length == 0 ? $"The {Plural(Games.Count, "game")} with the most players right now" : $"{Plural(Games.Count, "game")} for \"{GamesTerm}\"";
 
                 _ = TileImages.Load(Found, TileImages.GameIcons, ThumbPixels, Work.Token);

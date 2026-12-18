@@ -357,9 +357,6 @@
                             <MenuItem x:Name="DeveloperMenu" Header="Developer">
                                 <MenuItem Header="View Fields" Click="ViewFields_Click" />
                                 <MenuItem Header="Get Authentication Ticket" Click="CopyAuthTicket_Click" />
-                                <MenuItem Header="Copy Security Token" Click="CopySecurityToken_Click" />
-                                <MenuItem Header="Copy rbx-player Link" Click="CopyPlayerLink_Click" />
-                                <MenuItem Header="Copy App Link" Click="CopyAppLink_Click" />
                             </MenuItem>
                             <Separator />
                             <MenuItem Header="About" Click="About_Click" />

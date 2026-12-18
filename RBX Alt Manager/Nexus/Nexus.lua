@@ -292,7 +292,10 @@ do -- Nexus
         local S = Message:find(' ')
 
         if S then
-            local Command, Message = Message:sub(1, S - 1):lower(), Message:sub(S + 1)
+            -- The name as sent first, then in lower case: built-in commands are lower case, a script's own may not be.
+            local Command, Message = Message:sub(1, S - 1), Message:sub(S + 1)
+
+            if not Nexus.Commands[Command] then Command = Command:lower() end
 
             if Nexus.Commands[Command] then
                 local Success, Error = pcall(Nexus.Commands[Command], Message)

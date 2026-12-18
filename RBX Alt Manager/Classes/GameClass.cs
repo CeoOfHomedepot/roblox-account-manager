@@ -9,7 +9,6 @@ namespace RBX_Alt_Manager
     public class Game
     {
         public GameDetails Details;
-        public string ImageUrl;
         [JsonIgnore] public Action Callback;
 
         public Game() { } // Default Constructor so that Details isn't overriden with Unknown when deserializing
@@ -24,9 +23,6 @@ namespace RBX_Alt_Manager
 
                 try { Found = await Batch.GetPlaceDetails(PlaceId); }
                 catch (Exception x) { Program.Logger.Error($"Could not look up place {PlaceId}: {x.Message}"); }
-
-                try { ImageUrl = await Batch.GetGameIcon(PlaceId); }
-                catch (Exception x) { Program.Logger.Error($"Could not get the icon of place {PlaceId}: {x.Message}"); }
 
                 // Recent and favourite games come with saved details: those stay unless Roblox gave newer ones.
                 // Details is always set in the end, so nothing waiting for it waits forever.
@@ -97,34 +93,6 @@ namespace RBX_Alt_Manager
         public static GameDetails Unknown(long PlaceID = 0, string Name = "Unknown") => new GameDetails() { placeId = PlaceID, name = Name };
     }
 
-    public class PageGame : Game
-    {
-        public long CreatorID { get; set; }
-        public string CreatorName { get; set; }
-        public string CreatorUrl { get; set; }
-        public long Plays { get; set; }
-        public long Price { get; set; }
-        public long ProductID { get; set; }
-        public bool IsOwned { get; set; }
-        public bool IsVotingEnabled { get; set; }
-        public long TotalUpVotes { get; set; }
-        public long TotalDownVotes { get; set; }
-        public long TotalBought { get; set; }
-        public long UniverseID { get; set; }
-        public bool HasErrorOcurred { get; set; }
-        public string GameDetailReferralUrl { get; set; }
-        public string Url { get; set; }
-        public object RetryUrl { get; set; }
-        public bool Final { get; set; }
-        public string Name { get; set; }
-        public long PlaceID { get; set; }
-        public int PlayerCount { get; set; }
-        public long ImageId { get; set; }
-        public int? LikeRatio; // Doesn't actually exist in roblox's return value
-
-        [JsonConstructor] public PageGame(long PlaceID, string Name) : base(PlaceID, Name) { this.PlaceID = PlaceID; this.Name = Name; }
-    }
-
     public class FavoriteGame : Game
     {
         public string Name;
@@ -144,12 +112,5 @@ namespace RBX_Alt_Manager
         public FavoriteGame(string Name, long PlaceID, Action Callback) : this(PlaceID, Callback) => this.Name = Name;
         public FavoriteGame(string Name, long PlaceID, string PrivateServer) : this(Name, PlaceID) => this.PrivateServer = PrivateServer;
         public FavoriteGame(string Name, long PlaceID, string PrivateServer, Action Callback) : this(Name, PlaceID, Callback) => this.PrivateServer = PrivateServer;
-    }
-
-    public class GameArgs : EventArgs
-    {
-        public Game Game { get; set; }
-
-        public GameArgs(Game Game) => this.Game = Game;
     }
 }

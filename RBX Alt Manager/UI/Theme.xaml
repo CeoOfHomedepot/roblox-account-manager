@@ -13,9 +13,7 @@
     -->
 
     <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
-    <ui:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibility" />
     <ui:NullToCollapsedConverter x:Key="NullToCollapsed" />
-    <ui:InverseBoolConverter x:Key="InverseBool" />
 
     <!-- Text -->
 

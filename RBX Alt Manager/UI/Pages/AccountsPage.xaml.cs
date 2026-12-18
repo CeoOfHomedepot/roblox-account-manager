@@ -1503,42 +1503,6 @@ namespace RBX_Alt_Manager.UI
             if (Tickets.Count > 0) Ui.CopySecret(string.Join("\n", Tickets));
         }
 
-        private async void CopyPlayerLink_Click(object sender, RoutedEventArgs e)
-        {
-            Account Target = AccountManager.SelectedAccount;
-
-            if (Target == null) return;
-
-            string Ticket = await Task.Run(() => Target.GetAuthTicket(out string Fetched) ? Fetched : null);
-
-            if (Ticket == null) return;
-
-            string PlaceId = AccountManager.CurrentPlaceId, JobId = AccountManager.CurrentJobId;
-            bool NoJobId = string.IsNullOrEmpty(JobId);
-            double LaunchTime = Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
-
-            Random r = new Random();
-
-            Ui.CopySecret(string.Format("<roblox-player://1/1+launchmode:play+gameinfo:{0}+launchtime:{4}+browsertrackerid:{5}+placelauncherurl:https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{3}&placeId={1}{2}+robloxLocale:en_us+gameLocale:en_us>", Ticket, PlaceId, NoJobId ? "" : ("&gameId=" + JobId), NoJobId ? "" : "Job", LaunchTime, r.Next(100000, 130000).ToString() + r.Next(100000, 900000).ToString()));
-        }
-
-        private async void CopyAppLink_Click(object sender, RoutedEventArgs e)
-        {
-            Account Target = AccountManager.SelectedAccount;
-
-            if (Target == null) return;
-
-            string Ticket = await Task.Run(() => Target.GetAuthTicket(out string Fetched) ? Fetched : null);
-
-            if (Ticket == null) return;
-
-            double LaunchTime = Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
-
-            Random r = new Random();
-
-            Ui.CopySecret(string.Format("<roblox-player://1/1+launchmode:app+gameinfo:{0}+launchtime:{1}+browsertrackerid:{2}+robloxLocale:en_us+gameLocale:en_us>", Ticket, LaunchTime, r.Next(500000, 600000).ToString() + r.Next(10000, 90000).ToString()));
-        }
-
         private void PerformanceEnable_Click(object sender, RoutedEventArgs e) => PerformanceActions.SetEnabled(Selected.ToList(), true);
         private void PerformanceDisable_Click(object sender, RoutedEventArgs e) => PerformanceActions.SetEnabled(Selected.ToList(), false);
         private void PerformanceAdvanced_Click(object sender, RoutedEventArgs e) => PerformanceActions.EditAccounts(Selected.ToList(), Window.GetWindow(this));

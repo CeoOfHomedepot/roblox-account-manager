@@ -36,25 +36,4 @@ namespace RBX_Alt_Manager
         public int MinimumMembershipLevel { get; set; }
         public int ContentRatingTypeId { get; set; }
     }
-
-    public partial class InvalidAsset
-    {
-        [JsonProperty("id")]
-        public long Id { get; set; }
-
-        [JsonProperty("name")]
-        public string Name { get; set; }
-
-        [JsonProperty("assetType")]
-        public AssetType AssetType { get; set; }
-    }
-
-    public partial class AssetType
-    {
-        [JsonProperty("id")]
-        public long Id { get; set; }
-
-        [JsonProperty("name")]
-        public string Name { get; set; }
-    }
 }

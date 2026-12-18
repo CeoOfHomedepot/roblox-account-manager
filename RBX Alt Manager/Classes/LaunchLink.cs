@@ -158,19 +158,6 @@ namespace RBX_Alt_Manager.Classes
             return true;
         }
 
-        /// <summary>A few words saying what the link is, for showing after it was pasted.</summary>
-        public string Describe()
-        {
-            switch (Kind)
-            {
-                case LaunchLinkKind.PrivateServer: return "Private server link";
-                case LaunchLinkKind.Server: return PlaceId > 0 ? "Server link" : "Job ID";
-                case LaunchLinkKind.User: return "Profile link";
-                case LaunchLinkKind.Share: return "Share link";
-                default: return "Game link";
-            }
-        }
-
         /// <summary>
         /// Asks Roblox what a share link points at, as the given account (Roblox only answers a signed-in one).
         /// Returns the link it stands for, or null with Problem saying why not.

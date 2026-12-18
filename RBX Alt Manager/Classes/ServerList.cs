@@ -13,7 +13,6 @@ namespace RBX_Alt_Manager
     /// </summary>
     public static class ServerList
     {
-        public static RestClient RobloxClient;
         public static RestClient ThumbClient;
         public static RestClient DevelopClient;
         public static RestClient GamesClient;
@@ -34,7 +33,6 @@ namespace RBX_Alt_Manager
 
         public static void Start()
         {
-            RobloxClient = new RestClient("https://roblox.com/");
             ThumbClient = new RestClient("https://thumbnails.roblox.com/");
             GamesClient = new RestClient("https://games.roblox.com/");
             DevelopClient = new RestClient("https://develop.roblox.com/");

@@ -190,18 +190,6 @@ namespace RBX_Alt_Manager.UI
 
     #region Converters
 
-    public sealed class InverseBoolConverter : IValueConverter
-    {
-        public object Convert(object Value, Type TargetType, object Parameter, CultureInfo Culture) => !(Value is bool Flag && Flag);
-        public object ConvertBack(object Value, Type TargetType, object Parameter, CultureInfo Culture) => !(Value is bool Flag && Flag);
-    }
-
-    public sealed class InverseBoolToVisibilityConverter : IValueConverter
-    {
-        public object Convert(object Value, Type TargetType, object Parameter, CultureInfo Culture) => Value is bool Flag && Flag ? Visibility.Collapsed : Visibility.Visible;
-        public object ConvertBack(object Value, Type TargetType, object Parameter, CultureInfo Culture) => throw new NotSupportedException();
-    }
-
     public sealed class NullToCollapsedConverter : IValueConverter
     {
         public object Convert(object Value, Type TargetType, object Parameter, CultureInfo Culture) => Value == null || (Value is string Text && Text.Length == 0) ? Visibility.Collapsed : Visibility.Visible;

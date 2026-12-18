@@ -28,6 +28,22 @@ namespace RBX_Alt_Manager
         private static Mutex mutex; // created in Main, not here: a copy that was only started to install an update must never hold it
 #endif
 
+        /// <summary>Passed by the Windows start-up entry (Settings, "Run when Windows starts").</summary>
+        public const string StartupFlag = "-startup";
+
+        /// <summary>True when started with the Windows folder as the working directory, as Windows does for start-up entries made before -startup existed.</summary>
+        private static bool InSystemFolder()
+        {
+            try
+            {
+                string Current = Path.GetFullPath(Environment.CurrentDirectory).TrimEnd(Path.DirectorySeparatorChar);
+                string Windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd(Path.DirectorySeparatorChar);
+
+                return !string.IsNullOrEmpty(Windows) && (string.Equals(Current, Windows, StringComparison.OrdinalIgnoreCase) || Current.StartsWith(Windows + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+            }
+            catch { return false; }
+        }
+
         /// <summary>
         /// The main entry point for the application.
         /// </summary>
@@ -37,8 +53,9 @@ namespace RBX_Alt_Manager
             // Installing an update comes before everything else: either this copy was started to do it, or one is waiting and goes in now.
             if (Updater.RunInstaller(Arguments) || Updater.StartMainExeInstead(Arguments) || Updater.InstallDownloadedUpdate(Arguments)) return;
 
-            // Windows starts the uninstaller from anywhere: the data files it leaves alone are the ones next to the exe.
-            if (Array.IndexOf(Arguments, SelfInstall.UninstallFlag) >= 0) try { Environment.CurrentDirectory = Path.GetDirectoryName(Environment.ProcessPath); } catch { }
+            // Windows starts the uninstaller and the start-up entry from anywhere (usually System32): the data files are the ones next to the exe.
+            if (Array.IndexOf(Arguments, SelfInstall.UninstallFlag) >= 0 || Array.IndexOf(Arguments, StartupFlag) >= 0 || InSystemFolder())
+                try { Environment.CurrentDirectory = Path.GetDirectoryName(Environment.ProcessPath); } catch { }
 
             // A fresh download puts itself in its own folder, adds shortcuts and opens from there: no setup, no questions.
             if (SelfInstall.InstallAndStart(Arguments)) return;

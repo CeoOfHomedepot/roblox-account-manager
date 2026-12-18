@@ -339,7 +339,8 @@ namespace RBX_Alt_Manager
         {
             try
             {
-                bool Emptiest = General.Get<bool>("ShuffleChoosesLowestServer");
+                // "Shuffle chooses the lowest server" only applies with shuffle on, as its setting says.
+                bool Emptiest = ShuffleJobID && General.Get<bool>("ShuffleChoosesLowestServer");
                 List<ServerData> Fits = new List<ServerData>();
                 string Cursor = null;
 
@@ -358,12 +359,12 @@ namespace RBX_Alt_Manager
 
                     Cursor = Listed.nextPageCursor;
 
-                    if ((Fits.Count > 0 && !ShuffleJobID) || string.IsNullOrEmpty(Cursor) || Cursor == "_") break;
+                    if ((Fits.Count > 0 && (!ShuffleJobID || Emptiest)) || string.IsNullOrEmpty(Cursor) || Cursor == "_") break;
                 }
 
                 if (Fits.Count == 0) return string.Empty;
 
-                if (ShuffleJobID) return Fits[new Random().Next(Fits.Count)].id; // shuffle is on: any server with room will do
+                if (ShuffleJobID && !Emptiest) return Fits[new Random().Next(Fits.Count)].id; // shuffle is on: any server with room will do
 
                 List<ServerData> Roomy = Fits.Where(Server => Server.maxPlayers - Server.playing >= Needed + 2).ToList();
 

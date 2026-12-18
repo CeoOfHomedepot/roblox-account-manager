@@ -29,9 +29,30 @@ namespace RBX_Alt_Manager.Classes
             {
                 JObject Settings = File.Exists(SettingsFN) && File.ReadAllText(SettingsFN).TryParseJson(out JObject Existing) ? Existing : new JObject();
 
-                Settings["DFIntTaskSchedulerTargetFps"] = MaxFPS;
+                Settings[FpsFlag] = MaxFPS;
                 File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None));
+
+                SetUnlockWritten(true);
             }
+            else if (AccountManager.General.Get<bool>(UnlockWrittenKey))
+            {
+                // Unlock FPS was turned off: take its flag out again, or the last Max FPS would stay for good.
+                if (File.Exists(SettingsFN) && File.ReadAllText(SettingsFN).TryParseJson(out JObject Settings) && Settings.Remove(FpsFlag))
+                    File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None));
+
+                SetUnlockWritten(false);
+            }
+        }
+
+        /// <summary>Remembers that "Unlock FPS" put its flag in ClientAppSettings.json, so turning it off can take the flag out.</summary>
+        private const string UnlockWrittenKey = "UnlockFPSWritten";
+
+        private static void SetUnlockWritten(bool Written)
+        {
+            if (AccountManager.General.Get<bool>(UnlockWrittenKey) == Written) return;
+
+            AccountManager.General.Set(UnlockWrittenKey, Written ? "true" : "false", "Set while Unlock FPS has its flag in Roblox's ClientAppSettings.json");
+            AccountManager.SaveSettings();
         }
 
         private const string FpsFlag = "DFIntTaskSchedulerTargetFps";

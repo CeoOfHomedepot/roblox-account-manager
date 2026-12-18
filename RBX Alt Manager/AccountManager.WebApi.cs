@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using RBX_Alt_Manager.Classes;
+using RestSharp;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -194,14 +195,21 @@ namespace RBX_Alt_Manager
                 if (!string.IsNullOrEmpty(request.QueryString["PlaceId"]) && !long.TryParse(request.QueryString["PlaceId"], out RecommendedPlaceId)) return Reply("Invalid PlaceId provided", false, Raw: "Invalid PlaceId");
 
                 int attempts = 0;
-                string res = "-1";
+                string res = "No server with free slots was found";
 
-                for (int i = RBX_Alt_Manager.ServerList.servers.Count - 1; i > 0; i--)
+                // The Servers page's last list only helps when it is for this place; otherwise ask Roblox for one.
+                List<ServerData> Candidates = RBX_Alt_Manager.ServerList.CurrentPlaceID == RecommendedPlaceId ? RBX_Alt_Manager.ServerList.servers.ToList() : new List<ServerData>();
+
+                if (Candidates.Count == 0) Candidates = FetchPublicServers(RecommendedPlaceId);
+
+                for (int i = Candidates.Count - 1; i >= 0; i--)
                 {
                     if (attempts > 10)
                         return Reply("Too many failed attempts", false);
 
-                    ServerData server = RBX_Alt_Manager.ServerList.servers[i];
+                    ServerData server = Candidates[i];
+
+                    if (server == null || string.IsNullOrEmpty(server.id) || (server.maxPlayers > 0 && server.playing >= server.maxPlayers)) continue;
 
                     if (AttemptedJoins.FirstOrDefault(x => x.id == server.id) != null) continue;
                     if (AttemptedJoins.Count > 100) AttemptedJoins.Clear();
@@ -216,9 +224,7 @@ namespace RBX_Alt_Manager
                         return Reply(res, iSuccess);
                 }
 
-                bool Success = !string.IsNullOrEmpty(res);
-
-                return Reply(Success ? "Failed" : res, Success);
+                return Reply(res, false);
             }
 
             if (Method == "GetField" && !string.IsNullOrEmpty(request.QueryString["Field"])) return Reply(account.GetField(request.QueryString["Field"]), true);
@@ -310,6 +316,27 @@ namespace RBX_Alt_Manager
             while (Total < Buffer.Length && (Read = Reader.Read(Buffer, Total, Buffer.Length - Total)) > 0) Total += Read;
 
             return new string(Buffer, 0, Total);
+        }
+
+        /// <summary>One page of a place's public servers that are not full, or an empty list when Roblox does not answer.</summary>
+        private static List<ServerData> FetchPublicServers(long PlaceId)
+        {
+            try
+            {
+                if (PlaceId <= 0 || ServerList.GamesClient == null) return new List<ServerData>();
+
+                RestResponse Response = ServerList.GamesClient.Execute(new RestRequest($"v1/games/{PlaceId}/servers/public?sortOrder=Desc&excludeFullGames=true&limit=100"));
+
+                if (Response.StatusCode != HttpStatusCode.OK || string.IsNullOrEmpty(Response.Content)) return new List<ServerData>();
+
+                return JsonConvert.DeserializeObject<ServersInfo>(Response.Content)?.data ?? new List<ServerData>();
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Could not list the servers of place {PlaceId} for the web API: {x.Message}");
+
+                return new List<ServerData>();
+            }
         }
 
         /// <summary>A Roblox user id: digits only, so nothing else can end up in the Roblox URL it is put into.</summary>
