@@ -82,7 +82,17 @@ namespace RBX_Alt_Manager.UI
 
             StackPanel Accounts = Section(Body, "Accounts");
 
-            Toggle(Accounts, "Save passwords", "Keep the password when an account is added by logging in.", General, "SavePasswords");
+            Toggle(Accounts, "Save passwords", "Keep the password when an account is added by logging in. Turned off, passwords are never saved.", General, "SavePasswords", On =>
+            {
+                if (On || !System.Linq.Enumerable.Any(AccountManager.AccountsList.ToArray(), account => !string.IsNullOrEmpty(account.Password))) return;
+
+                if (MessageBox.Show("Also delete the passwords that are already saved?\n\nAccounts stay signed in; only the saved passwords are removed. This cannot be undone.", "Save passwords", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    int Cleared = AccountManager.ForgetPasswords();
+
+                    MessageBox.Show($"Deleted the saved password of {Cleared} account{(Cleared == 1 ? "" : "s")}.", "Save passwords", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            });
             Toggle(Accounts, "Refresh cookies automatically", "Keeps accounts from expiring. Warning: this logs the account out of its other sessions.", General, "AutoCookieRefresh",
                 On => AccountManager.Instance.SetCookieRefresh(On));
 

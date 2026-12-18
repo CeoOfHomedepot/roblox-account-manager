@@ -343,6 +343,7 @@ namespace RBX_Alt_Manager.Classes
         private static int Add(List<ImportedAccount> Imported, out int AlreadyHere, out int SignedIn, out int CookiesFilled)
         {
             List<Account> New = new List<Account>();
+            bool KeepPasswords = AccountManager.General.Get<bool>("SavePasswords"); // Settings > Accounts > Save passwords
 
             AlreadyHere = SignedIn = CookiesFilled = 0;
 
@@ -355,7 +356,7 @@ namespace RBX_Alt_Manager.Classes
                 if (AccountManager.AccountsList.ToArray().FirstOrDefault(Same) is Account Existing)
                 {
                     // Already here (for example from an earlier import without cookies): fill in what it is missing, never overwrite.
-                    if (string.IsNullOrEmpty(Existing.Password) && !string.IsNullOrEmpty(Source.Password)) Existing.Password = Source.Password;
+                    if (KeepPasswords && string.IsNullOrEmpty(Existing.Password) && !string.IsNullOrEmpty(Source.Password)) Existing.Password = Source.Password;
 
                     if (Existing.NeedsLogin && !string.IsNullOrEmpty(Cookie))
                     {
@@ -387,7 +388,7 @@ namespace RBX_Alt_Manager.Classes
 
                 Created.Alias = Source.Alias ?? string.Empty;
                 Created.Description = Source.Description ?? string.Empty;
-                Created.Password = Source.Password ?? string.Empty;
+                Created.Password = KeepPasswords ? Source.Password ?? string.Empty : string.Empty;
 
                 if (!Created.NeedsLogin) SignedIn++;
 

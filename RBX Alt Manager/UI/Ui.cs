@@ -1,6 +1,7 @@
 using RBX_Alt_Manager.Classes;
 using System;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -62,6 +63,47 @@ namespace RBX_Alt_Manager.UI
                     catch (System.Runtime.InteropServices.COMException) { Thread.Sleep(40); }
             });
         }
+
+        /// <summary>
+        /// Copies a cookie, password or launch ticket. Unlike <see cref="Copy"/> it is kept out of Windows clipboard history and
+        /// cloud clipboard sync, is gone when the app closes, and is cleared after <see cref="SecretLifetime"/> if it is still there.
+        /// </summary>
+        public static void CopySecret(string Text)
+        {
+            if (string.IsNullOrEmpty(Text)) return;
+
+            Invoke(() =>
+            {
+                DataObject Data = new DataObject();
+
+                Data.SetText(Text);
+                Data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
+                Data.SetData("CanIncludeInClipboardHistory", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
+                Data.SetData("CanUploadToCloudClipboard", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
+
+                for (int Attempt = 0; Attempt < 5; Attempt++)
+                    try
+                    {
+                        Clipboard.SetDataObject(Data, false); // false: not left behind on the clipboard when the app exits
+                        break;
+                    }
+                    catch (System.Runtime.InteropServices.COMException) { Thread.Sleep(40); }
+
+                DispatcherTimer Clear = new DispatcherTimer { Interval = SecretLifetime };
+
+                Clear.Tick += (s, e) =>
+                {
+                    Clear.Stop();
+
+                    try { if (Clipboard.ContainsText() && Clipboard.GetText() == Text) Clipboard.Clear(); } // only if nothing else was copied since
+                    catch (System.Runtime.InteropServices.COMException) { }
+                };
+
+                Clear.Start();
+            });
+        }
+
+        public static readonly TimeSpan SecretLifetime = TimeSpan.FromSeconds(30);
 
         public static string ClipboardText()
         {

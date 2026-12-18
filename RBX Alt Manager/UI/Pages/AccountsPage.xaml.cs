@@ -1358,17 +1358,21 @@ namespace RBX_Alt_Manager.UI
                 account.Description = DescriptionBox.Text;
         }
 
-        private void CopyLines(Func<Account, string> Line)
+        private void CopyLines(Func<Account, string> Line, bool Secret = false)
         {
-            if (Selected.Count > 0) Ui.Copy(string.Join("\n", Selected.Select(Line)));
+            if (Selected.Count == 0) return;
+
+            string Text = string.Join("\n", Selected.Select(Line));
+
+            if (Secret) Ui.CopySecret(Text); else Ui.Copy(Text);
         }
 
         private void CopyUsername_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.Username);
-        private void CopyPassword_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.Password);
-        private void CopyCombo_Click(object sender, RoutedEventArgs e) => CopyLines(account => $"{account.Username}:{account.Password}");
+        private void CopyPassword_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.Password, Secret: true);
+        private void CopyCombo_Click(object sender, RoutedEventArgs e) => CopyLines(account => $"{account.Username}:{account.Password}", Secret: true);
         private void CopyProfile_Click(object sender, RoutedEventArgs e) => CopyLines(account => $"https://www.roblox.com/users/{account.UserID}/profile");
         private void CopyUserId_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.UserID.ToString());
-        private void CopySecurityToken_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.SecurityToken);
+        private void CopySecurityToken_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.SecurityToken, Secret: true);
         private void CopyGroup_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.Group);
 
         private void MoveToGroup_Click(object sender, RoutedEventArgs e)
@@ -1496,7 +1500,7 @@ namespace RBX_Alt_Manager.UI
             // Fetching a ticket is a web request per account.
             List<string> Tickets = await Task.Run(() => Targets.Select(account => account.GetAuthTicket(out string Ticket) ? (Targets.Count == 1 ? Ticket : $"{account.Username}:{Ticket}") : null).Where(Line => Line != null).ToList());
 
-            if (Tickets.Count > 0) Ui.Copy(string.Join("\n", Tickets));
+            if (Tickets.Count > 0) Ui.CopySecret(string.Join("\n", Tickets));
         }
 
         private async void CopyPlayerLink_Click(object sender, RoutedEventArgs e)
@@ -1515,7 +1519,7 @@ namespace RBX_Alt_Manager.UI
 
             Random r = new Random();
 
-            Ui.Copy(string.Format("<roblox-player://1/1+launchmode:play+gameinfo:{0}+launchtime:{4}+browsertrackerid:{5}+placelauncherurl:https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{3}&placeId={1}{2}+robloxLocale:en_us+gameLocale:en_us>", Ticket, PlaceId, NoJobId ? "" : ("&gameId=" + JobId), NoJobId ? "" : "Job", LaunchTime, r.Next(100000, 130000).ToString() + r.Next(100000, 900000).ToString()));
+            Ui.CopySecret(string.Format("<roblox-player://1/1+launchmode:play+gameinfo:{0}+launchtime:{4}+browsertrackerid:{5}+placelauncherurl:https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{3}&placeId={1}{2}+robloxLocale:en_us+gameLocale:en_us>", Ticket, PlaceId, NoJobId ? "" : ("&gameId=" + JobId), NoJobId ? "" : "Job", LaunchTime, r.Next(100000, 130000).ToString() + r.Next(100000, 900000).ToString()));
         }
 
         private async void CopyAppLink_Click(object sender, RoutedEventArgs e)
@@ -1532,7 +1536,7 @@ namespace RBX_Alt_Manager.UI
 
             Random r = new Random();
 
-            Ui.Copy(string.Format("<roblox-player://1/1+launchmode:app+gameinfo:{0}+launchtime:{1}+browsertrackerid:{2}+robloxLocale:en_us+gameLocale:en_us>", Ticket, LaunchTime, r.Next(500000, 600000).ToString() + r.Next(10000, 90000).ToString()));
+            Ui.CopySecret(string.Format("<roblox-player://1/1+launchmode:app+gameinfo:{0}+launchtime:{1}+browsertrackerid:{2}+robloxLocale:en_us+gameLocale:en_us>", Ticket, LaunchTime, r.Next(500000, 600000).ToString() + r.Next(10000, 90000).ToString()));
         }
 
         private void PerformanceEnable_Click(object sender, RoutedEventArgs e) => PerformanceActions.SetEnabled(Selected.ToList(), true);
