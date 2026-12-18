@@ -87,7 +87,7 @@ namespace RBX_Alt_Manager.Classes
         private const string FailedFlag = "-updatefailed";
 
         private static readonly TimeSpan FirstCheckDelay = TimeSpan.FromSeconds(8); // start-up comes first
-        private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(3);
+        private static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(30); // cheap: an unchanged answer does not count towards GitHub's limit (see GetAsync)
 
         private const long MaxDownloadBytes = 300L * 1024 * 1024;
 
@@ -169,7 +169,7 @@ namespace RBX_Alt_Manager.Classes
                 else if (!CanInstall)
                     Set(UpdateState.Idle, IsReleaseBuild ? string.Empty : "This is a local build, so it does not replace itself.");
 
-                // After a failed install the next try waits for the next start or a manual check, so a PC where it cannot work is not asked every few hours.
+                // After a failed install the next try waits for the next start or a manual check, so a PC where it cannot work is not asked every half hour.
                 if (Automatic && !InstallFailed) SetAutomatic(true);
             });
         }
