@@ -216,22 +216,24 @@ namespace RBX_Alt_Manager
 
                 int Port = int.TryParse(WebServer.Get("WebServerPort"), out int Saved) && Saved > 0 && Saved < 65536 ? Saved : 7963;
                 string ThisPC = $"http://localhost:{Port}/";
+                string EveryAddress = $"http://+:{Port}/";
 
                 if (WebServer.Get<bool>("AllowExternalConnections"))
                 {
                     // Listening on every address needs Windows' permission for this port (a URL reservation). It is asked for once,
                     // with one administrator prompt for netsh, instead of running the whole app as administrator as older versions did.
-                    string Network = $"http://+:{Port}/";
+                    // The all-addresses form also covers this PC; adding the localhost form beside it is refused once the port is reserved.
+                    AltManagerWS = TryStartWebServer(EveryAddress);
 
-                    AltManagerWS = TryStartWebServer(ThisPC, Network);
-
-                    if (AltManagerWS == null && AllowListeningOnPort(Port)) AltManagerWS = TryStartWebServer(ThisPC, Network);
+                    if (AltManagerWS == null && AllowListeningOnPort(Port)) AltManagerWS = TryStartWebServer(EveryAddress);
 
                     if (AltManagerWS == null)
                         MessageBox.Show($"The web server could not listen for other devices on port {Port}, so only this PC can use it.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
 
-                AltManagerWS ??= new WebServer(SendResponse, ThisPC);
+                // While the port is reserved (allowed earlier), Windows refuses the localhost-only form, so the reserved form is used;
+                // with external connections off the Web API still refuses every request that does not come from this PC.
+                AltManagerWS ??= TryStartWebServer(ThisPC) ?? TryStartWebServer(EveryAddress) ?? new WebServer(SendResponse, ThisPC);
                 AltManagerWS.Run();
             }
             catch (Exception x) { MessageBox.Show($"Failed to start webserver!\n\n{x}", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error); }
