@@ -6,6 +6,13 @@
 # so a commit title is what users read in the update log. Write it for them.
 #
 # A push that only touches documentation does not make a release. To skip one on purpose, put [skip ci] in the commit message.
+#
+# Every release is signed (see "RBX Alt Manager/Classes/UpdateSignature.cs"): the app installs nothing without a valid
+# "….exe.sig". The signing key is the RELEASE_SIGNING_KEY secret of the "release" environment, which only master may use
+# (Settings > Environments > release > Deployment branches). Without it the run fails and nothing is published.
+#
+# Hardening: actions are pinned to commits, the checkout keeps no token, the GitHub token and the signing key are only
+# given to the steps that need them, and packages must match the committed lock files.
 name: Release
 
 on:
@@ -20,7 +27,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 # One release at a time, in order, so version numbers and "commits since the last release" stay right.
 concurrency:
@@ -29,20 +36,25 @@ concurrency:
 
 jobs:
   release:
+    # A manual run is only allowed on master: a release from any other branch would go to every user
+    if: github.ref == 'refs/heads/master'
     runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: write
     defaults:
       run:
         shell: bash
     env:
-      GH_TOKEN: ${{ github.token }}
       PROJECT: RBX Alt Manager/RBX Alt Manager.csproj
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0 # the notes are written from the commit history
+          persist-credentials: false
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 10.0.x
 
@@ -63,6 +75,8 @@ jobs:
           echo "Releasing version $version"
 
       - name: Write the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
 
@@ -80,17 +94,24 @@ jobs:
           cat notes.md
 
       - name: Build
-        run: dotnet publish "$PROJECT" -c Release -o publish -p:Version=${{ steps.version.outputs.version }} -p:UpdateChannel=release
+        run: dotnet publish "$PROJECT" -c Release -o publish -p:Version=${{ steps.version.outputs.version }} -p:UpdateChannel=release -p:RestoreLockedMode=true
+
+      - name: Sign the release
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: dotnet run --project tools/ReleaseSigner -c Release -p:RestoreLockedMode=true -- sign "publish/Roblox Account Manager.exe" "${{ steps.version.outputs.version }}"
 
       - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "${{ steps.version.outputs.tag }}" > /dev/null 2>&1; then
             echo "${{ steps.version.outputs.tag }} is already published (this run was started again), nothing to do."
             exit 0
           fi
 
-          # The updater downloads the first .exe attached to the release and checks it against the checksum GitHub records for it.
-          gh release create "${{ steps.version.outputs.tag }}" "publish/Roblox Account Manager.exe" \
+          # The updater downloads the first .exe attached to the release and installs it only if the .sig next to it is valid.
+          gh release create "${{ steps.version.outputs.tag }}" "publish/Roblox Account Manager.exe" "publish/Roblox Account Manager.exe.sig" \
             --target "$GITHUB_SHA" \
             --title "Version ${{ steps.version.outputs.version }}" \
             --notes-file notes.md \

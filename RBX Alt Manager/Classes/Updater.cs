@@ -26,6 +26,7 @@ namespace RBX_Alt_Manager.Classes
         public string DownloadUrl;
         public long Size;
         public string Sha256;
+        public string SignatureUrl; // "….exe.sig", see UpdateSignature
     }
 
     /// <summary>The update log, and why it may be out of date.</summary>
@@ -311,6 +312,11 @@ namespace RBX_Alt_Manager.Classes
                 if (!string.IsNullOrEmpty(Release.Sha256) && !string.Equals(Hash, Release.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new UpdateException("The download did not match the checksum GitHub lists for it, so it was thrown away.");
 
+                // The check that matters: signed with the release key, for this exact file and version. Without it, anyone who
+                // could change the releases on GitHub could send any program to every copy of the app.
+                if (!await IsSignedAsync(Release, Hash).ConfigureAwait(false))
+                    throw new UpdateException($"Version {Display(Release.Version)} is not signed by the app's release key, so it was not installed.");
+
                 if (VersionOf(Part) != Release.Version)
                     throw new UpdateException($"The download is not version {Display(Release.Version)} of this app, so it was thrown away.");
 
@@ -467,6 +473,49 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Downloads are only ever taken from this repository's own release files.</summary>
         private static string DownloadPrefix => TestFeed != null ? TestFeed + "/" : "https://github.com/" + Repository + "/releases/download/";
 
+        /// <summary>Downloads the release's .sig file and checks it against the downloaded exe's hash. No signature, no update.</summary>
+        private static async Task<bool> IsSignedAsync(ReleaseInfo Release, string Sha256Hex)
+        {
+            if (string.IsNullOrEmpty(Release.SignatureUrl))
+            {
+                Program.Logger.Warn($"Updater: version {Display(Release.Version)} has no signature file");
+                return false;
+            }
+
+            try
+            {
+                using CancellationTokenSource Limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+                using HttpResponseMessage Response = await SendAsync(new HttpRequestMessage(HttpMethod.Get, Release.SignatureUrl), HttpCompletionOption.ResponseContentRead, Limit.Token).ConfigureAwait(false);
+
+                if (!Response.IsSuccessStatusCode || (Response.Content.Headers.ContentLength ?? 0) > 1024) return false;
+
+                string Signature = await Response.Content.ReadAsStringAsync(Limit.Token).ConfigureAwait(false);
+
+                bool Valid = UpdateSignature.Verify(Signature, Release.Version, Sha256Hex, TestFeedKeys);
+
+                if (!Valid) Program.Logger.Warn($"Updater: the signature of version {Display(Release.Version)} does not match");
+
+                return Valid;
+            }
+            catch (Exception x) when (!(x is UpdateException))
+            {
+                Program.Logger.Warn($"Updater: could not check the signature of version {Display(Release.Version)}: {x.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>A test build pointed at a stand-in feed on this PC may also trust a test key, so updating can be tested end to end.</summary>
+        private static string[] TestFeedKeys
+        {
+            get
+            {
+#if UPDATE_TEST_FEED
+                if (TestFeed != null && Environment.GetEnvironmentVariable("RAM_UPDATE_TEST_KEY") is string Key && Key.Length > 0) return new[] { Key };
+#endif
+                return Array.Empty<string>();
+            }
+        }
+
         private static async Task<HttpResponseMessage> SendAsync(HttpRequestMessage Request, HttpCompletionOption Completion, CancellationToken Token)
         {
             using (Request)
@@ -522,20 +571,22 @@ namespace RBX_Alt_Manager.Classes
             };
 
             if (Release["assets"] is JArray Assets)
-                foreach (JObject Asset in Assets.OfType<JObject>())
+            {
+                JObject[] Files = Assets.OfType<JObject>().Where(Asset => (Asset.Value<string>("browser_download_url") ?? string.Empty).StartsWith(DownloadPrefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+
+                JObject Exe = Files.FirstOrDefault(Asset => (Asset.Value<string>("name") ?? string.Empty).EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+
+                if (Exe != null)
                 {
-                    string Name = Asset.Value<string>("name") ?? string.Empty, Url = Asset.Value<string>("browser_download_url") ?? string.Empty;
+                    string Digest = Exe.Value<string>("digest") ?? string.Empty; // "sha256:<hex>"
+                    string SignatureName = Exe.Value<string>("name") + UpdateSignature.AssetSuffix;
 
-                    if (!Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !Url.StartsWith(DownloadPrefix, StringComparison.OrdinalIgnoreCase)) continue;
-
-                    string Digest = Asset.Value<string>("digest") ?? string.Empty; // "sha256:<hex>"
-
-                    Info.DownloadUrl = Url;
-                    Info.Size = Asset.Value<long?>("size") ?? 0;
+                    Info.DownloadUrl = Exe.Value<string>("browser_download_url");
+                    Info.Size = Exe.Value<long?>("size") ?? 0;
                     Info.Sha256 = Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? Digest.Substring(7) : null;
-
-                    break;
+                    Info.SignatureUrl = Files.FirstOrDefault(Asset => string.Equals(Asset.Value<string>("name"), SignatureName, StringComparison.OrdinalIgnoreCase))?.Value<string>("browser_download_url");
                 }
+            }
 
             return Info;
         }
