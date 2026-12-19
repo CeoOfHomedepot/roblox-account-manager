@@ -123,7 +123,7 @@ namespace RBX_Alt_Manager.Classes
 
         private static Timer TickTimer;
         private static int Busy;
-        private static bool Stopped;
+        private static volatile bool Stopped;
         private static DateTime NextCrashHandlerSweep;
 
         /// <summary>True while a client pinned to the background cores is running, which is when the main account stays off them.</summary>
@@ -169,6 +169,8 @@ namespace RBX_Alt_Manager.Classes
                 Stopped = true;
             }
 
+            WindowNames.Stop();
+
             try { TickTimer?.Dispose(); } catch { }
 
             SpinWait.SpinUntil(() => Volatile.Read(ref Busy) == 0, 3000);
@@ -183,6 +185,8 @@ namespace RBX_Alt_Manager.Classes
                         if (Running.Muted) ProcessAudio.SetMute(Running.Pid, false);
                     }
                     catch (Exception x) { Program.Logger.Error($"Failed to remove limits from {Running.Pid}: {x.Message}"); }
+
+                    try { WindowNames.Restore(Running.Window); } catch { } // the title only stays right while the manager is watching
 
                     Running.Limiter?.Dispose();
                     Running.Process?.Dispose();
@@ -256,6 +260,21 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
+        /// <summary>The main window of the account's running Roblox, if Performance Mode is tracking one (newest first). Zero when none is known.</summary>
+        public static IntPtr WindowOf(long UserID)
+        {
+            lock (Sync)
+                return Instances.Values.Where(Running => Running.Account?.UserID == UserID && Running.Window != IntPtr.Zero)
+                    .OrderByDescending(Running => Running.StartTime).Select(Running => Running.Window).FirstOrDefault();
+        }
+
+        /// <summary>True when the window is tracked as a different account's Roblox.</summary>
+        public static bool IsWindowOfOtherAccount(IntPtr Window, long UserID)
+        {
+            lock (Sync)
+                return Instances.Values.Any(Running => Running.Window == Window && Running.Account != null && Running.Account.UserID != UserID);
+        }
+
         public static List<PerformanceInstanceInfo> Snapshot()
         {
             lock (Sync)
@@ -282,7 +301,7 @@ namespace RBX_Alt_Manager.Classes
 
             try
             {
-                bool Wanted = UiOpen || Store.AnyEnabled || Store.MuteUsed;
+                bool Wanted = UiOpen || Store.AnyEnabled || Store.MuteUsed || WindowNames.Enabled || WindowNames.AnyApplied; // AnyApplied: titles are put back after the setting is turned off
 
                 lock (Sync)
                 {
@@ -290,7 +309,7 @@ namespace RBX_Alt_Manager.Classes
 
                     if (!Wanted && !Instances.Values.Any(Running => Running.AppliedSignature != null || Running.Muted))
                     {
-                        foreach (Instance Running in Instances.Values) { Running.Limiter?.Dispose(); Running.Process?.Dispose(); }
+                        foreach (Instance Running in Instances.Values) { Running.Limiter?.Dispose(); Running.Process?.Dispose(); WindowNames.Forget(Running.Window); }
 
                         Instances.Clear();
 
@@ -364,11 +383,23 @@ namespace RBX_Alt_Manager.Classes
             {
                 try
                 {
+                    IntPtr OldWindow = Running.Window;
+
                     UpdateStats(Running, Now);
+
+                    if (OldWindow != IntPtr.Zero && OldWindow != Running.Window) WindowNames.Forget(OldWindow);
+
                     Evaluate(Running, Now, Focused);
                 }
                 catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // exited mid-pass; removed next time
+
+                if (Stopped) break; // Shutdown may already have put the titles back
+
+                try { WindowNames.Update(Running.Window, Running.GameClient ? Running.Account : null); }
+                catch (Exception x) { Program.Logger.Error($"Could not update the window title of {Running.Pid}: {x.Message}"); }
             }
+
+            WindowNames.PassDone();
 
             if (Store.CloseLeftoverCrashHandlers && Now >= NextCrashHandlerSweep)
             {
@@ -405,6 +436,8 @@ namespace RBX_Alt_Manager.Classes
         {
             Gone.Limiter?.Dispose();
             Gone.Process?.Dispose();
+
+            WindowNames.Forget(Gone.Window);
 
             Instances.Remove(Gone.Pid);
         }

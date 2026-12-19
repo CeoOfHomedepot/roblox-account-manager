@@ -122,6 +122,8 @@ namespace RBX_Alt_Manager
             if (!General.Exists("AutoCookieRefresh")) General.Set("AutoCookieRefresh", "true");
             if (!General.Exists("AutoCloseLastProcess")) General.Set("AutoCloseLastProcess", "true");
             if (!General.Exists("ShowPresence")) General.Set("ShowPresence", "true");
+            if (!General.Exists(WindowNames.SettingKey)) General.Set(WindowNames.SettingKey, "false"); // opt-in: some macros and tools look for a window titled exactly "Roblox"
+            WindowNames.LoadSetting();
             if (!General.Exists("PresenceUpdateRate")) General.Set("PresenceUpdateRate", "5");
             if (!General.Exists("UnlockFPS")) General.Set("UnlockFPS", "false");
             if (!General.Exists("MaxFPSValue")) General.Set("MaxFPSValue", "120");
@@ -915,6 +917,7 @@ namespace RBX_Alt_Manager
                 if (HideUsernames == value) return;
 
                 AccountManager.General.Set("HideUsernames", value ? "true" : "false");
+                WindowNames.LoadSetting();
 
                 Changed(nameof(HideUsernames));
             }

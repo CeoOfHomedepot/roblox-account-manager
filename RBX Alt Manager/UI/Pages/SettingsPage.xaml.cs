@@ -306,6 +306,9 @@ namespace RBX_Alt_Manager.UI
             Delay = Number(Launch, "Launch delay (seconds)", "The longest wait between accounts when async launching is off. The next account starts as soon as the last one's Roblox window opens (at least 2 seconds apart).", General, "AccountJoinDelay", 0, 60, 8);
             Delay.IsEnabled = !General.Get<bool>("AsyncJoin");
 
+            Toggle(Launch, "Name Roblox windows after their account", "Each Roblox window and its taskbar button show which account it is, for example \"Roblox - Main (Username)\". Turn this off if a macro or other tool can't find your Roblox window.", General, WindowNames.SettingKey,
+                On => { WindowNames.LoadSetting(); PerformanceManager.Wake(); });
+
             Toggle(Launch, "Close the account's old client first", "Launching an account that is already in a game closes its running Roblox client before the new one opens.", General, "AutoCloseLastProcess");
 
             BuildWindowLayout(Section(Body, "Window layout", "Where each account's Roblox window goes when it opens."));

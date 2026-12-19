@@ -329,6 +329,7 @@
                                 <MenuItem Header="User ID" Click="CopyUserId_Click" />
                                 <MenuItem Header="Group" Click="CopyGroup_Click" />
                             </MenuItem>
+                            <MenuItem Header="Show Roblox Window" Click="ShowRobloxWindow_Click" ToolTip="Brings the selected account's Roblox window to the front, restoring it if it is minimized" />
                             <MenuItem Header="Open Browser">
                                 <MenuItem Header="Roblox home" Click="OpenBrowser_Click" />
                                 <MenuItem Header="URL..." Click="OpenBrowserUrl_Click" />

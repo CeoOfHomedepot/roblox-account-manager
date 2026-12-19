@@ -110,7 +110,7 @@ namespace RBX_Alt_Manager.Classes
                         if (CloseIfMemoryLow && process.WorkingSet64 / 1024 / 1024 < MemoryLowValue)
                             Kill($"Low Memory ({process.WorkingSet64 / 1024 / 1024} < {MemoryLowValue})");
 
-                        if (CloseIfWindowTitle && process.MainWindowTitle != ExpectedWindowTitle)
+                        if (CloseIfWindowTitle && process.MainWindowTitle != ExpectedWindowTitle && !WindowNames.IsOurs(process.MainWindowHandle, process.MainWindowTitle)) // a title the manager set itself is not "wrong"
                             Kill($"Window Title isn't {ExpectedWindowTitle}, got {process.MainWindowTitle}");
                     }
                 }

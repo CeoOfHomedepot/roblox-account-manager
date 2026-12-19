@@ -1410,6 +1410,28 @@ namespace RBX_Alt_Manager.UI
         private void About_Click(object sender, RoutedEventArgs e) =>
             MessageBox.Show("Flam's Account Manager, based on Roblox Account Manager by ic3w0lf, under the GNU GPLv3 license.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
+        private async void ShowRobloxWindow_Click(object sender, RoutedEventArgs e)
+        {
+            if (!NeedSelection()) return;
+
+            // With several selected, each is brought forward in list order, so the last one ends up on top.
+            List<Account> Showing = Selected.ToList();
+            List<string> NotRunning = new List<string>();
+
+            foreach (Account Owner in Showing)
+            {
+                IntPtr Window = await Task.Run(() => WindowNames.FindWindow(Owner, Candidate => PerformanceManager.IsWindowOfOtherAccount(Candidate, Owner.UserID)));
+
+                if (!WindowNames.BringToFront(Window)) NotRunning.Add(PerformanceActions.DisplayName(Owner));
+            }
+
+            if (NotRunning.Count > 0)
+                MessageBox.Show(NotRunning.Count == Showing.Count && Showing.Count == 1
+                    ? $"{NotRunning[0]} has no Roblox window open."
+                    : $"No Roblox window is open for {string.Join(", ", NotRunning.Take(6))}{(NotRunning.Count > 6 ? $" and {NotRunning.Count - 6} more" : "")}.",
+                    MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
         private void OpenBrowser_Click(object sender, RoutedEventArgs e)
         {
             if (!NeedSelection()) return;
