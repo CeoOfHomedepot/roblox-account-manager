@@ -116,7 +116,7 @@ namespace RBX_Alt_Manager.UI
 
         private void BuildUpdates(StackPanel Updates)
         {
-            Toggle(Updates, "Update automatically", "New versions are downloaded in the background and installed when you close the app. Your accounts and settings are not touched.", General, "AutoUpdate",
+            Toggle(Updates, "Update automatically", "New versions are downloaded in the background. You are asked whether to restart into them now; otherwise they install when you close the app. Your accounts and settings are not touched.", General, "AutoUpdate",
                 On => Updater.SetAutomatic(On));
 
             StackPanel Buttons = new StackPanel { Orientation = Orientation.Horizontal };

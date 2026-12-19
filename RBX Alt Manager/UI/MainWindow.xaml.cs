@@ -60,7 +60,7 @@ namespace RBX_Alt_Manager.UI
 
             NavUpdateLog.ToolTip = $"What was added or changed in each version (you have {Updater.Display(Updater.CurrentVersion)})";
 
-            Updater.Changed += () => Ui.Post(ShowUpdateNotice);
+            Updater.Changed += () => Ui.Post(() => { ShowUpdateNotice(); OfferRestartForUpdate(); });
 
             AccountManager.Instance.OnWindowShown();
 
@@ -186,6 +186,28 @@ namespace RBX_Alt_Manager.UI
             UpdateNoticeTitle.Text = Title;
             UpdateNoticeText.Text = Text;
             UpdateNoticeAction.Content = Action;
+        }
+
+        private string RestartOfferedFor;
+
+        /// <summary>
+        /// Once a new version is downloaded, asks whether to restart into it now. Asked once per version: "Later" leaves it
+        /// to install when the app closes, and the sidebar card still offers "Restart now".
+        /// </summary>
+        private void OfferRestartForUpdate()
+        {
+            string Ready = Updater.ReadyDescription;
+
+            if (Ready == null || Ready == RestartOfferedFor || !IsVisible) return;
+
+            RestartOfferedFor = Ready; // set first: the dialog pumps messages, so this can be called again while it is open
+
+            string Text = $"{Ready} has been downloaded. Restart now to install it? The app closes and opens again in a few seconds; your accounts and settings are kept.";
+
+            Text += "\n\nIf you choose Later, it installs when you close the app.";
+
+            if (MessageBox.Ask(Text, MessageBox.DefaultCaption, "Update ready", "Restart now", "Later", MessageBoxIcon.Information))
+                Updater.RestartToInstall();
         }
 
         private async void UpdateNoticeAction_Click(object sender, RoutedEventArgs e)
