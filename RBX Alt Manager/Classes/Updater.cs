@@ -134,6 +134,9 @@ namespace RBX_Alt_Manager.Classes
             try { Changed?.Invoke(); } catch (Exception x) { Program.Logger.Error($"Updater: a listener failed: {x.Message}"); }
         }
 
+        /// <summary>The version that is downloaded and waiting to be installed, or null.</summary>
+        public static Version ReadyVersion => State == UpdateState.Ready ? Staged?.Version : null;
+
         private static void SetReady() => Set(UpdateState.Ready, $"Version {Display(Staged.Version)} is ready. It installs when you close the app.");
 
         #endregion
