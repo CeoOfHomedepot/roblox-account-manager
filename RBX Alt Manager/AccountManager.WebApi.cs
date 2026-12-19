@@ -44,7 +44,7 @@ namespace RBX_Alt_Manager
 
             if (AbsolutePath == "/favicon.ico") return ""; // always return nothing
 
-            if (AbsolutePath == "/Running") return Reply("Roblox Account Manager is running", true, Raw: "true");
+            if (AbsolutePath == "/Running") return Reply("Flam's Account Manager is running", true, Raw: "true");
 
             // Every other request needs the password. It only counts when one of 6+ characters is set; leaving it out never passes.
             if (!PasswordMatches(request.Headers["X-RAM-Password"] ?? request.QueryString["Password"])) return Reply("Invalid Password, make sure your password contains 6 or more characters", false, 401, "Invalid Password");

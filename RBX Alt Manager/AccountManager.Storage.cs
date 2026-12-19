@@ -83,7 +83,7 @@ namespace RBX_Alt_Manager
 
             if (!EnteredPassword && AccountsList.Count == 0 && File.Exists($"{SaveFilePath}.backup") && File.ReadAllBytes($"{SaveFilePath}.backup") is byte[] BackupData && BackupData.Length > 0)
             {
-                if (Cryptography.IsPasswordLocked(BackupData) && MessageBox.Show("The existing backup file is password-locked, would you like to attempt to load it?", "Roblox Account Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                if (Cryptography.IsPasswordLocked(BackupData) && MessageBox.Show("The existing backup file is password-locked, would you like to attempt to load it?", "Flam's Account Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 {
                     if (File.Exists(SaveFilePath))
                     {
@@ -97,7 +97,7 @@ namespace RBX_Alt_Manager
                     return LoadAccounts();
                 }
 
-                if (MessageBox.Show("No accounts were loaded but there is a backup file, would you like to load the backup file?", "Roblox Account Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation) == DialogResult.Yes)
+                if (MessageBox.Show("No accounts were loaded but there is a backup file, would you like to load the backup file?", "Flam's Account Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation) == DialogResult.Yes)
                 {
                     try
                     {
@@ -114,7 +114,7 @@ namespace RBX_Alt_Manager
                             WasPlaintext = AccountsList != null;
                             SavingBlocked = false;
                         }
-                        catch { MessageBox.Show("Failed to load backup file!", "Roblox Account Manager", MessageBoxButtons.OKCancel, MessageBoxIcon.Error); }
+                        catch { MessageBox.Show("Failed to load backup file!", "Flam's Account Manager", MessageBoxButtons.OKCancel, MessageBoxIcon.Error); }
                     }
 
                     AccountsList ??= new List<Account>();

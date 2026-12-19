@@ -6,7 +6,7 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>RBX_Alt_Manager</RootNamespace>
     <AssemblyName>Roblox Account Manager</AssemblyName>
-    <ApplicationIcon>Resources\team_KX4_icon.ico</ApplicationIcon>
+    <ApplicationIcon>Resources\app_icon.ico</ApplicationIcon>
     <ApplicationManifest>app1.manifest</ApplicationManifest>
 
     <Platforms>x64</Platforms>
@@ -97,7 +97,7 @@
 
   <ItemGroup>
     <!-- Window icon. -->
-    <Resource Include="Resources\team_KX4_icon.ico" />
+    <Resource Include="Resources\app_icon.ico" />
 
     <!-- Files the app writes to disk on demand (log4.config on first run); read straight from the assembly so they are never held in memory. -->
     <None Remove="log4.config" />

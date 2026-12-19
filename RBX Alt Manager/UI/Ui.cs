@@ -137,7 +137,7 @@ namespace RBX_Alt_Manager.UI
                 if (_AppIcon == null)
                     try
                     {
-                        System.Windows.Media.Imaging.BitmapFrame Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Roblox Account Manager;component/Resources/team_KX4_icon.ico", UriKind.Absolute));
+                        System.Windows.Media.Imaging.BitmapFrame Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Roblox Account Manager;component/Resources/app_icon.ico", UriKind.Absolute));
 
                         Icon.Freeze();
 

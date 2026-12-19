@@ -29,7 +29,7 @@ namespace RBX_Alt_Manager.Classes
     {
         private const string RuntimeDownloadUrl = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
-        private static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox Account Manager", "WebView2");
+        private static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Flam's Account Manager", "WebView2");
         private static readonly Dictionary<string, Task<CoreWebView2Environment>> Environments = new Dictionary<string, Task<CoreWebView2Environment>>();
         private static readonly Lazy<BrowserConfig> Config = new Lazy<BrowserConfig>(LoadConfig);
 
@@ -181,7 +181,7 @@ namespace RBX_Alt_Manager.Classes
 
             if (!IsRuntimeAvailable(out _))
             {
-                if (MessageBox.Show("The Microsoft Edge WebView2 Runtime is required to open a browser window, and it was not found on this PC.\n\nOpen the download page now?", "Roblox Account Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                if (MessageBox.Show("The Microsoft Edge WebView2 Runtime is required to open a browser window, and it was not found on this PC.\n\nOpen the download page now?", "Flam's Account Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                     Utilities.OpenUrl(RuntimeDownloadUrl);
 
                 return;
@@ -198,7 +198,7 @@ namespace RBX_Alt_Manager.Classes
 
             Window = new Window
             {
-                Title = "Roblox Account Manager",
+                Title = "Flam's Account Manager",
                 Icon = Ui.AppIcon,
                 WindowStartupLocation = WindowStartupLocation.Manual,
                 Left = Position.X,
@@ -228,7 +228,7 @@ namespace RBX_Alt_Manager.Classes
 
             View.CoreWebView2.Settings.IsPasswordAutosaveEnabled = false;
             View.CoreWebView2.Settings.IsGeneralAutofillEnabled = false;
-            View.CoreWebView2.DocumentTitleChanged += (s, e) => { if (IsOpen) Window.Title = $"{View.CoreWebView2.DocumentTitle} - Roblox Account Manager"; };
+            View.CoreWebView2.DocumentTitleChanged += (s, e) => { if (IsOpen) Window.Title = $"{View.CoreWebView2.DocumentTitle} - Flam's Account Manager"; };
             View.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; if (IsOpen) View.CoreWebView2.Navigate(e.Uri); }; // keep popups inside the isolated profile
 
             if (ProxyCredential != null)

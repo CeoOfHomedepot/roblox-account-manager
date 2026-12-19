@@ -295,7 +295,7 @@ namespace RBX_Alt_Manager.UI
             Toggle(Launch, "Multi Roblox", "Allows more than one Roblox client to be open at the same time.", General, "EnableMultiRbx", On =>
             {
                 if (!AccountManager.Instance.UpdateMultiRoblox())
-                    MessageBox.Show("Roblox is currently running, multi roblox will not work if roblox is open.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show("Roblox is currently running, multi roblox will not work if roblox is open.", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             });
             Toggle(Launch, "Hide the multi Roblox alert", "Do not warn at start-up when Roblox is already open.", General, "HideRbxAlert");
 
@@ -555,7 +555,7 @@ namespace RBX_Alt_Manager.UI
             StackPanel Server = Section(Body, "Local web server", "Lets other programs on this PC control the account manager. The web server and its port need a restart to change.");
 
             Toggle(Server, "Enable the web server", null, Developer, "EnableWebServer",
-                On => MessageBox.Show("Roblox Account Manager must be restarted to enable this setting", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
+                On => MessageBox.Show("Flam's Account Manager must be restarted to enable this setting", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
             Number(Server, "Port", null, WebServer, "WebServerPort", 1, 65535, 7963);
 
             TextBox Password = null;
@@ -577,7 +577,7 @@ namespace RBX_Alt_Manager.UI
             Toggle(Server, "Allow LaunchAccount", null, WebServer, "AllowLaunchAccount");
             Toggle(Server, "Allow account modification methods", null, WebServer, "AllowAccountEditing");
             Toggle(Server, "Allow external connections", "Accept requests from other devices on your network, not just this PC.", WebServer, "AllowExternalConnections",
-                On => MessageBox.Show("Restart Roblox Account Manager to apply this.\n\nThe first time, Windows asks once for administrator permission to let the web server listen on its port; the app itself does not run as administrator.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
+                On => MessageBox.Show("Restart Flam's Account Manager to apply this.\n\nThe first time, Windows asks once for administrator permission to let the web server listen on its port; the app itself does not run as administrator.", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
         }
 
         #endregion

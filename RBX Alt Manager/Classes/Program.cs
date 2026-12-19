@@ -88,7 +88,7 @@ namespace RBX_Alt_Manager
 
             if (RunningFromTemp)
             {
-                MessageBox.Show("Roblox Account Manager must be extracted in order to function correctly!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Flam's Account Manager must be extracted in order to function correctly!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 Environment.Exit(1337);
             }
 
@@ -109,7 +109,7 @@ namespace RBX_Alt_Manager
 
             LiveLog.Attach(); // the Logs page
 
-            try { Logger.Info($"Roblox Account Manager {Updater.CurrentVersion} started"); } catch { }
+            try { Logger.Info($"Flam's Account Manager {Updater.CurrentVersion} started"); } catch { }
 
 #if !DEBUG
             bool OnlyInstance;
@@ -156,7 +156,7 @@ namespace RBX_Alt_Manager
                 Updater.InstallOnExit(); // a downloaded update goes in now that this copy is done
             }
             else
-                MessageBox.Show("Roblox Account Manager is already running!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Flam's Account Manager is already running!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
 #endif
         }
     }

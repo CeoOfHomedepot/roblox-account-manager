@@ -18,7 +18,7 @@ namespace RBX_Alt_Manager
     /// </summary>
     public static class MessageBox
     {
-        public const string DefaultCaption = "Roblox Account Manager";
+        public const string DefaultCaption = "Flam's Account Manager";
 
         public static DialogResult Show(string Text, string Caption = DefaultCaption, MessageBoxButtons Buttons = MessageBoxButtons.OK, MessageBoxIcon Icon = MessageBoxIcon.None) =>
             Show(Text, Caption, null, Buttons, Icon, false, out _);

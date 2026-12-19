@@ -21,7 +21,8 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>What Windows' "Uninstall" button starts the installed exe with.</summary>
         public const string UninstallFlag = "-uninstall";
 
-        private const string AppName = "Roblox Account Manager";
+        private const string AppName = "Roblox Account Manager"; // file and folder names: kept so updates and old installs keep working
+        private const string DisplayName = "Flam's Account Manager"; // what shortcuts and Windows' installed apps list show
         private const string ExeName = AppName + ".exe";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\RobloxAccountManager";
 
@@ -29,9 +30,14 @@ namespace RBX_Alt_Manager.Classes
 
         public static string InstallFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName);
 
-        private static string StartMenuShortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk");
+        private static string StartMenuShortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), DisplayName + ".lnk");
 
-        private static string DesktopShortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk");
+        private static string DesktopShortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), DisplayName + ".lnk");
+
+        // Shortcuts made before the rename.
+        private static string OldStartMenuShortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk");
+
+        private static string OldDesktopShortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk");
 
         /// <summary>
         /// Installs this copy and starts the installed one, if this copy is a fresh download. Runs first thing in Main.
@@ -105,17 +111,19 @@ namespace RBX_Alt_Manager.Classes
             string Exe = Environment.ProcessPath;
             string Folder = Path.GetDirectoryName(Exe);
 
-            if (!MessageBox.Ask($"Your accounts and settings are kept in {Folder}, so they are back if you install it again.", MessageBox.DefaultCaption, "Remove Roblox Account Manager from this PC?", "Remove", "Cancel"))
+            if (!MessageBox.Ask($"Your accounts and settings are kept in {Folder}, so they are back if you install it again.", MessageBox.DefaultCaption, $"Remove {DisplayName} from this PC?", "Remove", "Cancel"))
                 return true;
 
             if (IsRunning())
             {
-                MessageBox.Show("Roblox Account Manager is open. Close it, then try again.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show($"{DisplayName} is open. Close it, then try again.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return true;
             }
 
             try { File.Delete(StartMenuShortcut); } catch { }
             try { File.Delete(DesktopShortcut); } catch { }
+            try { File.Delete(OldStartMenuShortcut); } catch { }
+            try { File.Delete(OldDesktopShortcut); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
 
             // This exe cannot delete itself while it runs: a hidden command does it a moment after this process ends.
@@ -184,10 +192,10 @@ namespace RBX_Alt_Manager.Classes
             {
                 using (RegistryKey Key = Registry.CurrentUser.CreateSubKey(UninstallKey))
                 {
-                    Key.SetValue("DisplayName", AppName);
+                    Key.SetValue("DisplayName", DisplayName);
                     Key.SetValue("DisplayVersion", DisplayVersion);
                     Key.SetValue("DisplayIcon", Target);
-                    Key.SetValue("Publisher", AppName);
+                    Key.SetValue("Publisher", DisplayName);
                     Key.SetValue("InstallLocation", InstallFolder);
                     Key.SetValue("UninstallString", $"\"{Target}\" {UninstallFlag}");
                     Key.SetValue("NoModify", 1, RegistryValueKind.DWord);
@@ -202,8 +210,23 @@ namespace RBX_Alt_Manager.Classes
             try
             {
                 using (RegistryKey Key = Registry.CurrentUser.OpenSubKey(UninstallKey, true))
-                    if (Key != null && !string.Equals(Key.GetValue("DisplayVersion") as string, DisplayVersion)) Key.SetValue("DisplayVersion", DisplayVersion);
+                    if (Key != null)
+                    {
+                        if (!string.Equals(Key.GetValue("DisplayVersion") as string, DisplayVersion)) Key.SetValue("DisplayVersion", DisplayVersion);
+                        if (!string.Equals(Key.GetValue("DisplayName") as string, DisplayName)) Key.SetValue("DisplayName", DisplayName);
+                        if (!string.Equals(Key.GetValue("Publisher") as string, DisplayName)) Key.SetValue("Publisher", DisplayName);
+                    }
             }
+            catch { }
+
+            // Installs from before the rename: their shortcuts get the new name.
+            RenameShortcut(OldStartMenuShortcut, StartMenuShortcut);
+            RenameShortcut(OldDesktopShortcut, DesktopShortcut);
+        }
+
+        private static void RenameShortcut(string Old, string New)
+        {
+            try { if (File.Exists(Old) && !File.Exists(New)) File.Move(Old, New); }
             catch { }
         }
 
@@ -216,7 +239,7 @@ namespace RBX_Alt_Manager.Classes
                 Link.SetPath(Target);
                 Link.SetWorkingDirectory(InstallFolder); // the data files live in the working directory
                 Link.SetIconLocation(Target, 0);
-                Link.SetDescription(AppName);
+                Link.SetDescription(DisplayName);
 
                 ((IPersistFile)Link).Save(Path, true);
 

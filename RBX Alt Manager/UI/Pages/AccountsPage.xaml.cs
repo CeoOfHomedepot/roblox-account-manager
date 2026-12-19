@@ -1408,7 +1408,7 @@ namespace RBX_Alt_Manager.UI
             MessageBox.Show("Groups can be sorted by naming them a number then whatever you want.\nFor example: You can put Group Apple on top by naming it '001 Apple' or '1Apple'.\nThe numbers will be hidden from the name but will be correctly sorted depending on the number.\nAccounts can also be dragged into groups.\n\nClick a group's name in the list to collapse it to just its name. It stays collapsed, also after a restart, until you click it again.\n\nRight-click a group's name and choose Hide Group to move the whole group to the Hidden tab, for when you share your screen. Unhide it from there the same way.", "Groups", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void About_Click(object sender, RoutedEventArgs e) =>
-            MessageBox.Show("Roblox Account Manager created by ic3w0lf under the GNU GPLv3 license.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Flam's Account Manager, based on Roblox Account Manager by ic3w0lf, under the GNU GPLv3 license.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void OpenBrowser_Click(object sender, RoutedEventArgs e)
         {
