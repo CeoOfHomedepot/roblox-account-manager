@@ -1,0 +1,183 @@
+"""Shared pieces of the Account Control tests: a fake Nexus client, the web server caller, and pass/fail bookkeeping.
+
+The tests talk to a Debug build of the app that run-tests.ps1 starts on its own data folder and its own ports, so they
+never touch a real install. They need Python 3.10+ and `pip install websockets`."""
+import asyncio, hashlib, hmac, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+
+import websockets
+
+PORT = int(os.environ.get("RAM_TEST_PORT", "5299"))
+WEB = int(os.environ.get("RAM_TEST_WEB", "7999"))
+DIR = os.environ.get("RAM_TEST_DIR", ".")
+PHASE = int(os.environ.get("RAM_TEST_PHASE", "1"))
+PASSWORD = "test pass 99"
+
+SALT = "000102030405060708090a0b0c0d0e0f"  # this test install's ConnectionSalt, written into its settings by seed.py
+
+# What Nexus.lua sends: a key made from the web server password the slow way (NexusServer.ConnectionKey), never the password itself
+KEY = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode(), bytes.fromhex(SALT), 600000, 32).hex()
+
+try:
+    IDS = json.load(open(os.path.join(DIR, "ids.json")))
+except OSError:
+    IDS = {}
+
+_failed, _passed = [], 0
+
+
+def check(label, ok, got=None):
+    """Records one expectation. `got` is shown when it fails (and is handy to pass always)."""
+    global _passed
+    if ok:
+        _passed += 1
+        print(f"  ok    {label}")
+    else:
+        _failed.append(label)
+        print(f"  FAIL  {label}" + (f"\n        got: {got!r}" if got is not None else ""))
+    return ok
+
+
+def finish():
+    print(f"  {_passed} passed, {len(_failed)} failed")
+    sys.exit(1 if _failed else 0)
+
+
+def url(name, key=KEY, user_id=None, job=None, extra=""):
+    q = {"name": name, "id": IDS.get(name, 1) if user_id is None else user_id, "jobId": job or f"job-{name}"}
+    if key is not None:
+        q["key"] = key
+    return f"ws://127.0.0.1:{PORT}/Nexus?" + urllib.parse.urlencode(q) + extra
+
+
+class Client:
+    """One Roblox client running Nexus.lua, as far as Account Control can tell."""
+
+    def __init__(self, name, ping=True):
+        self.name, self.inbox, self.rid, self.pinging, self.ws = name, [], 0, ping, None
+
+    async def open(self):
+        self.ws = await websockets.connect(url(self.name), max_size=None)
+        await self.send("ping")  # in the instant of connecting, like Nexus.lua (this used to get clients dropped)
+        asyncio.create_task(self._pump())
+        asyncio.create_task(self._ping(self.ws))
+        return self
+
+    async def _pump(self):
+        try:
+            async for message in self.ws:
+                self.inbox.append(message)
+        except Exception:
+            pass
+
+    async def _ping(self, ws):
+        while self.ws is ws:
+            if self.pinging:
+                try:
+                    await ws.send(json.dumps({"Name": "ping"}))
+                except Exception:
+                    return
+            await asyncio.sleep(1)
+
+    async def send(self, name, **payload):
+        await self.ws.send(json.dumps({"Name": name, "Payload": payload}))
+
+    async def ask(self, name, **payload):
+        """Sends a request and returns its id straight away; `answer(id)` picks the reply up later."""
+        self.rid += 1
+        rid = str(self.rid)
+        await self.send(name, Id=rid, **payload)
+        return rid
+
+    def answer(self, rid):
+        for message in self.inbox:
+            if message.startswith("hive:reply "):
+                reply = json.loads(message[11:])
+                if reply["Id"] == rid:
+                    self.inbox.remove(message)
+                    reply.pop("Id")
+                    return reply
+        return None
+
+    async def req(self, name, timeout=8, **payload):
+        rid = await self.ask(name, **payload)
+        end = time.time() + timeout
+        while time.time() < end:
+            reply = self.answer(rid)
+            if reply is not None:
+                return reply
+            await asyncio.sleep(0.05)
+        return {"Ok": False, "Error": "NO ANSWER"}
+
+    def events(self, kind=None):
+        """Takes the hive:event messages (of one kind) out of the inbox."""
+        got, keep = [], []
+        for message in self.inbox:
+            event = json.loads(message[11:]) if message.startswith("hive:event ") else None
+            if event is not None and (kind is None or event["Event"] == kind):
+                got.append(event)
+            else:
+                keep.append(message)
+        self.inbox = keep
+        return got
+
+    def messages(self):
+        got = [json.loads(m[13:]) for m in self.inbox if m.startswith("hive:message ")]
+        self.inbox = [m for m in self.inbox if not m.startswith("hive:message ")]
+        return got
+
+    def take(self):
+        got, self.inbox = self.inbox, []
+        return got
+
+    async def close(self):
+        ws, self.ws = self.ws, None
+        if ws is not None:
+            await ws.close()
+
+    def cut(self):
+        """The connection drops with no goodbye, as when Roblox crashes."""
+        ws, self.ws = self.ws, None
+        ws.transport.abort()
+
+
+async def clients(*names):
+    made = [await Client(n).open() for n in names]
+    await asyncio.sleep(0.4)
+    return made
+
+
+async def shared(client):
+    """{shared account: who holds it ('' when free)} as this client is told."""
+    reply = await client.req("Hive.Accounts")
+    return {a["Name"]: a["LockedBy"] for a in reply.get("Accounts", []) if a["Shared"]}
+
+
+async def until(condition, seconds, step=0.3):
+    """Waits until the (async) condition is true. Returns how long it took, or None when it never was."""
+    start = time.time()
+    while time.time() - start < seconds:
+        if await condition():
+            return time.time() - start
+        await asyncio.sleep(step)
+    return None
+
+
+def api(method, password=PASSWORD, **query):
+    request = urllib.request.Request(f"http://localhost:{WEB}/{method}?" + urllib.parse.urlencode(query), headers={"X-RAM-Password": password})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, response.read().decode()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read().decode()
+
+
+def log():
+    try:
+        return open(os.path.join(DIR, "log.txt"), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return ""
+
+
+def run(main):
+    asyncio.run(main())
+    finish()

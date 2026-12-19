@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -28,8 +29,6 @@ namespace RBX_Alt_Manager.UI
     {
         private const string DefaultScript = "print(\"Hello World!\")\n\n-- This is not a built-in executor, only a proxy.\n-- Your own executor must be connected to this\n-- with Nexus (see the Help tab).";
 
-        private const string DocsUrl = "https://github.com/ic3w0lf22/Roblox-Account-Manager/blob/master/RBX%20Alt%20Manager/Nexus/NexusDocs.md";
-
         // A number box a script creates has no range, but stepping must not overflow.
         private const decimal ElementLimit = 1000000000000000000000000m;
 
@@ -43,16 +42,26 @@ namespace RBX_Alt_Manager.UI
         private WrapPanel ElementRow;
         private int ShownElements;
 
-        private ScrollViewer OutputScroller;
+        private ScrollViewer OutputScroller, ActivityScroller;
         private bool Listening, LoadingSettings, FillingBoxes;
-        private int RefreshPending;
+        private int RefreshPending, TeamPending;
+
+        // The Teamwork tab's lists. Their rows are updated in place, so a selection or an open menu survives a refresh.
+        private readonly ObservableCollection<TeamRow> TeamRows = new ObservableCollection<TeamRow>();
+        private readonly ObservableCollection<LineRow> LineRows = new ObservableCollection<LineRow>();
+        private readonly DispatcherTimer TeamTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
 
         public ControlPage()
         {
             InitializeComponent();
 
             AccountsView.ItemsSource = Rows;
+            TeamView.ItemsSource = TeamRows;
+            LineView.ItemsSource = LineRows;
             ScriptBox.Text = DefaultScript;
+
+            TeamTimer.Tick += (s, e) => { if (Tabs.SelectedItem == TeamworkTab) RefreshTeam(); }; // the times shown count up
+            Tabs.SelectionChanged += (s, e) => { if (ReferenceEquals(e.OriginalSource, Tabs) && Tabs.SelectedItem == TeamworkTab) RefreshTeam(); };
 
             SelectStartTab();
 
@@ -90,14 +99,21 @@ namespace RBX_Alt_Manager.UI
             NexusServer.RunningChanged += QueueStatus;
             NexusServer.Output.CollectionChanged += Output_Changed;
             NexusServer.Elements.CollectionChanged += Elements_Changed;
+            NexusServer.HiveChanged += QueueTeam;
+            NexusServer.Activity.CollectionChanged += Activity_Changed;
 
             OutputList.ItemsSource = NexusServer.Output; // only bound while the page is shown, so a hidden page does no work per logged line
+            ActivityList.ItemsSource = NexusServer.Activity;
+
+            TeamTimer.Start();
 
             LoadSettings();
             SyncRows();
             SyncElements();
             ShowStatus();
             ShowOutputHint();
+            ShowActivityHint();
+            RefreshTeam();
 
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => FindOutputScroller()?.ScrollToEnd()));
         }
@@ -112,7 +128,13 @@ namespace RBX_Alt_Manager.UI
             NexusServer.RunningChanged -= QueueStatus;
             NexusServer.Output.CollectionChanged -= Output_Changed;
             NexusServer.Elements.CollectionChanged -= Elements_Changed;
+            NexusServer.HiveChanged -= QueueTeam;
+            NexusServer.Activity.CollectionChanged -= Activity_Changed;
 
+            TeamTimer.Stop();
+
+            ActivityList.ItemsSource = null;
+            ActivityScroller = null;
             OutputList.ItemsSource = null;
             OutputScroller = null;
         }
@@ -124,6 +146,8 @@ namespace RBX_Alt_Manager.UI
         private void ShowStatus()
         {
             bool Running = NexusServer.Running;
+
+            LockedBanner.Visibility = NexusServer.HasPassword ? Visibility.Collapsed : Visibility.Visible; // read each time: the password is set on another page
 
             StatusDot.SetResourceReference(Shape.FillProperty, Running ? "SystemFillColorSuccessBrush" : "TextFillColorDisabledBrush");
             StartStopButton.Content = Running ? "Stop" : "Start";
@@ -243,6 +267,8 @@ namespace RBX_Alt_Manager.UI
         private void AccountsView_ContextMenuOpening(object sender, ContextMenuEventArgs e)
         {
             if (AccountsView.SelectedItems.Count == 0) e.Handled = true; // nothing to act on
+
+            ReleaseLockItem.IsEnabled = SelectedRows.Exists(Each => Each.LockedBy != null);
         }
 
         private void CheckAll_Click(object sender, RoutedEventArgs e) => SetTicked(Rows, CheckAllBox.IsChecked == true);
@@ -324,6 +350,8 @@ namespace RBX_Alt_Manager.UI
             FillingBoxes = true;
 
             AutoRelaunchBox.IsChecked = !Any ? false : Editing.Exists(Each => Each.AutoRelaunch != First.AutoRelaunch) ? (bool?)null : First.AutoRelaunch;
+            CanUseOthersBox.IsChecked = !Any ? false : Editing.Exists(Each => Each.CanUseOthers != First.CanUseOthers) ? (bool?)null : First.CanUseOthers;
+            SharedBox.IsChecked = !Any ? false : Editing.Exists(Each => Each.Shared != First.Shared) ? (bool?)null : First.Shared;
             PlaceIdBox.Text = LoadedPlaceId;
             JobIdBox.Text = LoadedJobId;
             AutoExecBox.Text = LoadedAutoExecute;
@@ -344,6 +372,32 @@ namespace RBX_Alt_Manager.UI
             foreach (ControlledAccount Each in Editing) Each.AutoRelaunch = Wanted;
 
             NexusServer.SaveAccounts();
+        }
+
+        // Turning either switch off takes effect within a couple of seconds: the server frees the locks it no longer allows.
+        private void CanUseOthers_Click(object sender, RoutedEventArgs e)
+        {
+            if (Editing.Count == 0 || !(CanUseOthersBox.IsChecked is bool Wanted)) return;
+
+            foreach (ControlledAccount Each in Editing) Each.CanUseOthers = Wanted;
+
+            NexusServer.SaveAccounts();
+        }
+
+        private void Shared_Click(object sender, RoutedEventArgs e)
+        {
+            if (Editing.Count == 0 || !(SharedBox.IsChecked is bool Wanted)) return;
+
+            foreach (ControlledAccount Each in Editing) Each.Shared = Wanted;
+
+            NexusServer.SaveAccounts();
+        }
+
+        private void ReleaseLock_Click(object sender, RoutedEventArgs e)
+        {
+            List<ControlledAccount> Picked = SelectedRows;
+
+            Task.Run(() => NexusServer.ForceRelease(Picked));
         }
 
         private void PlaceJob_LostFocus(object sender, KeyboardFocusChangedEventArgs e) => CommitPlaceAndJob();
@@ -613,12 +667,18 @@ namespace RBX_Alt_Manager.UI
             LoadingSettings = true;
 
             SaveOutputBox.IsChecked = Settings.Get<bool>("SaveOutput");
+            ShowMessagesBox.IsChecked = Settings.Get<bool>("ShowAccountMessages");
             StartOnLaunchBox.IsChecked = Settings.Get<bool>("StartOnLaunch");
             ExternalBox.IsChecked = Settings.Get<bool>("AllowExternalConnections");
             InternetCheckBox.IsChecked = Settings.Get<bool>("InternetCheck");
             UsePresenceBox.IsChecked = Settings.Get<bool>("UsePresence");
             AutoMinimizeBox.IsChecked = Settings.Get<bool>("AutoMinimizeEnabled");
             AutoCloseBox.IsChecked = Settings.Get<bool>("AutoCloseEnabled");
+
+            JoinTimeoutBox.Value = NexusServer.JoinTimeoutSeconds;
+            LaunchRetriesBox.Value = NexusServer.LaunchRetries;
+            LockGraceBox.Value = NexusServer.LockGraceSeconds;
+            LaunchesPerMinuteBox.Value = NexusServer.LaunchesPerMinute;
 
             PortBox.Value = NexusServer.Port;
             RelaunchDelayBox.Value = NexusServer.RelaunchDelay;
@@ -666,11 +726,228 @@ namespace RBX_Alt_Manager.UI
 
         #endregion
 
+        #region Teamwork
+
+        /// <summary>A row of the Teamwork tab's account list.</summary>
+        public sealed class TeamRow : System.ComponentModel.INotifyPropertyChanged
+        {
+            public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+            private string _Role, _State, _Holder, _Held, _Left;
+            private bool _IsOnline, _Locked;
+
+            public string Name { get; set; }
+            public string Role { get => _Role; set => Set(ref _Role, value, nameof(Role)); }
+            public string State { get => _State; set => Set(ref _State, value, nameof(State)); }
+            public string Holder { get => _Holder; set => Set(ref _Holder, value, nameof(Holder)); }
+            public string Held { get => _Held; set => Set(ref _Held, value, nameof(Held)); }
+            public string Left { get => _Left; set => Set(ref _Left, value, nameof(Left)); }
+            public bool IsOnline { get => _IsOnline; set { if (_IsOnline != value) { _IsOnline = value; PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsOnline))); } } }
+            public bool Locked { get => _Locked; set { if (_Locked != value) { _Locked = value; PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Locked))); } } }
+
+            private void Set(ref string Field, string Value, string Property)
+            {
+                if (Field == Value) return;
+
+                Field = Value;
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(Property));
+            }
+        }
+
+        /// <summary>A row of the Teamwork tab's waiting line.</summary>
+        public sealed class LineRow : System.ComponentModel.INotifyPropertyChanged
+        {
+            public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+            private int _Position;
+            private string _Waited;
+
+            public string Owner { get; set; }
+            public string Ticket { get; set; }
+            public string For { get; set; }
+            public string Kind { get; set; }
+            public int Position { get => _Position; set { if (_Position != value) { _Position = value; PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Position))); } } }
+            public string Waited { get => _Waited; set { if (_Waited != value) { _Waited = value; PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Waited))); } } }
+        }
+
+        // The server reports changes from any thread, sometimes many at once; one refresh covers a burst of them.
+        private void QueueTeam()
+        {
+            if (Interlocked.Exchange(ref TeamPending, 1) == 1) return;
+
+            Ui.Post(() =>
+            {
+                Interlocked.Exchange(ref TeamPending, 0);
+
+                RefreshTeam();
+            });
+        }
+
+        private void RefreshTeam()
+        {
+            if (!Listening) return;
+
+            NexusServer.HiveSnapshot(out List<HiveAccountInfo> Team, out List<HiveLineInfo> Waiting);
+
+            // Accounts: same order as the server's list, rows kept by name
+            for (int i = TeamRows.Count - 1; i >= 0; i--)
+                if (!Team.Exists(Each => Each.Name == TeamRows[i].Name))
+                    TeamRows.RemoveAt(i);
+
+            for (int i = 0; i < Team.Count; i++)
+            {
+                HiveAccountInfo Info = Team[i];
+                int At = -1;
+
+                for (int j = 0; j < TeamRows.Count; j++)
+                    if (TeamRows[j].Name == Info.Name) { At = j; break; }
+
+                if (At < 0) TeamRows.Insert(Math.Min(i, TeamRows.Count), new TeamRow { Name = Info.Name });
+                else if (At != i && i < TeamRows.Count) TeamRows.Move(At, i);
+
+                TeamRow Row = TeamRows[Math.Min(i, TeamRows.Count - 1)];
+
+                Row.Role = Info.Role;
+                Row.State = Info.State;
+                Row.Holder = Info.Holder;
+                Row.Held = Info.Held;
+                Row.Left = Info.Left;
+                Row.IsOnline = Info.Online;
+                Row.Locked = Info.Locked;
+            }
+
+            // The line: rows kept by who is waiting and for which request
+            for (int i = LineRows.Count - 1; i >= 0; i--)
+                if (!Waiting.Exists(Each => Each.Owner == LineRows[i].Owner && Each.Ticket == LineRows[i].Ticket))
+                    LineRows.RemoveAt(i);
+
+            for (int i = 0; i < Waiting.Count; i++)
+            {
+                HiveLineInfo Info = Waiting[i];
+                int At = -1;
+
+                for (int j = 0; j < LineRows.Count; j++)
+                    if (LineRows[j].Owner == Info.Owner && LineRows[j].Ticket == Info.Ticket) { At = j; break; }
+
+                if (At < 0) LineRows.Insert(Math.Min(i, LineRows.Count), new LineRow { Owner = Info.Owner, Ticket = Info.Ticket, For = Info.For, Kind = Info.Kind });
+                else if (At != i && i < LineRows.Count) LineRows.Move(At, i);
+
+                LineRow Row = LineRows[Math.Min(i, LineRows.Count - 1)];
+
+                Row.Position = Info.Position;
+                Row.Waited = Info.Waited;
+            }
+
+            TeamHint.Visibility = TeamRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            LineHint.Visibility = LineRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void TeamView_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            List<TeamRow> Picked = TeamView.SelectedItems.Cast<TeamRow>().ToList();
+
+            if (Picked.Count == 0) { e.Handled = true; return; } // nothing to act on
+
+            TeamReleaseItem.IsEnabled = Picked.Exists(Each => Each.Locked);
+        }
+
+        private void TeamRelease_Click(object sender, RoutedEventArgs e)
+        {
+            List<ControlledAccount> Picked = TeamView.SelectedItems.Cast<TeamRow>().Select(Each => NexusServer.Find(Each.Name)).Where(Each => Each != null).ToList();
+
+            Task.Run(() => NexusServer.ForceRelease(Picked));
+        }
+
+        private void LineView_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            if (LineView.SelectedItems.Count == 0) e.Handled = true; // nothing to act on
+        }
+
+        private void LineRemove_Click(object sender, RoutedEventArgs e)
+        {
+            List<LineRow> Picked = LineView.SelectedItems.Cast<LineRow>().ToList();
+
+            Task.Run(() =>
+            {
+                foreach (LineRow Each in Picked) NexusServer.RemoveFromLine(Each.Owner, Each.Ticket);
+            });
+        }
+
+        private void Announce_Click(object sender, RoutedEventArgs e) => Announce();
+
+        private void AnnounceBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter) return;
+
+            Announce();
+
+            e.Handled = true;
+        }
+
+        // Sends what was typed to the ticked accounts as a message from Account Control. It is text for their scripts, never code.
+        private void Announce()
+        {
+            string Text = AnnounceBox.Text;
+
+            if (string.IsNullOrWhiteSpace(Text)) return;
+
+            List<ControlledAccount> Ticked = Rows.Where(Each => Each.IsChecked).ToList();
+
+            if (!NexusServer.Running) { AnnounceState.Text = "Account Control is stopped, so nothing was sent."; return; }
+            if (Ticked.Count == 0) { AnnounceState.Text = "No account is ticked, so nothing was sent. Tick accounts in the list on the left."; return; }
+
+            int Sent = NexusServer.Announce(Text, Ticked);
+
+            AnnounceState.Text = Sent == 0 ? "None of the ticked accounts is connected, so nothing was sent."
+                : $"Sent to {Sent} of {Ticked.Count} ticked account{(Ticked.Count == 1 ? "" : "s")} at {DateTime.Now:HH:mm:ss}.";
+
+            if (Sent > 0) AnnounceBox.Clear();
+        }
+
+        private ScrollViewer FindActivityScroller() => ActivityScroller ?? (ActivityScroller = Ui.Descendants<ScrollViewer>(ActivityList).FirstOrDefault());
+
+        private void Activity_Changed(object sender, NotifyCollectionChangedEventArgs e)
+        {
+            ShowActivityHint();
+
+            if (e.Action != NotifyCollectionChangedAction.Add) return;
+
+            ScrollViewer Scroller = FindActivityScroller(); // null until the Teamwork tab has been opened
+
+            // Follow new lines only while the view is already at the bottom, so reading older lines is not interrupted. The
+            // scrolling waits until the list itself has taken the new line in: this runs while the collection is still changing.
+            if (Scroller != null && Scroller.VerticalOffset >= Scroller.ScrollableHeight - 24)
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(Scroller.ScrollToEnd));
+        }
+
+        private void ShowActivityHint() => ActivityHint.Visibility = NexusServer.Activity.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        private void ClearActivity_Click(object sender, RoutedEventArgs e) => NexusServer.Activity.Clear();
+
+        private void CopyActivity_Click(object sender, RoutedEventArgs e) => Ui.Copy(string.Join(Environment.NewLine, NexusServer.Activity));
+
+        private void CopyActivityLines_Click(object sender, RoutedEventArgs e)
+        {
+            List<string> Picked = ActivityList.SelectedItems.Cast<string>().ToList();
+
+            if (Picked.Count == 0) return;
+
+            Ui.Copy(string.Join(Environment.NewLine, NexusServer.Activity.Where(Picked.Contains))); // in the order shown, not the order clicked
+        }
+
+        #endregion
+
         #region Help
 
         private void NexusDownload_Click(object sender, RoutedEventArgs e)
         {
             string Target = System.IO.Path.Combine(Environment.CurrentDirectory, "Nexus.lua");
+
+            if (!NexusServer.HasPassword)
+            {
+                MessageBox.Show("Account Control is locked with the web server password. Set one (at least 6 characters) on the Settings page under Web server, then click \"Get Nexus.lua\" again.\n\nUntil then, every Roblox client is refused.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
             try
             {
@@ -688,16 +965,35 @@ namespace RBX_Alt_Manager.UI
 
         /// <summary>
         /// The whole Nexus.lua with this PC's port and Account Control key written in at the top. Nothing is downloaded when
-        /// it runs, so only the code shipped with this app ever runs in the Roblox clients.
+        /// it runs, so only the code shipped with this app ever runs in the Roblox clients. The key is made from the web
+        /// server password but is not that password, so reading this file does not open the Web API.
         /// </summary>
         private static string NexusScript() =>
             "-- Nexus.lua for Roblox Account Manager. Saved by \"Get Nexus.lua\"; keep it private, the key below lets a script control your accounts.\n" +
+            "-- The key is made from your web server password. If you change that password, click \"Get Nexus.lua\" again.\n" +
             "-- To use it on another PC, change localhost to this PC's address (and turn on external connections in Account Control).\n" +
             $"local RAM_NexusHost = 'localhost:{NexusServer.Port}'\n" +
             $"local RAM_NexusKey = '{NexusServer.ConnectionKey}'\n\n" +
             Properties.Resources.Nexus;
 
-        private void NexusDocs_Click(object sender, RoutedEventArgs e) => Utilities.OpenUrl(DocsUrl);
+        // The guide that ships inside this version, as a page in the browser. It is written next to the app each time, so it is never out of date.
+        private void NexusDocs_Click(object sender, RoutedEventArgs e)
+        {
+            string Target = System.IO.Path.Combine(Environment.CurrentDirectory, "NexusDocs.html");
+
+            try
+            {
+                File.WriteAllText(Target, NexusDocsPage.Build(Properties.Resources.NexusDocs), Encoding.UTF8);
+
+                Utilities.OpenUrl(Target);
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Failed to save the documentation: {x.Message}");
+
+                MessageBox.Show($"The documentation could not be saved to {Target}.\n\n{x.Message}", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
 
         #endregion
     }

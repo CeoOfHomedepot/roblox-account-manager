@@ -189,6 +189,281 @@ do -- Nexus
         self:Send('SetRelaunch', { Seconds = Seconds })
     end
 
+    -- Working with other accounts. An account needs "Can use other accounts" or "Other accounts can use it"
+    -- turned on in Account Control; without it every call below fails with a message saying so.
+
+    Nexus.AccountMessage = Signal.new()      -- (From, Content): another account sent this one a message
+    Nexus.Claimed = Signal.new()             -- (By): another account locked this one for itself
+    Nexus.Released = Signal.new()            -- (By, Reason): this account is free again
+    Nexus.LockLost = Signal.new()            -- (Account, Reason): an account this one held was taken away
+                                             --   (Reason 'it never joined': launched, but it did not connect in time)
+    Nexus.AccountConnected = Signal.new()    -- (Account, JobId): an account this one holds is in a game and connected
+    Nexus.AccountDisconnected = Signal.new() -- (Account): an account this one holds went away
+    Nexus.Queued = Signal.new()              -- (Position, For, Ticket): a Claim or Summon with Wait joined the line
+    Nexus.AccountReady = Signal.new()        -- (Account, Ready): an account this one holds called Nexus:SetReady
+    Nexus.Relaunching = Signal.new()         -- (Account, Reason, RetriesLeft): a launch failed or the account never joined,
+                                             --   and it is being launched again
+
+    -- The accounts this one holds that have said they are ready (Nexus:SetReady). Kept up to date from the events.
+    Nexus.ReadyAccounts = {}
+
+    Nexus.RequestTimeout = 15
+
+    local Pending, LastRequest = {}, 0 -- the scripts waiting for an answer, by request id
+
+    -- Request ids start with something of this script's own, so an answer meant for an earlier run of it (before a
+    -- teleport, say) can never be taken for the answer to one of this run's requests
+    local Session = HttpService:GenerateGUID(false):sub(1, 8)
+
+    Nexus.PendingRequests = Pending
+
+    -- Sends a command and waits for Account Control's answer. Returns the answer (a table with Ok and maybe Error).
+    function Nexus:Request(Command, Payload, Timeout)
+        Payload = Payload or {}
+
+        -- Account Control reads every value as text. A table (or anything else that is not plain) would make it drop the
+        -- whole request without a word, so say so here instead of waiting for an answer that never comes.
+        for Key, Value in pairs(Payload) do
+            local Kind = typeof(Value)
+
+            if Kind ~= 'string' and Kind ~= 'number' and Kind ~= 'boolean' then
+                return { Ok = false, Error = ('%s must be text or a number, got %s'):format(tostring(Key), Kind) }
+            end
+        end
+
+        LastRequest = LastRequest + 1
+
+        local Id, Thread = Session .. '-' .. LastRequest, coroutine.running()
+
+        Payload.Id = Id
+
+        Pending[Id] = Thread
+
+        local Sent, Error = pcall(self.Send, self, Command, Payload)
+
+        if not Sent then
+            Pending[Id] = nil
+
+            return { Ok = false, Error = tostring(Error) }
+        end
+
+        Timeout = Timeout or self.RequestTimeout
+
+        if Timeout ~= math.huge then -- math.huge: a request that waits in line is answered whenever its turn comes
+            task.delay(Timeout, function()
+                if Pending[Id] == Thread then
+                    Pending[Id] = nil
+
+                    pcall(task.spawn, Thread, { Ok = false, Error = 'Account Control did not answer in time' })
+                end
+            end)
+        end
+
+        return coroutine.yield()
+    end
+
+    -- Whatever is still waiting for an answer when the connection drops will never get one: Account Control takes a
+    -- disconnected account out of the line. So every waiting script gets nil and this reason instead of hanging.
+    Nexus.Disconnected:Connect(function()
+        for Id, Thread in pairs(Pending) do
+            Pending[Id] = nil
+
+            -- pcall: a script that was stopped while it waited cannot be resumed, and that must not keep the others waiting
+            pcall(task.spawn, Thread, { Ok = false, Error = 'Disconnected from Account Control' })
+        end
+    end)
+
+    -- After a reconnect Account Control has forgotten that this account said it was ready, so say it again
+    Nexus.Connected:Connect(function()
+        if Nexus.SaidReady then
+            pcall(function() Nexus:Send('Hive.Ready', { Ready = 'true' }) end)
+        end
+    end)
+
+    -- Sends a message to one account by name. The other account gets it from Nexus.AccountMessage.
+    function Nexus:SendTo(Account, Message)
+        local Answer = self:Request('Hive.Send', { To = Account, Content = tostring(Message) })
+
+        return Answer.Ok, Answer.Error
+    end
+
+    -- Sends a message to every other connected account that works with others. Returns how many got it.
+    function Nexus:Broadcast(Message)
+        local Answer = self:Request('Hive.Send', { To = '*', Content = tostring(Message) })
+
+        return Answer.Delivered or 0, Answer.Error
+    end
+
+    -- The accounts that work together: a list of { Name, UserId, Group, Alias, Description, Online, Ready, Joining,
+    -- JobId, Shared, CanUseOthers, LockedBy, HeldSeconds, SecondsLeft (-1: no limit), Mine, Free, Self }.
+    function Nexus:GetAccounts()
+        local Answer = self:Request('Hive.Accounts')
+
+        return Answer.Accounts or {}, Answer.Error
+    end
+
+    -- What to look for, as the payload of a request. Who is a username, or a table with any of Username, Group,
+    -- Alias, Description, Match (any of those four), All, Online, Seconds, Wait and Retries.
+    local function Wanted(Who, Options)
+        if typeof(Who) == 'table' then Who, Options = nil, Who end
+
+        Options = Options or {}
+
+        return {
+            Account = Who or Options.Username,
+            Group = Options.Group,
+            Alias = Options.Alias,
+            Description = Options.Description,
+            Match = Options.Match,
+            All = Options.All and 'true' or nil,
+            Online = Options.Online ~= nil and tostring(Options.Online) or nil,
+            Seconds = Options.Seconds and tostring(Options.Seconds) or nil,
+            Wait = Options.Wait and (Options.Wait == math.huge and 'true' or tostring(Options.Wait)) or nil,
+            Retries = Options.Retries and tostring(Options.Retries) or nil
+        }
+    end
+
+    -- How long to wait for the answer: a request that may wait in line has no limit of its own (or the launch limit)
+    local function Patience(Payload, Usual)
+        return Payload.Wait and math.huge or Usual
+    end
+
+    -- How long a launch may take before this script stops waiting for the answer: each extra try adds its own time
+    local function LaunchTime(Retries)
+        return 180 + 120 * math.clamp(tonumber(Retries) or 0, 0, 5)
+    end
+
+    -- Locks a free shared account for this one and returns its name, or nil and why not.
+    --   Nexus:Claim()                          any free shared account
+    --   Nexus:Claim('Name')                    that account
+    --   Nexus:Claim({ Group = 'Farmers' })     one whose group, alias or description fits; Match = 'text' looks in all
+    --                                          of them and the username. It fits when one of the things asked for fits,
+    --                                          or with All = true only when every one does.
+    -- Online = false only takes one that is not in a game, true only one that is. Seconds frees it by itself after
+    -- that long (claim it again by name to renew).
+    --
+    -- Wait = true: when every account that fits is in use, wait in line (first come, first served) until one is freed
+    -- and locked for this account. The call does not return until then. Wait = 30 gives up after 30 seconds.
+    -- Nexus.Queued fires when it joins the line; Nexus:LeaveQueue() from another thread makes it return nil.
+    function Nexus:Claim(Who, Options)
+        local Payload = Wanted(Who, Options)
+        local Answer = self:Request('Hive.Claim', Payload, Patience(Payload))
+
+        if Answer.Ok then return Answer.Account end
+
+        return nil, Answer.Error
+    end
+
+    -- Finds a free shared account the same way as Claim, locks it and launches it into a place (this account's own
+    -- place and server by default), in one step. One that is not in a game is taken first. Returns its name, or nil
+    -- and why not; if it cannot be launched it is freed again. Nexus.AccountConnected fires once it is in the game.
+    -- Options (or Who as a table) may hold Wait, as for Claim, and Retries: how many more times (0 to 5) the launch is
+    -- tried when it fails or the account never joins. Without Retries the number set in Account Control is used.
+    function Nexus:Summon(Who, PlaceId, JobId, Options)
+        local Payload = Wanted(Who, Options)
+
+        if not PlaceId then PlaceId, JobId = game.PlaceId, JobId or game.JobId end
+
+        Payload.PlaceId, Payload.JobId = tostring(PlaceId), JobId
+
+        local Answer = self:Request('Hive.Summon', Payload, Patience(Payload, LaunchTime(Payload.Retries)))
+
+        if Answer.Ok then return Answer.Account end
+
+        return nil, Answer.Error
+    end
+
+    -- Stops waiting in line: every waiting Claim and Summon of this account returns nil, 'You left the line.'
+    -- With a ticket (from Nexus.Queued) only that one. Returns how many left.
+    function Nexus:LeaveQueue(Ticket)
+        local Answer = self:Request('Hive.Leave', { Ticket = Ticket })
+
+        return Answer.Left or 0, Answer.Error
+    end
+
+    -- The line, oldest first: a list of { Position, Owner, For, Launch, Mine, Ticket, WaitedSeconds }.
+    function Nexus:GetQueue()
+        local Answer = self:Request('Hive.Queue')
+
+        return Answer.Waiting or {}, Answer.Error
+    end
+
+    -- Frees an account this one holds, or all of them with no name. A freed account's Roblox is closed.
+    function Nexus:Release(Account)
+        local Answer = self:Request('Hive.Release', { Account = Account })
+
+        if Account then self.ReadyAccounts[Account] = nil else table.clear(self.ReadyAccounts) end
+
+        return Answer.Ok, Answer.Error
+    end
+
+    -- Launches an account this one holds into a place (this one's own place and server by default).
+    -- Waits until Roblox has been started; Nexus.AccountConnected fires once it is in the game.
+    -- Retries: how many more times (0 to 5) it is tried when it fails or the account never joins.
+    function Nexus:Launch(Account, PlaceId, JobId, Retries)
+        if not PlaceId then PlaceId, JobId = game.PlaceId, JobId or game.JobId end
+
+        local Answer = self:Request('Hive.Launch', { Account = Account, PlaceId = tostring(PlaceId), JobId = JobId, Retries = Retries and tostring(Retries) or nil }, LaunchTime(Retries))
+
+        return Answer.Ok, Answer.Error
+    end
+
+    -- For the account that is being used: tells whoever holds it that its script is set up and ready to work
+    -- (or with false, that it is not any more). The holder gets Nexus.AccountReady, and Nexus:WaitUntilReady returns.
+    function Nexus:SetReady(Ready)
+        self.SaidReady = Ready ~= false -- remembered, so it can be said again after a reconnect
+
+        local Answer = self:Request('Hive.Ready', { Ready = Ready == false and 'false' or 'true' })
+
+        return Answer.Ok, Answer.Error
+    end
+
+    -- Waits until an account this one holds has said it is ready, for at most Seconds (120 by default).
+    -- Returns true, or false and why not: it was taken away, it is not yours, or the time ran out.
+    function Nexus:WaitUntilReady(Account, Seconds)
+        local Deadline = os.clock() + (Seconds or 120)
+        local Lost
+
+        local Watching = self.LockLost:Connect(function(Name, Reason)
+            if Name == Account then Lost = Reason or 'it was taken away' end
+        end)
+
+        -- It may have said so before this script started listening, so ask once
+        local Accounts, Error = self:GetAccounts()
+        local Mine = false
+
+        for _, Each in ipairs(Accounts) do
+            if Each.Name == Account then
+                Mine = Each.Mine
+
+                if Each.Mine and Each.Ready then self.ReadyAccounts[Account] = true end
+            end
+        end
+
+        if not Mine then
+            Watching:Disconnect()
+
+            return false, Error or ('You do not hold ' .. tostring(Account))
+        end
+
+        while not self.ReadyAccounts[Account] and not Lost and os.clock() < Deadline do
+            task.wait(0.25)
+        end
+
+        Watching:Disconnect()
+
+        if self.ReadyAccounts[Account] then return true end
+
+        return false, Lost or (tostring(Account) .. ' did not say it was ready in time')
+    end
+
+    -- Closes the Roblox of an account this one holds. It stays locked until it is released.
+    function Nexus:Close(Account)
+        local Answer = self:Request('Hive.Close', { Account = Account })
+
+        return Answer.Ok, Answer.Error
+    end
+
     function Nexus:WaitForMessage(Header, Message, Payload)
         if Message then
             task.defer(self.Send, self, Message, Payload)
@@ -231,14 +506,17 @@ do -- Nexus
 
             local Url = ('ws://%s/Nexus?name=%s&id=%s&jobId=%s'):format(Host, LocalPlayer.Name, LocalPlayer.UserId, game.JobId)
 
-            -- This PC's Account Control key, written into the file by "Get Nexus.lua"; needed to connect from another PC
+            -- This PC's Account Control key, written into the file by "Get Nexus.lua"; the manager refuses clients without it.
+            -- It is made from the web server password, so it changes when that password does.
             if RAM_NexusKey then
-                Url = Url .. '&key=' .. RAM_NexusKey
+                Url = Url .. '&key=' .. HttpService:UrlEncode(RAM_NexusKey)
             end
 
             local Success, Socket = pcall(WSConnect, Url)
 
             if not Success then task.wait(12) continue end
+
+            local Opened = os.clock()
 
             self.Socket = Socket
             self.IsConnected = true
@@ -263,6 +541,10 @@ do -- Nexus
 
                 task.wait(1)
             end
+
+            -- A connection that ends straight away was refused (an old key, a changed password, an account that is not in
+            -- Account Control). Trying again at once, over and over, would only hammer the manager.
+            if not self.Terminated and os.clock() - Opened < 5 then task.wait(12) end
         end
     end
 
@@ -315,6 +597,47 @@ do -- Nexus
 end
 
 do -- Default Commands
+    -- These three only ever come from Account Control itself; other accounts cannot send them
+    local Pending = Nexus.PendingRequests
+
+    Nexus:AddCommand('hive:reply', function(Message)
+        local Answer = HttpService:JSONDecode(Message)
+        local Thread = Answer.Id and Pending[Answer.Id]
+
+        if Thread then
+            Pending[Answer.Id] = nil
+
+            pcall(task.spawn, Thread, Answer)
+        end
+    end)
+
+    Nexus:AddCommand('hive:message', function(Message)
+        local Sent = HttpService:JSONDecode(Message)
+
+        Nexus.AccountMessage:Fire(Sent.From, Sent.Content)
+    end)
+
+    Nexus:AddCommand('hive:event', function(Message)
+        local Event = HttpService:JSONDecode(Message)
+
+        if Event.Event == 'Claimed' then Nexus.Claimed:Fire(Event.By)
+        elseif Event.Event == 'Released' then
+            Nexus.SaidReady = nil -- ready was for the account that held this one; the next one is told afresh
+            Nexus.Released:Fire(Event.By, Event.Reason)
+        elseif Event.Event == 'LockLost' then
+            Nexus.ReadyAccounts[Event.Account] = nil
+            Nexus.LockLost:Fire(Event.Account, Event.Reason)
+        elseif Event.Event == 'AccountConnected' then Nexus.AccountConnected:Fire(Event.Account, Event.JobId)
+        elseif Event.Event == 'AccountDisconnected' then
+            Nexus.ReadyAccounts[Event.Account] = nil -- it says so again once its script is set up again
+            Nexus.AccountDisconnected:Fire(Event.Account)
+        elseif Event.Event == 'AccountReady' then
+            Nexus.ReadyAccounts[Event.Account] = Event.Ready and true or nil
+            Nexus.AccountReady:Fire(Event.Account, Event.Ready)
+        elseif Event.Event == 'Relaunching' then Nexus.Relaunching:Fire(Event.Account, Event.Reason, Event.RetriesLeft)
+        elseif Event.Event == 'Queued' then Nexus.Queued:Fire(Event.Position, Event.For, Event.Ticket) end
+    end)
+
     Nexus:AddCommand('execute', function(Message)
         local Function, Error = loadstring(Message)
         

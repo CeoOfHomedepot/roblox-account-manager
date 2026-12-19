@@ -4,12 +4,11 @@ using System.ComponentModel;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
-using WebSocketSharp.Net.WebSockets;
 using static RBX_Alt_Manager.Program;
 
 namespace RBX_Alt_Manager.Nexus
 {
-    public class ControlledAccount : INotifyPropertyChanged
+    public partial class ControlledAccount : INotifyPropertyChanged
     {
         /// <summary>Raised when something the Account Control list shows changes. May come from any thread.</summary>
         public event PropertyChangedEventHandler PropertyChanged;
@@ -40,7 +39,7 @@ namespace RBX_Alt_Manager.Nexus
         public bool IsChecked { get => _IsChecked; set { _IsChecked = value; Changed(nameof(IsChecked)); } }
         public bool ClientCanReceive;
 
-        [JsonIgnore] public WebSocketContext Context;
+        [JsonIgnore] public NexusConnection Context;
 
         public ControlledAccount(Account account)
         {
@@ -50,22 +49,47 @@ namespace RBX_Alt_Manager.Nexus
             LastPing = DateTime.Now.AddSeconds(-20);
         }
 
-        public void Connect(WebSocketContext Context)
+        // Guards Status, Context and this account's entry in ContextList, so a connection that is going away can never
+        // take a newer one down with it, and two connections arriving together end with exactly one of them in place.
+        // Nothing else is locked while it is held.
+        private readonly object ConnectLock = new object();
+
+        public void Connect(NexusConnection Context)
         {
-            if (Status == AccountStatus.Online)
+            NexusConnection Old = null;
+            bool Replaced;
+
+            lock (ConnectLock)
             {
-                Logger.Warn($"{Username} was already connected, disconnecting...");
-                Disconnect();
+                Replaced = Status == AccountStatus.Online;
+
+                if (Replaced)
+                {
+                    Old = this.Context;
+
+                    if (Old != null) NexusServer.ContextList.TryRemove(Old, out _);
+                }
+
+                Status = AccountStatus.Online;
+                LastPing = DateTime.Now;
+                ClientCanReceive = false;
+
+                this.Context = Context;
+
+                NexusServer.ContextList[Context] = this;
             }
 
-            Status = AccountStatus.Online;
-            LastPing = DateTime.Now;
+            if (Replaced)
+            {
+                Logger.Warn($"{Username} was already connected; the newer connection takes its place");
 
-            this.Context = Context;
-
-            NexusServer.ContextList[Context] = this;
+                NexusServer.Left(this); // the script behind the older connection is gone: its owner hears it, its waiting requests leave the line
+                Old?.Close(); // otherwise the replaced client would stay connected with nothing listening to it
+            }
 
             Logger.Info($"{Username} has connected");
+
+            NexusServer.Joined(this); // also tells whoever holds this account that it is in the game
 
             if (!string.IsNullOrEmpty(AutoExecute))
                 Task.Run(async () =>
@@ -78,17 +102,41 @@ namespace RBX_Alt_Manager.Nexus
                 });
         }
 
-        public void Disconnect()
+        /// <summary>
+        /// The account's client went away. <paramref name="From"/> is the connection that ended: when a newer connection has
+        /// taken its place in the meantime, nothing happens. Without it (Account Control stopping) whatever is connected is dropped.
+        /// </summary>
+        public void Disconnect(NexusConnection From = null)
         {
+            lock (ConnectLock)
+            {
+                if (From != null && !ReferenceEquals(Context, From)) return;
+                if (Status == AccountStatus.Offline) return; // already handled; no second goodbye to its owner
+
+                Status = AccountStatus.Offline;
+                ClientCanReceive = false;
+
+                if (Context != null) NexusServer.ContextList.TryRemove(Context, out _);
+            }
+
             Logger.Info($"{Username} has disconnected");
 
-            Status = AccountStatus.Offline;
-            ClientCanReceive = false;
-
-            if (Context != null) NexusServer.ContextList.TryRemove(Context, out _);
+            NexusServer.Left(this); // tells whoever holds it, and takes its waiting requests out of the line: its script is gone
         }
 
-        public void HandleMessage(string Message)
+        /// <summary>Drops the account's connection, if it has one (it was removed from Account Control).</summary>
+        public void Kick()
+        {
+            NexusConnection Gone;
+
+            lock (ConnectLock) Gone = Context;
+
+            Disconnect();
+            Gone?.Close();
+        }
+
+        /// <param name="From">The connection the message came in on. Answers go back on it and nowhere else.</param>
+        public void HandleMessage(string Message, NexusConnection From = null)
         {
             if (string.IsNullOrEmpty(Message)) return;
 
@@ -108,6 +156,7 @@ namespace RBX_Alt_Manager.Nexus
                     LastPing = DateTime.Now;
                     ClientCanReceive = true;
                 }
+                else if (HandleHive(command, Value, From)) { }
                 else if (command.Name == "Log")
                     NexusServer.LogMessage(Value("Content"));
                 else if (command.Name == "GetText")
@@ -128,6 +177,8 @@ namespace RBX_Alt_Manager.Nexus
                     // One client may message the others, but not make them run code: only Account Control itself sends "execute"
                     if (IsExecute(Value("Content")))
                         NexusServer.LogRefusal($"{Username} tried to make every account run a script through Echo; that is not allowed.");
+                    else if (IsReserved(Value("Content")))
+                        NexusServer.LogRefusal($"{Username} tried to pass a message off as coming from Account Control through Echo; that is not allowed.");
                     else
                         NexusServer.EmitMessage(Value("Content"), true);
                 }
@@ -183,7 +234,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (Status == AccountStatus.Offline) return;
 
-            Context?.WebSocket.Send(Message);
+            Context?.Send(Message);
         }
     }
 }

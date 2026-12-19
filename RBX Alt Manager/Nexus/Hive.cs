@@ -1,0 +1,1642 @@
+using Newtonsoft.Json;
+using RBX_Alt_Manager.Classes;
+using RBX_Alt_Manager.UI;
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace RBX_Alt_Manager.Nexus
+{
+    // Accounts working together through Account Control: messages between accounts, and locks that let one account take
+    // another for itself, launch it and give it back. Account Control is the referee: it alone decides who holds a lock.
+    //
+    // Two switches per account, both off until the user turns them on:
+    //   CanUseOthers: may list, lock, launch and close the shared accounts.
+    //   Shared:       may be locked, launched and closed by those accounts.
+    // An account with either switch on can send messages to, and gets messages from, the others with a switch on.
+    public partial class ControlledAccount
+    {
+        private bool _CanUseOthers, _Shared, _Ready;
+        private string _LockedBy;
+
+        /// <summary>May list, lock, launch and close the accounts that are <see cref="Shared"/>.</summary>
+        public bool CanUseOthers { get => _CanUseOthers; set { _CanUseOthers = value; Changed(nameof(CanUseOthers)); NexusServer.Touch(); } }
+
+        /// <summary>May be locked, launched and closed by accounts that have <see cref="CanUseOthers"/>.</summary>
+        public bool Shared { get => _Shared; set { _Shared = value; Changed(nameof(Shared)); NexusServer.Touch(); } }
+
+        /// <summary>The account that holds this one's lock, or null. Change it only through <see cref="NexusServer"/>.</summary>
+        [JsonIgnore] public string LockedBy { get => _LockedBy; internal set { _LockedBy = value; Changed(nameof(LockedBy)); } }
+
+        /// <summary>Its own script said it is set up and ready to work (Nexus:SetReady). Cleared when it disconnects or is freed.</summary>
+        [JsonIgnore] public bool Ready { get => _Ready; internal set { _Ready = value; Changed(nameof(Ready)); } }
+
+        [JsonIgnore] internal DateTime? LockedSince;
+
+        /// <summary>When the lock runs out if its owner asked for a time limit.</summary>
+        [JsonIgnore] internal DateTime? LockExpires;
+
+        /// <summary>Since when the lock's owner has been disconnected; the lock is freed when that lasts too long.</summary>
+        [JsonIgnore] internal DateTime? LockOwnerGone;
+
+        /// <summary>
+        /// Whether the owner has been connected while holding the lock. A lock taken through the Web API for an account
+        /// that is not connected is not freed for "its owner disconnected" until that account has shown up once.
+        /// </summary>
+        [JsonIgnore] internal bool LockOwnerSeen;
+
+        /// <summary>Just freed and its Roblox is still being closed; nobody gets it until that is done.</summary>
+        [JsonIgnore] internal bool Closing;
+
+        /// <summary>A launch for its owner is under way right now. Nobody else gets it until that has finished.</summary>
+        [JsonIgnore] internal bool Launching;
+
+        /// <summary>When launching it for another account last failed. It is not handed out to be launched again for a short while.</summary>
+        [JsonIgnore] internal DateTime LaunchFailed;
+
+        /// <summary>
+        /// When it was launched for the account that holds it, until its client connects. If that does not happen within
+        /// <see cref="NexusServer.JoinTimeoutSeconds"/> it never joined: it is launched again while retries are left, otherwise freed.
+        /// </summary>
+        [JsonIgnore] internal DateTime? AwaitingJoin;
+
+        /// <summary>When its client last connected.</summary>
+        [JsonIgnore] internal DateTime LastJoined;
+
+        /// <summary>Where its owner last launched it, and how many more times that launch may be tried again.</summary>
+        [JsonIgnore] internal long LaunchPlace;
+        [JsonIgnore] internal string LaunchJob;
+        [JsonIgnore] internal int RetriesLeft;
+
+        [JsonIgnore] public bool InHive => CanUseOthers || Shared;
+
+        /// <summary>Handles a "Hive.*" command from this account's client. Returns false when the name is not one.</summary>
+        private bool HandleHive(Command command, Func<string, string> Value, NexusConnection From)
+        {
+            if (!command.Name.StartsWith("Hive.", StringComparison.Ordinal)) return false;
+
+            string Id = Value("Id");
+
+            // The answer goes back on the connection that asked, and nowhere else. An answer that comes late (a launch can
+            // take a while) must not reach a newer connection of the same account: after a teleport its script has started
+            // over, counts its requests from 1 again, and would take the old answer for one of its own.
+            NexusConnection Asker = From ?? Context;
+
+            void Reply(bool Ok, string Error = null, Dictionary<string, object> More = null)
+            {
+                if (string.IsNullOrEmpty(Id)) return; // the script did not ask for an answer
+
+                Dictionary<string, object> Answer = More ?? new Dictionary<string, object>();
+
+                Answer["Id"] = Id;
+                Answer["Ok"] = Ok;
+
+                if (Error != null) Answer["Error"] = Error;
+
+                try { Asker?.Send("hive:reply " + JsonConvert.SerializeObject(Answer)); }
+                catch (Exception x) { Program.Logger.Error($"Failed to answer {Username}: {x.Message}"); }
+            }
+
+            if (!InHive)
+            {
+                Reply(false, $"{Username} is not allowed to work with other accounts. Turn that on for it in Account Control.");
+                return true;
+            }
+
+            try { HandleHive(command, Value, Reply); }
+            catch (Exception x)
+            {
+                // Whatever went wrong, the script must get an answer: a request that waits has no time limit of its own
+                Program.Logger.Error($"Account Control: {Username}'s {command.Name} failed: {x}");
+                Reply(false, "Account Control could not handle that request.");
+            }
+
+            return true;
+        }
+
+        private void HandleHive(Command command, Func<string, string> Value, Action<bool, string, Dictionary<string, object>> Answer)
+        {
+            void Reply(bool Ok, string Error = null, Dictionary<string, object> More = null) => Answer(Ok, Error, More);
+
+            string Id = Value("Id");
+
+            switch (command.Name)
+            {
+                case "Hive.Send":
+                {
+                    string To = Value("To"), Content = Value("Content");
+
+                    if (string.IsNullOrEmpty(To) || Content == null) { Reply(false, "To and Content are needed."); break; }
+
+                    int Delivered = NexusServer.Deliver(this, To, Content);
+
+                    Reply(Delivered > 0, Delivered > 0 ? null : To == "*" ? "No other account is connected." : $"{To} is not connected, or not allowed to work with other accounts.", new Dictionary<string, object> { ["Delivered"] = Delivered });
+                    break;
+                }
+
+                case "Hive.Accounts":
+                    Reply(true, null, new Dictionary<string, object> { ["Accounts"] = NexusServer.Describe(this) });
+                    break;
+
+                case "Hive.Claim":
+                case "Hive.Summon": // Summon: find a free shared account that matches, lock it and launch it, in one step
+                {
+                    if (!CanUseOthers) { Reply(false, NotAllowed); break; }
+
+                    bool Launch = command.Name == "Hive.Summon";
+                    long Place = 0;
+
+                    if (Launch && (!long.TryParse(Value("PlaceId"), out Place) || Place <= 0)) { Reply(false, "PlaceId is needed."); break; }
+
+                    // Wait = true waits in line for as long as it takes, Wait = 30 for at most that many seconds
+                    string Wait = Value("Wait");
+                    double? WaitSeconds = bool.TryParse(Wait, out bool Forever) ? (Forever ? 0 : (double?)null)
+                        : double.TryParse(Wait, NumberStyles.Float, CultureInfo.InvariantCulture, out double Limit) && Limit > 0 ? Math.Min(Limit, MaxWaitSeconds) : (double?)null; // "inf" parses too, and is capped like any other
+
+                    NexusServer.Ask(new HiveRequest
+                    {
+                        Owner = this,
+                        Query = HiveQuery.From(Value),
+                        Online = bool.TryParse(Value("Online"), out bool WantOnline) ? WantOnline : (bool?)null,
+                        Seconds = ReadSeconds(Value("Seconds")),
+                        Launch = Launch,
+                        PlaceId = Place,
+                        JobId = Value("JobId") ?? string.Empty,
+                        Retries = NexusServer.ReadRetries(Value("Retries")),
+                        Ticket = Id,
+                        WaitSeconds = WaitSeconds,
+                        Reply = Reply,
+                    });
+
+                    break;
+                }
+
+                case "Hive.Leave": // stop waiting in line: every request of this account, or the one with this ticket
+                    Reply(true, null, new Dictionary<string, object> { ["Left"] = NexusServer.LeaveLine(this, Value("Ticket"), "You left the line.", true) });
+                    break;
+
+                case "Hive.Queue":
+                    Reply(true, null, new Dictionary<string, object> { ["Waiting"] = NexusServer.DescribeLine(this) });
+                    break;
+
+                case "Hive.Release":
+                {
+                    string Name = Value("Account");
+
+                    List<ControlledAccount> Freed = NexusServer.ReleaseHeldBy(this, Name);
+
+                    Reply(Freed.Count > 0 || string.IsNullOrEmpty(Name), Freed.Count > 0 || string.IsNullOrEmpty(Name) ? null : $"You do not hold {Name}.", new Dictionary<string, object> { ["Released"] = Freed.Select(Each => Each.Username).ToArray() });
+                    break;
+                }
+
+                case "Hive.Launch":
+                {
+                    ControlledAccount Target = NexusServer.Find(Value("Account"));
+
+                    if (Target == null || Target.LockedBy != Username) { Reply(false, $"You do not hold {Value("Account")}. Claim it first."); break; }
+                    if (!long.TryParse(Value("PlaceId"), out long Place) || Place <= 0) { Reply(false, "PlaceId is needed."); break; }
+
+                    int Wait = NexusServer.LaunchWait(this);
+
+                    if (Wait > 0) { Reply(false, NexusServer.TooFast(Wait), new Dictionary<string, object> { ["RetryIn"] = Wait }); break; }
+
+                    string Job = Value("JobId") ?? string.Empty;
+                    int Retries = NexusServer.ReadRetries(Value("Retries"));
+
+                    // A launch waits its turn behind the other launches scripts asked for, so answer when it is done instead of
+                    // holding up this client's messages. A failed launch keeps the lock here: the script claimed it itself and may try again.
+                    Task<string> Launching = NexusServer.LaunchClaimed(this, Target, Place, Job, false, Retries);
+
+                    Task.Run(async () =>
+                    {
+                        try
+                        {
+                            string Error = await Launching;
+
+                            Reply(Error == null, Error);
+                        }
+                        catch (Exception x)
+                        {
+                            Program.Logger.Error($"Account Control: {Username} could not launch {Target.Username}: {x}");
+                            Reply(false, x.Message);
+                        }
+                    });
+
+                    break;
+                }
+
+                case "Hive.Close":
+                {
+                    ControlledAccount Target = NexusServer.Find(Value("Account"));
+
+                    if (Target == null || Target.LockedBy != Username) { Reply(false, $"You do not hold {Value("Account")}. Claim it first."); break; }
+
+                    Task.Run(() =>
+                    {
+                        try
+                        {
+                            int Closed = NexusServer.CloseHeld(this, Target);
+
+                            Reply(Closed >= 0, Closed >= 0 ? null : $"You do not hold {Target.Username} any more.", new Dictionary<string, object> { ["Closed"] = Math.Max(0, Closed) });
+                        }
+                        catch (Exception x) { Reply(false, x.Message); }
+                    });
+
+                    break;
+                }
+
+                case "Hive.Ready": // this account tells whoever holds it that it is set up (or, with false, that it is not any more)
+                {
+                    bool Now = !bool.TryParse(Value("Ready"), out bool Said) || Said;
+
+                    NexusServer.SetReady(this, Now);
+
+                    Reply(true);
+                    break;
+                }
+
+                default:
+                    Reply(false, $"Unknown command {command.Name}.");
+                    break;
+            }
+        }
+
+        private const double MaxWaitSeconds = 7 * 24 * 60 * 60;
+
+        private static double ReadSeconds(string Text) =>
+            double.TryParse(Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double Asked) && Asked > 0 && !double.IsInfinity(Asked) ? Asked : 0;
+
+        private string NotAllowed => $"{Username} is not allowed to use other accounts. Turn that on for it in Account Control.";
+
+        /// <summary>Tells this account's client that something happened, as "hive:event {json}".</summary>
+        internal void SendEvent(string Event, Dictionary<string, object> Details = null)
+        {
+            Details ??= new Dictionary<string, object>();
+            Details["Event"] = Event;
+
+            try { SendMessage("hive:event " + JsonConvert.SerializeObject(Details)); }
+            catch (Exception x) { Program.Logger.Error($"Failed to tell {Username} about {Event}: {x.Message}"); }
+        }
+
+        /// <summary>Whether a message's first word is one of the names only Account Control itself may send ("hive:...").</summary>
+        private static bool IsReserved(string Message) => Message.TrimStart().StartsWith("hive:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Which account is wanted: by username, group, alias, description, or <see cref="Match"/> for any of those. An account
+    /// fits when it fits one of the things asked for, or with <see cref="All"/> every one of them. Names, groups and
+    /// aliases must be the whole text; a description only has to contain it. Capital letters never matter.
+    /// </summary>
+    public class HiveQuery
+    {
+        public string Username, Group, Alias, Description, Match;
+        public bool All;
+
+        /// <summary>Reads Account or Username, Group, Alias, Description, Match and All from a request's values.</summary>
+        public static HiveQuery From(Func<string, string> Value) => new HiveQuery
+        {
+            Username = Clean(Value("Account")) ?? Clean(Value("Username")),
+            Group = Clean(Value("Group")),
+            Alias = Clean(Value("Alias")),
+            Description = Clean(Value("Description")),
+            Match = Clean(Value("Match")),
+            All = bool.TryParse(Value("All"), out bool Every) && Every,
+        };
+
+        private static string Clean(string Text) => string.IsNullOrWhiteSpace(Text) ? null : Text.Trim();
+
+        public bool IsEmpty => Username == null && Group == null && Alias == null && Description == null && Match == null;
+
+        /// <summary>Only a username was asked for, so it is one particular account.</summary>
+        public bool ByName => Username != null && Group == null && Alias == null && Description == null && Match == null;
+
+        public bool Names(ControlledAccount Account) => ByName && Same(Account.Username, Username);
+
+        private static bool Same(string Have, string Want) => string.Equals(Have ?? "", Want, StringComparison.OrdinalIgnoreCase);
+
+        private static bool Has(string Have, string Want) => (Have ?? "").IndexOf(Want, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        // Groups may carry a number in front that only orders them ("2 Farmers"); the name without it fits as well
+        private static bool SameGroup(string Have, string Want) => Same(Have, Want) || Same((Have ?? "").TrimStart('0', '1', '2', '3', '4', '5', '6', '7', '8', '9').TrimStart(), Want);
+
+        public bool Matches(ControlledAccount Account)
+        {
+            if (IsEmpty) return true;
+
+            Account Linked = Account.LinkedAccount;
+            List<bool> Fits = new List<bool>();
+
+            if (Username != null) Fits.Add(Same(Account.Username, Username));
+            if (Group != null) Fits.Add(SameGroup(Linked?.Group, Group));
+            if (Alias != null) Fits.Add(Same(Linked?.Alias, Alias));
+            if (Description != null) Fits.Add(Has(Linked?.Description, Description));
+            if (Match != null) Fits.Add(Same(Account.Username, Match) || SameGroup(Linked?.Group, Match) || Same(Linked?.Alias, Match) || Has(Linked?.Description, Match));
+
+            return All ? Fits.TrueForAll(Fit => Fit) : Fits.Contains(true);
+        }
+
+        public override string ToString()
+        {
+            List<string> Parts = new List<string>();
+
+            if (Username != null) Parts.Add($"username \"{Username}\"");
+            if (Group != null) Parts.Add($"group \"{Group}\"");
+            if (Alias != null) Parts.Add($"alias \"{Alias}\"");
+            if (Description != null) Parts.Add($"description \"{Description}\"");
+            if (Match != null) Parts.Add($"\"{Match}\"");
+
+            return string.Join(All ? " and " : " or ", Parts);
+        }
+    }
+
+    /// <summary>One account asking for another: what it wants, whether it will wait in line for it, and how to answer it.</summary>
+    internal sealed class HiveRequest
+    {
+        public ControlledAccount Owner;
+        public HiveQuery Query;
+        public bool? Online;
+        public double Seconds;
+
+        /// <summary>Also launch it (a Summon) into <see cref="PlaceId"/> and <see cref="JobId"/>, trying again <see cref="Retries"/> times.</summary>
+        public bool Launch;
+        public long PlaceId;
+        public string JobId;
+        public int Retries;
+
+        /// <summary>The id of the client's request; it names this request when leaving the line.</summary>
+        public string Ticket;
+
+        /// <summary>Null: do not wait. 0: wait as long as it takes. Otherwise at most this many seconds.</summary>
+        public double? WaitSeconds;
+        public DateTime? GiveUpAt;
+        public readonly DateTime Since = DateTime.Now;
+
+        /// <summary>It did not ask to wait; it is only in line for the moment a just-freed account's Roblox takes to close.</summary>
+        public bool Briefly;
+
+        public Action<bool, string, Dictionary<string, object>> Reply;
+
+        public string What => Query.IsEmpty ? "any shared account" : Query.ToString();
+    }
+
+    /// <summary>One row of the Teamwork tab's account list.</summary>
+    public sealed class HiveAccountInfo
+    {
+        public string Name, Role, State, Holder, Held, Left;
+        public bool Online, Locked;
+    }
+
+    /// <summary>One row of the Teamwork tab's waiting line.</summary>
+    public sealed class HiveLineInfo
+    {
+        public int Position;
+        public string Owner, For, Kind, Waited, Ticket;
+    }
+
+    public static partial class NexusServer
+    {
+        /// <summary>
+        /// Guards every lock, the waiting line and the launch counts. Lock order: this one first, then <see cref="Accounts"/>'
+        /// lock inside it; never the other way round. Nothing slow happens inside it: messages to clients are queued, not sent.
+        /// </summary>
+        private static readonly object HiveLock = new object();
+
+        private static readonly string LocksFile = Path.Combine(Environment.CurrentDirectory, "AccountControlLocks.json");
+
+        private static System.Timers.Timer LockTimer;
+        private static DateTime LastSweep = DateTime.MaxValue; // guarded by HiveLock
+
+        #region Settings and what the interface shows
+
+        /// <summary>How long a lock survives its owner being disconnected (a teleport or rejoin reconnects well within it).</summary>
+        public static int LockGraceSeconds => Clamped("LockGraceSeconds", 60, 0, 3600);
+
+        /// <summary>How long a locked account that was launched has to connect before it counts as never joined. 0 turns this off.</summary>
+        public static int JoinTimeoutSeconds => Clamped("JoinTimeoutSeconds", 120, 0, 3600);
+
+        /// <summary>How many more times a launch for another account is tried when it fails or the account never joins, unless the script says otherwise.</summary>
+        public static int LaunchRetries => Clamped("LaunchRetries", 0, 0, MaxRetries);
+
+        /// <summary>How many launches one account may ask for per minute. 0 turns the limit off.</summary>
+        public static int LaunchesPerMinute => Clamped("LaunchesPerMinute", 6, 0, 120);
+
+        /// <summary>Whether messages between accounts are shown in the activity list.</summary>
+        public static bool ShowAccountMessages => Settings.Get<bool>("ShowAccountMessages");
+
+        public const int MaxRetries = 5;
+
+        private const int MaxLockSeconds = 24 * 60 * 60;
+        private const int RestoreGraceSeconds = 30;
+        private const int LaunchRetrySeconds = 60;
+        private const int RetryDelayMs = 5000;
+        private const int MaxActivityLines = 500;
+
+        /// <summary>Nexus.lua pings every second. An owner that is still connected but has been silent this long has frozen or crashed without closing its connection.</summary>
+        private const int SilentSeconds = 15;
+
+        /// <summary>A lock, the waiting line or a switch changed. May be raised on any thread, and often: listeners should only note it and refresh later.</summary>
+        public static event Action HiveChanged;
+
+        internal static void Touch()
+        {
+            try { HiveChanged?.Invoke(); }
+            catch (Exception x) { Program.Logger.Error($"Account Control: a listener failed: {x.Message}"); }
+        }
+
+        /// <summary>What the accounts did with each other, newest last, each line with its time. Only changed on the interface thread.</summary>
+        public static readonly ObservableCollection<string> Activity = new ObservableCollection<string>();
+
+        /// <summary>Adds a line to the activity list and the log file. Safe from any thread.</summary>
+        internal static void Note(string Message)
+        {
+            Program.Logger.Info($"Account Control: {Message}");
+
+            string Line = $"{DateTime.Now:HH:mm:ss}  {Message}";
+
+            Ui.Post(() =>
+            {
+                while (Activity.Count >= MaxActivityLines) Activity.RemoveAt(0);
+
+                Activity.Add(Line);
+            });
+        }
+
+        internal static int ReadRetries(string Text) =>
+            int.TryParse(Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int Asked) ? Math.Max(0, Math.Min(MaxRetries, Asked)) : LaunchRetries;
+
+        private static ControlledAccount[] Everyone()
+        {
+            lock (Accounts) return Accounts.ToArray();
+        }
+
+        // Connected and still pinging. A Roblox that crashed drops its connection; one that froze keeps it open but stops pinging.
+        private static bool IsAlive(ControlledAccount Owner, DateTime Now) => Owner.IsOnline && (Now - Owner.LastPing).TotalSeconds < SilentSeconds;
+
+        #endregion
+
+        #region Starting and stopping
+
+        /// <summary>Starts Roblox for an account. Returns "Success" or why not.</summary>
+        internal static readonly Func<Account, long, string, Task<string>> Launcher =
+#if DEBUG
+            // Debug builds only: lets a test decide how launches end, since test accounts cannot really sign in.
+            // RAM_TEST_FAKE_LAUNCH=1: every launch works. =fail: none does. =flaky: each account's first launch fails, later ones work.
+            FakeLauncher() ??
+#endif
+            GatedJoin;
+
+        private static readonly System.Threading.SemaphoreSlim LaunchGate = new System.Threading.SemaphoreSlim(1, 1);
+        private static DateTime LastLaunch = DateTime.MinValue; // only touched while holding LaunchGate
+
+        // Launches asked for by scripts, and auto relaunches, go one at a time and with the same pause between them as the
+        // app's own launches ("Launch delay" in Settings). Several accounts starting Roblox in the same second get in each
+        // other's way, and a line being served can grant several at once.
+        private static async Task<string> GatedJoin(Account Who, long Place, string Job)
+        {
+            await LaunchGate.WaitAsync();
+
+            try
+            {
+                int Pause = AccountManager.General.Exists("AccountJoinDelay") ? Math.Max(0, Math.Min(30, AccountManager.General.Get<int>("AccountJoinDelay"))) : 8;
+                TimeSpan Wait = LastLaunch.AddSeconds(Pause) - DateTime.Now;
+
+                if (Wait > TimeSpan.Zero && Wait.TotalSeconds <= 30) await Task.Delay(Wait);
+
+                LastLaunch = DateTime.Now;
+
+                return await Who.JoinServer(Place, Job);
+            }
+            finally { LaunchGate.Release(); }
+        }
+
+#if DEBUG
+        private static Func<Account, long, string, Task<string>> FakeLauncher()
+        {
+            string Mode = Environment.GetEnvironmentVariable("RAM_TEST_FAKE_LAUNCH");
+
+            if (string.IsNullOrEmpty(Mode)) return null;
+
+            HashSet<string> Tried = new HashSet<string>();
+
+            return (Who, Place, Job) =>
+            {
+                bool First;
+
+                lock (Tried) First = Tried.Add(Who.Username);
+
+                Program.Logger.Info($"TEST launch of {Who.Username} into {Place}");
+
+                return Task.FromResult(Mode == "fail" || (Mode == "flaky" && First) ? "ERROR: test launch failure" : "Success");
+            };
+        }
+#endif
+
+        private static void StartLocks()
+        {
+            lock (HiveLock) LastSweep = DateTime.Now;
+
+            RestoreLocks();
+
+            LockTimer = new System.Timers.Timer(2000) { AutoReset = true };
+            LockTimer.Elapsed += (s, e) => SweepLocks();
+            LockTimer.Start();
+
+            Touch();
+        }
+
+        // Account Control was stopped. The locks stay in the file, so starting again (or restarting the app) picks them up;
+        // each owner then has the usual grace period to connect again before its accounts are freed.
+        private static void StopLocks()
+        {
+            LockTimer?.Dispose();
+            LockTimer = null;
+
+            ControlledAccount[] All = Everyone();
+
+            lock (HiveLock)
+            {
+                foreach (ControlledAccount Each in All)
+                {
+                    if (Each.LockedBy != null) Clear(Each);
+
+                    Each.Ready = false;
+                }
+
+                foreach (HiveRequest Request in Line) Request.Reply(false, "Account Control was stopped.", null);
+
+                Line.Clear();
+                LaunchTimes.Clear();
+            }
+
+            Touch();
+        }
+
+        private sealed class SavedLock
+        {
+            public string Account, Owner;
+            public DateTime? Expires;
+            public DateTime Since;
+            public bool OwnerSeen = true; // false: locked through the web server for an owner that has never connected
+        }
+
+        private static readonly object LocksFileLock = new object();
+        private static string LocksToWrite;
+
+        // Call inside HiveLock. Only notes what to write; the file itself is written off this thread, newest state last,
+        // so a slow disk never holds the locks up. Not while Account Control is stopped: then the locks in memory are
+        // already cleared and the file is what remembers them for the next start.
+        private static void SaveLocks()
+        {
+            if (!Running) return;
+
+            List<SavedLock> Held = Everyone().Where(Each => Each.LockedBy != null)
+                .Select(Each => new SavedLock { Account = Each.Username, Owner = Each.LockedBy, Expires = Each.LockExpires, Since = Each.LockedSince ?? DateTime.Now, OwnerSeen = Each.LockOwnerSeen }).ToList();
+
+            System.Threading.Volatile.Write(ref LocksToWrite, JsonConvert.SerializeObject(Held));
+
+            Task.Run(() =>
+            {
+                lock (LocksFileLock)
+                {
+                    string Json = System.Threading.Interlocked.Exchange(ref LocksToWrite, null);
+
+                    if (Json == null) return; // a later save already wrote this state or a newer one
+
+                    try { File.WriteAllText(LocksFile, Json); }
+                    catch (Exception x) { Program.Logger.Error($"Account Control: could not save the locks: {x.Message}"); }
+                }
+            });
+        }
+
+        // The locks that were held when Account Control last ran. An owner counts as disconnected from now, so it has the
+        // grace period to come back; a lock whose accounts or switches are gone, or whose time ran out, is dropped.
+        private static void RestoreLocks()
+        {
+            List<SavedLock> Saved;
+
+            try
+            {
+                if (!File.Exists(LocksFile)) return;
+
+                Saved = JsonConvert.DeserializeObject<List<SavedLock>>(File.ReadAllText(LocksFile)) ?? new List<SavedLock>();
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Account Control: could not read the saved locks: {x.Message}");
+                return;
+            }
+
+            ControlledAccount[] All = Everyone();
+            DateTime Now = DateTime.Now;
+            int Restored = 0;
+
+            lock (HiveLock)
+            {
+                foreach (SavedLock Each in Saved)
+                {
+                    if (Each?.Account == null || Each.Owner == null) continue;
+
+                    ControlledAccount Target = All.FirstOrDefault(Other => Other.Username == Each.Account);
+                    ControlledAccount Owner = All.FirstOrDefault(Other => Other.Username == Each.Owner);
+
+                    if (Target == null || Owner == null || Target == Owner || !Target.Shared || !Owner.CanUseOthers || Target.LockedBy != null) continue;
+                    if (Each.Expires is DateTime Expires && Expires <= Now) continue;
+
+                    Target.LockedBy = Owner.Username;
+                    Target.LockedSince = Each.Since;
+                    Target.LockExpires = Each.Expires;
+                    Target.LockOwnerSeen = Each.OwnerSeen; // an owner that never connected still does not have to
+
+                    // The owner counts as away from now. Nexus.lua tries to connect again every 12 seconds, so however short
+                    // the grace period is set, a restored lock gets at least half a minute.
+                    Target.LockOwnerGone = Now.AddSeconds(Math.Max(0, RestoreGraceSeconds - LockGraceSeconds));
+
+                    Restored++;
+                }
+
+                SaveLocks();
+            }
+
+            if (Restored > 0) Note($"Picked up {Restored} lock{(Restored == 1 ? "" : "s")} from last time. Each owner has {Math.Max(RestoreGraceSeconds, LockGraceSeconds)} s to connect again.");
+        }
+
+        #endregion
+
+        #region Locks
+
+        // Call inside HiveLock.
+        private static void Clear(ControlledAccount Target)
+        {
+            Target.LockedBy = null;
+            Target.LockedSince = null;
+            Target.LockExpires = null;
+            Target.LockOwnerGone = null;
+            Target.LockOwnerSeen = false;
+            Target.AwaitingJoin = null;
+            Target.RetriesLeft = 0;
+            Target.Ready = false;
+        }
+
+        /// <summary>
+        /// Gives <paramref name="Owner"/> the lock on a shared account nobody holds that matches <paramref name="Query"/>
+        /// (any shared account when it is empty), connected or not as <paramref name="Online"/> asks. Returns null when it
+        /// worked, otherwise why not. Claiming an account you already hold by its name works and renews its time limit.
+        /// </summary>
+        public static string Claim(ControlledAccount Owner, HiveQuery Query, bool? Online, double Seconds, bool PreferOffline, out ControlledAccount Got) =>
+            Claim(Owner, Query, Online, Seconds, PreferOffline, out Got, out _);
+
+        /// <summary><paramref name="Busy"/>: it failed only because the accounts that fit are in use, so waiting in line can help.</summary>
+        public static string Claim(ControlledAccount Owner, HiveQuery Query, bool? Online, double Seconds, bool PreferOffline, out ControlledAccount Got, out bool Busy)
+        {
+            Got = null;
+            Busy = false;
+
+            ControlledAccount[] All = Everyone();
+
+            lock (HiveLock)
+            {
+                List<ControlledAccount> Matching = All.Where(Each => Each != Owner && Each.Shared && Query.Matches(Each) && (Online == null || Each.IsOnline == Online)).ToList();
+
+                if (Matching.Count == 0)
+                    return Query.Names(Owner) ? "An account cannot claim itself."
+                        : Query.IsEmpty ? "No shared account is free."
+                        : $"No shared account matches {Query}.";
+
+                Busy = true; // from here on there are accounts that fit; they are only not available right now
+
+                DateTime Now = DateTime.Now;
+
+                // For a launch (PreferOffline), one that just failed to launch is left alone for a while, so one broken
+                // account does not fail everybody waiting in line one after the other
+                IEnumerable<ControlledAccount> Free = Matching.Where(Each => Each.LockedBy == null && !Each.Closing && !Each.Launching && !(PreferOffline && (Now - Each.LaunchFailed).TotalSeconds < LaunchRetrySeconds));
+
+                if (PreferOffline) Free = Free.OrderBy(Each => Each.IsOnline); // one that is not in a game yet, when there is one
+
+                ControlledAccount Target = Free.FirstOrDefault();
+
+                // Asked for by name and already yours: the same lock, with a fresh time limit
+                if (Target == null && Query.ByName) Target = Matching.FirstOrDefault(Each => Each.LockedBy == Owner.Username);
+
+                if (Target == null)
+                {
+                    ControlledAccount Only = Matching.Count == 1 ? Matching[0] : null;
+
+                    return Query.IsEmpty ? "No shared account is free."
+                        : Only == null ? $"Every shared account that matches {Query} is in use."
+                        : Only.LockedBy != null ? $"{Only.Username} is in use by {Only.LockedBy}."
+                        : Only.Closing || Only.Launching ? $"{Only.Username} was just freed and its Roblox is still closing."
+                        : $"{Only.Username} failed to launch or join a moment ago; it can be launched again in {Math.Max(1, (int)Math.Ceiling(LaunchRetrySeconds - (Now - Only.LaunchFailed).TotalSeconds))} s.";
+                }
+
+                Busy = false;
+
+                bool Renewed = Target.LockedBy == Owner.Username;
+
+                Target.LockExpires = Seconds > 0 ? Now.AddSeconds(Math.Min(Seconds, MaxLockSeconds)) : (DateTime?)null;
+                Target.LockOwnerGone = null;
+                Target.LockOwnerSeen |= Owner.IsOnline;
+
+                if (!Renewed)
+                {
+                    Target.LockedBy = Owner.Username;
+                    Target.LockedSince = Now;
+                    Target.LockOwnerSeen = Owner.IsOnline;
+                    Target.AwaitingJoin = null;
+                    Target.RetriesLeft = 0;
+
+                    Note($"{Owner.Username} locked {Target.Username}.");
+                    Target.SendEvent("Claimed", new Dictionary<string, object> { ["By"] = Owner.Username });
+                }
+
+                SaveLocks();
+
+                Got = Target;
+            }
+
+            Touch();
+
+            return null;
+        }
+
+        /// <summary>Frees the named account if <paramref name="Owner"/> holds it, or everything it holds when no name is given.</summary>
+        public static List<ControlledAccount> ReleaseHeldBy(ControlledAccount Owner, string Name)
+        {
+            ControlledAccount[] All = Everyone();
+
+            List<ControlledAccount> Freed = new List<ControlledAccount>();
+
+            lock (HiveLock)
+                foreach (ControlledAccount Each in All)
+                    if (Each.LockedBy == Owner.Username && (string.IsNullOrEmpty(Name) || string.Equals(Each.Username, Name, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Free(Each, "released", false);
+                        Freed.Add(Each);
+                    }
+
+            return Freed;
+        }
+
+        /// <summary>Frees locks from Account Control itself (the user's "Release lock"). The owners are told they lost them.</summary>
+        public static void ForceRelease(IEnumerable<ControlledAccount> Targets)
+        {
+            lock (HiveLock)
+                foreach (ControlledAccount Each in Targets.ToList())
+                    if (Each.LockedBy != null)
+                        Free(Each, "released in Account Control", true);
+        }
+
+        // Call inside HiveLock. TellOwner: the owner did not ask for this, so it hears that it lost the account.
+        private static void Free(ControlledAccount Target, string Reason, bool TellOwner)
+        {
+            string OwnerName = Target.LockedBy;
+
+            if (OwnerName == null) return;
+
+            Clear(Target);
+            SaveLocks();
+
+            Note($"{Target.Username} is free again ({OwnerName}: {Reason}).");
+
+            Target.SendEvent("Released", new Dictionary<string, object> { ["By"] = OwnerName, ["Reason"] = Reason });
+
+            if (TellOwner) Find(OwnerName)?.SendEvent("LockLost", new Dictionary<string, object> { ["Account"] = Target.Username, ["Reason"] = Reason });
+
+            // A freed account does not stay in the game: its Roblox is closed, however the lock ended. Off this thread, since
+            // looking through the running Roblox clients takes a moment. Until that is done nobody gets the account, or
+            // closing it could hit the Roblox its next owner launches.
+            Target.Closing = true;
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    int Closed = await CloseClientFully(Target);
+
+                    if (Closed > 0) Program.Logger.Info($"Account Control: closed {Target.Username}'s Roblox because it was freed ({Reason})");
+                }
+                catch (Exception x) { Program.Logger.Error($"Account Control: could not close {Target.Username}'s Roblox after it was freed: {x}"); }
+                finally
+                {
+                    lock (HiveLock)
+                    {
+                        Target.Closing = false;
+
+                        ServeLine(); // whoever has waited longest for an account like this one gets it now
+                    }
+
+                    Touch();
+                }
+            });
+
+            Touch();
+        }
+
+        // Frees locks that ran out, whose owner stayed away, whose account never joined, or that the switches no longer allow.
+        private static void SweepLocks()
+        {
+            if (!Running) return;
+
+            try
+            {
+                ControlledAccount[] All = Everyone();
+
+                DateTime Now = DateTime.Now;
+                int Grace = LockGraceSeconds, JoinTimeout = JoinTimeoutSeconds;
+
+                lock (HiveLock)
+                {
+                    // After the PC slept or the app stalled, every client looks silent and every time limit looks passed,
+                    // though nothing went wrong. That sweep judges nobody: the pings are back by the next one. The time
+                    // the clocks missed is given back to the accounts that were waiting to join.
+                    TimeSpan Gap = Now - LastSweep;
+
+                    LastSweep = Now;
+
+                    if (Gap.TotalSeconds > 10 && Gap.TotalDays < 3650)
+                    {
+                        foreach (ControlledAccount Each in All)
+                        {
+                            if (Each.AwaitingJoin is DateTime Asked) Each.AwaitingJoin = Asked + Gap;
+                            if (Each.LockOwnerGone is DateTime Gone) Each.LockOwnerGone = Gone + Gap;
+                        }
+
+                        return;
+                    }
+
+                    foreach (ControlledAccount Each in All)
+                    {
+                        if (Each.LockedBy == null) continue;
+
+                        ControlledAccount Owner = All.FirstOrDefault(Other => Other.Username == Each.LockedBy);
+
+                        if (Owner == null || !Owner.CanUseOthers) Free(Each, "its owner may no longer use other accounts", true);
+                        else if (!Each.Shared) Free(Each, "it is no longer shared", true);
+                        else if (Each.LockExpires is DateTime Expires && Expires <= Now) Free(Each, "its time ran out", true);
+                        else if (JoinTimeout > 0 && !Each.Launching && Each.AwaitingJoin is DateTime Launched && (Now - Launched).TotalSeconds >= JoinTimeout)
+                        {
+                            // Roblox was started but the account never connected (crashed while loading, a full server, stuck, or its
+                            // executor did not run Nexus.lua). While retries are left it is launched again; otherwise freeing it
+                            // closes that Roblox and hands the account to the next in line.
+                            Each.AwaitingJoin = null;
+
+                            if (Each.RetriesLeft > 0 && Each.LaunchPlace > 0)
+                            {
+                                Each.RetriesLeft--;
+
+                                Relaunch(Owner, Each, "it never joined");
+                            }
+                            else
+                            {
+                                Each.LaunchFailed = Now; // not straight back out for another launch
+                                Free(Each, "it never joined", true);
+                            }
+                        }
+                        else if (IsAlive(Owner, Now)) { Each.LockOwnerGone = null; Each.LockOwnerSeen = true; }
+                        else if (!Each.LockOwnerSeen) continue;
+                        else if (Each.LockOwnerGone == null) Each.LockOwnerGone = Now;
+                        else if ((Now - Each.LockOwnerGone.Value).TotalSeconds >= Grace) Free(Each, Owner.IsOnline ? "its owner stopped responding" : "its owner disconnected", Owner.IsOnline);
+                    }
+
+                    // Also here, not only when an account is freed: an account can become available by being shared, by joining
+                    // or leaving a game, or because its owner may launch again
+                    ServeLine(true);
+                }
+            }
+            catch (Exception x) { Program.Logger.Error($"Account Control: checking locks failed: {x}"); }
+        }
+
+        /// <summary>Removed accounts lose their locks, and the accounts they held are freed, straight away.</summary>
+        private static void DropLocksOf(IEnumerable<ControlledAccount> Removed)
+        {
+            ControlledAccount[] All = Everyone();
+
+            lock (HiveLock)
+            {
+                foreach (ControlledAccount Gone in Removed)
+                {
+                    // Freed like any other: its owner hears it, and its Roblox is closed
+                    if (Gone.LockedBy != null) Free(Gone, "it was removed from Account Control", true);
+
+                    foreach (HiveRequest Request in Line.Where(Each => Each.Owner == Gone).ToList())
+                    {
+                        Line.Remove(Request);
+                        Request.Reply(false, "This account was removed from Account Control.", new Dictionary<string, object> { ["Left"] = true });
+                    }
+
+                    foreach (ControlledAccount Each in All)
+                        if (Each.LockedBy == Gone.Username)
+                            Free(Each, "its owner was removed from Account Control", false);
+                }
+
+                SaveLocks();
+            }
+
+            Touch();
+        }
+
+        /// <summary>The account's client connected: it is not waiting to join any more.</summary>
+        internal static void Joined(ControlledAccount Account)
+        {
+            lock (HiveLock)
+            {
+                Account.AwaitingJoin = null;
+                Account.LastJoined = DateTime.Now;
+            }
+
+            TellOwner(Account, "AccountConnected");
+            Touch();
+        }
+
+        /// <summary>The account's client went away: it is not ready any more, and no script of it is waiting in line.</summary>
+        internal static void Left(ControlledAccount Account)
+        {
+            lock (HiveLock) Account.Ready = false;
+
+            LeaveLine(Account, null, null, false);
+            TellOwner(Account, "AccountDisconnected");
+            Touch();
+        }
+
+        /// <summary>An account says whether it is set up and ready to work; whoever holds it hears about it.</summary>
+        internal static void SetReady(ControlledAccount Account, bool Ready)
+        {
+            lock (HiveLock)
+            {
+                if (Account.Ready == Ready) return;
+
+                Account.Ready = Ready;
+            }
+
+            if (Ready) Note($"{Account.Username} is ready.");
+
+            TellOwner(Account, "AccountReady", new Dictionary<string, object> { ["Ready"] = Ready });
+            Touch();
+        }
+
+        /// <summary>Something happened to a locked account: its owner hears about it.</summary>
+        internal static void TellOwner(ControlledAccount Target, string Event, Dictionary<string, object> More = null)
+        {
+            string OwnerName = Target.LockedBy;
+
+            if (OwnerName == null) return;
+
+            Dictionary<string, object> Details = More ?? new Dictionary<string, object>();
+
+            Details["Account"] = Target.Username;
+            Details["JobId"] = Target.InGameJobId ?? "";
+
+            Find(OwnerName)?.SendEvent(Event, Details);
+        }
+
+        #endregion
+
+        #region Launching
+
+        // When each account asked for a launch in the last minute. Guarded by HiveLock.
+        private static readonly Dictionary<string, Queue<DateTime>> LaunchTimes = new Dictionary<string, Queue<DateTime>>();
+
+        /// <summary>How many seconds this account must wait before it may launch another account (0: it may now).</summary>
+        public static int LaunchWait(ControlledAccount Owner)
+        {
+            int Limit = LaunchesPerMinute;
+
+            if (Limit <= 0) return 0;
+
+            lock (HiveLock)
+            {
+                if (!LaunchTimes.TryGetValue(Owner.Username, out Queue<DateTime> Times)) return 0;
+
+                DateTime Now = DateTime.Now;
+
+                while (Times.Count > 0 && (Now - Times.Peek()).TotalSeconds >= 60) Times.Dequeue();
+
+                return Times.Count < Limit ? 0 : Math.Max(1, (int)Math.Ceiling(60 - (Now - Times.Peek()).TotalSeconds));
+            }
+        }
+
+        internal static string TooFast(int Seconds) => $"Too many launches in the last minute (the limit is {LaunchesPerMinute}, in Account Control's Teamwork tab). Try again in {Seconds} s.";
+
+        // Call inside HiveLock.
+        private static void CountLaunch(ControlledAccount Owner)
+        {
+            if (!LaunchTimes.TryGetValue(Owner.Username, out Queue<DateTime> Times)) LaunchTimes[Owner.Username] = Times = new Queue<DateTime>();
+
+            Times.Enqueue(DateTime.Now);
+
+            while (Times.Count > 240) Times.Dequeue();
+        }
+
+        /// <summary>
+        /// Launches an account <paramref name="Owner"/> holds, trying again up to <paramref name="Retries"/> times when it
+        /// fails. When it still fails the account is freed again, unless <paramref name="FreeOnFailure"/> is false. When
+        /// it works, the account has <see cref="JoinTimeoutSeconds"/> to connect. Returns the error, or null.
+        /// The launch is counted and marked as under way before this returns, so two launches of one account never run side by side.
+        /// </summary>
+        public static Task<string> LaunchClaimed(ControlledAccount Owner, ControlledAccount Target, long PlaceId, string JobId, bool FreeOnFailure = true, int Retries = 0)
+        {
+            lock (HiveLock)
+            {
+                if (Target.LockedBy != Owner.Username) return Task.FromResult($"You do not hold {Target.Username} any more.");
+                if (Target.Launching) return Task.FromResult($"{Target.Username} is already being launched.");
+
+                Target.Launching = true;
+                Target.LaunchPlace = PlaceId;
+                Target.LaunchJob = JobId ?? string.Empty;
+                Target.RetriesLeft = Math.Max(0, Math.Min(MaxRetries, Retries));
+                Target.AwaitingJoin = null;
+
+                CountLaunch(Owner);
+            }
+
+            return Task.Run(() => RunLaunch(Owner, Target, FreeOnFailure));
+        }
+
+        // The account never joined and has retries left: close what is left of its Roblox and launch it again. Call inside
+        // HiveLock, with the retry already taken off.
+        private static void Relaunch(ControlledAccount Owner, ControlledAccount Target, string Reason)
+        {
+            Target.Launching = true;
+
+            CountLaunch(Owner);
+
+            Note($"{Target.Username} is launched again for {Owner.Username} ({Reason}; {Target.RetriesLeft} more tr{(Target.RetriesLeft == 1 ? "y" : "ies")} left).");
+            Owner.SendEvent("Relaunching", new Dictionary<string, object> { ["Account"] = Target.Username, ["Reason"] = Reason, ["RetriesLeft"] = Target.RetriesLeft });
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    await CloseClientFully(Target);
+
+                    await RunLaunch(Owner, Target, true);
+                }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Account Control: launching {Target.Username} again failed: {x}");
+
+                    lock (HiveLock)
+                    {
+                        Target.Launching = false;
+                        ServeLine();
+                    }
+                }
+            });
+        }
+
+        // The caller has set Target.Launching and counted the first launch. Launching is cleared on every way out, also
+        // when something unexpected throws: an account left marked as launching could never be claimed or launched again.
+        private static async Task<string> RunLaunch(ControlledAccount Owner, ControlledAccount Target, bool FreeOnFailure)
+        {
+            try { return await RunLaunchSteps(Owner, Target, FreeOnFailure); }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Account Control: launching {Target.Username} for {Owner.Username} failed unexpectedly: {x}");
+
+                lock (HiveLock)
+                {
+                    Target.Launching = false;
+                    ServeLine();
+                }
+
+                Touch();
+
+                return $"{Target.Username}: {x.Message}";
+            }
+        }
+
+        private static async Task<string> RunLaunchSteps(ControlledAccount Owner, ControlledAccount Target, bool FreeOnFailure)
+        {
+            bool Counted = true;
+
+            while (true)
+            {
+                long Place;
+                string Job;
+
+                lock (HiveLock)
+                {
+                    if (Target.LockedBy != Owner.Username)
+                    {
+                        Target.Launching = false;
+                        ServeLine();
+
+                        return $"{Target.Username} was freed before it could be launched.";
+                    }
+
+                    Place = Target.LaunchPlace;
+                    Job = Target.LaunchJob;
+
+                    if (!Counted) CountLaunch(Owner);
+
+                    Counted = false;
+                }
+
+                Note($"{Owner.Username} is launching {Target.Username} into {Place}{(string.IsNullOrEmpty(Job) ? "" : " (" + Job + ")")}.");
+                Touch();
+
+                DateTime Started = DateTime.Now;
+                string Result;
+
+                try { Result = await Launcher(Target.LinkedAccount, Place, Job ?? string.Empty); }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Account Control: launching {Target.Username} for {Owner.Username} failed: {x}");
+                    Result = x.Message;
+                }
+
+                bool Stray = false, Retry = false;
+                int Left = 0;
+
+                lock (HiveLock)
+                {
+                    if (Target.LockedBy != Owner.Username)
+                    {
+                        // Freed while the launch was under way, so the Roblox that launch started belongs to nobody.
+                        // Launching stays set until it is closed, so the next owner cannot get the account before that.
+                        Stray = true;
+                    }
+                    else if (Result == "Success")
+                    {
+                        Target.Launching = false;
+                        Target.LastPing = DateTime.Now; // gives auto relaunch its usual wait before it looks at this account
+
+                        // From now on it has to connect in time, unless it already did while the launch was finishing. Counted
+                        // from here, after the launch, so waiting behind other launches does not use the time up.
+                        if (Target.LastJoined < Started) Target.AwaitingJoin = DateTime.Now;
+                    }
+                    else if (Target.RetriesLeft > 0)
+                    {
+                        Target.RetriesLeft--;
+                        Left = Target.RetriesLeft;
+                        Retry = true;
+                    }
+                    else
+                    {
+                        Target.Launching = false;
+                        Target.LaunchFailed = DateTime.Now;
+
+                        if (FreeOnFailure) Free(Target, "it could not be launched", true);
+                    }
+                }
+
+                Touch();
+
+                if (Stray)
+                {
+                    // Not when Account Control was stopped in the middle: then the lock was not given up (it is still in the
+                    // file for the next start), and the Roblox that was just started is left running
+                    if (Running)
+                        try { await CloseClientFully(Target); }
+                        catch (Exception x) { Program.Logger.Error($"Account Control: could not close {Target.Username}'s Roblox: {x.Message}"); }
+
+                    lock (HiveLock)
+                    {
+                        Target.Launching = false;
+                        ServeLine();
+                    }
+
+                    Touch();
+
+                    return $"{Target.Username} was freed while it was being launched.";
+                }
+
+                if (Result == "Success") return null;
+                if (!Retry) return $"{Target.Username}: {Result}";
+
+                Note($"Launching {Target.Username} failed ({FirstLine(Result)}); trying again in {RetryDelayMs / 1000} s, {Left} more tr{(Left == 1 ? "y" : "ies")} left.");
+                Owner.SendEvent("Relaunching", new Dictionary<string, object> { ["Account"] = Target.Username, ["Reason"] = Result, ["RetriesLeft"] = Left });
+
+                await Task.Delay(RetryDelayMs);
+            }
+        }
+
+        private static string FirstLine(string Text)
+        {
+            Text ??= string.Empty;
+
+            int Break = Text.IndexOf('\n');
+
+            return Break >= 0 ? Text.Substring(0, Break).Trim() : Text;
+        }
+
+        /// <summary>Closes the Roblox of an account <paramref name="Owner"/> holds. Returns how many were closed, or -1 when it does not hold it.</summary>
+        public static int CloseHeld(ControlledAccount Owner, ControlledAccount Target)
+        {
+            lock (HiveLock)
+            {
+                if (Target.LockedBy != Owner.Username) return -1;
+
+                Target.AwaitingJoin = null; // closed on purpose, so it is not "never joined"
+                Target.RetriesLeft = 0;
+            }
+
+            Note($"{Owner.Username} closed {Target.Username}'s Roblox.");
+
+            return CloseClientFully(Target).GetAwaiter().GetResult(); // called off the connection's thread, so waiting here holds nothing up
+        }
+
+        /// <summary>Closes the Roblox client(s) that were launched for this account. Returns how many were closed.</summary>
+        public static int CloseClient(ControlledAccount Target)
+        {
+            string Tracker = Target.LinkedAccount?.BrowserTrackerID;
+            int Closed = 0;
+
+            if (string.IsNullOrEmpty(Tracker)) return 0;
+
+            foreach (string Name in ClientProcessNames)
+                foreach (Process Client in Process.GetProcessesByName(Name))
+                    using (Client)
+                        try
+                        {
+                            if (RobloxCommandLine.GetTrackerId(Client.GetCommandLine()) != Tracker) continue;
+
+                            Client.Kill();
+                            Closed++;
+                        }
+                        catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception || x is NotSupportedException) { } // already closing, or not ours to read
+
+            return Closed;
+        }
+
+        // The game itself, and the launcher that starts it: both carry the launch id of the account they were started for
+        private static readonly string[] ClientProcessNames = { "RobloxPlayerBeta", "RobloxPlayerLauncher" };
+
+        /// <summary>
+        /// <see cref="CloseClient"/>, then once more a moment later. A Roblox that was only just started may not exist yet,
+        /// or still be its launcher, the first time; the account is only handed on after the second look.
+        /// </summary>
+        public static async Task<int> CloseClientFully(ControlledAccount Target)
+        {
+            int Closed = CloseClient(Target);
+
+            await Task.Delay(1500);
+
+            return Closed + CloseClient(Target);
+        }
+
+        #endregion
+
+        #region Waiting in line
+
+        // Requests that found every fitting account in use and chose to wait, oldest first. Guarded by HiveLock.
+        private static readonly List<HiveRequest> Line = new List<HiveRequest>();
+
+        private const int MaxLine = 1000, MaxLineEach = 50;
+        private const int ClosingWaitSeconds = 5;
+
+        // Whether a shared account that fits is free except that its Roblox is still being closed. Call inside HiveLock.
+        private static bool ClosingFor(ControlledAccount Owner, HiveQuery Query) =>
+            Everyone().Any(Each => Each != Owner && Each.Shared && (Each.Closing || Each.Launching) && Each.LockedBy == null && Query.Matches(Each));
+
+        /// <summary>
+        /// <see cref="Claim(ControlledAccount, HiveQuery, bool?, double, bool, out ControlledAccount)"/> for a caller that cannot
+        /// wait in line (the Web API): it only waits out the moment in which a just-freed account's Roblox is being closed.
+        /// </summary>
+        public static string ClaimSoon(ControlledAccount Owner, HiveQuery Query, bool? Online, double Seconds, bool PreferOffline, out ControlledAccount Got)
+        {
+            for (int Tries = 0; ; Tries++)
+            {
+                bool Closing;
+                string Error;
+
+                lock (HiveLock)
+                {
+                    ServeLine(); // the scripts already waiting in line go first
+
+                    Error = Claim(Owner, Query, Online, Seconds, PreferOffline, out Got, out bool Busy);
+                    Closing = Error != null && Busy && ClosingFor(Owner, Query);
+                }
+
+                if (!Closing || Tries >= ClosingWaitSeconds * 5) return Error;
+
+                System.Threading.Thread.Sleep(200);
+            }
+        }
+
+        /// <summary>
+        /// Locks (and for a Summon launches) an account for the request now if one is free. If the ones that fit are all in
+        /// use and the request wants to wait, it joins the line and is answered when its turn comes, it gives up, or it leaves.
+        /// </summary>
+        internal static void Ask(HiveRequest Request)
+        {
+            lock (HiveLock)
+            {
+                // Whoever is already waiting goes first: an account can become available without being freed (it was just
+                // shared, its cooldown ended), and a newcomer must not get in ahead of the line for it
+                ServeLine();
+
+                // A launch the account may not start yet (too many in the last minute) waits in line for that too, if it is willing to wait
+                int TooSoon = Request.Launch ? LaunchWait(Request.Owner) : 0;
+
+                ControlledAccount Got = null;
+                bool Busy = TooSoon > 0;
+                string Error = TooSoon > 0 ? TooFast(TooSoon) : Claim(Request.Owner, Request.Query, Request.Online, Request.Seconds, Request.Launch, out Got, out Busy);
+
+                if (Error == null) { Grant(Request, Got); return; }
+
+                // Not willing to wait, but an account that fits was freed a moment ago and its Roblox is still being closed:
+                // that is over within seconds, so the request quietly waits for it instead of failing
+                bool Briefly = Request.WaitSeconds == null && TooSoon == 0 && Busy && ClosingFor(Request.Owner, Request.Query);
+
+                if (Briefly)
+                {
+                    Request.WaitSeconds = ClosingWaitSeconds;
+                    Request.Briefly = true;
+                }
+
+                if (!Busy || Request.WaitSeconds == null || string.IsNullOrEmpty(Request.Ticket))
+                {
+                    Request.Reply(false, Error, TooSoon > 0 ? new Dictionary<string, object> { ["RetryIn"] = TooSoon } : null);
+                    return;
+                }
+
+                // Waiting for accounts that can never fit would never end
+                if (TooSoon > 0 && !Everyone().Any(Each => Each != Request.Owner && Each.Shared && Request.Query.Matches(Each)))
+                {
+                    Request.Reply(false, Request.Query.IsEmpty ? "No shared account is free." : $"No shared account matches {Request.Query}.", null);
+                    return;
+                }
+
+                if (Line.Count >= MaxLine || Line.Count(Each => Each.Owner == Request.Owner) >= MaxLineEach) { Request.Reply(false, "The waiting line is full.", null); return; }
+
+                if (Request.WaitSeconds > 0) Request.GiveUpAt = DateTime.Now.AddSeconds(Request.WaitSeconds.Value);
+
+                Line.Add(Request);
+
+                if (!Briefly)
+                {
+                    Note($"{Request.Owner.Username} is waiting for {Request.What} ({Line.Count} in line).");
+
+                    Request.Owner.SendEvent("Queued", new Dictionary<string, object> { ["Ticket"] = Request.Ticket, ["Position"] = Line.Count, ["For"] = Request.What });
+                }
+            }
+
+            Touch();
+        }
+
+        // The request has its account. A plain claim is answered now; a summon once the account has been launched.
+        // Call inside HiveLock: the launch is marked as under way before the lock is let go.
+        private static void Grant(HiveRequest Request, ControlledAccount Got)
+        {
+            if (!Request.Launch)
+            {
+                Request.Reply(true, null, new Dictionary<string, object> { ["Account"] = Got.Username, ["Online"] = Got.IsOnline });
+                return;
+            }
+
+            Task<string> Launching = LaunchClaimed(Request.Owner, Got, Request.PlaceId, Request.JobId, true, Request.Retries);
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    string Error = await Launching;
+
+                    Request.Reply(Error == null, Error, new Dictionary<string, object> { ["Account"] = Got.Username });
+                }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Account Control: {Request.Owner.Username} could not launch an account: {x}");
+                    Request.Reply(false, x.Message, null);
+                }
+            });
+        }
+
+        // Call inside HiveLock. Goes down the line oldest first; each request takes the first free account that fits it.
+        // Prune (the regular sweep only): also drop the requests of accounts that have stopped answering.
+        private static void ServeLine(bool Prune = false)
+        {
+            if (Line.Count == 0) return;
+
+            DateTime Now = DateTime.Now;
+            bool Changed = false;
+
+            foreach (HiveRequest Request in Line.ToList())
+            {
+                if ((Prune && !IsAlive(Request.Owner, Now)) || !Request.Owner.IsOnline || !Request.Owner.CanUseOthers)
+                {
+                    Line.Remove(Request);
+                    Request.Reply(false, "You are no longer waiting in line.", new Dictionary<string, object> { ["Left"] = true });
+                    Changed = true;
+                }
+                else if (Request.GiveUpAt is DateTime GiveUp && GiveUp <= Now)
+                {
+                    Line.Remove(Request);
+                    Request.Reply(false, "No account came free in time.", new Dictionary<string, object> { ["TimedOut"] = true });
+                    Changed = true;
+                }
+                else
+                {
+                    if (Request.Launch && LaunchWait(Request.Owner) > 0) continue; // it may not launch yet; it keeps its place
+
+                    string Error = Claim(Request.Owner, Request.Query, Request.Online, Request.Seconds, Request.Launch, out ControlledAccount Got, out bool Busy);
+
+                    if (Error != null && Busy)
+                    {
+                        // One that only waited for an account to finish closing gets its answer as soon as that is over,
+                        // with the real reason, instead of waiting its few seconds out for nothing
+                        if (Request.Briefly && !ClosingFor(Request.Owner, Request.Query))
+                        {
+                            Line.Remove(Request);
+                            Request.Reply(false, Error, null);
+                            Changed = true;
+                        }
+
+                        continue; // still nothing for it; it keeps its place
+                    }
+
+                    Line.Remove(Request);
+                    Changed = true;
+
+                    if (Error == null) Grant(Request, Got);
+                    else Request.Reply(false, Error, null); // nothing fits any more (unshared or removed)
+                }
+            }
+
+            if (Changed) Touch();
+        }
+
+        /// <summary>
+        /// Takes an account's requests out of the line: all of them, or the one with this ticket. With <paramref name="Tell"/>
+        /// each waiting script is answered (it gets nil and the reason). Returns how many left.
+        /// </summary>
+        public static int LeaveLine(ControlledAccount Owner, string Ticket, string Reason, bool Tell)
+        {
+            int Count;
+
+            lock (HiveLock)
+            {
+                List<HiveRequest> Leaving = Line.Where(Each => Each.Owner == Owner && (string.IsNullOrEmpty(Ticket) || Each.Ticket == Ticket)).ToList();
+
+                foreach (HiveRequest Request in Leaving)
+                {
+                    Line.Remove(Request);
+
+                    if (Tell) Request.Reply(false, Reason, new Dictionary<string, object> { ["Left"] = true });
+                }
+
+                Count = Leaving.Count;
+            }
+
+            if (Count > 0)
+            {
+                Note($"{Owner.Username} stopped waiting.");
+                Touch();
+            }
+
+            return Count;
+        }
+
+        /// <summary>The line, oldest first, as an account (or with null, the Web API) is told about it.</summary>
+        public static List<Dictionary<string, object>> DescribeLine(ControlledAccount Asker)
+        {
+            lock (HiveLock)
+                return Line.Select((Each, Index) => new Dictionary<string, object>
+                {
+                    ["Position"] = Index + 1,
+                    ["Owner"] = Each.Owner.Username,
+                    ["For"] = Each.What,
+                    ["Launch"] = Each.Launch,
+                    ["Mine"] = Each.Owner == Asker,
+                    ["Ticket"] = Each.Owner == Asker ? Each.Ticket : "",
+                    ["WaitedSeconds"] = (int)(DateTime.Now - Each.Since).TotalSeconds,
+                }).ToList();
+        }
+
+        #endregion
+
+        #region Messages and descriptions
+
+        /// <summary>The name scripts see as the sender of a message typed into Account Control itself.</summary>
+        public const string ManagerName = "Account Control";
+
+        /// <summary>
+        /// Sends <paramref name="Content"/> from one account to another by name, or with "*" to every other connected account
+        /// that works with others. It arrives as "hive:message {From, To, Content}", which Nexus.lua never runs as a script.
+        /// </summary>
+        public static int Deliver(ControlledAccount From, string To, string Content) =>
+            Deliver(From.Username, To, Content, Everyone().Where(Each => Each != From && Each.InHive && (To == "*" || string.Equals(Each.Username, To, StringComparison.OrdinalIgnoreCase))).ToList());
+
+        /// <summary>Sends a message typed into Account Control to these accounts. Scripts get it from Nexus.AccountMessage, sent by "Account Control".</summary>
+        public static int Announce(string Content, IEnumerable<ControlledAccount> Targets) => Deliver(ManagerName, "*", Content, Targets.ToList());
+
+        private static int Deliver(string FromName, string To, string Content, List<ControlledAccount> Targets)
+        {
+            string Message = "hive:message " + JsonConvert.SerializeObject(new Dictionary<string, object> { ["From"] = FromName, ["To"] = To, ["Content"] = Content });
+            int Delivered = 0;
+
+            foreach (ControlledAccount Each in Targets)
+            {
+                if (!Each.IsOnline) continue;
+
+                try
+                {
+                    Each.SendMessage(Message);
+                    Delivered++;
+                }
+                catch (Exception x) { Program.Logger.Error($"Failed to send {FromName}'s message to {Each.Username}: {x.Message}"); }
+            }
+
+            if (ShowAccountMessages)
+            {
+                string Shown = Content.Length > 200 ? Content.Substring(0, 200) + "..." : Content;
+
+                Note($"{FromName} to {(To == "*" ? $"everyone ({Delivered})" : To)}: {Shown.Replace('\r', ' ').Replace('\n', ' ')}{(Delivered == 0 ? "  (not delivered)" : "")}");
+            }
+
+            return Delivered;
+        }
+
+        /// <summary>What an account (or with null, the Web API) is told about the accounts that work together.</summary>
+        public static List<Dictionary<string, object>> Describe(ControlledAccount Asker)
+        {
+            ControlledAccount[] All = Everyone();
+            DateTime Now = DateTime.Now;
+
+            lock (HiveLock)
+                return All.Where(Each => Each.InHive).Select(Each => new Dictionary<string, object>
+                {
+                    ["Name"] = Each.Username,
+                    ["UserId"] = Each.LinkedAccount?.UserID ?? 0,
+                    ["Group"] = Each.LinkedAccount?.Group ?? "",
+                    ["Alias"] = Each.LinkedAccount?.Alias ?? "",
+                    ["Description"] = Each.LinkedAccount?.Description ?? "",
+                    ["Online"] = Each.IsOnline,
+                    ["Ready"] = Each.Ready,
+                    ["Joining"] = Each.LockedBy != null && (Each.Launching || Each.AwaitingJoin != null),
+                    ["JobId"] = Each.IsOnline ? Each.InGameJobId ?? "" : "",
+                    ["Shared"] = Each.Shared,
+                    ["CanUseOthers"] = Each.CanUseOthers,
+                    ["LockedBy"] = Each.LockedBy ?? "",
+                    ["HeldSeconds"] = Each.LockedSince is DateTime Since ? (int)(Now - Since).TotalSeconds : 0,
+                    ["SecondsLeft"] = Each.LockExpires is DateTime Expires ? Math.Max(0, (int)(Expires - Now).TotalSeconds) : -1,
+                    ["Mine"] = Asker != null && Each.LockedBy == Asker.Username,
+                    ["Free"] = Each.Shared && Each.LockedBy == null && !Each.Closing && !Each.Launching && Each != Asker,
+                    ["Self"] = Each == Asker,
+                }).ToList();
+        }
+
+        private static string Span(TimeSpan Time) =>
+            Time.TotalSeconds < 0 ? "0 s"
+            : Time.TotalSeconds < 60 ? $"{(int)Time.TotalSeconds} s"
+            : Time.TotalMinutes < 60 ? $"{(int)Time.TotalMinutes} min {Time.Seconds} s"
+            : $"{(int)Time.TotalHours} h {Time.Minutes} min";
+
+        /// <summary>Everything the Teamwork tab shows: the accounts that work together and the waiting line.</summary>
+        public static void HiveSnapshot(out List<HiveAccountInfo> Team, out List<HiveLineInfo> Waiting)
+        {
+            ControlledAccount[] All = Everyone();
+            DateTime Now = DateTime.Now;
+            int JoinTimeout = JoinTimeoutSeconds;
+
+            lock (HiveLock)
+            {
+                // The shared accounts first, those in use on top: they are what there is to watch. Then the accounts that use them.
+                Team = All.Where(Each => Each.InHive).OrderBy(Each => !Each.Shared).ThenBy(Each => Each.LockedBy == null).Select(Each => new HiveAccountInfo
+                {
+                    Name = Each.Username,
+                    Online = Each.IsOnline,
+                    Locked = Each.LockedBy != null,
+                    Role = Each.Shared && Each.CanUseOthers ? "Shared, uses others" : Each.Shared ? "Shared" : "Uses others",
+                    Holder = Each.LockedBy ?? "",
+                    State = Each.LockedBy != null
+                            ? (Each.Launching ? "Launching"
+                                : Each.AwaitingJoin is DateTime Launched ? (JoinTimeout > 0 ? $"Joining ({Math.Max(0, JoinTimeout - (int)(Now - Launched).TotalSeconds)} s left)" : "Joining")
+                                : Each.Ready ? "Ready"
+                                : Each.IsOnline ? "In a game"
+                                : "Not in a game")
+                        : Each.Closing || Each.Launching ? "Closing"
+                        : Each.Shared ? (Each.IsOnline ? "Free (in a game)" : "Free")
+                        : Each.IsOnline ? "Connected" : "Not connected",
+                    Held = Each.LockedSince is DateTime Since ? Span(Now - Since) : "",
+                    Left = Each.LockExpires is DateTime Expires ? Span(Expires - Now) : "",
+                }).ToList();
+
+                Waiting = Line.Select((Each, Index) => new HiveLineInfo
+                {
+                    Position = Index + 1,
+                    Owner = Each.Owner.Username,
+                    For = Each.What,
+                    Kind = Each.Launch ? "Lock and launch" : "Lock",
+                    Waited = Span(Now - Each.Since),
+                    Ticket = Each.Ticket,
+                }).ToList();
+            }
+        }
+
+        /// <summary>Takes a request out of the line from Account Control itself. Its script gets nil and this reason.</summary>
+        public static void RemoveFromLine(string OwnerName, string Ticket)
+        {
+            ControlledAccount Owner = Find(OwnerName);
+
+            if (Owner != null) LeaveLine(Owner, Ticket, "Removed from the line in Account Control.", true);
+        }
+
+        #endregion
+    }
+}

@@ -57,6 +57,17 @@
 
         <!-- Header -->
         <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,14" LastChildFill="False">
+            <!-- Shown while no Web API password is set: without one every Roblox client is refused -->
+            <Border x:Name="LockedBanner" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,12,0,0" Padding="12,9" CornerRadius="4" BorderThickness="1"
+                    BorderBrush="{DynamicResource SystemFillColorCautionBrush}" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE72E;" FontSize="16" Margin="0,1,10,0" VerticalAlignment="Top"
+                               Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                    <TextBlock TextWrapping="Wrap"
+                               Text="Account Control is locked, so no Roblox client can connect. Set a web server password of at least 6 characters (Settings page, Web server), then click Get Nexus.lua on the Help tab here and put the new file in your executor's autoexec folder. Older copies of Nexus.lua no longer work." />
+                </DockPanel>
+            </Border>
+
             <TextBlock DockPanel.Dock="Left" Text="Account Control" Style="{StaticResource PageTitle}" />
 
             <Button x:Name="StartStopButton" DockPanel.Dock="Right" Content="Start" MinWidth="76" Margin="12,0,0,0" Click="StartStop_Click"
@@ -109,6 +120,14 @@
                                     </DataTemplate>
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
+                            <GridViewColumn Header="In use by" Width="110">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding LockedBy}" ToolTip="{Binding LockedBy}" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
                             <GridViewColumn x:Name="JobColumn" Header="Job ID" Width="140">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
@@ -125,6 +144,7 @@
                             <MenuItem Header="Copy Job ID" Click="CopyJobId_Click" />
                             <MenuItem Header="Tick Selected" Click="TickSelected_Click" />
                             <MenuItem Header="Untick Selected" Click="UntickSelected_Click" />
+                            <MenuItem x:Name="ReleaseLockItem" Header="Release Lock" Click="ReleaseLock_Click" />
                             <Separator />
                             <MenuItem Header="Remove" Click="Remove_Click" />
                         </ContextMenu>
@@ -150,7 +170,12 @@
 
                         <StackPanel x:Name="AccountSettings" IsEnabled="False">
                             <CheckBox x:Name="AutoRelaunchBox" Content="Auto relaunch" Click="AutoRelaunch_Click"
-                                      ToolTip="Launches the account into the place below again whenever its client stops answering&#x0a;(or, with the presence API, whenever Roblox says it is not in a game)." />
+                                      ToolTip="Launches the account into the place below again whenever its client stops answering&#x0a;(or, with the presence API, whenever Roblox says it is not in a game).&#x0a;Not done for an account other accounts can use, or while another account holds it:&#x0a;those are launched when they are asked for." />
+
+                            <CheckBox x:Name="CanUseOthersBox" Content="Can use other accounts" Click="CanUseOthers_Click" Margin="0,4,0,0"
+                                      ToolTip="Scripts on this account may message the other accounts that work together, and may lock,&#x0a;launch and close the accounts that are shared (Nexus:Claim, Nexus:Launch, Nexus:Release)." />
+                            <CheckBox x:Name="SharedBox" Content="Other accounts can use it" Click="Shared_Click" Margin="0,4,0,0"
+                                      ToolTip="Accounts that can use other accounts may lock this one for themselves, launch it into a game&#x0a;and close it. Only one account holds it at a time; it is freed when that account is done or gone." />
 
                             <Grid Margin="0,8,0,0">
                                 <Grid.ColumnDefinitions>
@@ -185,6 +210,205 @@
                         <TextBlock Text="Script controls" Style="{StaticResource SectionTitle}" />
                         <StackPanel x:Name="ElementsHost" />
                         <TextBlock x:Name="ElementsHint" Style="{StaticResource Hint}" Text="Buttons, text boxes and labels that your scripts create show up here." />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem x:Name="TeamworkTab" Header="Teamwork">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <StackPanel Style="{StaticResource TabBody}">
+                        <TextBlock Text="Accounts working together" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                   Text="Accounts that can use other accounts, and the shared accounts they can lock, launch and close. Turn either on for the selected accounts on the Control tab." />
+                        <Border Style="{StaticResource Card}" Padding="4">
+                            <Grid MinHeight="64">
+                                <ListView x:Name="TeamView" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended" MaxHeight="270"
+                                          ContextMenuOpening="TeamView_ContextMenuOpening">
+                                    <ListView.View>
+                                        <GridView AllowsColumnReorder="False">
+                                            <GridViewColumn Header="Account" Width="112">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Ellipse Style="{StaticResource StatusDot}" Margin="0,0,8,0" />
+                                                            <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn Header="Role" Width="104">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Role}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn Header="State" Width="136">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding State}" ToolTip="{Binding State}" TextTrimming="CharacterEllipsis" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn Header="In use by" Width="92">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Holder}" ToolTip="{Binding Holder}" TextTrimming="CharacterEllipsis" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn Header="Held for" Width="84">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Held}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn Header="Time left" Width="84">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Left}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                        </GridView>
+                                    </ListView.View>
+                                    <ListView.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem x:Name="TeamReleaseItem" Header="Release Lock" Click="TeamRelease_Click" />
+                                        </ContextMenu>
+                                    </ListView.ContextMenu>
+                                </ListView>
+                                <TextBlock x:Name="TeamHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="16,0" IsHitTestVisible="False"
+                                           Text="No account works with others yet. Select accounts in the list on the left, then tick &quot;Can use other accounts&quot; or &quot;Other accounts can use it&quot; on the Control tab." />
+                            </Grid>
+                        </Border>
+
+                        <TextBlock Text="Waiting line" Style="{StaticResource SectionTitle}" Margin="0,16,0,0" />
+                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                   Text="Scripts that asked for an account with Wait while every account that fits was in use. First come, first served." />
+                        <Border Style="{StaticResource Card}" Padding="4">
+                            <Grid MinHeight="48">
+                                <ListView x:Name="LineView" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended" MaxHeight="180"
+                                          ContextMenuOpening="LineView_ContextMenuOpening">
+                                    <ListView.View>
+                                        <GridView AllowsColumnReorder="False">
+                                            <GridViewColumn Header="#" Width="38">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Position}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn Header="Account" Width="112">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Owner}" ToolTip="{Binding Owner}" TextTrimming="CharacterEllipsis" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn Header="Waiting for" Width="200">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding For}" ToolTip="{Binding For}" TextTrimming="CharacterEllipsis" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn Header="To" Width="120">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Kind}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn Header="Waited" Width="90">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Waited}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                        </GridView>
+                                    </ListView.View>
+                                    <ListView.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Remove from Line" Click="LineRemove_Click" />
+                                        </ContextMenu>
+                                    </ListView.ContextMenu>
+                                </ListView>
+                                <TextBlock x:Name="LineHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Text="Nobody is waiting." />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource Divider}" Margin="0,16,0,12" />
+
+                        <TextBlock Text="Message the ticked accounts" Style="{StaticResource SectionTitle}" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Send" Margin="8,0,0,0" Click="Announce_Click" />
+                            <TextBox x:Name="AnnounceBox" KeyDown="AnnounceBox_KeyDown"
+                                     ToolTip="Sent as text only. A script receives it from Nexus.AccountMessage, with &quot;Account Control&quot; as the sender." />
+                        </DockPanel>
+                        <TextBlock x:Name="AnnounceState" Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="Scripts get it from Nexus.AccountMessage, sent by &quot;Account Control&quot;. It is never run as code." />
+
+                        <Border Style="{StaticResource Divider}" Margin="0,16,0,12" />
+
+                        <TextBlock Text="Activity" Style="{StaticResource SectionTitle}" />
+                        <Border BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" Height="200">
+                            <Grid>
+                                <ListBox x:Name="ActivityList" BorderThickness="0" Background="Transparent" SelectionMode="Extended"
+                                         ItemContainerStyle="{StaticResource OutputLine}"
+                                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                    <ListBox.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Copy" Click="CopyActivityLines_Click" />
+                                            <MenuItem Header="Copy All" Click="CopyActivity_Click" />
+                                            <Separator />
+                                            <MenuItem Header="Clear" Click="ClearActivity_Click" />
+                                        </ContextMenu>
+                                    </ListBox.ContextMenu>
+                                </ListBox>
+                                <TextBlock x:Name="ActivityHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="16,0" IsHitTestVisible="False"
+                                           Text="Nothing yet. Locks, launches, joins, frees and the waiting line show up here as they happen." />
+                            </Grid>
+                        </Border>
+                        <DockPanel Margin="0,8,0,0" LastChildFill="False">
+                            <Button DockPanel.Dock="Left" Content="Clear" Click="ClearActivity_Click" />
+                            <Button DockPanel.Dock="Left" Content="Copy all" Margin="8,0,0,0" Click="CopyActivity_Click" />
+                            <CheckBox x:Name="ShowMessagesBox" DockPanel.Dock="Right" Content="Show messages between accounts" Tag="ShowAccountMessages" Click="Setting_Click"
+                                      ToolTip="Also lists every message one account sends another (the first 200 characters)" />
+                        </DockPanel>
+
+                        <Border Style="{StaticResource Divider}" Margin="0,16,0,12" />
+
+                        <TextBlock Text="Rules" Style="{StaticResource SectionTitle}" />
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="JoinTimeoutBox" DockPanel.Dock="Right" Minimum="0" Maximum="3600" Tag="JoinTimeoutSeconds" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Time to join after a launch (sec)" Style="{StaticResource FieldLabel}"
+                                       ToolTip="An account launched for another account must connect within this time.&#x0a;If it does not, it is launched again while tries are left, otherwise freed. 0 turns this off." />
+                        </DockPanel>
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="LaunchRetriesBox" DockPanel.Dock="Right" Minimum="0" Maximum="5" Tag="LaunchRetries" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Extra tries when a launch fails" Style="{StaticResource FieldLabel}"
+                                       ToolTip="How many more times an account is launched when the launch fails or it never joins.&#x0a;A script can ask for its own number with Retries." />
+                        </DockPanel>
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="LockGraceBox" DockPanel.Dock="Right" Minimum="0" Maximum="3600" Tag="LockGraceSeconds" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Keep locks while the owner is away (sec)" Style="{StaticResource FieldLabel}"
+                                       ToolTip="How long an account stays locked after its owner disconnects, crashes or freezes.&#x0a;A teleport or rejoin reconnects well within a minute." />
+                        </DockPanel>
+                        <DockPanel Style="{StaticResource SettingRow}">
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="LaunchesPerMinuteBox" DockPanel.Dock="Right" Minimum="0" Maximum="120" Tag="LaunchesPerMinute" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Launches per minute, per account" Style="{StaticResource FieldLabel}"
+                                       ToolTip="How many launches one account's scripts may ask for in a minute, so a runaway script&#x0a;cannot flood Roblox with sign-ins. 0 turns the limit off." />
+                        </DockPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
@@ -332,11 +556,17 @@
 
                         <TextBlock Text="Connecting your accounts" Style="{StaticResource SectionTitle}" />
                         <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
-                                   Text="Download Nexus.lua into your executor's autoexec folder. Each account connects when it joins a game, while Account Control is started. The file holds this PC's private key, so get it again after updating and keep it to yourself." />
+                                   Text="Click Get Nexus.lua and put the file in your executor's autoexec folder. Each account connects when it joins a game, while Account Control is started. Account Control needs a web server password (Settings page, Web server): the file holds a key made from it, so get the file again whenever you change that password. Keep the file private." />
                         <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                             <Button Content="Get Nexus.lua" Click="NexusDownload_Click" ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
-                            <Button Content="Documentation" Margin="8,0,0,0" Click="NexusDocs_Click" />
+                            <Button Content="Documentation" Margin="8,0,0,0" Click="NexusDocs_Click" ToolTip="Opens the scripting guide for this version in your browser: every Nexus function, with examples" />
                         </StackPanel>
+
+                        <Border Style="{StaticResource Divider}" />
+
+                        <TextBlock Text="Accounts working together" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
+                                   Text="Tick &quot;Can use other accounts&quot; for the accounts whose scripts may lock, launch and close others, and &quot;Other accounts can use it&quot; for the ones they may take. A script then asks for an account by name, group, alias or description, waits in line when all of them are in use, and gives it back when it is done; a freed account's Roblox is closed. The Teamwork tab shows who holds what, who is waiting and everything that happens. The documentation has the functions and examples." />
 
                         <Border Style="{StaticResource Divider}" />
 

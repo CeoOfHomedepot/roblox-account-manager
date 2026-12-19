@@ -79,7 +79,6 @@
     <PackageReference Include="RestSharp" Version="114.1.0" />
     <PackageReference Include="Sodium.Core" Version="1.4.1" />
     <PackageReference Include="System.Management" Version="10.0.16" />
-    <PackageReference Include="WebSocketSharp-netstandard" Version="1.0.1" />
   </ItemGroup>
 
   <!--
@@ -103,6 +102,7 @@
     <None Remove="log4.config" />
     <EmbeddedResource Include="Resources\handle.exe" LogicalName="handle.exe" />
     <EmbeddedResource Include="Nexus\Nexus.lua" LogicalName="Nexus.lua" />
+    <EmbeddedResource Include="Nexus\NexusDocs.md" LogicalName="NexusDocs.md" />
     <EmbeddedResource Include="log4.config" LogicalName="log4.config" />
   </ItemGroup>
 

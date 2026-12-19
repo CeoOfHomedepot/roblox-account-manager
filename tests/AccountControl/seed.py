@@ -1,0 +1,48 @@
+"""Writes a fresh data folder for one test: settings, accounts (made up, never signed in) and their Account Control switches.
+
+usage: seed.py <folder> <team|team-relaunch|crowd> [Setting=value ...]   (settings go under [AccountControl])"""
+import json, os, sys
+
+folder, kind, extra = sys.argv[1], sys.argv[2], dict(a.split("=", 1) for a in sys.argv[3:])
+
+for name in os.listdir(folder):
+    if name.startswith("AccountData.json") or name in ("AccountControlData.json", "AccountControlLocks.json", "log.txt", "RAMSettings.ini", "ids.json", "Nexus.lua", "NexusDocs.html"):
+        os.remove(os.path.join(folder, name))
+
+relaunch = kind == "team-relaunch"  # the same team, with auto relaunch ticked for beta (shared) and gamma (not shared)
+
+if kind in ("team", "team-relaunch"):
+    # alpha and delta may use others; beta and epsilon are shared; gamma takes no part
+    accounts = [
+        {"Username": "alpha", "UserID": 101, "Group": "Mains"},
+        {"Username": "beta", "UserID": 102, "Group": "Farmers", "Alias": "Bee", "Description": "gold farmer", "BrowserTrackerID": "990000000001"},
+        {"Username": "gamma", "UserID": 103, "Group": "Farmers", "BrowserTrackerID": "990000000003"},
+        {"Username": "delta", "UserID": 104, "Group": "Mains"},
+        {"Username": "epsilon", "UserID": 105, "Group": "2 Farmers", "Alias": "Eps", "Description": "wood farmer", "BrowserTrackerID": "990000000002"},
+    ]
+    control = [
+        {"Username": "alpha", "CanUseOthers": True},
+        {"Username": "beta", "Shared": True, "AutoRelaunch": relaunch, "PlaceId": 5, "RelaunchDelay": 1},
+        {"Username": "gamma", "AutoRelaunch": relaunch, "PlaceId": 5, "RelaunchDelay": 1},
+        {"Username": "delta", "CanUseOthers": True},
+        {"Username": "epsilon", "Shared": True},
+    ]
+else:
+    # ten accounts that may use others, three shared farmers and one more shared account
+    accounts = [{"Username": f"w{i}", "UserID": 200 + i, "Group": "Mains"} for i in range(1, 11)] \
+        + [{"Username": f"f{i}", "UserID": 300 + i, "Group": "Farmers"} for i in range(1, 4)] \
+        + [{"Username": "solo", "UserID": 400, "Group": "Other"}]
+    control = [{"Username": f"w{i}", "CanUseOthers": True} for i in range(1, 11)] \
+        + [{"Username": f"f{i}", "Shared": True} for i in range(1, 4)] + [{"Username": "solo", "Shared": True}]
+
+settings = {"ConnectionSalt": "000102030405060708090a0b0c0d0e0f", "StartOnLaunch": "true", "NexusPort": os.environ.get("RAM_TEST_PORT", "5299"), "LockGraceSeconds": "4", "LauncherDelayNumber": "1", "LaunchesPerMinute": "0"}
+settings.update(extra)
+
+with open(os.path.join(folder, "RAMSettings.ini"), "w", newline="\r\n") as ini:
+    ini.write("[General]\nHideRbxAlert=true\nAccountJoinDelay=0\n[Developer]\nEnableWebServer=true\n[AccountControl]\n")
+    ini.writelines(f"{k}={v}\n" for k, v in settings.items())
+    ini.write(f"[WebServer]\nPassword=test pass 99\nWebServerPort={os.environ.get('RAM_TEST_WEB', '7999')}\nAllowLaunchAccount=true\nAllowGetAccounts=true\n")
+
+json.dump(accounts, open(os.path.join(folder, "AccountData.json"), "w"))
+json.dump(control, open(os.path.join(folder, "AccountControlData.json"), "w"))
+json.dump({a["Username"]: a["UserID"] for a in accounts}, open(os.path.join(folder, "ids.json"), "w"))

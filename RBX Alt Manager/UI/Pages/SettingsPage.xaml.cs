@@ -563,7 +563,7 @@ namespace RBX_Alt_Manager.UI
 
             TextBox Password = null;
 
-            Password = Text(Server, "Password", "Every request except /Running must send it. At least 6 characters: letters, numbers and spaces only. Do not reuse a real password.", WebServer, "Password", 220, Value =>
+            Password = Text(Server, "Password", "Every request except /Running must send it, and it also locks Account Control (Nexus). At least 6 characters: letters, numbers and spaces only. Do not reuse a real password.", WebServer, "Password", 220, Value =>
             {
                 string Cleaned = Regex.Replace(Value, "[^0-9a-zA-Z ]", string.Empty);
 

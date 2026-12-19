@@ -113,4 +113,62 @@ function Account:LaunchAccount(PlaceId, JobId, FollowUser, JoinVip) -- if you wa
     return GET('LaunchAccount', self.Username, 'PlaceId=' .. PlaceId, JobId and ('JobId=' .. JobId), FollowUser and 'FollowUser=true', JoinVip and 'JoinVIP=true')
 end
 
+-- Accounts working together through Account Control (it must be running, and the accounts need "Can use other
+-- accounts" / "Other accounts can use it" turned on there). These go through the web server, so unlike Nexus:Claim they
+-- never wait in line: they answer straight away. Each returns false when the web server refuses.
+
+-- Who is a username, or a table with any of Account, Group, Alias, Description, Match, All, Online, Seconds and Retries
+local function Wanted(Who)
+    if typeof(Who) ~= 'table' then return Who and tostring(Who) or '', {} end
+
+    local Name, Parameters = '', {}
+
+    for Key, Value in pairs(Who) do
+        if Key == 'Account' or Key == 'Username' then
+            Name = tostring(Value)
+        else
+            table.insert(Parameters, Key .. '=' .. HttpService:UrlEncode(tostring(Value)))
+        end
+    end
+
+    return Name, Parameters
+end
+
+-- The accounts that work together and who holds each: a list of tables (Name, Online, Ready, LockedBy, Free, ...)
+function Account.GetLocks()
+    local Body = GET('GetLocks', '')
+
+    return Body and HttpService:JSONDecode(Body)
+end
+
+-- Who is waiting in line for an account, oldest first
+function Account.GetQueue()
+    local Body = GET('GetQueue', '')
+
+    return Body and HttpService:JSONDecode(Body)
+end
+
+-- Locks a free shared account for this account and returns its name
+function Account:LockAccount(Who)
+    local Name, Parameters = Wanted(Who)
+
+    return GET('LockAccount', Name, 'Owner=' .. HttpService:UrlEncode(self.Username), table.unpack(Parameters))
+end
+
+-- Locks a free shared account for this account, launches it into the place and returns its name
+function Account:LaunchAndLock(Who, PlaceId, JobId)
+    local Name, Parameters = Wanted(Who)
+
+    return GET('LaunchAndLock', Name, 'Owner=' .. HttpService:UrlEncode(self.Username), 'PlaceId=' .. tostring(PlaceId), JobId and ('JobId=' .. HttpService:UrlEncode(tostring(JobId))), table.unpack(Parameters))
+end
+
+-- Frees an account this account holds (its Roblox is closed). Account.ForceUnlock frees it whoever holds it.
+function Account:UnlockAccount(Name)
+    return GET('UnlockAccount', Name, 'Owner=' .. HttpService:UrlEncode(self.Username))
+end
+
+function Account.ForceUnlock(Name)
+    return GET('UnlockAccount', Name)
+end
+
 return Account, WebserverSettings

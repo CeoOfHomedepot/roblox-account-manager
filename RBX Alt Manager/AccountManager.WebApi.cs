@@ -106,6 +106,11 @@ namespace RBX_Alt_Manager
                 return Reply(Success ? "Cookie successfully imported" : "[ImportCookie] An error was encountered importing the cookie", Success, Raw: Success ? "true" : "false");
             }
 
+            // Accounts working together through Account Control: who holds which account, and locking, freeing and
+            // launching one for an account. They act on Account Control's own accounts and switches, not on a cookie.
+            if (Method == "GetLocks" || Method == "GetQueue" || Method == "LockAccount" || Method == "UnlockAccount" || Method == "LaunchAndLock")
+                return HiveRequest(Method, request, Reply);
+
             if (string.IsNullOrEmpty(Account)) return Reply("Empty Account", false);
 
             Account account = AccountsList.FirstOrDefault(x => x.Username == Account || x.UserID.ToString() == Account);
@@ -282,6 +287,84 @@ namespace RBX_Alt_Manager
             }
 
             return Reply("404 not found", false, 404);
+        }
+
+        /// <summary>
+        /// GetLocks lists the accounts that work together and who holds each. LockAccount and LaunchAndLock find a free
+        /// shared account by Account (its username), Group, Alias, Description or Match (any of those) and lock it for
+        /// Owner; LaunchAndLock also launches it into PlaceId (and JobId). UnlockAccount frees Account: with Owner only when
+        /// that account holds it, without Owner whoever holds it.
+        /// </summary>
+        private string HiveRequest(string Method, HttpListenerRequest Request, Func<string, bool, int, string, string> Reply)
+        {
+            string Value(string Key) => Request.QueryString[Key];
+
+            if (Method == "GetLocks")
+            {
+                if (!WebServer.Get<bool>("AllowGetAccounts")) return Reply("Method `GetLocks` not allowed", false, 401, "Method not allowed");
+
+                Nexus.NexusServer.EnsureLoaded();
+
+                return Reply(JsonConvert.SerializeObject(Nexus.NexusServer.Describe(null)), true, -1, null);
+            }
+
+            if (Method == "GetQueue")
+            {
+                if (!WebServer.Get<bool>("AllowGetAccounts")) return Reply("Method `GetQueue` not allowed", false, 401, "Method not allowed");
+
+                return Reply(JsonConvert.SerializeObject(Nexus.NexusServer.DescribeLine(null)), true, -1, null);
+            }
+
+            // Locking, launching and freeing (which closes that account's Roblox) all act on accounts, so they sit behind the same switch as LaunchAccount
+            if (!WebServer.Get<bool>("AllowLaunchAccount")) return Reply($"Method `{Method}` not allowed", false, 401, "Method not allowed");
+
+            if (!Nexus.NexusServer.Running) return Reply("Account Control is not running. Start it first.", false, -1, "Account Control is not running");
+
+            Nexus.ControlledAccount Owner = string.IsNullOrEmpty(Value("Owner")) ? null : Nexus.NexusServer.Find(Value("Owner"));
+
+            if (Method == "UnlockAccount")
+            {
+                Nexus.ControlledAccount Target = Nexus.NexusServer.Find(Value("Account") ?? string.Empty);
+
+                if (Target == null || Target.LockedBy == null) return Reply("That account is not locked", false, -1, "Not locked");
+
+                if (string.IsNullOrEmpty(Value("Owner")))
+                    Nexus.NexusServer.ForceRelease(new[] { Target });
+                else if (Owner == null || Nexus.NexusServer.ReleaseHeldBy(Owner, Target.Username).Count == 0)
+                    return Reply($"{Value("Owner")} does not hold {Target.Username}", false, -1, "Not the owner");
+
+                return Reply($"Unlocked {Target.Username}", true, -1, Target.Username);
+            }
+
+            if (Owner == null || !Owner.CanUseOthers) return Reply("Owner must be an account in Account Control that has \"Can use other accounts\" turned on", false, -1, "Invalid Owner");
+
+            Nexus.HiveQuery Query = Nexus.HiveQuery.From(Value);
+            bool? Online = bool.TryParse(Value("Online"), out bool WantOnline) ? WantOnline : (bool?)null;
+            double Seconds = double.TryParse(Value("Seconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double Asked) && Asked > 0 && !double.IsInfinity(Asked) ? Asked : 0;
+
+            long PlaceId = 0;
+
+            if (Method == "LaunchAndLock" && (!long.TryParse(Value("PlaceId"), out PlaceId) || PlaceId <= 0)) return Reply("Invalid PlaceId provided", false, -1, "Invalid PlaceId");
+
+            // The same limit on launches per minute as for scripts, checked before anything is locked
+            if (Method == "LaunchAndLock" && Nexus.NexusServer.LaunchWait(Owner) is int TooSoon && TooSoon > 0) return Reply(Nexus.NexusServer.TooFast(TooSoon), false, 429, null);
+
+            string Error = Nexus.NexusServer.ClaimSoon(Owner, Query, Online, Seconds, Method == "LaunchAndLock", out Nexus.ControlledAccount Got);
+
+            if (Error != null) return Reply(Error, false, -1, null);
+
+            if (Method == "LaunchAndLock")
+            {
+                string JobId = Value("JobId") ?? string.Empty;
+
+                // Like LaunchAccount, this answers straight away; a launch that fails frees the account again and says so in the
+                // Teamwork tab's activity list. Retries (0 to 5) tries a failed launch again first.
+                System.Threading.Tasks.Task<string> Launching = Nexus.NexusServer.LaunchClaimed(Owner, Got, PlaceId, JobId, true, Nexus.NexusServer.ReadRetries(Value("Retries")));
+
+                Launching.ContinueWith(Done => Program.Logger.Error($"Account Control: LaunchAndLock for {Owner.Username} failed: {Done.Exception}"), System.Threading.Tasks.TaskContinuationOptions.OnlyOnFaulted);
+            }
+
+            return Reply(Got.Username, true, -1, null);
         }
 
         private const int MaxBodyLength = 64 * 1024;

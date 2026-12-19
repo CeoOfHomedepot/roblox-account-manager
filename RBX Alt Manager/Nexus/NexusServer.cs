@@ -14,8 +14,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using WebSocketSharp.Net.WebSockets;
-using WebSocketSharp.Server;
 
 namespace RBX_Alt_Manager.Nexus
 {
@@ -26,7 +24,7 @@ namespace RBX_Alt_Manager.Nexus
     /// It runs in the background from the moment it is started, whether or not the Account Control page is open.
     /// The page shows <see cref="Accounts"/>, <see cref="Output"/> and <see cref="Elements"/> and calls the methods here.
     /// </summary>
-    public static class NexusServer
+    public static partial class NexusServer
     {
         private const int MaxElements = 200; // script-made controls; more than this are ignored
         private const int MaxOutputLines = 500; // older lines are dropped so a chatty script cannot grow memory without limit
@@ -34,7 +32,7 @@ namespace RBX_Alt_Manager.Nexus
         private static readonly string ACFile = Path.Combine(Environment.CurrentDirectory, "AccountControlData.json");
         private static readonly object SaveLock = new object();
 
-        private static WebSocketServer Server;
+        private static NexusListener Server;
         private static System.Timers.Timer RelaunchTimer, MinimizeTimer, CloseTimer;
         private static StreamWriter OutputWriter;
         private static int RelaunchBusy;
@@ -54,7 +52,7 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>The controlled accounts. Lock it when changing or enumerating it away from the interface thread.</summary>
         public static List<ControlledAccount> Accounts = new List<ControlledAccount>();
 
-        public static readonly ConcurrentDictionary<WebSocketContext, ControlledAccount> ContextList = new ConcurrentDictionary<WebSocketContext, ControlledAccount>();
+        public static readonly ConcurrentDictionary<NexusConnection, ControlledAccount> ContextList = new ConcurrentDictionary<NexusConnection, ControlledAccount>();
 
         /// <summary>Lines logged by scripts, newest last. Only changed on the interface thread, so a list can bind to it directly.</summary>
         public static readonly ObservableCollection<string> Output = new ObservableCollection<string>();
@@ -116,14 +114,7 @@ namespace RBX_Alt_Manager.Nexus
 
             try
             {
-                Server = new WebSocketServer(External ? IPAddress.Any : IPAddress.Loopback, ListenPort, false);
-
-#if DEBUG
-                Server.Log.Level = WebSocketSharp.LogLevel.Debug;
-#endif
-
-                Server.AddWebSocketService<WebsocketServer>("/Nexus");
-                Server.Start();
+                Server = new NexusListener(External ? IPAddress.Any : IPAddress.Loopback, ListenPort);
             }
             catch (Exception x)
             {
@@ -155,7 +146,32 @@ namespace RBX_Alt_Manager.Nexus
 
             RelaunchTimer.Start();
 
+            StartLocks();
+
             RunningChanged?.Invoke();
+
+            WarnWithoutPassword();
+        }
+
+        // Account Control used to let any client on this PC in. Now every client needs the key made from the web server
+        // password, so without a password nobody gets in. Said in the output every start, and once in a message box for
+        // someone who already uses Account Control and updates into this.
+        private static void WarnWithoutPassword()
+        {
+            if (HasPassword) return;
+
+            LogMessage("Account Control is locked: no Roblox client can connect until you set a web server password of at least 6 characters (Settings page, Web server). Then click \"Get Nexus.lua\" on the Help tab and put the new file in your executor's autoexec folder.");
+
+            bool Uses;
+
+            lock (Accounts) Uses = Accounts.Count > 0;
+
+            if (!Uses || Settings.Get<bool>("PasswordNoticeShown")) return;
+
+            Settings.Set("PasswordNoticeShown", "true");
+            AccountManager.SaveSettings();
+
+            Ui.Post(() => MessageBox.Show("Account Control now needs a web server password.\n\nUntil you set one (Settings page, Web server, at least 6 characters), no Roblox client can connect. After setting it, click \"Get Nexus.lua\" on Account Control's Help tab and replace the copy in your executor's autoexec folder: older copies of Nexus.lua no longer work.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Warning));
         }
 
         /// <summary>Stops listening, disconnects every client and stops the relaunch, minimize and close timers.</summary>
@@ -169,9 +185,10 @@ namespace RBX_Alt_Manager.Nexus
             MinimizeTimer.Dispose();
             CloseTimer.Dispose();
 
+            StopLocks();
+
             try
             {
-                Server.Log.Output = (Data, Path) => { }; // its accept loop reports the closed socket as a fatal error on the way out
                 Server.Stop();
             }
             catch (Exception x) { Program.Logger.Error($"Failed to stop Account Control cleanly: {x.Message}"); }
@@ -206,23 +223,55 @@ namespace RBX_Alt_Manager.Nexus
         }
 
         /// <summary>
-        /// This install's Account Control key: random, made the first time it is needed and kept in the settings. The Nexus.lua
-        /// that "Get Nexus.lua" saves sends it, which lets a client connect from another PC (and proves it is not a web page).
+        /// Account Control is locked with the Web API password (Settings > Web server). It is read each time, so a change in
+        /// Settings applies to the next connection. Until a password of at least 6 characters is set, every client is refused.
+        /// </summary>
+        private static string Password
+        {
+            get
+            {
+                string Saved = AccountManager.WebServer?.Get("Password");
+
+                return string.IsNullOrEmpty(Saved) || Saved.Length < 6 ? null : Saved;
+            }
+        }
+
+        public static bool HasPassword => Password != null;
+
+        /// <summary>
+        /// What Nexus.lua sends to get in: a key worked out from the Web API password, not the password itself. Changing the
+        /// password changes the key. Null without a password.
+        ///
+        /// Any script in an executor can read the key out of Nexus.lua, so it must not lead back to the password (which also
+        /// opens the Web API). A plain hash would: a short password could be found by trying them all. So the key is made the
+        /// slow way (PBKDF2, 600,000 rounds) with a random salt of this install's own. That makes each guess cost real time
+        /// and makes tables worked out in advance useless; it still cannot protect a password that is easy to guess.
         /// </summary>
         public static string ConnectionKey
         {
             get
             {
+                string Saved = Password;
+
+                if (Saved == null) return null;
+
                 lock (KeyLock)
                 {
-                    string Key = Settings.Get("ConnectionKey");
+                    string Salt = Settings.Get("ConnectionSalt");
 
-                    if (string.IsNullOrEmpty(Key) || Key.Length < 32)
+                    if (string.IsNullOrEmpty(Salt) || Salt.Length != 32 || !Salt.All(Uri.IsHexDigit))
                     {
-                        Key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+                        Salt = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
-                        Settings.Set("ConnectionKey", Key);
+                        Settings.Set("ConnectionSalt", Salt);
                         AccountManager.SaveSettings();
+                    }
+
+                    // Worked out once per password and salt: it takes a moment, and every connecting client asks for it
+                    if (KeyFor != Saved + "\n" + Salt)
+                    {
+                        Key = Convert.ToHexString(Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(Saved), Convert.FromHexString(Salt), KeyRounds, HashAlgorithmName.SHA256, 32)).ToLowerInvariant();
+                        KeyFor = Saved + "\n" + Salt;
                     }
 
                     return Key;
@@ -230,10 +279,17 @@ namespace RBX_Alt_Manager.Nexus
             }
         }
 
-        private static readonly object KeyLock = new object();
+        private const int KeyRounds = 600000;
 
-        public static bool IsConnectionKey(string Sent) =>
-            !string.IsNullOrEmpty(Sent) && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(Sent), Encoding.UTF8.GetBytes(ConnectionKey));
+        private static readonly object KeyLock = new object();
+        private static string Key, KeyFor;
+
+        public static bool IsConnectionKey(string Sent)
+        {
+            string Key = ConnectionKey;
+
+            return Key != null && !string.IsNullOrEmpty(Sent) && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(Sent), Encoding.UTF8.GetBytes(Key));
+        }
 
         private static DateTime LastRefusalLogged = DateTime.MinValue;
 
@@ -337,6 +393,11 @@ namespace RBX_Alt_Manager.Nexus
             lock (Accounts)
                 foreach (ControlledAccount account in Removed.ToList())
                     Accounts.Remove(account);
+
+            DropLocksOf(Removed.ToList());
+
+            // A removed account's client is dropped too; left connected it could go on sending commands as an account that is gone
+            foreach (ControlledAccount account in Removed.ToList()) account.Kick();
 
             SaveAccounts();
             AccountsChanged?.Invoke();
@@ -488,6 +549,10 @@ namespace RBX_Alt_Manager.Nexus
                     if (!Running) break;
                     if (!account.AutoRelaunch) continue;
 
+                    // An account another account holds is that account's to launch, and a shared one is launched when it is
+                    // asked for: relaunching either here would fight its owner, or undo closing it when it was freed.
+                    if (account.Shared || account.LockedBy != null) continue;
+
                     if ((UsePresence && account.LinkedAccount.Presence?.userPresenceType != UserPresenceType.InGame) || (!UsePresence && (DateTime.Now - account.LastPing).TotalSeconds > account.RelaunchDelay))
                     {
                         Program.Logger.Info($"Relaunch Delay: {Delay} | Current Time: {DateTime.Now}");
@@ -496,7 +561,7 @@ namespace RBX_Alt_Manager.Nexus
                         account.LastPing = DateTime.Now;
                         account.RelaunchDelay = Delay;
 
-                        await account.LinkedAccount.JoinServer(account.PlaceId, account.JobId);
+                        await Launcher(account.LinkedAccount, account.PlaceId, account.JobId);
 
                         break;
                     }

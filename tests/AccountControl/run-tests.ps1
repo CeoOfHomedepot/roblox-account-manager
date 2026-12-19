@@ -1,0 +1,107 @@
+<#
+Runs the Account Control tests against a Debug build of the app.
+
+  .\run-tests.ps1                 every test
+  .\run-tests.ps1 -Only queue     only tests whose file name contains "queue"
+  .\run-tests.ps1 -NoBuild        skip the build
+
+Each test gets a fresh data folder under .run\app (made-up accounts, its own ports), so a real install and its accounts
+are never touched. The app is a window: it shows up while a test runs. Needs Python 3.10+ with `pip install websockets`.
+#>
+param([string]$Only = "", [switch]$NoBuild)
+
+$ErrorActionPreference = "Stop"
+$Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Repo = (Resolve-Path (Join-Path $Here "..\..")).Path
+$App = Join-Path $Here ".run\app"
+$Exe = Join-Path $App "Roblox Account Manager.exe"
+$env:RAM_TEST_PORT = "5299"
+$env:RAM_TEST_WEB = "7999"
+$env:RAM_TEST_DIR = $App
+
+Add-Type -AssemblyName UIAutomationClient
+
+function Test-Port([int]$Port) {
+    $Client = New-Object Net.Sockets.TcpClient
+    try { $Client.Connect("127.0.0.1", $Port); return $true } catch { return $false } finally { $Client.Close() }
+}
+
+# Presses OK on the test copy's own message boxes (it warns about its plain test account file), found by its process id
+function Close-TestDialogs([int]$Id) {
+    $AE = [System.Windows.Automation.AutomationElement]
+    $Mine = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $Id)
+    $Button = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    foreach ($Window in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $Mine)) {
+        foreach ($Each in $Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $Button)) {
+            if ($Each.Current.Name -eq "OK") { try { $Each.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch {} }
+        }
+    }
+}
+
+function Start-TestApp([string]$Launch) {
+    if ($Launch) { $env:RAM_TEST_FAKE_LAUNCH = $Launch } else { Remove-Item Env:RAM_TEST_FAKE_LAUNCH -ErrorAction SilentlyContinue }
+    $Process = Start-Process -FilePath $Exe -WorkingDirectory $App -PassThru
+    Remove-Item Env:RAM_TEST_FAKE_LAUNCH -ErrorAction SilentlyContinue
+    foreach ($Try in 1..40) {
+        Start-Sleep -Milliseconds 700
+        Close-TestDialogs $Process.Id
+        if (Test-Port 5299) { return $Process }
+        if ($Process.HasExited) { break }
+    }
+    if (-not $Process.HasExited) { Stop-Process -Id $Process.Id -Force }
+    throw "The test copy of the app did not start listening on port 5299."
+}
+
+if (Test-Port 5299) { throw "Port 5299 is already in use: another test run (or app) is listening there." }
+
+if (-not $NoBuild) {
+    dotnet build (Join-Path $Repo "RBX Alt Manager\RBX Alt Manager.csproj") -c Debug -v q -nologo | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "The build failed." }
+}
+
+if (Test-Path $App) { Remove-Item -Recurse -Force $App }
+New-Item -ItemType Directory -Force (Split-Path $App) | Out-Null
+Copy-Item -Recurse (Join-Path $Repo "RBX Alt Manager\bin\Debug\net10.0-windows\win-x64") $App
+
+$Failed = @()
+$Tests = Get-ChildItem $Here -Filter "test_*.py" | Where-Object { $_.Name -like "*$Only*" } | Sort-Object Name
+
+foreach ($Test in $Tests) {
+    # The first lines of a test say what it needs:  # seed: team JoinTimeoutSeconds=6   # launch: 1   # phases: 2
+    $Head = Get-Content $Test.FullName -TotalCount 12
+    $Seed = (($Head | Select-String '^# seed:\s*(.+)$').Matches.Groups[1].Value).Trim() -split '\s+'
+    $LaunchLine = $Head | Select-String '^# launch:\s*(\S+)'
+    $Launch = if ($LaunchLine) { $LaunchLine.Matches.Groups[1].Value } else { "" }
+    $PhaseLine = $Head | Select-String '^# phases:\s*(\d+)'
+    $Phases = if ($PhaseLine) { [int]$PhaseLine.Matches.Groups[1].Value } else { 1 }
+
+    Write-Host ""
+    Write-Host "== $($Test.BaseName)"
+
+    python (Join-Path $Here "seed.py") $App @Seed
+    if ($LASTEXITCODE -ne 0) { throw "Could not write the test data." }
+
+    $Ok = $true
+
+    foreach ($Phase in 1..$Phases) {
+        # A phase after the first starts the app again on the same data: that is how the restart tests restart it
+        $Process = Start-TestApp $Launch
+        try {
+            $env:RAM_TEST_PHASE = "$Phase"
+            python $Test.FullName
+            if ($LASTEXITCODE -ne 0) { $Ok = $false }
+        }
+        finally {
+            if (-not $Process.HasExited) { Stop-Process -Id $Process.Id -Force }
+            $Process.WaitForExit(5000) | Out-Null
+            foreach ($Try in 1..20) { if (-not (Test-Port 5299)) { break }; Start-Sleep -Milliseconds 250 }
+        }
+        if (-not $Ok) { break }
+    }
+
+    if (-not $Ok) { $Failed += $Test.BaseName }
+}
+
+Write-Host ""
+if ($Failed.Count -gt 0) { Write-Host "FAILED: $($Failed -join ', ')"; exit 1 }
+Write-Host "All $($Tests.Count) test files passed."

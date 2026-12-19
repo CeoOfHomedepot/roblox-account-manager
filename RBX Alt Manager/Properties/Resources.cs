@@ -19,6 +19,9 @@ namespace RBX_Alt_Manager.Properties
         /// <summary>Nexus.lua, the Account Control client script, as shipped with this version of the app.</summary>
         public static string Nexus => Encoding.UTF8.GetString(Read("Nexus.lua"));
 
+        /// <summary>NexusDocs.md, the scripting guide for the Nexus.lua shipped with this version of the app.</summary>
+        public static string NexusDocs => Encoding.UTF8.GetString(Read("NexusDocs.md"));
+
         private static byte[] Read(string Name)
         {
             using Stream Source = Assembly.GetExecutingAssembly().GetManifestResourceStream(Name) ?? throw new FileNotFoundException($"Embedded file {Name} is missing");

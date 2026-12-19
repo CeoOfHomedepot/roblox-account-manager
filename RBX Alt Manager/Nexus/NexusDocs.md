@@ -20,7 +20,7 @@ Nexus.MessageReceived:Connect(print)
 
 ## \<void\> Nexus:Connect(\<string\> [optional] Host = 'localhost:5242')
 ### Attempts to connect to the websocket server, this is done automatically when the script is executed
-### The Host defaults to the port in the Nexus.lua that "Get Nexus.lua" saved. That file also holds this PC's private key, which a client on another PC needs in order to connect. Connections from web pages are always refused
+### The Host defaults to the port in the Nexus.lua that "Get Nexus.lua" saved. That file also holds this PC's Account Control key, which every client must send. The key is made from the web server password (Settings page, Web server) without being that password, so Account Control refuses everyone until a password of at least 6 characters is set, and you need to click "Get Nexus.lua" again whenever you change it. Connections from web pages are always refused
 ### Example
 
 ## \<void\> Nexus:Stop()
@@ -126,6 +126,190 @@ Nexus:OnButtonClick('SendButton', function() print('SendButton was pressed!') en
 ### The amount of time Nexus waits when disconnected before shutting down the game
 
 # Default Commands
+
+# Accounts working together
+
+Accounts can message each other, and one account can take another for itself (lock it), launch it, wait until it is
+ready, and give it back. Account Control is the referee: it alone decides who holds an account, so two accounts can never
+end up with the same one.
+
+Nothing here works until you allow it. Select accounts in Account Control and, on the Control tab, tick:
+
+* **Can use other accounts**: its scripts may lock, launch and close the shared accounts.
+* **Other accounts can use it**: it is shared, so those accounts may lock, launch and close it.
+
+Accounts with either box ticked can message each other. The **Teamwork** tab shows every account that takes part, who
+holds it, what it is doing (launching, joining, ready), who is waiting in line, and a list of everything that happens.
+There you can also free a lock or take a request out of the line by hand (right-click), send the ticked accounts a
+message, and set the rules below.
+
+## When a lock ends
+### A lock is freed when
+* its owner releases it,
+* its time limit runs out (only if the owner asked for one with `Seconds`),
+* the account was launched for its owner but did not connect in time and no tries are left ("Time to join after a launch", 120 seconds unless you change it),
+* its owner has been disconnected, crashed or frozen for longer than "Keep locks while the owner is away" (60 seconds; a teleport or rejoin reconnects well within that),
+* you free it by hand, untick one of the boxes, or remove the account.
+
+### Whenever an account is freed, for any of those reasons, its Roblox is closed. That includes an account that was already in a game when it was locked
+### Auto relaunch leaves these accounts alone: an account other accounts can use, or one that is locked, is never relaunched by Account Control. It is launched when a script asks for it
+### Locks survive a restart of the app or of Account Control. When it starts again each owner has the "owner is away" time (at least half a minute) to connect again; if it does not, its accounts are freed
+
+## \<string?\> Nexus:Claim(\<string | table\> [optional] Who, \<table\> [optional] Options)
+### Locks a free shared account for this account. Returns its name, or nil and the reason
+### `Who` is a username, or a table of what to look for: `Username`, `Group`, `Alias`, `Description`, or `Match` (looks in all four). Names, groups and aliases must be the whole text, a description only has to contain it, capital letters do not matter. An account fits when one of the things you gave fits; add `All = true` to need every one
+### `Online = false` only takes an account that is not in a game, `Online = true` only one that is. `Seconds = 600` frees it by itself after that long. `Wait` waits in line (see below)
+```lua
+local Any = Nexus:Claim()
+local Bob = Nexus:Claim('Bob')
+local Farmer, Why = Nexus:Claim({ Group = 'Farmers', Online = false })
+```
+
+## \<string?\> Nexus:Summon(\<string | table\> [optional] Who, \<number\> [optional] PlaceId, \<string\> [optional] JobId, \<table\> [optional] Options)
+### Finds a free shared account the same way as Claim, locks it and launches it, in one step. Without a PlaceId it joins this account's own server. An account that is not in a game is taken first
+### Summon returns the account's name once Roblox has started. `Nexus.AccountConnected` fires when it is actually in the game, and `Nexus:WaitUntilReady` waits until its script says it is set up
+### `Retries = 2` (0 to 5, in `Who` or `Options`) tries the launch that many more times when it fails or the account never joins; each time `Nexus.Relaunching` fires. Without it the number from the Teamwork tab is used. When no tries are left the account is freed and you get the reason (from Summon if the launch failed, from `Nexus.LockLost` with "it never joined" if it never connected)
+```lua
+local Helper, Why = Nexus:Summon({ Description = 'gold farmer', Retries = 2 })
+
+if Helper then
+	if Nexus:WaitUntilReady(Helper, 180) then
+		Nexus:SendTo(Helper, 'follow me')
+	else
+		Nexus:Release(Helper) -- it never got ready: give it back (its Roblox is closed)
+	end
+end
+```
+
+## Waiting in line
+### Add `Wait = true` to Claim or Summon and, when every account that fits is in use, the call waits in line instead of failing. The line is first come, first served: when an account is freed (and its Roblox closed), it goes to whoever has waited longest for an account like it. The call returns the account's name once it is locked (and for Summon, launched) for you
+### `Wait = 30` gives up after 30 seconds. It still fails straight away when no shared account fits at all
+### It works the same whether many accounts want one of a group or all want the same single account
+```lua
+-- ten accounts can all run this; each gets a farmer as one comes free
+local Farmer, Why = Nexus:Claim({ Group = 'Farmers', Wait = true })
+
+-- wait at most a minute for Bob, then launch him here
+local Bob, Why = Nexus:Summon('Bob', nil, nil, { Wait = 60 })
+```
+
+## \<number\> Nexus:LeaveQueue(\<string\> [optional] Ticket)
+### Stops waiting. Call it from another thread (a button, a timer): every waiting Claim and Summon of this account returns nil and 'You left the line.' With a ticket only that one leaves. A script that disconnects, crashes or freezes leaves the line by itself
+```lua
+task.delay(120, function() Nexus:LeaveQueue() end) -- stop waiting after two minutes, whatever happens
+```
+
+## \<table\> Nexus:GetQueue()
+### The line, oldest first. Each entry has `Position`, `Owner`, `For`, `Launch`, `Mine`, `Ticket` and `WaitedSeconds`
+
+## \<bool\> Nexus:Launch(\<string\> Account, \<number\> [optional] PlaceId, \<string\> [optional] JobId, \<number\> [optional] Retries)
+### Launches an account this one holds. Without a PlaceId it joins this account's own server. If the launch fails (after its tries) the account stays yours, so you can try again; if Roblox starts but the account never connects and no tries are left, it is freed and `Nexus.LockLost` fires with "it never joined"
+### A script may only ask for so many launches a minute ("Launches per minute, per account", 6 unless you change it). Over that, Launch and Summon fail with the seconds to wait; a Summon with `Wait` waits for it in line instead
+
+## \<bool\> Nexus:SetReady(\<bool\> [optional] Ready = true)
+### For the account that is being used: tells whoever holds it that its script is set up and ready to work. Call it once your script has loaded what it needs. `Nexus:SetReady(false)` takes it back. It is cleared by itself when the account disconnects or is freed
+```lua
+-- in the farmer's script
+Nexus.Claimed:Connect(function(Owner) print('working for', Owner) end)
+
+-- ... load the game, find the farm spot ...
+Nexus:SetReady()
+```
+
+## \<bool\> Nexus:WaitUntilReady(\<string\> Account, \<number\> [optional] Seconds = 120)
+### Waits until an account this one holds has called `Nexus:SetReady()`. Returns true, or false and why not: it was taken away, it is not yours, or the time ran out
+
+## \<bool\> Nexus:Close(\<string\> Account)
+### Closes the Roblox of an account this one holds. It stays locked
+
+## \<bool\> Nexus:Release(\<string\> [optional] Account)
+### Frees an account this one holds, or every one it holds when no name is given. Its Roblox is closed
+
+### Launches that scripts ask for go one at a time, with the same pause between them as the app's own launches ("Launch delay" on the Settings page), so several accounts never start Roblox in the same second
+
+## \<table\> Nexus:GetAccounts()
+### Every account that takes part can read this list, the group, alias and description of each account included, so do not keep anything private in the alias or description of an account that takes part
+### The accounts that work together. Each one has `Name`, `UserId`, `Group`, `Alias`, `Description`, `Online`, `Ready`, `Joining` (launched for its owner, not connected yet), `JobId`, `Shared`, `CanUseOthers`, `LockedBy`, `HeldSeconds`, `SecondsLeft` (-1 without a time limit), `Mine`, `Free` and `Self`
+```lua
+for _, Each in ipairs(Nexus:GetAccounts()) do
+	if Each.Free and Each.Group == 'Farmers' then print(Each.Name, 'is free') end
+end
+```
+
+## \<bool\> Nexus:SendTo(\<string\> Account, \<string\> Message)
+### Sends a message to one account
+
+## \<number\> Nexus:Broadcast(\<string\> Message)
+### Sends a message to every other connected account that works with others. Returns how many got it
+
+## \<signal\> Nexus.AccountMessage
+### Fired with (From, Content) when another account sends this one a message. A message is only ever text: it cannot make an account run a script unless your own script chooses to. A message typed into the Teamwork tab arrives with "Account Control" as From
+```lua
+Nexus.AccountMessage:Connect(function(From, Content)
+	print(From, 'says', Content)
+end)
+```
+
+## Other signals
+### For the account that is being used
+* `Nexus.Claimed` (By): another account locked this one
+* `Nexus.Released` (By, Reason): this account is free again (its Roblox is about to be closed)
+
+### For the account that holds others
+* `Nexus.AccountConnected` (Account, JobId): an account this one holds is in a game and connected
+* `Nexus.AccountDisconnected` (Account): it went away
+* `Nexus.AccountReady` (Account, Ready): it called `Nexus:SetReady`
+* `Nexus.Relaunching` (Account, Reason, RetriesLeft): its launch failed or it never joined, and it is being launched again
+* `Nexus.LockLost` (Account, Reason): it was taken away (time ran out, it never joined, freed by hand, no longer allowed)
+* `Nexus.Queued` (Position, For, Ticket): a Claim or Summon with Wait joined the line
+
+## A whole example
+### A leader that keeps three farmers working, replacing any that it loses
+```lua
+local Wanted, Mine = 3, {}
+
+local function Hire()
+	while true do
+		local Farmer = Nexus:Summon({ Group = 'Farmers', Wait = true, Retries = 2 })
+
+		if not Farmer then task.wait(10) continue end -- nobody to hire, or left the line: try again in a while
+
+		Mine[Farmer] = true -- from here on, losing it (see below) hires a replacement
+
+		if Nexus:WaitUntilReady(Farmer, 180) then
+			Nexus:SendTo(Farmer, 'farm')
+			return
+		end
+
+		-- It never got ready. If it is still ours give it back and look for another; if it was taken away meanwhile,
+		-- LockLost has already started a replacement.
+		if not Mine[Farmer] then return end
+
+		Mine[Farmer] = nil
+		Nexus:Release(Farmer)
+	end
+end
+
+Nexus.LockLost:Connect(function(Farmer)
+	if Mine[Farmer] then
+		Mine[Farmer] = nil
+		task.spawn(Hire) -- get a replacement
+	end
+end)
+
+for _ = 1, Wanted do task.spawn(Hire) end
+```
+
+## From outside Roblox (the web server)
+### The same things are available to other programs through the web server, with its password (RAMAccount.lua has functions for them). Account Control must be running
+* `GET /GetLocks` lists the accounts that work together and who holds each (needs "Allow GetAccounts").
+* `GET /GetQueue` lists who is waiting in line and for what (needs "Allow GetAccounts"). Requests through the web server do not wait in line themselves.
+* `GET /LockAccount?Owner=Name&Group=Farmers` locks a free shared account for `Owner` and returns its name (needs "Allow LaunchAccount", like everything below that acts on accounts). It takes `Account` (a username), `Group`, `Alias`, `Description`, `Match`, `All`, `Online` and `Seconds`, like Nexus:Claim.
+* `GET /LaunchAndLock?Owner=Name&Match=farmer&PlaceId=123&JobId=...` does the same and launches it (needs "Allow LaunchAccount"). `Retries` works as for Summon. Over the launches-per-minute limit it answers 429.
+* `GET /UnlockAccount?Account=Name` frees an account whoever holds it; with `&Owner=Name` only when that account holds it (needs "Allow LaunchAccount": freeing closes that account's Roblox).
+
+`Owner` must be an account with "Can use other accounts" ticked. A lock taken this way for an account that is not
+connected is kept until it is unlocked, its time runs out, or that account connects and then goes away again.
 
 ## To call a command function in your autoexecute, use `Nexus.Commands.<whatever_function_you_want_to_call>()` without the <>
 ### Example autoexecute script:

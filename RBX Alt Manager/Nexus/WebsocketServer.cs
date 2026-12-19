@@ -1,84 +1,370 @@
 using System;
-using System.Linq;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
-using WebSocketSharp;
-using WebSocketSharp.Server;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using System.Web;
 
 namespace RBX_Alt_Manager.Nexus
 {
-    public class WebsocketServer : WebSocketBehavior
+    // Account Control's websocket server, on .NET's own WebSocket. It replaced websocket-sharp, which under .NET 10 dropped
+    // any client that sent a message in the instant it connected (it called Delegate.BeginInvoke, which .NET no longer has),
+    // and Nexus.lua pings straight away.
+
+    /// <summary>One connected client: what it asked for when it connected, and its socket.</summary>
+    public sealed class NexusConnection
     {
-        private static int _num = 0;
+        private const int MaxMessageLength = 256 * 1024;
+        private const int SendTimeoutMs = 10000;
 
-        private string _name;
-        private string _prefix;
+        private readonly TcpClient Client;
+        private const int MaxQueued = 2000;
 
-        public WebsocketServer() : this("anon#")
+        private struct Outbound
         {
+            public byte[] Data;                 // a text message, or null for:
+            public WebSocketCloseStatus Close;  // the goodbye, after which nothing more is sent
         }
 
-        public WebsocketServer(string prefix) => _prefix = prefix;
+        private readonly Channel<Outbound> Outgoing = Channel.CreateBounded<Outbound>(new BoundedChannelOptions(MaxQueued) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+        private volatile WebSocket Socket;
+        private volatile bool Pumping;
+        private int Closed;
 
-        private string getName() => Context.QueryString["name"] ?? (_prefix + getNum());
-        private int getNum() => Interlocked.Increment(ref _num);
+        /// <summary>The values after the ? in the address the client connected to (name, id, jobId, password).</summary>
+        public NameValueCollection QueryString { get; private set; } = new NameValueCollection();
 
-        protected override void OnOpen()
+        /// <summary>The Origin header. Browsers always send it on websockets; executors don't.</summary>
+        public string Origin { get; private set; }
+
+        public IPAddress Address { get; }
+
+        internal NexusConnection(TcpClient Client)
         {
-            if (string.IsNullOrEmpty(Context.QueryString["name"]) || string.IsNullOrEmpty(Context.QueryString["id"])) { Context.WebSocket.Close(); return; }
+            this.Client = Client;
 
-            // A client gets in with this install's key (the Nexus.lua from "Get Nexus.lua" sends it), or without it only from
-            // this PC and not from a web page: browsers always send Origin on websockets, executors don't.
-            bool KeyValid = NexusServer.IsConnectionKey(Context.QueryString["key"]);
+            Address = (Client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+        }
 
-            if (!KeyValid && (!Context.IsLocal || !string.IsNullOrEmpty(Context.Origin)))
+        /// <summary>
+        /// Queues a text message for this client and returns at once; one task per connection sends them in order. So
+        /// nothing that sends (the interface, the lock code) ever waits on a slow client. A client that is so far behind
+        /// that its queue is full has stopped reading, and is dropped.
+        /// </summary>
+        public void Send(string Message)
+        {
+            if (Message == null || Volatile.Read(ref Closed) == 1) return;
+
+            if (!Outgoing.Writer.TryWrite(new Outbound { Data = Encoding.UTF8.GetBytes(Message) }) && Volatile.Read(ref Closed) == 0) Abort();
+        }
+
+        /// <summary>Says goodbye to the client with a close code once what is already queued has been sent, then drops the connection. Safe to call more than once.</summary>
+        public void Close(WebSocketCloseStatus Status = WebSocketCloseStatus.NormalClosure)
+        {
+            if (Interlocked.Exchange(ref Closed, 1) == 1) return;
+
+            bool Queued = Pumping && Outgoing.Writer.TryWrite(new Outbound { Close = Status });
+
+            Outgoing.Writer.TryComplete();
+
+            if (!Queued) { Drop(); return; }
+
+            // The sending task says goodbye and drops the connection; this is only for a client that takes nothing in any more
+            Task.Delay(SendTimeoutMs + 3000).ContinueWith(_ => Drop());
+        }
+
+        private void Abort()
+        {
+            Interlocked.Exchange(ref Closed, 1);
+
+            Outgoing.Writer.TryComplete();
+
+            Drop();
+        }
+
+        private void Drop()
+        {
+            try { Socket?.Abort(); } catch { }
+            try { Client.Close(); } catch { }
+        }
+
+        // Sends what Send and Close queued, one message at a time (a WebSocket takes one send at a time), until the goodbye.
+        private async Task Pump()
+        {
+            try
             {
-                NexusServer.LogRefusal(!string.IsNullOrEmpty(Context.Origin)
-                    ? $"Refused a connection from a web page ({Shorten(Context.Origin)})."
-                    : $"Refused a connection from {Context.UserEndPoint?.Address} without this PC's key. Click \"Get Nexus.lua\" and put the new file on that PC.");
+                await foreach (Outbound Next in Outgoing.Reader.ReadAllAsync())
+                {
+                    using CancellationTokenSource Timeout = new CancellationTokenSource(SendTimeoutMs);
 
-                Context.WebSocket.Close(CloseStatusCode.PolicyViolation);
-                return;
+                    if (Next.Data != null)
+                    {
+                        await Socket.SendAsync(new ArraySegment<byte>(Next.Data), WebSocketMessageType.Text, true, Timeout.Token);
+                        continue;
+                    }
+
+                    if (Socket.State == WebSocketState.Open || Socket.State == WebSocketState.CloseReceived)
+                        await Socket.CloseOutputAsync(Next.Close, string.Empty, Timeout.Token);
+
+                    break;
+                }
+            }
+            catch (Exception x) when (x is WebSocketException || x is OperationCanceledException || x is ObjectDisposedException || x is IOException || x is InvalidOperationException || x is SocketException) { } // the client went away or stopped reading
+            catch (Exception x) { Program.Logger.Error($"Account Control: sending to {Address} failed: {x}"); }
+            finally
+            {
+                Interlocked.Exchange(ref Closed, 1);
+
+                Outgoing.Writer.TryComplete();
+
+                Drop();
+            }
+        }
+
+        /// <summary>Does the websocket handshake, lets Account Control accept or refuse the client, then reads its messages until it goes.</summary>
+        internal async Task Run(CancellationToken Stopping)
+        {
+            ControlledAccount Account = null;
+
+            try
+            {
+                Client.NoDelay = true;
+
+                NetworkStream Stream = Client.GetStream();
+
+                if (!await Handshake(Stream, Stopping)) return;
+
+                Socket = WebSocket.CreateFromStream(Stream, new WebSocketCreationOptions { IsServer = true, KeepAliveInterval = TimeSpan.Zero });
+
+                Pumping = true;
+
+                _ = Task.Run(Pump);
+
+                Account = NexusServer.Accept(this);
+
+                if (Account == null) return; // refused; Accept closed it with the reason
+
+                byte[] Buffer = new byte[16 * 1024];
+
+                using MemoryStream Message = new MemoryStream();
+
+                while (Socket.State == WebSocketState.Open && !Stopping.IsCancellationRequested)
+                {
+                    WebSocketReceiveResult Result = await Socket.ReceiveAsync(new ArraySegment<byte>(Buffer), Stopping);
+
+                    if (Result.MessageType == WebSocketMessageType.Close) break;
+
+                    Message.Write(Buffer, 0, Result.Count);
+
+                    if (Message.Length > MaxMessageLength) { Close(WebSocketCloseStatus.MessageTooBig); break; }
+
+                    if (!Result.EndOfMessage) continue;
+
+                    if (Result.MessageType == WebSocketMessageType.Text)
+                    {
+                        string Text = Encoding.UTF8.GetString(Message.GetBuffer(), 0, (int)Message.Length);
+
+                        // Only while this is still the account's connection: a newer one from the same account takes its place
+                        if (NexusServer.ContextList.TryGetValue(this, out ControlledAccount Current))
+                            try { Current.HandleMessage(Text, this); }
+                            catch (Exception x) { Program.Logger.Error($"Account Control: {Current.Username}'s message could not be handled: {x}"); }
+                    }
+
+                    Message.SetLength(0);
+                }
+            }
+            catch (Exception x) when (x is WebSocketException || x is IOException || x is OperationCanceledException || x is ObjectDisposedException || x is SocketException) { } // the client went away
+            catch (Exception x) { Program.Logger.Error($"Account Control: connection from {Address} failed: {x}"); }
+            finally
+            {
+                if (NexusServer.ContextList.TryGetValue(this, out ControlledAccount Mine)) Mine.Disconnect(this); // does nothing if a newer connection has replaced this one
+
+                Close();
+            }
+        }
+
+        private const string HandshakeGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"; // fixed by the websocket standard (RFC 6455)
+        private const int MaxRequestLength = 8 * 1024;
+
+        // Reads the HTTP request that asks for a websocket at /Nexus and answers it. Anything else gets an error and is dropped.
+        private async Task<bool> Handshake(NetworkStream Stream, CancellationToken Stopping)
+        {
+            using CancellationTokenSource Timeout = CancellationTokenSource.CreateLinkedTokenSource(Stopping);
+
+            Timeout.CancelAfter(10000);
+
+            // One byte at a time up to the blank line, so nothing of the first websocket frame is taken with it
+            byte[] Request = new byte[MaxRequestLength];
+            int Length = 0;
+
+            while (true)
+            {
+                if (Length == Request.Length) return await Refuse(Stream, "431 Request Header Fields Too Large");
+                if (await Stream.ReadAsync(Request.AsMemory(Length, 1), Timeout.Token) == 0) return false;
+
+                Length++;
+
+                if (Length >= 4 && Request[Length - 4] == '\r' && Request[Length - 3] == '\n' && Request[Length - 2] == '\r' && Request[Length - 1] == '\n') break;
             }
 
-            string jobID = string.IsNullOrEmpty(Context.QueryString["jobId"]) ? "UNKNOWN" : Context.QueryString["jobId"];
+            string[] Lines = Encoding.ASCII.GetString(Request, 0, Length).Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+            string[] First = Lines.Length > 0 ? Lines[0].Split(' ') : Array.Empty<string>();
 
-            long.TryParse(Context.QueryString["id"], out long UserId);
+            if (First.Length != 3 || First[0] != "GET" || !First[2].StartsWith("HTTP/1.1", StringComparison.Ordinal)) return await Refuse(Stream, "400 Bad Request");
 
-            _name = getName();
+            Dictionary<string, string> Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-            ControlledAccount Account = NexusServer.Find(Context.QueryString["name"]);
+            for (int i = 1; i < Lines.Length; i++)
+            {
+                int Colon = Lines[i].IndexOf(':');
+
+                if (Colon > 0) Headers[Lines[i].Substring(0, Colon).Trim()] = Lines[i].Substring(Colon + 1).Trim();
+            }
+
+            string Target = First[1];
+            int Question = Target.IndexOf('?');
+            string Path = Question >= 0 ? Target.Substring(0, Question) : Target;
+
+            if (!string.Equals(Path.TrimEnd('/'), "/Nexus", StringComparison.OrdinalIgnoreCase)) return await Refuse(Stream, "404 Not Found");
+
+            if (!Headers.TryGetValue("Upgrade", out string Upgrade) || Upgrade.IndexOf("websocket", StringComparison.OrdinalIgnoreCase) < 0
+                || !Headers.TryGetValue("Sec-WebSocket-Key", out string Key) || Key.Length == 0
+                || !Headers.TryGetValue("Sec-WebSocket-Version", out string Version) || Version != "13")
+                return await Refuse(Stream, "400 Bad Request");
+
+            QueryString = Question >= 0 ? HttpUtility.ParseQueryString(Target.Substring(Question + 1), Encoding.UTF8) : new NameValueCollection();
+            Origin = Headers.TryGetValue("Origin", out string Sent) ? Sent : null;
+
+            string Accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(Key + HandshakeGuid)));
+
+            await Stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {Accept}\r\n\r\n"), Timeout.Token);
+
+            return true;
+        }
+
+        private static async Task<bool> Refuse(NetworkStream Stream, string Status)
+        {
+            try { await Stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {Status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")); }
+            catch { }
+
+            return false;
+        }
+    }
+
+    /// <summary>Listens for Account Control's clients and gives each its own <see cref="NexusConnection"/>.</summary>
+    internal sealed class NexusListener
+    {
+        private const int MaxConnections = 1000;
+
+        private readonly TcpListener Listener;
+        private readonly CancellationTokenSource Stopping = new CancellationTokenSource();
+        private readonly ConcurrentDictionary<NexusConnection, bool> Connections = new ConcurrentDictionary<NexusConnection, bool>();
+
+        /// <summary>Starts listening; throws when the port cannot be used.</summary>
+        public NexusListener(IPAddress Address, int Port)
+        {
+            Listener = new TcpListener(Address, Port);
+            Listener.Start();
+
+            Task.Run(AcceptLoop);
+        }
+
+        private async Task AcceptLoop()
+        {
+            while (!Stopping.IsCancellationRequested)
+            {
+                TcpClient Client;
+
+                try { Client = await Listener.AcceptTcpClientAsync(Stopping.Token); }
+                catch (Exception x) when (x is OperationCanceledException || x is ObjectDisposedException || x is SocketException)
+                {
+                    if (Stopping.IsCancellationRequested) return;
+
+                    continue;
+                }
+
+                if (Connections.Count >= MaxConnections) { Client.Close(); continue; }
+
+                NexusConnection Connection = new NexusConnection(Client);
+
+                Connections[Connection] = true;
+
+                _ = Task.Run(async () =>
+                {
+                    try { await Connection.Run(Stopping.Token); }
+                    finally { Connections.TryRemove(Connection, out _); }
+                });
+            }
+        }
+
+        /// <summary>Stops listening and closes every client.</summary>
+        public void Stop()
+        {
+            Stopping.Cancel();
+
+            try { Listener.Stop(); } catch { }
+
+            foreach (NexusConnection Connection in Connections.Keys) Connection.Close(WebSocketCloseStatus.EndpointUnavailable);
+        }
+    }
+
+    public static partial class NexusServer
+    {
+        /// <summary>
+        /// Decides whether a client that just connected gets in, and as which account. Returns the account, or null after
+        /// closing the connection with the reason.
+        /// </summary>
+        internal static ControlledAccount Accept(NexusConnection Connection)
+        {
+            string Name = Connection.QueryString["name"];
+
+            if (string.IsNullOrEmpty(Name) || string.IsNullOrEmpty(Connection.QueryString["id"])) { Connection.Close(); return null; }
+
+            // Every client must send the key made from the Web API password (the Nexus.lua from "Get Nexus.lua" has it built in), even from this PC.
+            // Web pages are refused as well, password or not: browsers always send Origin on websockets, executors don't.
+            string Refusal = null;
+
+            if (!string.IsNullOrEmpty(Connection.Origin))
+                Refusal = $"Refused a connection from a web page ({Shorten(Connection.Origin)}).";
+            else if (!HasPassword)
+                Refusal = "Refused a connection: Account Control is locked until you set a Web API password (at least 6 characters) in Settings > Web server. Then click \"Get Nexus.lua\" again.";
+            else if (!IsConnectionKey(Connection.QueryString["key"]))
+                Refusal = $"Refused a connection from {Connection.Address} without the right key. Click \"Get Nexus.lua\" and put the new file in your executor's autoexec folder (the key changes when the Web API password does).";
+
+            if (Refusal != null)
+            {
+                LogRefusal(Refusal);
+
+                Connection.Close(WebSocketCloseStatus.PolicyViolation);
+                return null;
+            }
+
+            string JobId = string.IsNullOrEmpty(Connection.QueryString["jobId"]) ? "UNKNOWN" : Connection.QueryString["jobId"];
+
+            long.TryParse(Connection.QueryString["id"], out long UserId);
+
+            ControlledAccount Account = Find(Name);
 
             // The client says which user it is; it must be the account's own user id when that is known
             if (Account != null && Account.LinkedAccount != null && Account.LinkedAccount.UserID > 0 && UserId != Account.LinkedAccount.UserID)
                 Account = null;
 
-            if (Account != null)
-            {
-                Account.Connect(Context);
-                Account.InGameJobId = jobID;
-            }
-            else
-                Context.WebSocket.Close();
+            if (Account == null) { Connection.Close(); return null; }
+
+            Account.InGameJobId = JobId;
+            Account.Connect(Connection);
+
+            return Account;
         }
 
         private static string Shorten(string Text) => Text.Length > 100 ? Text.Substring(0, 100) + "..." : Text;
-
-        private const int MaxMessageLength = 256 * 1024;
-
-        protected override void OnMessage(MessageEventArgs e)
-        {
-            if (e.Data == null || e.Data.Length > MaxMessageLength) return;
-
-            if (NexusServer.ContextList.TryGetValue(Context, out ControlledAccount account))
-                account.HandleMessage(e.Data);
-        }
-
-        protected override void OnClose(CloseEventArgs e)
-        {
-            if (NexusServer.ContextList.TryGetValue(Context, out ControlledAccount Account))
-                Account.Disconnect();
-        }
-
-        protected override void OnError(ErrorEventArgs e) => Program.Logger.Error($"WebsocketServer Error {_name}: {e.Message} {e.Exception}");
     }
 }

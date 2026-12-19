@@ -334,3 +334,7 @@ __pycache__/
 # OpenCover UI anal
 # Release signing keys must never be committed (see tools/ReleaseSigner)
 *.private.key
+
+# Account Control tests: the test copy of the app and its data
+tests/AccountControl/.run/
+tests/AccountControl/__pycache__/
