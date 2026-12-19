@@ -259,7 +259,11 @@ namespace RBX_Alt_Manager.UI
                     return Alias.Length > 0 ? Alias : (Username.Length > 2 ? Username.Substring(0, 2) : "") + "****";
 
                 case "Subtitle":
-                    return Hide ? string.Empty : Alias.Length > 0 ? Alias : "@" + Username;
+                    // With usernames hidden the alias is the title, so the line under it shows the description
+                    // (on one line; the tooltip still has all of it).
+                    if (Hide) return string.Join(" ", Description.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+
+                    return Alias.Length > 0 ? Alias : "@" + Username;
 
                 default:
                     List<string> Lines = new List<string>();

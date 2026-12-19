@@ -103,6 +103,7 @@
                             <Binding Path="Alias" />
                             <Binding Path="Username" />
                             <Binding Source="{x:Static app:AccountManager.State}" Path="HideUsernames" />
+                            <Binding Path="Description" />
                         </MultiBinding>
                     </TextBlock.Text>
                 </TextBlock>
