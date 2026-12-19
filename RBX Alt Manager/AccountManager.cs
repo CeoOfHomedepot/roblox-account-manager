@@ -654,8 +654,13 @@ namespace RBX_Alt_Manager
             // so ask as one of the accounts that is about to follow.
             Account Viewer = Targets.FirstOrDefault(acc => !acc.NeedsLogin) ?? LastValidAccount;
 
-            if (!(await Presence.GetPresenceSingular(UserId, Viewer) is UserPresence Status && Status.userPresenceType == UserPresenceType.InGame && Status.placeId is long FollowPlaceID && FollowPlaceID > 0) &&
-                !Utilities.YesNoPrompt("Warning", "The user you are trying to follow is not in game or has their joins off", "Do you want to attempt to join anyways?")) return;
+            // Presence hides the game from non-friends and from anyone the user's privacy settings exclude, even when their
+            // joins are on, so warn only when Roblox's join service says the follow would fail (or, if it can't be asked,
+            // when presence doesn't show them in a game).
+            var (Joinable, Reason) = await Presence.CanFollow(UserId, Viewer);
+
+            if (Joinable != true && Reason != null &&
+                !Utilities.YesNoPrompt("Warning", Joinable == false ? $"Roblox says this user can't be followed right now: {Reason}" : Reason, "Do you want to attempt to join anyways?")) return;
 
             if (Targets.Count > 0)
                 await Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Target));

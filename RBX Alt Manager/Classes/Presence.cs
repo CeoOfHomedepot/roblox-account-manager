@@ -61,6 +61,41 @@ namespace RBX_Alt_Manager.Classes
         }
 
         public static async Task<UserPresence> GetPresenceSingular(long UserId, Account Viewer = null) => ((await GetPresence(Viewer, UserId)) is Dictionary<long, UserPresence> Dict && Dict.ContainsKey(UserId)) ? Dict[UserId] : null;
+
+        /// <summary>
+        /// Whether the viewer can follow this user into their game right now, and Roblox's reason when not.
+        /// Asks Roblox's join service the same question a real follow asks, so it is right even when the user's
+        /// privacy settings hide their game from presence (presence only shows it to friends, and only if allowed).
+        /// Joinable is null when the join service could not be asked; the presence check is then all there is.
+        /// </summary>
+        public static async Task<(bool? Joinable, string Reason)> CanFollow(long UserId, Account Viewer)
+        {
+            if (Viewer != null && !Viewer.NeedsLogin)
+                try
+                {
+                    RestResponse Response = await RobloxWeb.PostJson(Viewer, AccountManager.GameJoinClient, "v1/play-with-user", new { userIdToFollow = UserId });
+
+                    if (Response.IsSuccessful && JsonConvert.DeserializeObject(Response.Content) is JObject Join && Join["status"]?.Type == JTokenType.Integer)
+                    {
+                        int Status = Join["status"].Value<int>();
+
+                        // 0 and 1: Roblox is still getting a server ready, 2: ready to join. Anything else is a refusal.
+                        if (Status <= 2 || Join["joinScript"] is JObject) return (true, null);
+
+                        string Message = Join["message"]?.Type == JTokenType.String ? Join["message"].Value<string>() : null;
+
+                        return (false, string.IsNullOrWhiteSpace(Message) ? $"Roblox refused the join (status {Status})." : Message.Trim());
+                    }
+
+                    Program.Logger.Error($"Failed to check if user {UserId} can be followed: {(int)Response.StatusCode} {Response.StatusDescription} {Response.ErrorMessage}");
+                }
+                catch (Exception x) { Program.Logger.Error($"Failed to check if user {UserId} can be followed: {x.Message}"); }
+
+            if (await GetPresenceSingular(UserId, Viewer) is UserPresence Seen && Seen.userPresenceType == UserPresenceType.InGame)
+                return (null, null);
+
+            return (null, "Roblox doesn't show this user in a game. They may be offline, or their privacy settings may hide which game they're in.");
+        }
     }
 
     public class UserPresence
