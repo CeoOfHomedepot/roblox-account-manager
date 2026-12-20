@@ -1,4 +1,5 @@
 using ICSharpCode.AvalonEdit;
+using ICSharpCode.AvalonEdit.CodeCompletion;
 using ICSharpCode.AvalonEdit.Document;
 using ICSharpCode.AvalonEdit.Highlighting;
 using ICSharpCode.AvalonEdit.Highlighting.Xshd;
@@ -51,6 +52,7 @@ namespace RBX_Alt_Manager.UI
             TextArea.TextView.Margin = new Thickness(10, 0, 0, 0); // room between the line numbers and the code
 
             Loaded += (s, e) => Colour();
+            Unloaded += (s, e) => Suggesting?.Close();
 
             Colour();
         }
@@ -79,6 +81,8 @@ namespace RBX_Alt_Manager.UI
         /// <summary>Replaces everything, as opening another script does: there is nothing to undo back to.</summary>
         public void Open(string Code)
         {
+            Suggesting?.Close();
+
             Text = Code ?? string.Empty;
 
             Document.UndoStack.ClearAll();
@@ -98,7 +102,86 @@ namespace RBX_Alt_Manager.UI
                 else if (e.Text == "}" || e.Text == ")") AfterBracket(e.Text);
             }
             catch (Exception x) { Program.Logger.Error($"Scripts: the editor could not tidy a line: {x.Message}"); } // typing must never fail over this
+
+            try { Suggest(e.Text); }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Scripts: the editor could not suggest: {x.Message}");
+                Suggesting?.Close();
+            }
         }
+
+        #region Suggestions
+
+        private CompletionWindow Suggesting;
+        private bool PickedByHand;
+
+        // Tab always takes the marked suggestion. Enter only does once a suggestion was picked with the arrow keys:
+        // otherwise Enter at the end of a line would keep writing suggestions into the script instead of a new line.
+        // Deleting closes the list, as what fits has to be worked out again.
+        //
+        // Looked at here, on the editor, because keys pass it on their way down to the text area, where the list takes them.
+        protected override void OnPreviewKeyDown(KeyEventArgs e)
+        {
+            base.OnPreviewKeyDown(e);
+
+            if (Suggesting == null) return;
+
+            if (e.Key == Key.Up || e.Key == Key.Down || e.Key == Key.PageUp || e.Key == Key.PageDown) PickedByHand = true;
+            else if ((e.Key == Key.Enter && !PickedByHand) || e.Key == Key.Back || e.Key == Key.Delete) Suggesting.Close();
+        }
+
+        // After each typed character: open the list of what fits, or close it when nothing does any more. Tab or Enter
+        // takes the marked suggestion, Escape closes the list, and typing on simply narrows it down.
+        private void Suggest(string Typed)
+        {
+            if (IsReadOnly || Typed.Length != 1 || !(char.IsLetterOrDigit(Typed[0]) || Typed[0] == '_' || Typed[0] == '.' || Typed[0] == ':'))
+            {
+                Suggesting?.Close();
+                return;
+            }
+
+            List<LuaSuggestion> Fitting = LuaSuggestions.At(Document, CaretOffset, out int Start);
+
+            if (Fitting == null)
+            {
+                Suggesting?.Close();
+                return;
+            }
+
+            // The list is built anew for every character: what fits depends on more than the letters typed so far
+            Suggesting?.Close();
+
+            CompletionWindow List = new CompletionWindow(TextArea) { StartOffset = Start, EndOffset = CaretOffset, CloseWhenCaretAtBeginning = true, SizeToContent = SizeToContent.Height, MaxHeight = 240, Width = 250, ResizeMode = ResizeMode.NoResize };
+            bool Dark = ThemeEngine.IsDark;
+            Brush Back = new SolidColorBrush(Dark ? Color.FromRgb(43, 43, 43) : Colors.White), Front = Dark ? Brushes.White : Brushes.Black;
+
+            Suggesting = List;
+            PickedByHand = false;
+
+            List.Closed += (s, e) => { if (Suggesting == List) Suggesting = null; };
+
+            List.Background = Back;
+            List.Foreground = Front;
+            List.BorderBrush = new SolidColorBrush(Dark ? Color.FromRgb(70, 70, 70) : Color.FromRgb(200, 200, 200));
+            List.CompletionList.Background = Back;
+            List.CompletionList.Foreground = Front;
+            List.CompletionList.ListBox.Background = Back;
+            List.CompletionList.ListBox.Foreground = Front;
+            List.CompletionList.ListBox.BorderThickness = new Thickness(0);
+            List.CompletionList.ListBox.FontFamily = FontFamily;
+            List.CompletionList.ListBox.FontSize = 12.5;
+
+            foreach (LuaSuggestion Each in Fitting.Take(200)) List.CompletionList.CompletionData.Add(Each);
+
+            List.Show();
+
+            List.CompletionList.SelectItem(Document.GetText(Start, CaretOffset - Start));
+
+            if (List.CompletionList.SelectedItem == null) List.CompletionList.SelectedItem = Fitting[0];
+        }
+
+        #endregion
 
         // Enter after a line that opened a block ("if x then", "for ... do", "function f()"): the block gets its "end",
         // unless the script already has one for it.
@@ -246,6 +329,72 @@ namespace RBX_Alt_Manager.UI
             while (Length < Text.Length && (char.IsLetterOrDigit(Text[Length]) || Text[Length] == '_')) Length++;
 
             return Text.Substring(0, Length);
+        }
+
+        /// <summary>Whether this place in a script lies inside a comment or a piece of text, where words are just words.</summary>
+        public static bool InTextOrComment(string Text, int Offset)
+        {
+            int Index = 0, Length = Text.Length;
+
+            Offset = Math.Min(Offset, Length);
+
+            while (Index < Offset)
+            {
+                char Here = Text[Index];
+                int Start = Index;
+
+                if (Here == '-' && Index + 1 < Length && Text[Index + 1] == '-')
+                {
+                    int Level = LongBracket(Text, Index + 2, Length);
+
+                    if (Level >= 0) Index = AfterLong(Text, Index + 4 + Level, Length, Level);
+                    else
+                    {
+                        while (Index < Length && Text[Index] != '\n') Index++;
+
+                        if (Offset <= Index) return true; // a line comment reaches up to and including its line's end
+                    }
+                }
+                else if (Here == '"' || Here == '\'')
+                {
+                    Index++;
+
+                    while (Index < Length && Text[Index] != Here && Text[Index] != '\n')
+                        Index += Text[Index] == '\\' ? 2 : 1;
+
+                    bool Closed = Index < Length && Text[Index] == Here;
+
+                    Index = Math.Min(Length, Index + 1);
+
+                    if (!Closed && Offset <= Index) return Offset > Start; // never closed: the rest of the line is text
+                }
+                else if (Here == '[' && LongBracket(Text, Index, Length) >= 0)
+                {
+                    int Level = LongBracket(Text, Index, Length);
+
+                    Index = AfterLong(Text, Index + 2 + Level, Length, Level);
+                }
+                else
+                {
+                    Index++;
+                    continue;
+                }
+
+                if (Offset > Start && Offset < Index) return true;                              // strictly inside it
+                if (Offset == Index && Index == Length && !EndsClosed(Text, Start)) return true;   // at the very end of one that was never closed
+            }
+
+            return false;
+        }
+
+        // Whether the comment or text that starts at Start and runs to the end of the script was closed there
+        private static bool EndsClosed(string Text, int Start)
+        {
+            char First = Text[Start];
+
+            if (First == '"' || First == '\'') return Text.Length - Start >= 2 && Text[Text.Length - 1] == First;
+
+            return Text.EndsWith("]");
         }
 
         // "[[", "[=[" ... at Index: how many "=" it has, or -1 when it is no long bracket
