@@ -407,6 +407,9 @@ end
 ## \<number\> Message(\<account | list\> Accounts, \<string\> Text)
 ### Sends a message that arrives in their scripts as `Nexus.AccountMessage`, from "Account Control". Returns how many connected clients got it
 
+## \<number\> SetAlias(\<account | list\> Accounts, \<string\> Alias)
+### Changes the alias of these accounts and saves it, as the Accounts page does. `""` clears it, 50 characters at most. The account tables you passed show the new `Alias` straight away. Returns how many accounts it was set on. `Account:SetAlias("Done")` works too
+
 ## \<number\> Wait(\<number\> Seconds) and \<void\> Stop()
 ### Wait pauses the script and returns how long it really was; without a number it is a very short pause (0.05 seconds). `wait` is the same function. Stop ends the script
 

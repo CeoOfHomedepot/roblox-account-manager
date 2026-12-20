@@ -592,6 +592,7 @@ end
             Add("AddToAccountControl", AddToControl);
             Add("Execute", Execute);
             Add("Message", Message);
+            Add("SetAlias", SetAlias);
 
             Lua.Globals["wait"] = Lua.Globals["Wait"];
         }
@@ -950,6 +951,40 @@ end
                 catch (Exception x) { Program.Logger.Error($"Scripts: {Name} could not send code to {Each.Username}: {x.Message}"); }
 
             return DynValue.NewNumber(Sent);
+        }
+
+        // SetAlias(Accounts, Text) -> how many accounts it was set on. "" clears it
+        private DynValue SetAlias(CallbackArguments Arguments)
+        {
+            List<Account> Who = Targets(Arguments, 0, "SetAlias");
+            string Alias = Text(Arguments, 1, "SetAlias's alias").Trim(); // the GetAccounts filter trims what it looks for
+
+            if (Alias.Length > 50) throw Wrong("SetAlias's alias is too long (50 characters at most).");
+
+            int Changed = 0;
+
+            Ui.Invoke(() => // accounts are shown and saved on the interface thread
+            {
+                foreach (Account Each in Who)
+                {
+                    Each.Alias = Alias;
+
+                    if (Each.Alias == Alias) Changed++;
+                }
+            });
+
+            // The account tables the script already holds show the new alias as well
+            DynValue Given = Arguments[0];
+
+            if (Given.Type == DataType.Table)
+            {
+                if (Given.Table.RawGet("Username") != null) Given.Table["Alias"] = Alias;
+                else
+                    foreach (DynValue Each in Given.Table.Values)
+                        if (Each.Type == DataType.Table && Each.Table.RawGet("Username") != null) Each.Table["Alias"] = Alias;
+            }
+
+            return DynValue.NewNumber(Changed);
         }
 
         // Message(Accounts, Text) -> how many connected clients got it (as Nexus.AccountMessage, from "Account Control")

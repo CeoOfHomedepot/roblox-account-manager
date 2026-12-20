@@ -46,6 +46,15 @@ print("added", AddToAccountControl({ "zeta", "alpha" }), GetAccount("zeta").InAc
 
 print("before", IsConnected("alpha"), IsConnected({ "alpha", "beta" }))
 
+local Delta = GetAccount("delta")
+print("alias", SetAlias(Delta, "Golden Sword"), Delta.Alias, GetAccount("delta").Alias, Names(GetAccounts({ Alias = "golden sword" })))
+print("alias-method", GetAccount("epsilon"):SetAlias("Done"), GetAccount("epsilon").Alias)
+local Two = { GetAccount("delta"), GetAccount("epsilon") }
+print("alias-list", SetAlias(Two, ""), Two[1].Alias == "", Two[2].Alias == "", GetAccount("delta").Alias == "", #GetAccounts({ Alias = "Done" }))
+print("alias-long", pcall(SetAlias, "delta", string.rep("x", 51)))
+print("alias-nobody", pcall(SetAlias, "nobody", "x"))
+print("alias-notext", pcall(SetAlias, "delta"))
+
 local Clock = os.clock()
 local Got, Missing = WaitForConnection({ "alpha", "beta" }, 1)
 

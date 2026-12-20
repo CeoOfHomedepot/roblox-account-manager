@@ -46,6 +46,7 @@ namespace RBX_Alt_Manager.UI
             ("AddToAccountControl", "AddToAccountControl(Accounts)  ->  how many were new\nPuts accounts in Account Control's list, so their clients can connect.", true),
             ("Execute", "Execute(Accounts, Code)  ->  how many clients it was sent to\nRuns code in the connected clients of these accounts.", true),
             ("Message", "Message(Accounts, Text)  ->  how many clients got it\nArrives in their scripts as Nexus.AccountMessage.", true),
+            ("SetAlias", "SetAlias(Accounts, Text)  ->  how many accounts it was set on\nChanges their alias and saves it. \"\" clears it.", true),
             ("Wait", "Wait(Seconds)  ->  how long it really was", false),
             ("Stop", "Stop()\nEnds this script.", false),
         };

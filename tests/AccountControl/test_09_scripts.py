@@ -56,6 +56,12 @@ async def main():
     check("waiting for an account outside Account Control says so", loose[0] == "false" and "not in Account Control" in loose[1], loose)
     check("AddToAccountControl adds only the new ones", line("added") == ["1", "true"], line("added"))
     check("nobody is connected yet", line("before") == ["false", "false"], line("before"))
+    check("SetAlias sets it, the table shows it and the filter finds it", line("alias") == ["1", "Golden Sword", "Golden Sword", "delta"], line("alias"))
+    check("SetAlias works written on the account", line("alias-method") == ["1", "Done"], line("alias-method"))
+    check("SetAlias takes a list and \"\" clears it", line("alias-list") == ["2", "true", "true", "true", "0"], line("alias-list"))
+    check("an alias over 50 characters is an error", line("alias-long")[0] == "false" and "50" in line("alias-long")[1], line("alias-long"))
+    check("so is an unknown account", line("alias-nobody")[0] == "false", line("alias-nobody"))
+    check("and leaving out the alias", line("alias-notext")[0] == "false", line("alias-notext"))
     check("a wait that runs out names who is missing", line("short") == ["false", "alpha,beta"], line("short"))
     check("Wait waits", line("waited") == ["true"], line("waited"))
 
