@@ -295,9 +295,9 @@ namespace RBX_Alt_Manager.UI
             Toggle(Launch, "Multi Roblox", "Allows more than one Roblox client to be open at the same time.", General, "EnableMultiRbx", On =>
             {
                 if (!AccountManager.Instance.UpdateMultiRoblox())
-                    MessageBox.Show("Roblox is currently running, multi roblox will not work if roblox is open.", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show("Multi Roblox could not be turned on because an open Roblox client is holding it. Close all Roblox windows; the account manager tries again before every launch.", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             });
-            Toggle(Launch, "Hide the multi Roblox alert", "Do not warn at start-up when Roblox is already open.", General, "HideRbxAlert");
+            Toggle(Launch, "Hide the multi Roblox alert", "Do not warn at start-up when Multi Roblox could not be turned on.", General, "HideRbxAlert");
 
             NumberBox Delay = null;
 

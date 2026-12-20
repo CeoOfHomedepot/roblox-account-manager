@@ -82,7 +82,6 @@ namespace RBX_Alt_Manager
         private readonly static string RecentGamesFilePath = Path.Combine(Environment.CurrentDirectory, "RecentGames.json"); // i shouldve combined everything that isnt accountdata into one file but oh well im too lazy : |
         private readonly static object rgSaveLock = new object();
         private readonly static object ListLock = new object(); // held while the account list is added to, removed from or replaced
-        private static Mutex rbxMultiMutex;
 
         private WebServer AltManagerWS;
 
@@ -296,7 +295,7 @@ namespace RBX_Alt_Manager
         public void OnWindowShown()
         {
             if (!UpdateMultiRoblox() && !General.Get<bool>("HideRbxAlert"))
-                MessageBox.Show("WARNING: Roblox is currently running, multi roblox will not work until you restart the account manager with roblox closed.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("WARNING: Multi Roblox could not be turned on because an open Roblox client is holding it. Close all Roblox windows and launch again; the account manager tries again before every launch.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
             if (General.Get<bool>("TrimMemoryWhenIdle"))
                 MemoryTrimmer.Start();
@@ -332,27 +331,8 @@ namespace RBX_Alt_Manager
             SaveSettings();
         }
 
-        public bool UpdateMultiRoblox()
-        {
-            bool Enabled = General.Get<bool>("EnableMultiRbx");
-
-            if (Enabled && rbxMultiMutex == null)
-                try
-                {
-                    rbxMultiMutex = new Mutex(true, "ROBLOX_singletonMutex");
-
-                    if (!rbxMultiMutex.WaitOne(TimeSpan.Zero, true))
-                        return false;
-                }
-                catch { return false; }
-            else if (!Enabled && rbxMultiMutex != null)
-            {
-                rbxMultiMutex.Close();
-                rbxMultiMutex = null;
-            }
-
-            return true;
-        }
+        /// <summary>Applies the Multi Roblox setting (see <see cref="MultiRoblox"/>). False if it is on but could not be set up.</summary>
+        public bool UpdateMultiRoblox() => MultiRoblox.Update(General.Get<bool>("EnableMultiRbx"));
 
         #endregion
 

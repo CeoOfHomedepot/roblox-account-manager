@@ -746,6 +746,9 @@ namespace RBX_Alt_Manager
 
                 Step("close last process / private server");
 
+                if (!await Task.Run(MultiRoblox.Ensure)) // can scan every handle in the system: keep it off the UI thread
+                    Program.Logger.Warn($"{Username}: Multi Roblox is on but could not be set up, so this launch may close the other Roblox clients.");
+
                 await Task.Run(() => // prevents roblox launcher hanging our main process
                 {
                     try
