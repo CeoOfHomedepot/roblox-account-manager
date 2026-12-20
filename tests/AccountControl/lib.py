@@ -178,6 +178,22 @@ def log():
         return ""
 
 
+def script_output():
+    """What the app's own script (# script: in the test's head) has printed so far, one entry per line."""
+    try:
+        return open(os.path.join(DIR, "test_script.lua.out"), encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        return []
+
+
+def script_done():
+    return os.path.exists(os.path.join(DIR, "test_script.lua.done"))
+
+
+def script_stop():
+    open(os.path.join(DIR, "test_script.lua.stop"), "w").close()
+
+
 def run(main):
     asyncio.run(main())
     finish()

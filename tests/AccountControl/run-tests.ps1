@@ -67,13 +67,14 @@ $Failed = @()
 $Tests = Get-ChildItem $Here -Filter "test_*.py" | Where-Object { $_.Name -like "*$Only*" } | Sort-Object Name
 
 foreach ($Test in $Tests) {
-    # The first lines of a test say what it needs:  # seed: team JoinTimeoutSeconds=6   # launch: 1   # phases: 2
+    # The first lines of a test say what it needs:  # seed: team JoinTimeoutSeconds=6   # launch: 1   # phases: 2   # script: some.lua
     $Head = Get-Content $Test.FullName -TotalCount 12
     $Seed = (($Head | Select-String '^# seed:\s*(.+)$').Matches.Groups[1].Value).Trim() -split '\s+'
     $LaunchLine = $Head | Select-String '^# launch:\s*(\S+)'
     $Launch = if ($LaunchLine) { $LaunchLine.Matches.Groups[1].Value } else { "" }
     $PhaseLine = $Head | Select-String '^# phases:\s*(\d+)'
     $Phases = if ($PhaseLine) { [int]$PhaseLine.Matches.Groups[1].Value } else { 1 }
+    $ScriptLine = $Head | Select-String '^# script:\s*(\S+)'
 
     Write-Host ""
     Write-Host "== $($Test.BaseName)"
@@ -82,6 +83,14 @@ foreach ($Test in $Tests) {
     if ($LASTEXITCODE -ne 0) { throw "Could not write the test data." }
 
     $Ok = $true
+
+    # A script for the app's own Scripts feature, run as soon as the test copy is up. What it prints lands next to it (.out)
+    $RunScript = Join-Path $App "test_script.lua"
+    Remove-Item "$RunScript*" -ErrorAction SilentlyContinue
+    if ($ScriptLine) {
+        Copy-Item (Join-Path $Here $ScriptLine.Matches.Groups[1].Value) $RunScript
+        $env:RAM_TEST_SCRIPT = $RunScript
+    } else { Remove-Item Env:RAM_TEST_SCRIPT -ErrorAction SilentlyContinue }
 
     foreach ($Phase in 1..$Phases) {
         # A phase after the first starts the app again on the same data: that is how the restart tests restart it

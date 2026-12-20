@@ -413,6 +413,115 @@
                 </ScrollViewer>
             </TabItem>
 
+            <TabItem x:Name="ScriptsTab" Header="Scripts">
+                <Grid Style="{StaticResource TabBody}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="170" MinWidth="110" MaxWidth="320" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="3*" MinHeight="120" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="2*" MinHeight="80" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.ColumnSpan="3" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,10"
+                               Text="Lua that runs here in the account manager, not in Roblox: list your accounts, launch them, wait for them to connect. It cannot touch files or programs on this PC. The Help tab's Documentation lists every function." />
+
+                    <!-- The explorer: every saved script, kept as a file in the Scripts folder next to the app -->
+                    <DockPanel Grid.Row="1" Grid.RowSpan="3">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" LastChildFill="False">
+                            <TextBlock DockPanel.Dock="Left" Text="Scripts" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0" />
+                            <Button DockPanel.Dock="Right" Content="New" Click="NewScript_Click" ToolTip="Start a new script" />
+                        </DockPanel>
+                        <Button DockPanel.Dock="Bottom" Content="Open folder" Margin="0,8,0,0" HorizontalAlignment="Stretch" Click="ScriptFolder_Click"
+                                ToolTip="Scripts are .lua files in the Scripts folder next to the app. Files you put there show up here." />
+                        <Border BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                            <ListBox x:Name="ScriptPicker" BorderThickness="0" Background="Transparent" SelectionMode="Single"
+                                     ItemContainerStyle="{StaticResource OutputLine}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     SelectionChanged="ScriptPicker_SelectionChanged" ContextMenuOpening="ScriptPicker_ContextMenuOpening">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,3" ToolTip="{Binding Name}">
+                                            <Ellipse DockPanel.Dock="Right" Width="8" Height="8" VerticalAlignment="Center" Margin="6,0,0,0"
+                                                     Fill="{DynamicResource SystemFillColorSuccessBrush}" ToolTip="Running">
+                                                <Ellipse.Style>
+                                                    <Style TargetType="Ellipse">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Ellipse.Style>
+                                            </Ellipse>
+                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                                <ListBox.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem x:Name="RunScriptItem" Header="Run" Click="RunScript_Click" />
+                                        <MenuItem x:Name="StopScriptItem" Header="Stop" Click="StopScript_Click" />
+                                        <Separator />
+                                        <MenuItem Header="Rename" Click="RenameScript_Click" />
+                                        <MenuItem Header="Duplicate" Click="DuplicateScript_Click" />
+                                        <MenuItem Header="Delete" Click="DeleteScript_Click" />
+                                        <Separator />
+                                        <MenuItem Header="New script" Click="NewScript_Click" />
+                                        <MenuItem Header="Open folder" Click="ScriptFolder_Click" />
+                                    </ContextMenu>
+                                </ListBox.ContextMenu>
+                            </ListBox>
+                        </Border>
+                    </DockPanel>
+
+                    <GridSplitter Grid.Row="1" Grid.RowSpan="3" Grid.Column="1" Width="12" HorizontalAlignment="Stretch" Background="Transparent" Focusable="False" />
+
+                    <Border Grid.Row="1" Grid.Column="2" BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                        <ui:LuaEditor x:Name="AppScriptBox" TextChanged="AppScriptBox_TextChanged" />
+                    </Border>
+
+                    <DockPanel Grid.Row="2" Grid.Column="2" Margin="0,10,0,10" LastChildFill="True">
+                        <Button x:Name="RunScriptButton" DockPanel.Dock="Left" Content="Run" Style="{StaticResource AccentButton}" MinWidth="88" Click="RunScript_Click" />
+                        <Button x:Name="StopScriptButton" DockPanel.Dock="Left" Content="Stop" Margin="8,0,0,0" IsEnabled="False" Click="StopScript_Click" />
+                        <Button DockPanel.Dock="Right" Content="Clear output" Click="ClearScriptOutput_Click" />
+                        <TextBlock x:Name="ScriptState" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,12,0" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+
+                    <Border Grid.Row="3" Grid.Column="2" BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                        <Grid>
+                            <ListBox x:Name="ScriptOutputList" BorderThickness="0" Background="Transparent" SelectionMode="Extended"
+                                     ItemContainerStyle="{StaticResource OutputLine}"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                                <ListBox.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Copy" Click="CopyScriptOutputLines_Click" />
+                                        <MenuItem Header="Copy All" Click="CopyScriptOutput_Click" />
+                                        <Separator />
+                                        <MenuItem Header="Clear" Click="ClearScriptOutput_Click" />
+                                    </ContextMenu>
+                                </ListBox.ContextMenu>
+                            </ListBox>
+                            <TextBlock x:Name="ScriptOutputHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                       Text="What your scripts print appears here." />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
             <TabItem x:Name="ExecutorTab" Header="Executor">
                 <DockPanel Style="{StaticResource TabBody}">
                     <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="True">

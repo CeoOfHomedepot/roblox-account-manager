@@ -11,7 +11,7 @@ for name in os.listdir(folder):
 
 relaunch = kind == "team-relaunch"  # the same team, with auto relaunch ticked for beta (shared) and gamma (not shared)
 
-if kind in ("team", "team-relaunch"):
+if kind in ("team", "team-relaunch", "team-loose"):
     # alpha and delta may use others; beta and epsilon are shared; gamma takes no part
     accounts = [
         {"Username": "alpha", "UserID": 101, "Group": "Mains"},
@@ -27,6 +27,8 @@ if kind in ("team", "team-relaunch"):
         {"Username": "delta", "CanUseOthers": True},
         {"Username": "epsilon", "Shared": True},
     ]
+    if kind == "team-loose":
+        accounts.append({"Username": "zeta", "UserID": 106, "Group": "Loose"})  # an account that is not in Account Control
 else:
     # ten accounts that may use others, three shared farmers and one more shared account
     accounts = [{"Username": f"w{i}", "UserID": 200 + i, "Group": "Mains"} for i in range(1, 11)] \

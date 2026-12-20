@@ -1,0 +1,377 @@
+using ICSharpCode.AvalonEdit;
+using ICSharpCode.AvalonEdit.Document;
+using ICSharpCode.AvalonEdit.Highlighting;
+using ICSharpCode.AvalonEdit.Highlighting.Xshd;
+using ICSharpCode.AvalonEdit.Indentation;
+using RBX_Alt_Manager.UI.Theming;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Xml;
+
+namespace RBX_Alt_Manager.UI
+{
+    /// <summary>
+    /// The editor of the Scripts tab: Lua with coloured words, a new line that starts at the right depth, and an "end"
+    /// that writes itself when a block is opened.
+    /// </summary>
+    public sealed class LuaEditor : TextEditor
+    {
+        private const int IndentSize = 4;
+
+        private bool? ColouredDark;
+
+        public LuaEditor()
+        {
+            FontFamily = new FontFamily("Cascadia Mono, Consolas");
+            FontSize = 13;
+            Background = Brushes.Transparent;
+            ShowLineNumbers = true;
+            WordWrap = false;
+            HorizontalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto;
+            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto;
+            Padding = new Thickness(4, 6, 4, 6);
+
+            Options.ConvertTabsToSpaces = true;
+            Options.IndentationSize = IndentSize;
+            Options.EnableHyperlinks = false;
+            Options.EnableEmailHyperlinks = false;
+            Options.HighlightCurrentLine = false;
+
+            SetResourceReference(ForegroundProperty, "TextFillColorPrimaryBrush");
+            SetResourceReference(LineNumbersForegroundProperty, "TextFillColorTertiaryBrush");
+
+            TextArea.IndentationStrategy = new LuaIndentation();
+            TextArea.TextEntered += Entered;
+            TextArea.SelectionCornerRadius = 2;
+            TextArea.TextView.Margin = new Thickness(10, 0, 0, 0); // room between the line numbers and the code
+
+            Loaded += (s, e) => Colour();
+
+            Colour();
+        }
+
+        // The colours follow the app's light or dark base. They are looked at again whenever the editor comes on screen.
+        private void Colour()
+        {
+            bool Dark = ThemeEngine.IsDark;
+
+            if (ColouredDark == Dark) return;
+
+            ColouredDark = Dark;
+
+            try
+            {
+                SyntaxHighlighting = LuaColours.For(Dark);
+
+                TextArea.SelectionBrush = new SolidColorBrush(Dark ? Color.FromArgb(110, 70, 130, 200) : Color.FromArgb(90, 70, 130, 220));
+                TextArea.SelectionBorder = null;
+                TextArea.SelectionForeground = null; // keep the colours of selected text
+                TextArea.Caret.CaretBrush = Dark ? Brushes.White : Brushes.Black;
+            }
+            catch (Exception x) { Program.Logger.Error($"Scripts: the editor's colours could not be set up: {x.Message}"); }
+        }
+
+        /// <summary>Replaces everything, as opening another script does: there is nothing to undo back to.</summary>
+        public void Open(string Code)
+        {
+            Text = Code ?? string.Empty;
+
+            Document.UndoStack.ClearAll();
+            ScrollToHome();
+        }
+
+        private void Entered(object sender, TextCompositionEventArgs e)
+        {
+            try
+            {
+                if (SteppedBack != null && e.Text.Length == 1 && (char.IsLetterOrDigit(e.Text[0]) || e.Text[0] == '_')) StepBackIn();
+
+                if (e.Text.Length != 1 || !char.IsLetter(e.Text[0])) SteppedBack = null;
+
+                if (e.Text == "\n" || e.Text == "\r" || e.Text == "\r\n") AfterNewLine();
+                else if (e.Text.Length == 1 && char.IsLetter(e.Text[0])) AfterLetter();
+                else if (e.Text == "}" || e.Text == ")") AfterBracket(e.Text);
+            }
+            catch (Exception x) { Program.Logger.Error($"Scripts: the editor could not tidy a line: {x.Message}"); } // typing must never fail over this
+        }
+
+        // Enter after a line that opened a block ("if x then", "for ... do", "function f()"): the block gets its "end",
+        // unless the script already has one for it.
+        private void AfterNewLine()
+        {
+            DocumentLine Line = Document.GetLineByOffset(CaretOffset), Before = Line.PreviousLine;
+
+            if (Before == null || CaretOffset < Line.Offset) return;
+
+            // "end" typed by hand, right above the one that wrote itself: now that the word is finished (it was not the
+            // start of a name such as endTime), the spare one below goes
+            if (Document.GetText(Before).Trim() == "end" && Line.NextLine != null && Document.GetText(Line.NextLine).Trim() == "end" && Document.GetText(Line).Trim().Length == 0)
+            {
+                LuaBlocks.Scan(Document.Text, Document.TextLength, out int Extra);
+
+                if (Extra > 0) Document.Remove(Line.EndOffset, Line.NextLine.EndOffset - Line.EndOffset);
+
+                return;
+            }
+            if (Document.GetText(CaretOffset, Line.EndOffset - CaretOffset).Trim().Length > 0) return; // Enter in the middle of a line
+
+            string All = Document.Text;
+            List<LuaBlocks.Opener> Open = LuaBlocks.Scan(All, Before.EndOffset);
+
+            if (Open.Count == 0) return;
+
+            LuaBlocks.Opener Last = Open[Open.Count - 1];
+
+            if (Last.Offset < Before.Offset || Last.Word == "repeat") return; // opened further up, or closed by "until ..." which only its writer can finish
+            if (LuaBlocks.Scan(All, All.Length).Count == 0) return;           // every block has its end already
+
+            int Caret = CaretOffset;
+
+            Document.Insert(Line.EndOffset, TextUtilities.GetNewLineFromDocument(Document, Line.LineNumber) + LuaBlocks.IndentOf(Document, Before) + "end");
+
+            CaretOffset = Caret;
+        }
+
+        // "end", "else", "elseif" and "until" step back out to the depth of the block they belong to, as they are typed
+        private void AfterLetter()
+        {
+            DocumentLine Line = Document.GetLineByOffset(CaretOffset);
+            string Written = Document.GetText(Line);
+            string Word = Written.Trim();
+
+            if (CaretOffset != Line.Offset + Written.TrimEnd().Length) return;
+            if (Word != "end" && Word != "else" && Word != "elseif" && Word != "until") return;
+
+            List<LuaBlocks.Opener> Open = LuaBlocks.Scan(Document.Text, Line.Offset);
+
+            if (Open.Count == 0) return;
+
+            string Wanted = LuaBlocks.IndentOf(Document, Document.GetLineByOffset(Open[Open.Count - 1].Offset));
+            int Have = Written.Length - Written.TrimStart().Length;
+
+            if (Have <= Wanted.Length) return; // never pushes a line deeper
+
+            SteppedBack = Tuple.Create(Line.LineNumber, Written.Substring(0, Have), Word);
+
+            Document.Replace(Line.Offset, Have, Wanted);
+        }
+
+        // The line that was just stepped back out, how deep it was before, and the word that did it
+        private Tuple<int, string, string> SteppedBack;
+
+        // The word went on ("endTime", "elsewhere"): it was a name after all, so the line goes back to where it was
+        private void StepBackIn()
+        {
+            Tuple<int, string, string> Was = SteppedBack;
+
+            SteppedBack = null;
+
+            DocumentLine Line = Document.GetLineByOffset(CaretOffset);
+            string Written = Document.GetText(Line), Word = Written.Trim();
+
+            if (Line.LineNumber != Was.Item1 || Word.Length != Was.Item3.Length + 1 || !Word.StartsWith(Was.Item3)) return;
+            if (Word == "elseif") return; // "else" grew into another word that steps back
+
+            Document.Replace(Line.Offset, Written.Length - Written.TrimStart().Length, Was.Item2);
+        }
+
+        // A bracket that closes a table or a call spread over several lines steps back out one level
+        private void AfterBracket(string Bracket)
+        {
+            DocumentLine Line = Document.GetLineByOffset(CaretOffset);
+            string Written = Document.GetText(Line);
+
+            if (Written.Trim() != Bracket) return;
+
+            int Have = Written.Length - Written.TrimStart().Length;
+
+            if (Have > 0 && Written.Substring(0, Have).Trim(' ').Length == 0) Document.Remove(Line.Offset, Math.Min(IndentSize, Have));
+        }
+    }
+
+    /// <summary>A new line starts as deep as the one above, and one step deeper when that line opened a block.</summary>
+    internal sealed class LuaIndentation : IIndentationStrategy
+    {
+        public void IndentLine(TextDocument Document, DocumentLine Line)
+        {
+            DocumentLine Before = Line.PreviousLine;
+
+            if (Before == null) return;
+
+            string Above = Document.GetText(Before), Trimmed = Above.Trim();
+            string Indent = LuaBlocks.IndentOf(Document, Before);
+
+            List<LuaBlocks.Opener> Open = LuaBlocks.Scan(Document.Text, Before.EndOffset);
+
+            bool Deeper =
+                (Open.Count > 0 && Open[Open.Count - 1].Offset >= Before.Offset) ||
+                LuaBlocks.FirstWord(Trimmed) == "else" || LuaBlocks.FirstWord(Trimmed) == "elseif" ||
+                Trimmed.EndsWith("{") || Trimmed.EndsWith("(");
+
+            if (Deeper) Indent += new string(' ', 4);
+
+            ISegment Had = TextUtilities.GetWhitespaceAfter(Document, Line.Offset);
+
+            Document.Replace(Had.Offset, Had.Length, Indent, OffsetChangeMappingType.RemoveAndInsert);
+        }
+
+        public void IndentLines(TextDocument Document, int BeginLine, int EndLine) { }
+    }
+
+    /// <summary>Reads Lua just far enough to know which blocks are open at some point of a script.</summary>
+    internal static class LuaBlocks
+    {
+        public struct Opener
+        {
+            public string Word;
+            public int Offset;
+        }
+
+        public static string IndentOf(TextDocument Document, DocumentLine Line)
+        {
+            ISegment Space = TextUtilities.GetWhitespaceAfter(Document, Line.Offset);
+
+            return Document.GetText(Space.Offset, Math.Min(Space.Length, Line.EndOffset - Space.Offset));
+        }
+
+        public static string FirstWord(string Text)
+        {
+            int Length = 0;
+
+            while (Length < Text.Length && (char.IsLetterOrDigit(Text[Length]) || Text[Length] == '_')) Length++;
+
+            return Text.Substring(0, Length);
+        }
+
+        // "[[", "[=[" ... at Index: how many "=" it has, or -1 when it is no long bracket
+        private static int LongBracket(string Text, int Index, int Length)
+        {
+            if (Index >= Length || Text[Index] != '[') return -1;
+
+            int Level = 0;
+
+            while (Index + 1 + Level < Length && Text[Index + 1 + Level] == '=') Level++;
+
+            return Index + 1 + Level < Length && Text[Index + 1 + Level] == '[' ? Level : -1;
+        }
+
+        /// <summary>
+        /// The blocks that are open after the first <paramref name="Length"/> characters, outermost first: "function", "if",
+        /// "do" (which is also what "for" and "while" open) and "repeat". Words inside comments and text do not count.
+        /// </summary>
+        public static List<Opener> Scan(string Text, int Length) => Scan(Text, Length, out _);
+
+        /// <summary>As above. <paramref name="Extra"/> counts each "end" and "until" that had no block to close.</summary>
+        public static List<Opener> Scan(string Text, int Length, out int Extra)
+        {
+            Extra = 0;
+
+            List<Opener> Open = new List<Opener>();
+            int Index = 0;
+
+            Length = Math.Min(Length, Text.Length);
+
+            while (Index < Length)
+            {
+                char Here = Text[Index];
+
+                if (Here == '-' && Index + 1 < Length && Text[Index + 1] == '-')
+                {
+                    int Level = LongBracket(Text, Index + 2, Length);
+
+                    if (Level >= 0) Index = AfterLong(Text, Index + 4 + Level, Length, Level);
+                    else
+                        while (Index < Length && Text[Index] != '\n') Index++;
+                }
+                else if (Here == '"' || Here == '\'')
+                {
+                    Index++;
+
+                    while (Index < Length && Text[Index] != Here && Text[Index] != '\n')
+                        Index += Text[Index] == '\\' ? 2 : 1;
+
+                    Index++;
+                }
+                else if (Here == '[' && LongBracket(Text, Index, Length) >= 0)
+                {
+                    int Level = LongBracket(Text, Index, Length);
+
+                    Index = AfterLong(Text, Index + 2 + Level, Length, Level);
+                }
+                else if (char.IsLetter(Here) || Here == '_')
+                {
+                    int Start = Index;
+
+                    while (Index < Length && (char.IsLetterOrDigit(Text[Index]) || Text[Index] == '_')) Index++;
+
+                    string Word = Text.Substring(Start, Index - Start);
+
+                    if (Word == "function" || Word == "if" || Word == "do" || Word == "repeat") Open.Add(new Opener { Word = Word, Offset = Start });
+                    else if (Word == "end" || Word == "until")
+                    {
+                        if (Open.Count > 0) Open.RemoveAt(Open.Count - 1);
+                        else Extra++;
+                    }
+                }
+                else if (char.IsDigit(Here))
+                    while (Index < Length && (char.IsLetterOrDigit(Text[Index]) || Text[Index] == '.')) Index++; // 0x1F, 1e5: their letters are not words
+                else Index++;
+            }
+
+            return Open;
+        }
+
+        // The index just past the "]]" (or "]=]" ...) that closes a long bracket of this level
+        private static int AfterLong(string Text, int Index, int Length, int Level)
+        {
+            string Close = "]" + new string('=', Level) + "]";
+            int Found = Index <= Length ? Text.IndexOf(Close, Math.Min(Index, Text.Length), StringComparison.Ordinal) : -1;
+
+            return Found < 0 || Found >= Length ? Length : Found + Close.Length;
+        }
+    }
+
+    internal static class LuaColours
+    {
+        private static readonly string[] Keywords = { "and", "break", "do", "else", "elseif", "end", "for", "function", "goto", "if", "in", "local", "not", "or", "repeat", "return", "then", "until", "while" };
+        private static readonly string[] Constants = { "true", "false", "nil" };
+
+        // What the app adds (AppScripts) and what Lua brings along
+        private static readonly string[] AppFunctions = { "GetAccounts", "GetAccount", "Launch", "Close", "WaitForConnection", "WaitForReady", "WaitForDisconnect", "IsConnected", "IsReady", "AddToAccountControl", "Execute", "Message", "Wait", "wait", "Stop" };
+        private static readonly string[] Builtins = { "print", "pairs", "ipairs", "next", "type", "tostring", "tonumber", "pcall", "error", "assert", "select", "unpack", "string", "table", "math", "os", "bit32" };
+
+        private static IHighlightingDefinition Dark, Light;
+
+        public static IHighlightingDefinition For(bool IsDark) =>
+            IsDark ? Dark ?? (Dark = Build("#6A9955", "#CE9178", "#B5CEA8", "#C586C0", "#569CD6", "#DCDCAA", "#4EC9B0"))
+                   : Light ?? (Light = Build("#008000", "#A31515", "#098658", "#AF00DB", "#0000FF", "#795E26", "#267F99"));
+
+        private static IHighlightingDefinition Build(string Comment, string Text, string Number, string Keyword, string Constant, string App, string Builtin)
+        {
+            string Words(string Colour, string[] List) => $"<Keywords color=\"{Colour}\">{string.Concat(List.Select(Word => $"<Word>{Word}</Word>"))}</Keywords>";
+
+            string Definition =
+                "<SyntaxDefinition name=\"Lua\" xmlns=\"http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008\">" +
+                $"<Color name=\"Comment\" foreground=\"{Comment}\" /><Color name=\"Text\" foreground=\"{Text}\" /><Color name=\"Number\" foreground=\"{Number}\" />" +
+                $"<Color name=\"Keyword\" foreground=\"{Keyword}\" /><Color name=\"Constant\" foreground=\"{Constant}\" />" +
+                $"<Color name=\"App\" foreground=\"{App}\" /><Color name=\"Builtin\" foreground=\"{Builtin}\" />" +
+                "<RuleSet>" +
+                @"<Span color=""Comment"" multiline=""true""><Begin>--\[\[</Begin><End>\]\]</End></Span>" +
+                @"<Span color=""Comment""><Begin>--</Begin></Span>" +
+                @"<Span color=""Text"" multiline=""true""><Begin>\[\[</Begin><End>\]\]</End></Span>" +
+                @"<Span color=""Text""><Begin>""</Begin><End>""</End><RuleSet><Span begin=""\\"" end="".""/></RuleSet></Span>" +
+                @"<Span color=""Text""><Begin>'</Begin><End>'</End><RuleSet><Span begin=""\\"" end="".""/></RuleSet></Span>" +
+                Words("Keyword", Keywords) + Words("Constant", Constants) + Words("App", AppFunctions) + Words("Builtin", Builtins) +
+                @"<Rule color=""Number"">\b0[xX][0-9a-fA-F]+|\b\d+(\.\d+)?([eE][+-]?\d+)?</Rule>" +
+                "</RuleSet></SyntaxDefinition>";
+
+            using (XmlReader Reader = XmlReader.Create(new StringReader(Definition)))
+                return HighlightingLoader.Load(Reader, HighlightingManager.Instance);
+        }
+    }
+}

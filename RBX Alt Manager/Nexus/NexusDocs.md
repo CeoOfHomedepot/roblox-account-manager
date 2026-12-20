@@ -340,3 +340,108 @@ Nexus.Commands.performance()
 
 ## Performance \<Target FPS\>
 ### Enables performance mode for the client reducing CPU usage by 70-95%. Sets the FPS cap to 6 (or Target FPS) if FPS unlocker is enabled, the graphics level to 1 and disables rendering when the roblox window is not in focus.
+
+
+# Scripts that run in the account manager
+### The Scripts tab of Account Control runs Lua inside the account manager itself, not in Roblox. Use it to launch accounts, wait for their clients to connect, and tell them what to do, in whatever order and with whatever waiting you need
+### Scripts are plain Lua 5.2: `local`, `if`, `for`, `while`, functions, tables, `string`, `table`, `math`, `os.time`, `os.clock`, `os.date`, `pcall` and `print` all work
+### The explorer on the left lists your scripts. Each is a `.lua` file in the Scripts folder next to the app, so files you put there show up too. Right-click one to run, rename, duplicate or delete it. Scripts save themselves: a moment after you stop typing, when you run them, open another one, or close the app
+### The editor colours the words, starts a new line at the right depth, and writes the `end` of a block when you press Enter after `then`, `do` or `function(...)`
+### Several scripts can run at once, each under its own name (a green dot marks the ones that are running), and they keep running when you look at another page. They end when the app closes
+### Stop ends a script at its next step, even inside `while true do`, and at once when it is inside `Wait` or one of the `WaitFor` functions
+### Nothing here goes through the locks of "Accounts working together": these are your own scripts, so they may launch, close and message any account. Closing an account that another account holds, or that has auto relaunch ticked, may see it launched again by them
+
+## What a script cannot do
+### A script runs in a closed box. It only has the functions on this page and the Lua basics above, so it cannot read, write or delete files, start programs, load other code, use the network, or see your accounts' cookies and passwords. `io`, `require`, `dofile`, `load`, `debug`, `os.execute`, `os.remove`, `os.getenv`, coroutines and metatables do not exist in it
+### Text patterns (`string.find`, `string.match`, `string.gsub`) give up with "pattern too complex" on patterns that would take very long, such as `a*b` against hundreds of `a`. `unpack` hands out at most 10000 values at once
+### A script that runs away is contained too: endless recursion ends the script with an error, a script that takes more than 512 MB of memory is stopped, `string.rep` refuses results over a million characters, and printing faster than the window can show leaves lines out without slowing the app
+### What a script can do is use your accounts through the app: launch them, close their Roblox, and (through `Execute`) send code to clients that are connected to Account Control. So a script from someone else deserves the same look before you run it as anything else that controls your accounts
+
+## \<table\> GetAccounts(\<string | table\> [optional] Filter)
+### Your accounts, in the order of the Accounts page. With nothing, all of them. With a name, the ones whose username, group or alias is that. With a table, the ones that fit everything in it:
+* Username, Group, Alias: the whole text, upper or lower case does not matter. A number in front of a group that only orders it ("2 Farmers") may be left out
+* Description: text the description contains
+* Match: fits the username, group or alias, or is part of the description
+* Connected, Ready, InAccountControl, SignedIn: `true` or `false`
+### Each account is a table with Username, DisplayName, Alias, Description, Group, UserId, SignedIn, InAccountControl, Connected (its client is connected to Account Control), Ready (it called `Nexus:SetReady()`), JobId (the server it is in, while connected) and LockedBy. The table is a picture of that moment: call GetAccounts or GetAccount again for fresh values
+### Every function below that takes an account also works written on the account: `Account:Launch(PlaceId)` is `Launch(Account, PlaceId)`
+```lua
+local Accounts = GetAccounts()
+local Farmers = GetAccounts({ Group = "Farmers" })
+local Waiting = GetAccounts({ Group = "Farmers", Connected = false })
+
+for Index, Account in ipairs(Farmers) do
+	print(Index, Account.Username, Account.Connected)
+end
+```
+
+## \<table?\> GetAccount(\<string\> Username)
+### One account by its username, or nil
+
+## \<bool, string?\> Launch(\<account\> Account, \<number\> PlaceId, \<string\> [optional] JobId)
+### Launches an account into a place, as the Join button does, and waits until Roblox has been started. An account is a username or an account from GetAccounts. Returns true, or false and the reason. An account whose Roblox is just being closed (it was freed a moment ago) is not launched. Launches go one at a time with your "Launch delay" setting between them, so a loop over many accounts paces itself
+### A launch that worked only means Roblox was started. Use WaitForConnection to know the account really got in
+
+## \<number\> Close(\<account | list\> Accounts)
+### Closes the Roblox that was launched for these accounts. Returns how many Roblox processes were closed, which can be more than one for an account
+
+## \<bool, table?\> WaitForConnection(\<account | list\> Accounts, \<number\> [optional] Seconds = 120)
+### Waits until the client of every one of these accounts is connected to Account Control. Returns true, or false and the usernames that did not connect in time. The accounts must be in Account Control and it must be switched on, and Nexus.lua has to run in their clients. If Account Control is off, an account is not in it, or the list is empty, the script ends with an error that says so (wrap the call in `pcall` to carry on instead)
+
+## \<bool, table?\> WaitForReady(\<account | list\> Accounts, \<number\> [optional] Seconds = 120)
+### The same, but waits until each account's own script has called `Nexus:SetReady()`
+
+## \<bool, table?\> WaitForDisconnect(\<account | list\> Accounts, \<number\> [optional] Seconds = 120)
+### Waits until none of these accounts is connected any more
+
+## \<bool\> IsConnected(\<account | list\> Accounts) and \<bool\> IsReady(\<account | list\> Accounts)
+### Whether all of them are, right now. An empty list gives false
+
+## \<number\> AddToAccountControl(\<account | list\> Accounts)
+### Puts accounts in Account Control's list, so their clients can connect. Returns how many were not there yet
+
+## \<number\> Execute(\<account | list\> Accounts, \<string\> Code)
+### Sends code to run in the clients of these accounts, as the Executor tab does. Returns how many connected clients it was sent to
+
+## \<number\> Message(\<account | list\> Accounts, \<string\> Text)
+### Sends a message that arrives in their scripts as `Nexus.AccountMessage`, from "Account Control". Returns how many connected clients got it
+
+## \<number\> Wait(\<number\> Seconds) and \<void\> Stop()
+### Wait pauses the script and returns how long it really was; without a number it is a very short pause (0.05 seconds). `wait` is the same function. Stop ends the script
+
+## A whole example
+```lua
+local PlaceId = 4483381587
+local Farmers = GetAccounts({ Group = "Farmers", SignedIn = true })
+
+AddToAccountControl(Farmers)
+
+for _, Account in ipairs(Farmers) do
+	if not Account.Connected then
+		local Launched, Why = Launch(Account, PlaceId)
+
+		if not Launched then
+			print(Account.Username .. " did not launch: " .. Why)
+		end
+	end
+end
+
+local Everyone, Missing = WaitForConnection(Farmers, 180)
+
+if not Everyone then
+	print("Never connected: " .. table.concat(Missing, ", "))
+
+	Close(Missing)
+end
+
+-- Keep them in: every minute, launch whoever dropped out again
+while true do
+	Wait(60)
+
+	for _, Account in ipairs(GetAccounts({ Group = "Farmers", Connected = false, SignedIn = true })) do
+		print(Account.Username .. " dropped out, launching it again")
+
+		Launch(Account, PlaceId)
+	end
+end
+```

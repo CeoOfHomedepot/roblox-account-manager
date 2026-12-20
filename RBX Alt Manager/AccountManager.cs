@@ -304,6 +304,10 @@ namespace RBX_Alt_Manager
             if (AccountControl.Get<bool>("StartOnLaunch"))
                 NexusServer.Start();
 
+#if DEBUG
+            AppScripts.RunTestScript();
+#endif
+
             Updater.Start();
 
             LegacyImport.OfferOnFirstRun();

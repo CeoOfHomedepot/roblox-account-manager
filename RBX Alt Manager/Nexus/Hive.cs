@@ -1241,9 +1241,12 @@ namespace RBX_Alt_Manager.Nexus
         }
 
         /// <summary>Closes the Roblox client(s) that were launched for this account. Returns how many were closed.</summary>
-        public static int CloseClient(ControlledAccount Target)
+        public static int CloseClient(ControlledAccount Target) => CloseClient(Target.LinkedAccount);
+
+        /// <summary>Closes the Roblox client(s) that were launched for this account. Returns how many were closed.</summary>
+        public static int CloseClient(Account Target)
         {
-            string Tracker = Target.LinkedAccount?.BrowserTrackerID;
+            string Tracker = Target?.BrowserTrackerID;
             int Closed = 0;
 
             if (string.IsNullOrEmpty(Tracker)) return 0;

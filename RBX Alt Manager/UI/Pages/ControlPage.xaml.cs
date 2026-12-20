@@ -114,6 +114,7 @@ namespace RBX_Alt_Manager.UI
             ShowOutputHint();
             ShowActivityHint();
             RefreshTeam();
+            ScriptsShown();
 
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => FindOutputScroller()?.ScrollToEnd()));
         }
@@ -132,6 +133,7 @@ namespace RBX_Alt_Manager.UI
             NexusServer.Activity.CollectionChanged -= Activity_Changed;
 
             TeamTimer.Stop();
+            ScriptsHidden();
 
             ActivityList.ItemsSource = null;
             ActivityScroller = null;
