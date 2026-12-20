@@ -32,24 +32,10 @@ namespace RBX_Alt_Manager.UI
     internal static class LuaSuggestions
     {
         // The app's own functions (AppScripts). Those marked as methods can also be written on an account: Account:Launch(...)
-        private static readonly (string Name, string About, bool Method)[] AppFunctions =
-        {
-            ("GetAccounts", "GetAccounts(Filter)  ->  list of accounts\nAll accounts, or those that fit a name or a table such as { Group = \"Farmers\", Connected = false }.", false),
-            ("GetAccount", "GetAccount(Username)  ->  account or nil", false),
-            ("Launch", "Launch(Account, PlaceId, JobId)  ->  true, or false and the reason\nStarts Roblox for the account and waits until it has been started.", true),
-            ("Close", "Close(Accounts)  ->  how many were closed\nCloses the Roblox that was launched for these accounts.", true),
-            ("WaitForConnection", "WaitForConnection(Accounts, Seconds = 120)  ->  true, or false and who is missing\nWaits until their clients are connected to Account Control.", true),
-            ("WaitForReady", "WaitForReady(Accounts, Seconds = 120)  ->  true, or false and who is missing\nWaits until their own scripts called Nexus:SetReady().", true),
-            ("WaitForDisconnect", "WaitForDisconnect(Accounts, Seconds = 120)  ->  true, or false and who is still there", true),
-            ("IsConnected", "IsConnected(Accounts)  ->  true or false", true),
-            ("IsReady", "IsReady(Accounts)  ->  true or false", true),
-            ("AddToAccountControl", "AddToAccountControl(Accounts)  ->  how many were new\nPuts accounts in Account Control's list, so their clients can connect.", true),
-            ("Execute", "Execute(Accounts, Code)  ->  how many clients it was sent to\nRuns code in the connected clients of these accounts.", true),
-            ("Message", "Message(Accounts, Text)  ->  how many clients got it\nArrives in their scripts as Nexus.AccountMessage.", true),
-            ("SetAlias", "SetAlias(Accounts, Text)  ->  how many accounts it was set on\nChanges their alias and saves it. \"\" clears it.", true),
-            ("Wait", "Wait(Seconds)  ->  how long it really was", false),
-            ("Stop", "Stop()\nEnds this script.", false),
-        };
+        private static readonly (string Name, string About, bool Method)[] AppFunctions = LuaSignatures.App
+            .Where(Each => Each.Name != "wait")
+            .Select(Each => (Each.Name, Each.Describe(), LuaSignatures.Method(Each.Name)?.Name.StartsWith("Account:") == true))
+            .ToArray();
 
         private static readonly (string Name, string About)[] AccountFields =
         {
@@ -118,8 +104,8 @@ namespace RBX_Alt_Manager.UI
             IEnumerable<LuaSuggestion> Found;
 
             if (Joint == ':' && !Before.EndsWith("::"))
-                Found = AppFunctions.Where(Each => Each.Method).Select(Each => new LuaSuggestion(Each.Name, "On an account:\n" + Each.About.Replace("(Account, ", "(").Replace("(Accounts, ", "(").Replace("(Accounts)", "()"), 1))
-                    .Concat(Libraries["string"].Select(Each => new LuaSuggestion(Each, $"On text: string.{Each}")));
+                Found = AppFunctions.Where(Each => Each.Method).Select(Each => new LuaSuggestion(Each.Name, LuaSignatures.Method(Each.Name).Describe(), 1))
+                    .Concat(Libraries["string"].Select(Each => new LuaSuggestion(Each, LuaSignatures.Named("string." + Each)?.Describe().Replace("string." + Each + "(Text, ", "Text:" + Each + "(").Replace("string." + Each + "(Text)", "Text:" + Each + "()") ?? $"On text: string.{Each}")));
             else if (Joint == '.' && !Before.EndsWith(".."))
             {
                 int End = Before.Length - 1, Begin = End;
@@ -131,7 +117,7 @@ namespace RBX_Alt_Manager.UI
                 if (Owner.Length == 0 || char.IsDigit(Owner[0])) return null; // "1." is a number being typed
 
                 Found = Libraries.TryGetValue(Owner, out string[] Members)
-                    ? Members.Select(Each => new LuaSuggestion(Each, $"{Owner}.{Each}"))
+                    ? Members.Select(Each => new LuaSuggestion(Each, LuaSignatures.Named($"{Owner}.{Each}")?.Describe() ?? $"{Owner}.{Each}"))
                     : AccountFields.Select(Each => new LuaSuggestion(Each.Name, Each.About));
             }
             else
@@ -143,7 +129,7 @@ namespace RBX_Alt_Manager.UI
                 if (InsideFilter(Before)) All.AddRange(FilterKeys.Select(Each => new LuaSuggestion(Each.Name, Each.About, 2)));
 
                 All.AddRange(AppFunctions.Select(Each => new LuaSuggestion(Each.Name, Each.About, 1)));
-                All.AddRange(Globals.Select(Each => new LuaSuggestion(Each.Name, Each.About)));
+                All.AddRange(Globals.Select(Each => new LuaSuggestion(Each.Name, LuaSignatures.Named(Each.Name)?.Describe() ?? Each.About)));
 
                 // The script's own names: whatever word it already uses somewhere else
                 string Text = Document.Text;

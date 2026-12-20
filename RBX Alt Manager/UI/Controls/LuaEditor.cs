@@ -4,14 +4,19 @@ using ICSharpCode.AvalonEdit.Document;
 using ICSharpCode.AvalonEdit.Highlighting;
 using ICSharpCode.AvalonEdit.Highlighting.Xshd;
 using ICSharpCode.AvalonEdit.Indentation;
+using ICSharpCode.AvalonEdit.Rendering;
 using RBX_Alt_Manager.UI.Theming;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using System.Xml;
 
 namespace RBX_Alt_Manager.UI
@@ -51,8 +56,12 @@ namespace RBX_Alt_Manager.UI
             TextArea.SelectionCornerRadius = 2;
             TextArea.TextView.Margin = new Thickness(10, 0, 0, 0); // room between the line numbers and the code
 
-            Loaded += (s, e) => Colour();
-            Unloaded += (s, e) => Suggesting?.Close();
+            Loaded += (s, e) => { Colour(); FollowWindow(true); };
+            Unloaded += (s, e) => { Suggesting?.Close(); HideHint(); FollowWindow(false); };
+
+            TextArea.Caret.PositionChanged += (s, e) => QueueHint();
+            TextArea.TextView.ScrollOffsetChanged += (s, e) => QueueHint();
+            IsKeyboardFocusWithinChanged += (s, e) => QueueHint();
 
             Colour();
         }
@@ -82,6 +91,8 @@ namespace RBX_Alt_Manager.UI
         public void Open(string Code)
         {
             Suggesting?.Close();
+            HideHint();
+            HiddenFor = -1;
 
             Text = Code ?? string.Empty;
 
@@ -124,6 +135,13 @@ namespace RBX_Alt_Manager.UI
         protected override void OnPreviewKeyDown(KeyEventArgs e)
         {
             base.OnPreviewKeyDown(e);
+
+            // Escape with no list open puts away the box about the call, until the caret is in another call
+            if (e.Key == Key.Escape && Suggesting == null && Hint.IsOpen)
+            {
+                HiddenFor = HintFor;
+                HideHint();
+            }
 
             if (Suggesting == null) return;
 
@@ -179,6 +197,180 @@ namespace RBX_Alt_Manager.UI
             List.CompletionList.SelectItem(Document.GetText(Start, CaretOffset - Start));
 
             if (List.CompletionList.SelectedItem == null) List.CompletionList.SelectedItem = Fitting[0];
+        }
+
+        #endregion
+
+        #region The call being written
+
+        // While the caret is inside a call, a box above the line shows what the function takes, with the value being
+        // written in bold, and what it does. It never takes the keyboard or the mouse.
+        private Popup HintPopup;
+        private TextBlock HintText;
+        private int HintFor = -1;   // where the name of the call the box is about starts
+        private int HiddenFor = -1; // the call Escape put the box away for
+        private bool HintQueued;
+
+        private Popup Hint
+        {
+            get
+            {
+                if (HintPopup != null) return HintPopup;
+
+                HintText = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 520, FontSize = 12.5 };
+                HintPopup = new Popup
+                {
+                    AllowsTransparency = true,
+                    StaysOpen = true,
+                    Focusable = false,
+                    IsHitTestVisible = false,
+                    Placement = PlacementMode.Top,
+                    PlacementTarget = TextArea.TextView,
+                    Child = new Border { Child = HintText, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 5, 8, 5) },
+                };
+
+                return HintPopup;
+            }
+        }
+
+        // A popup stays where it is on the screen when its window moves: it is put back over the line when that happens
+        private Window Owner;
+
+        private void FollowWindow(bool Follow)
+        {
+            if (Owner != null)
+            {
+                Owner.LocationChanged -= WindowMoved;
+                Owner.SizeChanged -= WindowMoved;
+                Owner = null;
+            }
+
+            if (!Follow) return;
+
+            Owner = Window.GetWindow(this);
+
+            if (Owner == null) return;
+
+            Owner.LocationChanged += WindowMoved;
+            Owner.SizeChanged += WindowMoved;
+        }
+
+        private void WindowMoved(object sender, EventArgs e)
+        {
+            if (HintPopup == null || !HintPopup.IsOpen) return;
+
+            double Offset = HintPopup.HorizontalOffset; // a change of offset makes the popup work out its place again
+
+            HintPopup.HorizontalOffset = Offset + 1;
+            HintPopup.HorizontalOffset = Offset;
+            QueueHint();
+        }
+
+        private void HideHint()
+        {
+            if (HintPopup != null) HintPopup.IsOpen = false;
+        }
+
+        // Caret moves come in bursts while typing: the box is worked out once they settle
+        private void QueueHint()
+        {
+            if (HintQueued) return;
+
+            HintQueued = true;
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                HintQueued = false;
+
+                try { ShowHint(); }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Scripts: the editor could not show a function's description: {x.Message}");
+                    HideHint();
+                }
+            }));
+        }
+
+        private void ShowHint()
+        {
+            if (!IsKeyboardFocusWithin || IsReadOnly || !IsLoaded)
+            {
+                HideHint();
+                return;
+            }
+
+            LuaSignature Call = LuaSignatures.At(Document.Text, CaretOffset, out int Argument, out int NameStart);
+
+            if (NameStart != HiddenFor) HiddenFor = -1;
+
+            if (Call == null || NameStart == HiddenFor)
+            {
+                HideHint();
+                return;
+            }
+
+            // Over the start of the call's name when it is on the caret's line, otherwise over the caret
+            TextView View = TextArea.TextView;
+            TextLocation Caret = Document.GetLocation(CaretOffset), Name = Document.GetLocation(NameStart);
+            TextViewPosition Spot = new TextViewPosition(Name.Line == Caret.Line ? Name : Caret);
+
+            if (!View.VisualLinesValid || View.GetVisualLine(Caret.Line) == null)
+            {
+                HideHint(); // scrolled out of sight
+                return;
+            }
+
+            Point Top = View.GetVisualPosition(Spot, VisualYPosition.LineTop) - View.ScrollOffset;
+
+            Popup Box = Hint;
+
+            Fill(Call, Call.ParameterFor(Argument));
+
+            HintFor = NameStart;
+            Box.PlacementRectangle = new Rect(Math.Max(0, Top.X - 9), Top.Y - 3, 1, 1);
+            Box.IsOpen = true;
+        }
+
+        private void Fill(LuaSignature Call, int Current)
+        {
+            bool Dark = ThemeEngine.IsDark;
+            Brush Front = Dark ? Brushes.White : Brushes.Black;
+            Brush Dim = new SolidColorBrush(Dark ? Color.FromRgb(170, 170, 170) : Color.FromRgb(95, 95, 95));
+            Brush Marked = new SolidColorBrush(Dark ? Color.FromRgb(110, 180, 255) : Color.FromRgb(0, 90, 190));
+            Border Frame = (Border)Hint.Child;
+
+            Frame.Background = new SolidColorBrush(Dark ? Color.FromRgb(43, 43, 43) : Colors.White);
+            Frame.BorderBrush = new SolidColorBrush(Dark ? Color.FromRgb(70, 70, 70) : Color.FromRgb(200, 200, 200));
+
+            HintText.FontFamily = FontFamily;
+            HintText.Foreground = Front;
+            HintText.Inlines.Clear();
+            HintText.Inlines.Add(new Run(Call.Name + "("));
+
+            for (int Index = 0; Index < Call.Parameters.Length; Index++)
+            {
+                if (Index > 0) HintText.Inlines.Add(new Run(", "));
+
+                Run Part = new Run(Call.Parameters[Index]);
+
+                if (Index == Current)
+                {
+                    Part.FontWeight = FontWeights.Bold;
+                    Part.Foreground = Marked;
+                }
+
+                HintText.Inlines.Add(Part);
+            }
+
+            HintText.Inlines.Add(new Run(")"));
+
+            if (Call.Returns != null) HintText.Inlines.Add(new Run("  ->  " + Call.Returns) { Foreground = Dim });
+
+            if (Call.About != null)
+            {
+                HintText.Inlines.Add(new LineBreak());
+                HintText.Inlines.Add(new Run(Call.About) { Foreground = Dim, FontFamily = new FontFamily("Segoe UI"), FontSize = 12 });
+            }
         }
 
         #endregion
@@ -491,7 +683,7 @@ namespace RBX_Alt_Manager.UI
         private static readonly string[] Constants = { "true", "false", "nil" };
 
         // What the app adds (AppScripts) and what Lua brings along
-        private static readonly string[] AppFunctions = { "GetAccounts", "GetAccount", "Launch", "Close", "WaitForConnection", "WaitForReady", "WaitForDisconnect", "IsConnected", "IsReady", "AddToAccountControl", "Execute", "Message", "Wait", "wait", "Stop" };
+        private static readonly string[] AppFunctions = { "GetAccounts", "GetAccount", "Launch", "Close", "WaitForConnection", "WaitForReady", "WaitForDisconnect", "IsConnected", "IsReady", "AddToAccountControl", "Execute", "Message", "SetAlias", "Wait", "wait", "Stop" };
         private static readonly string[] Builtins = { "print", "pairs", "ipairs", "next", "type", "tostring", "tonumber", "pcall", "error", "assert", "select", "unpack", "string", "table", "math", "os", "bit32" };
 
         private static IHighlightingDefinition Dark, Light;
