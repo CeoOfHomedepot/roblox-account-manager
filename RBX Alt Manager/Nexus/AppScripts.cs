@@ -196,7 +196,12 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>Adds a line to the output. Safe from any thread. Lines printed faster than they can be shown are left out, unless <paramref name="Always"/> is set (how a script ended must not be one of them).</summary>
         public static void Print(string Name, string Text, bool Always = false)
         {
-            string Stamp = $"{DateTime.Now:HH:mm:ss}  [{Name}] ";
+            // Lines only carry their script's name while several scripts run at once, when it is needed to tell them apart
+            bool Several;
+
+            lock (Runs) Several = Runs.Count > 1;
+
+            string Stamp = Several ? $"{DateTime.Now:HH:mm:ss}  [{Name}] " : $"{DateTime.Now:HH:mm:ss}  ";
 
             lock (Waiting)
             {
