@@ -492,11 +492,16 @@ namespace RBX_Alt_Manager.Nexus
 
                 foreach (Process p in Processes)
                     try
-                    { // Roblox's second process has elevated permissions meaning we won't be able to kill the second process unless we also have elevated permissions.
+                    {
+                        // Roblox's idle background process is not a client. Closing it while other Roblox clients are open
+                        // makes every later launch crash (see RobloxBackground), so the time limits leave it alone.
+                        if (Type == 0 && ActualCount <= Limit && RobloxBackground.IsIdleBackground(p)) continue;
+
+                        // Roblox's second process has elevated permissions meaning we won't be able to kill the second process unless we also have elevated permissions.
                         if (ActualCount > Limit)
                             p.Kill();
-                        else if (Type == 0 && (DateTime.Now - p.StartTime).TotalMinutes > Minutes) // Per Instance
-                            p.Kill();
+                        else if (Type == 0 && (DateTime.Now - (RobloxBackground.AdoptedAt(p.Id) ?? p.StartTime)).TotalMinutes > Minutes) // Per Instance; a background process's own start can be hours before its game
+                            RobloxBackground.CloseClient(p);
                         else if (Type == 1) // Global
                             p.Kill();
                     }

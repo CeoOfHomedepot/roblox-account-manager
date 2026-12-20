@@ -318,6 +318,8 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(Launch, "Close the account's old client first", "Launching an account that is already in a game closes its running Roblox client before the new one opens.", General, "AutoCloseLastProcess");
 
+            Toggle(Launch, "Keep Roblox from running in the background", "Roblox can keep running next to the clock after its window closes, and start when Windows starts. It then takes over the next launch, so the manager can lose track of which window is which account. With this on, Roblox's own \"run in the background\" and \"start with Windows\" options are turned off whenever an account is launched, and a hidden Roblox left running is closed first when no other Roblox is open. Turning this off doesn't turn Roblox's options back on: change them in Roblox's own settings.", General, RobloxBackground.SettingKey);
+
             BuildWindowLayout(Section(Body, "Window layout", "Where each account's Roblox window goes when it opens."));
 
             StackPanel Servers = Section(Body, "Servers");

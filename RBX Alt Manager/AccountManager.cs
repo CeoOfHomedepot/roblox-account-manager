@@ -122,6 +122,7 @@ namespace RBX_Alt_Manager
             if (!General.Exists("IPApiLink") || General.Get("IPApiLink") == "http://ip-api.com/json/<ip>") General.Set("IPApiLink", DefaultRegionLookup);
             if (!General.Exists("AutoCookieRefresh")) General.Set("AutoCookieRefresh", "true");
             if (!General.Exists("AutoCloseLastProcess")) General.Set("AutoCloseLastProcess", "true");
+            if (!General.Exists(RobloxBackground.SettingKey)) General.Set(RobloxBackground.SettingKey, "true", "Turn off Roblox's own \"run in the background\" and \"start with Windows\" options before each launch");
             if (!General.Exists("ShowPresence")) General.Set("ShowPresence", "true");
             if (!General.Exists(WindowNames.SettingKey)) General.Set(WindowNames.SettingKey, "false"); // opt-in: some macros and tools look for a window titled exactly "Roblox"
             WindowNames.LoadSetting();

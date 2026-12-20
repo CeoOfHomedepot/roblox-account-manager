@@ -182,11 +182,13 @@ namespace RBX_Alt_Manager.Classes
                     {
                         string CommandLine = Result["CommandLine"]?.ToString();
 
-                        if (CommandLine == null || !RobloxCommandLine.IsGameClient(CommandLine) || RobloxCommandLine.GetTrackerId(CommandLine) != Owner.BrowserTrackerID) continue;
+                        int Pid = Convert.ToInt32(Result["ProcessId"]);
+
+                        if (CommandLine == null || !RobloxBackground.IsGameClient(Pid, CommandLine) || RobloxBackground.TrackerOf(Pid, CommandLine) != Owner.BrowserTrackerID) continue;
 
                         try
                         {
-                            using Process Found = Process.GetProcessById(Convert.ToInt32(Result["ProcessId"]));
+                            using Process Found = Process.GetProcessById(Pid);
 
                             // Two accounts can share a launch id from before this session: skip a window already shown as the other one's.
                             if (Found.MainWindowHandle != IntPtr.Zero && Found.StartTime > BestStart && !BelongsToAnother(Found.MainWindowHandle))

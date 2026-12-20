@@ -188,7 +188,7 @@ namespace RBX_Alt_Manager.Classes
             StreamDisposed = true;
 
             LogStream.Dispose();
-            RbxProcess.Kill();
+            RobloxBackground.CloseClient(RbxProcess); // Roblox's background process is only sent back to the tray (see there)
 
             return true;
         }

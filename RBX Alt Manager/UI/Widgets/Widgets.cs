@@ -187,6 +187,8 @@ namespace RBX_Alt_Manager.UI.Widgets
                         using (Client)
                             try
                             {
+                                if (RobloxBackground.IsIdleBackground(Client)) continue; // Roblox's background process: not a client you can see
+
                                 Bytes += Client.WorkingSet64;
                                 Count++;
                             }

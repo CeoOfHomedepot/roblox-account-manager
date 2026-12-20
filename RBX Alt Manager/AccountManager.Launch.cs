@@ -138,6 +138,8 @@ namespace RBX_Alt_Manager
 
             if (Closed > 0) Program.Logger.Info($"Close all Roblox: closed {Closed} Roblox process(es)");
 
+            RobloxBackground.AllClosed(); // a stuck hand-off to Roblox's background process is cleared now
+
             return Closed;
         }
 

@@ -58,7 +58,9 @@ namespace RBX_Alt_Manager.Classes
             public Account Account;
             public int ResolveAttempts;
             public DateTime NextResolve;
-            public bool GameClient;      // launched with a ticket and a place to join (not Roblox's helper process)
+            public bool GameClient;      // launched with a ticket and a place to join (not Roblox's helper process), or Roblox's background process a launch was handed to
+            public volatile bool Reresolve; // a launch was handed to this background process, or it went back to the tray: match it again
+            public DateTime AgeFrom;        // UTC: its start, or when a launch was handed to it (a background process starts long before its game)
             public string TrackerID;
             public string LaunchSignature; // the launch-only settings it started with; null when not known
             public bool NeedsRestart;
@@ -139,6 +141,17 @@ namespace RBX_Alt_Manager.Classes
             Store = PerformanceStore.Load();
 
             AppDomain.CurrentDomain.ProcessExit += (s, e) => Shutdown(); // covers exits that skip the main window closing
+
+            void Rematch(int Pid)
+            {
+                lock (Sync)
+                    if (Instances.TryGetValue(Pid, out Instance Running)) Running.Reresolve = true;
+
+                Wake();
+            }
+
+            RobloxBackground.Adopted += Rematch;
+            RobloxBackground.Released += Rematch;
 
             TickTimer = new Timer(_ => Tick(), null, 3000, TickMs);
         }
@@ -254,7 +267,7 @@ namespace RBX_Alt_Manager.Classes
                     }
                 }
 
-                if (Started) return;
+                if (Started || RobloxBackground.LastAdoption >= Since) return; // or the launch was handed to Roblox's background process, which started long before
 
                 await Task.Delay(400);
             }
@@ -352,7 +365,7 @@ namespace RBX_Alt_Manager.Classes
 
                         if (Known == null)
                         {
-                            Instances[Found.Id] = new Instance { Pid = Found.Id, StartTime = StartTime, Process = Found, LastCpuSample = Now, NextResolve = Now };
+                            Instances[Found.Id] = new Instance { Pid = Found.Id, StartTime = StartTime, AgeFrom = StartTime, Process = Found, LastCpuSample = Now, NextResolve = Now };
                             Keep = true;
                         }
                     }
@@ -447,7 +460,7 @@ namespace RBX_Alt_Manager.Classes
         {
             // No limit on tries: an instance that cannot be matched yet (accounts still loading, or added later) is looked at
             // again less and less often, instead of being dropped from the Performance page for good.
-            List<Instance> Pending = Current.Where(Running => Running.Account == null && Now >= Running.NextResolve).ToList();
+            List<Instance> Pending = Current.Where(Running => Running.Reresolve || (Running.Account == null && Now >= Running.NextResolve)).ToList();
 
             if (Pending.Count == 0) return;
 
@@ -470,15 +483,27 @@ namespace RBX_Alt_Manager.Classes
 
             foreach (Instance Running in Pending)
             {
+                if (Running.Reresolve)
+                {
+                    Running.Reresolve = false;
+                    Running.Account = null;
+                    Running.ResolveAttempts = 0;
+                    Running.AgeFrom = RobloxBackground.AdoptedAt(Running.Pid)?.ToUniversalTime() ?? Running.StartTime;
+
+                    RemoveLimits(Running); // the old account's limits; the new account's (if any) are put on in this pass
+                }
+
                 Running.ResolveAttempts++;
                 Running.NextResolve = Now.AddSeconds(Running.ResolveAttempts < 5 ? 2 : Running.ResolveAttempts < 40 ? 15 : 60);
 
                 if (!CommandLines.TryGetValue(Running.Pid, out string CommandLine) || CommandLine == null) continue;
 
-                Running.GameClient = RobloxCommandLine.IsGameClient(CommandLine);
-                Running.TrackerID = RobloxCommandLine.GetTrackerId(CommandLine);
+                Running.GameClient = RobloxBackground.IsGameClient(Running.Pid, CommandLine);
+                Running.TrackerID = RobloxBackground.TrackerOf(Running.Pid, CommandLine);
 
-                if (!Running.GameClient) { Running.NextResolve = DateTime.MaxValue; continue; } // Roblox's helper process: never an account's
+                // Roblox's helper process: never an account's. Roblox's idle background process becomes one only when a
+                // launch is handed to it, and then RobloxBackground.Adopted asks for it to be matched again.
+                if (!Running.GameClient) { Running.NextResolve = DateTime.MaxValue; continue; }
 
                 if (Accounts == null || string.IsNullOrEmpty(Running.TrackerID))
                 {
@@ -495,6 +520,11 @@ namespace RBX_Alt_Manager.Classes
 
         private static Account MatchAccount(Instance Running, List<Account> Accounts)
         {
+            // A background process a launch was handed to: its own start was long before the launch, so the launch records can't match it
+            long HandedTo = RobloxBackground.AdoptedUser(Running.Pid);
+
+            if (HandedTo != 0) return Accounts.FirstOrDefault(Candidate => Candidate.UserID == HandedTo);
+
             // A launch from this session is the surest match: it also tells two accounts that share a tracker id apart.
             if (Launches.TryGetValue(Running.TrackerID, out LaunchRecord Launch) && Launch.At <= Running.StartTime.AddSeconds(5) && (Running.StartTime - Launch.At).TotalMinutes < 10)
             {
@@ -561,7 +591,7 @@ namespace RBX_Alt_Manager.Classes
                 return;
             }
 
-            double Age = (Now - Running.StartTime).TotalSeconds;
+            double Age = (Now - Running.AgeFrom).TotalSeconds;
 
             if (Age < Wanted.ApplyDelaySeconds)
             {
@@ -786,11 +816,8 @@ namespace RBX_Alt_Manager.Classes
                     {
                         Target.CloseMainWindow(); // lets Roblox leave the server cleanly first
 
-                        if (!Target.WaitForExit(3000))
-                        {
-                            Target.Kill();
+                        if (!Target.WaitForExit(3000) && RobloxBackground.CloseClient(Target)) // Roblox's background process only goes back to the tray
                             Target.WaitForExit(5000);
-                        }
                     }
                 }
                 catch (Exception x) when (x is ArgumentException || x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }

@@ -1256,9 +1256,9 @@ namespace RBX_Alt_Manager.Nexus
                     using (Client)
                         try
                         {
-                            if (RobloxCommandLine.GetTrackerId(Client.GetCommandLine()) != Tracker) continue;
+                            if (RobloxBackground.TrackerOf(Client.Id, Client.GetCommandLine()) != Tracker) continue;
 
-                            Client.Kill();
+                            RobloxBackground.CloseClient(Client); // kills it, or ends the game of Roblox's background process (see there)
                             Closed++;
                         }
                         catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception || x is NotSupportedException) { } // already closing, or not ours to read

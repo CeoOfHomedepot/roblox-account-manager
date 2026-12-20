@@ -95,17 +95,18 @@ namespace RBX_Alt_Manager.Classes
             {
                 if (process.MainWindowHandle == Focused) continue; // Entirely ignore focused windows
 
-                void Kill(string Reason) { Program.Logger.Info($"Attempting to kill process {process.Id}, reason: {Reason}"); try { process.Kill(); } catch { } }
+                void Kill(string Reason) { Program.Logger.Info($"Attempting to kill process {process.Id}, reason: {Reason}"); try { RobloxBackground.CloseClient(process); } catch { } }
 
                 string CommandLine = process.GetCommandLine();
 
                 // This ignores the second roblox process which would cause 268 (Unexpected client behavior) kicks if it were closed,
                 // and anything that was not launched with a login ticket and a place to join.
-                if (!RobloxCommandLine.IsGameClient(CommandLine)) continue;
+                // Roblox's idle background process is not a client either; one a launch was handed to is.
+                if (!RobloxBackground.IsGameClient(process.Id, CommandLine)) continue;
 
                 try
                 {
-                    if ((DateTime.Now - process.StartTime).TotalSeconds > 30) // Roblox shouldn't take that long to startup, right? Surely nobody will be using a potato with these settings.
+                    if ((DateTime.Now - (RobloxBackground.AdoptedAt(process.Id) ?? process.StartTime)).TotalSeconds > 30) // Roblox shouldn't take that long to startup, right? Surely nobody will be using a potato with these settings. (A background process started long before its game.)
                     {
                         if (CloseIfMemoryLow && process.WorkingSet64 / 1024 / 1024 < MemoryLowValue)
                             Kill($"Low Memory ({process.WorkingSet64 / 1024 / 1024} < {MemoryLowValue})");
@@ -118,7 +119,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (RememberWindowPositions && (DateTime.Now - process.StartTime).TotalSeconds > 30)
                 {
-                    string TrackerID = RobloxCommandLine.GetTrackerId(CommandLine) ?? string.Empty;
+                    string TrackerID = RobloxBackground.TrackerOf(process.Id, CommandLine) ?? string.Empty;
 
                     if (TrackerID.Length > 0 && AccountManager.AccountsList.FirstOrDefault(Account => Account.BrowserTrackerID == TrackerID) is Account account)
                         try

@@ -647,11 +647,13 @@ namespace RBX_Alt_Manager
 
                 if (AccountManager.General.Get<bool>("AutoCloseLastProcess"))
                 {
+                    Process[] Running = Process.GetProcessesByName("RobloxPlayerBeta");
+
                     try
                     {
-                        foreach(Process proc in Process.GetProcessesByName("RobloxPlayerBeta"))
+                        foreach(Process proc in Running)
                         {
-                            string TrackerID = RobloxCommandLine.GetTrackerId(proc.GetCommandLine()) ?? string.Empty;
+                            string TrackerID = RobloxBackground.TrackerOf(proc.Id, proc.GetCommandLine()) ?? string.Empty;
 
                             if (TrackerID == BrowserTrackerID)
                             {
@@ -661,13 +663,14 @@ namespace RBX_Alt_Manager
                                     await Task.Delay(250);
                                     proc.CloseMainWindow(); // Allows Roblox to disconnect from the server so we don't get the "Same account launched" error
                                     await Task.Delay(250);
-                                    proc.Kill();
+                                    RobloxBackground.CloseClient(proc); // kills it, unless it is Roblox's background process (see there)
                                 }
                                 catch { }
                             }
                         }
                     }
                     catch (Exception x) { Program.Logger.Error($"An error occured attempting to close {Username}'s last process(es): {x}"); }
+                    finally { foreach (Process Each in Running) Each.Dispose(); }
                 }
 
                 string LinkCode = string.IsNullOrEmpty(JobID) ? string.Empty : Regex.Match(JobID, @"privateServerLinkCode=([^&\s]+)")?.Groups[1]?.Value;
@@ -746,6 +749,10 @@ namespace RBX_Alt_Manager
 
                 Step("close last process / private server");
 
+                // Roblox's background process can take the launch over (see RobloxBackground). First, so an idle one it
+                // closes isn't searched for Multi Roblox's names for nothing.
+                RobloxBackground.Snapshot Background = await Task.Run(RobloxBackground.BeforeLaunch);
+
                 if (!await Task.Run(MultiRoblox.Ensure)) // can scan every handle in the system: keep it off the UI thread
                     Program.Logger.Warn($"{Username}: Multi Roblox is on but could not be set up, so this launch may close the other Roblox clients.");
 
@@ -771,7 +778,7 @@ namespace RBX_Alt_Manager
                         // once this one's window is up, or after a minute at most.
                         string Name = Username;
 
-                        _ = Task.Run(() => SignalWhenStarted(Launcher, Turn, Window =>
+                        _ = Task.Run(() => SignalWhenStarted(Launcher, Turn, Background, this, Window =>
                         {
                             Steps.Add($"{(Window ? "Roblox window" : "Roblox, no window seen")} {Timing.ElapsedMilliseconds - Mark} ms");
                             Program.Logger.Info($"Launch timing for {Name}: {Timing.ElapsedMilliseconds} ms in all ({string.Join(", ", Steps)})");
@@ -820,10 +827,14 @@ namespace RBX_Alt_Manager
             AccountManager.SaveAccounts();
         }
 
-        /// <summary>Tells the launch queue it may start the next account once Roblox has a window, has exited, or a minute has passed.</summary>
-        private static async Task SignalWhenStarted(Process Launcher, int Turn, Action<bool> Started = null)
+        /// <summary>
+        /// Tells the launch queue it may start the next account once Roblox has a window, has exited, or a minute has passed.
+        /// A Roblox that exits at once may have handed the launch to Roblox's background process: the queue waits until
+        /// that is known, so the next launch can't be mistaken for this one.
+        /// </summary>
+        private static async Task SignalWhenStarted(Process Launcher, int Turn, RobloxBackground.Snapshot Background, Account For, Action<bool> Started = null)
         {
-            bool Window = false;
+            bool Window = false, Exited = false;
 
             try
             {
@@ -833,13 +844,16 @@ namespace RBX_Alt_Manager
                 {
                     Launcher.Refresh();
 
-                    if (Launcher.HasExited) break;
+                    if (Launcher.HasExited) { Exited = true; break; }
                     if (Launcher.MainWindowHandle != IntPtr.Zero) { Window = true; break; }
 
                     await Task.Delay(100);
                 }
+
+                if (Exited) Window = await RobloxBackground.AfterEarlyExit(Launcher, Background, For);
+                if (Window) RobloxBackground.LaunchWorked();
             }
-            catch { } // the process may already be gone
+            catch (Exception x) { Program.Logger.Error($"Could not follow {For?.Username}'s Roblox after launching it: {x.Message}"); } // the process may already be gone
             finally
             {
                 Launcher?.Dispose();
@@ -870,20 +884,26 @@ namespace RBX_Alt_Manager
             {
                 await Task.Delay(350);
 
-                foreach (var process in Process.GetProcessesByName("RobloxPlayerBeta").Reverse())
+                Process[] Running = Process.GetProcessesByName("RobloxPlayerBeta");
+
+                try
                 {
-                    if (process.MainWindowHandle == IntPtr.Zero) continue;
+                    foreach (var process in Running.Reverse())
+                    {
+                        if (process.MainWindowHandle == IntPtr.Zero) continue;
 
-                    string TrackerID = RobloxCommandLine.GetTrackerId(process.GetCommandLine()) ?? string.Empty;
+                        string TrackerID = RobloxBackground.TrackerOf(process.Id, process.GetCommandLine()) ?? string.Empty;
 
-                    if (TrackerID != BrowserTrackerID) continue;
+                        if (TrackerID != BrowserTrackerID) continue;
 
-                    Found = true;
+                        Found = true;
 
-                    MoveWindow(process.MainWindowHandle, PosX, PosY, Width, Height, true);
+                        MoveWindow(process.MainWindowHandle, PosX, PosY, Width, Height, true);
 
-                    break;
+                        break;
+                    }
                 }
+                finally { foreach (Process Each in Running) Each.Dispose(); }
 
                 if (Found) break;
 
