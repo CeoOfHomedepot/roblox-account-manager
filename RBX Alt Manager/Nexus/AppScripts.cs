@@ -681,72 +681,21 @@ end
             Row["LockedBy"] = Control?.LockedBy ?? "";
         }
 
-        private static readonly string[] FilterKeys = { "Username", "Group", "Alias", "Description", "Match", "Connected", "Ready", "InAccountControl", "SignedIn" };
+        private static readonly string[] FilterKeys = { "Username", "Group", "Alias", "Description", "Match", "Connected", "Ready", "InAccountControl", "SignedIn", "Exclude" };
 
         // GetAccounts()                      every account
         // GetAccounts("Farmers")             those whose username, group or alias is that
         // GetAccounts({ Group = "Farmers" }) those that fit everything in the table
+        // GetAccounts({ Group = "Farmers", Exclude = { Alias = "Done", Username = { "bob", "amy" } } })
+        //                                    and leaves out every account that fits anything Exclude lists
         private DynValue GetAccounts(CallbackArguments Arguments)
         {
             DynValue Filter = Arguments.Count > 0 ? Arguments[0] : DynValue.Nil;
             Func<Account, bool> Fits;
 
             if (Filter.IsNil()) Fits = Each => true;
-            else if (Filter.Type == DataType.String)
-            {
-                string Want = Filter.String.Trim();
-
-                Fits = Each => Same(Each.Username, Want) || SameGroup(Each.Group, Want) || Same(Each.Alias, Want);
-            }
-            else if (Filter.Type == DataType.Table)
-            {
-                foreach (TablePair Pair in Filter.Table.Pairs)
-                    if (Pair.Key.Type != DataType.String || !FilterKeys.Contains(Pair.Key.String))
-                        throw Wrong($"GetAccounts does not know the filter '{Pair.Key.ToPrintString()}'. It knows: {string.Join(", ", FilterKeys)}.");
-
-                string Text(string Key)
-                {
-                    DynValue Value = Filter.Table.Get(Key);
-
-                    if (Value.IsNil()) return null;
-                    if (Value.Type != DataType.String && Value.Type != DataType.Number) throw Wrong($"GetAccounts: {Key} must be text.");
-
-                    return Value.CastToString().Trim();
-                }
-
-                bool? Flag(string Key)
-                {
-                    DynValue Value = Filter.Table.Get(Key);
-
-                    if (Value.IsNil()) return null;
-                    if (Value.Type != DataType.Boolean) throw Wrong($"GetAccounts: {Key} must be true or false.");
-
-                    return Value.Boolean;
-                }
-
-                string Username = Text("Username"), Group = Text("Group"), Alias = Text("Alias"), Description = Text("Description"), Match = Text("Match");
-                bool? Connected = Flag("Connected"), Ready = Flag("Ready"), InControl = Flag("InAccountControl"), SignedIn = Flag("SignedIn");
-
-                Fits = Each =>
-                {
-                    if (Username != null && !Same(Each.Username, Username)) return false;
-                    if (Group != null && !SameGroup(Each.Group, Group)) return false;
-                    if (Alias != null && !Same(Each.Alias, Alias)) return false;
-                    if (Description != null && (Each.Description ?? "").IndexOf(Description, StringComparison.OrdinalIgnoreCase) < 0) return false;
-                    if (Match != null && !(Same(Each.Username, Match) || SameGroup(Each.Group, Match) || Same(Each.Alias, Match) || (Each.Description ?? "").IndexOf(Match, StringComparison.OrdinalIgnoreCase) >= 0)) return false;
-                    if (SignedIn != null && SignedIn == Each.NeedsLogin) return false;
-
-                    if (Connected == null && Ready == null && InControl == null) return true;
-
-                    ControlledAccount Control = Controlled(Each);
-
-                    if (InControl != null && InControl != (Control != null)) return false;
-                    if (Connected != null && Connected != (Control?.IsOnline == true)) return false;
-                    if (Ready != null && Ready != IsReady(Control)) return false;
-
-                    return true;
-                };
-            }
+            else if (Filter.Type == DataType.String) Fits = Named(Filter.String);
+            else if (Filter.Type == DataType.Table && !IsAccountRow(Filter)) Fits = Filtering(Filter.Table, false);
             else throw Wrong("GetAccounts takes nothing, a name, or a table such as { Group = \"Farmers\" }.");
 
             Table Found = new Table(Lua);
@@ -754,6 +703,135 @@ end
             foreach (Account Each in AllAccounts().Where(Fits)) Found.Append(Describe(Each));
 
             return DynValue.NewTable(Found);
+        }
+
+        // A plain name fits a username, a group or an alias
+        private static Func<Account, bool> Named(string Name)
+        {
+            string Want = Name.Trim();
+
+            return Each => Same(Each.Username, Want) || SameGroup(Each.Group, Want) || Same(Each.Alias, Want);
+        }
+
+        // An account table GetAccounts gave (it carries the account methods), not a filter someone wrote
+        private bool IsAccountRow(DynValue Value) =>
+            Value.Type == DataType.Table && Value.Table.MetaTable != null && Value.Table.MetaTable.RawGet("__index")?.Type == DataType.Table &&
+            Value.Table.MetaTable.RawGet("__index").Table == AccountMethods;
+
+        // A filter table. Normally an account has to fit everything in it; for Exclude (Any) fitting one thing is enough
+        private Func<Account, bool> Filtering(Table Filter, bool Any)
+        {
+            string Where = Any ? "GetAccounts' Exclude" : "GetAccounts";
+
+            foreach (TablePair Pair in Filter.Pairs)
+                if (Pair.Key.Type != DataType.String || !FilterKeys.Contains(Pair.Key.String))
+                    throw Wrong($"{Where} does not know the filter '{Pair.Key.ToPrintString()}'. It knows: {string.Join(", ", FilterKeys)}.");
+
+            // Text filters take one text or a list of them, and then any of them fits
+            List<string> Texts(string Key)
+            {
+                DynValue Value = Filter.Get(Key);
+
+                if (Value.IsNil()) return null;
+                if (Value.Type == DataType.String || Value.Type == DataType.Number) return new List<string> { Value.CastToString().Trim() };
+
+                if (Value.Type == DataType.Table)
+                {
+                    if (IsAccountRow(Value)) return new List<string> { Value.Table.Get("Username").CastToString() ?? "" };
+
+                    List<string> List = new List<string>();
+
+                    foreach (TablePair Pair in Value.Table.Pairs)
+                    {
+                        DynValue Item = Pair.Value;
+
+                        if (Pair.Key.Type != DataType.Number) throw Wrong($"{Where}: {Key} must be text or a list of texts.");
+                        if (Item.Type == DataType.String || Item.Type == DataType.Number) List.Add(Item.CastToString().Trim());
+                        else if (IsAccountRow(Item)) List.Add(Item.Table.Get("Username").CastToString() ?? "");
+                        else throw Wrong($"{Where}: {Key} must be text or a list of texts.");
+                    }
+
+                    if (List.Count == 0) throw Wrong($"{Where}: {Key} is an empty list.");
+
+                    return List;
+                }
+
+                throw Wrong($"{Where}: {Key} must be text or a list of texts.");
+            }
+
+            bool? Flag(string Key)
+            {
+                DynValue Value = Filter.Get(Key);
+
+                if (Value.IsNil()) return null;
+                if (Value.Type != DataType.Boolean) throw Wrong($"{Where}: {Key} must be true or false.");
+
+                return Value.Boolean;
+            }
+
+            static bool Contains(string Have, string Part) => (Have ?? "").IndexOf(Part, StringComparison.OrdinalIgnoreCase) >= 0;
+
+            List<Func<Account, bool>> Tests = new List<Func<Account, bool>>();
+
+            List<string> Username = Texts("Username"), Group = Texts("Group"), Alias = Texts("Alias"), Description = Texts("Description"), Match = Texts("Match");
+            bool? Connected = Flag("Connected"), Ready = Flag("Ready"), InControl = Flag("InAccountControl"), SignedIn = Flag("SignedIn");
+
+            if (Username != null) Tests.Add(Each => Username.Any(Want => Same(Each.Username, Want)));
+            if (Group != null) Tests.Add(Each => Group.Any(Want => SameGroup(Each.Group, Want)));
+            if (Alias != null) Tests.Add(Each => Alias.Any(Want => Same(Each.Alias, Want)));
+            if (Description != null) Tests.Add(Each => Description.Any(Want => Contains(Each.Description, Want)));
+            if (Match != null) Tests.Add(Each => Match.Any(Want => Same(Each.Username, Want) || SameGroup(Each.Group, Want) || Same(Each.Alias, Want) || Contains(Each.Description, Want)));
+            if (SignedIn != null) Tests.Add(Each => SignedIn != Each.NeedsLogin);
+            if (InControl != null) Tests.Add(Each => InControl == (Controlled(Each) != null));
+            if (Connected != null) Tests.Add(Each => Connected == (Controlled(Each)?.IsOnline == true));
+            if (Ready != null) Tests.Add(Each => Ready == IsReady(Controlled(Each)));
+
+            DynValue Leave = Filter.Get("Exclude");
+
+            if (!Leave.IsNil())
+            {
+                if (Any) throw Wrong("GetAccounts: an Exclude cannot hold another Exclude.");
+
+                Func<Account, bool> Excluded = Excluding(Leave);
+
+                Tests.Add(Each => !Excluded(Each));
+            }
+
+            return Any ? Each => Tests.Any(Test => Test(Each)) : Each => Tests.All(Test => Test(Each));
+        }
+
+        // What Exclude takes out: a name, an account, a table of filters (fitting any one of them is enough),
+        // or a list of those, where a table in the list is a whole filter (it must all fit)
+        private Func<Account, bool> Excluding(DynValue Leave)
+        {
+            if (Leave.Type == DataType.String || Leave.Type == DataType.Number) return Named(Leave.CastToString());
+            if (IsAccountRow(Leave)) return Named(Leave.Table.Get("Username").CastToString() ?? "");
+            if (Leave.Type != DataType.Table) throw Wrong("GetAccounts: Exclude must be a name, an account, a table such as { Group = \"Mains\" }, or a list of those.");
+
+            bool Numbered = false, Named_ = false;
+
+            foreach (TablePair Pair in Leave.Table.Pairs)
+                if (Pair.Key.Type == DataType.Number) Numbered = true; else Named_ = true;
+
+            if (Numbered && Named_) throw Wrong("GetAccounts: Exclude is either a list, or a table of filters such as { Group = \"Mains\" }, not both at once.");
+            if (!Numbered) return Filtering(Leave.Table, true);
+
+            List<Func<Account, bool>> Each_ = new List<Func<Account, bool>>();
+
+            foreach (DynValue Item in Leave.Table.Values)
+            {
+                if (Item.Type == DataType.String || Item.Type == DataType.Number) Each_.Add(Named(Item.CastToString()));
+                else if (IsAccountRow(Item)) Each_.Add(Named(Item.Table.Get("Username").CastToString() ?? ""));
+                else if (Item.Type == DataType.Table)
+                {
+                    if (!Item.Table.Get("Exclude").IsNil()) throw Wrong("GetAccounts: an Exclude cannot hold another Exclude.");
+
+                    Each_.Add(Filtering(Item.Table, false));
+                }
+                else throw Wrong("GetAccounts: Exclude's list may only hold names, accounts and filter tables.");
+            }
+
+            return Each => Each_.Any(Test => Test(Each));
         }
 
         private DynValue GetAccount(CallbackArguments Arguments)

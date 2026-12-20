@@ -64,6 +64,7 @@ namespace RBX_Alt_Manager.UI
             ("Group", "Group = \"Farmers\""), ("Username", "Username = \"name\""), ("Alias", "Alias = \"alias\""), ("Description", "Description = \"text it contains\""),
             ("Match", "Match = \"fits username, group, alias or description\""), ("Connected", "Connected = true or false"), ("Ready", "Ready = true or false"),
             ("InAccountControl", "InAccountControl = true or false"), ("SignedIn", "SignedIn = true or false"),
+            ("Exclude", "Exclude = { Group = \"Mains\", Alias = \"Done\" }\nLeaves out every account that fits any of these."),
         };
 
         private static readonly (string Name, string About)[] Globals =
@@ -166,11 +167,24 @@ namespace RBX_Alt_Manager.UI
         }
 
         // Whether the caret sits in the table given to GetAccounts, where the filter names belong: GetAccounts({ Gr|
+        // Inside GetAccounts' { ... }, or inside an Exclude = { ... } in it (also a { ... } in Exclude's list)
         private static bool InsideFilter(string Before)
         {
-            int Open = Before.LastIndexOf('{');
+            List<int> Opened = new List<int>();
 
-            return Open >= 0 && Before.IndexOf('}', Open) < 0 && Regex.IsMatch(Before.Substring(0, Open), @"GetAccounts\s*\(?\s*$");
+            for (int At = 0; At < Before.Length; At++)
+                if (Before[At] == '{') Opened.Add(At);
+                else if (Before[At] == '}' && Opened.Count > 0) Opened.RemoveAt(Opened.Count - 1);
+
+            for (int Level = Opened.Count - 1; Level >= 0; Level--)
+            {
+                string Ahead = Before.Substring(0, Opened[Level]);
+
+                if (Regex.IsMatch(Ahead, @"GetAccounts\s*\(?\s*$")) return true;
+                if (!Regex.IsMatch(Ahead, @"(Exclude\s*=|[{,])\s*$")) return false;
+            }
+
+            return false;
         }
     }
 }

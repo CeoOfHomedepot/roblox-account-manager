@@ -364,12 +364,18 @@ Nexus.Commands.performance()
 * Description: text the description contains
 * Match: fits the username, group or alias, or is part of the description
 * Connected, Ready, InAccountControl, SignedIn: `true` or `false`
+* Username, Group, Alias, Description and Match also take a list, and then any of it fits: `Group = { "Farmers", "Miners" }`
+* Exclude: leaves accounts out. It takes a name (a username, group or alias), an account, a table of filters, or a list of those
+  * In a table of filters an account is left out when it fits **any one** of them: `Exclude = { Group = "Mains", Alias = "Done" }` leaves out the Mains group and every account called Done
+  * In a list, each name or account is left out, and a table in the list is a whole filter that must **all** fit: `Exclude = { "bob", { Group = "Farmers", Alias = "Done" } }` leaves out bob and only those Farmers that are Done
+  * Exclude works on its own too: `GetAccounts({ Exclude = "Mains" })` is every account except the Mains group
 ### Each account is a table with Username, DisplayName, Alias, Description, Group, UserId, SignedIn, InAccountControl, Connected (its client is connected to Account Control), Ready (it called `Nexus:SetReady()`), JobId (the server it is in, while connected) and LockedBy. The table is a picture of that moment: call GetAccounts or GetAccount again for fresh values
 ### Every function below that takes an account also works written on the account: `Account:Launch(PlaceId)` is `Launch(Account, PlaceId)`
 ```lua
 local Accounts = GetAccounts()
 local Farmers = GetAccounts({ Group = "Farmers" })
 local Waiting = GetAccounts({ Group = "Farmers", Connected = false })
+local StillToDo = GetAccounts({ Group = { "Farmers", "Miners" }, Exclude = { Alias = "Golden Sword", Username = { "bob", "amy" } } })
 
 for Index, Account in ipairs(Farmers) do
 	print(Index, Account.Username, Account.Connected)
