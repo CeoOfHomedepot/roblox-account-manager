@@ -422,6 +422,12 @@ namespace RBX_Alt_Manager
             SaveAccounts(true, true);
         }
 
+        /// <summary>Whether the account is still in the list. Safe from any thread.</summary>
+        public static bool IsListed(Account Account)
+        {
+            lock (ListLock) return AccountsList.Contains(Account);
+        }
+
         public static void RemoveAccounts(IEnumerable<Account> Removed)
         {
             lock (ListLock)

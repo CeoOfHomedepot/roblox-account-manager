@@ -2,25 +2,32 @@ using RBX_Alt_Manager.Classes;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Windows;
+using System.Windows.Data;
 
 namespace RBX_Alt_Manager.UI
 {
     /// <summary>
-    /// Shows the health check of the selected accounts as it runs: per account, each step with a tick, a warning or a cross
-    /// and Roblox's answer in words. No Roblox window opens (see <see cref="AccountHealth"/>). One window at a time; asking
-    /// again while it is open brings it forward and, if it is not busy, checks the newly selected accounts instead.
+    /// Shows the health check of the selected accounts as it runs: one row per account with its verdict, a Fix button for its
+    /// first problem and a Remove button; clicking the row opens the step-by-step details. No Roblox window opens (see
+    /// <see cref="AccountHealth"/>). One window at a time; asking again while it is open brings it forward and checks the
+    /// newly selected accounts, after the running check if there is one.
     /// </summary>
     public partial class AccountHealthDialog : Window
     {
         private static AccountHealthDialog Current;
 
         private readonly ObservableCollection<HealthReport> Reports = new ObservableCollection<HealthReport>();
+        private readonly List<HealthReport> ToRun = new List<HealthReport>(); // queued; the one being checked is not in it
         private CancellationTokenSource Work;
+        private CancellationTokenSource RowWork; // the account being checked; cancelled if its row is removed
+        private HealthReport Checking;
         private bool Busy;
-        private List<Account> Waiting; // picked while a check was running: checked when it ends
+        private long PlaceId;
+        private List<Account> Waiting; // a new selection made while a check was running: replaces the list when it ends
 
         private AccountHealthDialog()
         {
@@ -57,48 +64,84 @@ namespace RBX_Alt_Manager.UI
                 else
                 {
                     Current.Waiting = Accounts;
-                    Current.Summary.Text = $"{Current.Summary.Text} The newly selected accounts are checked next.";
+                    Current.Note = "The newly selected accounts are checked next.";
+
+                    if (!Current.Summary.Text.EndsWith(Current.Note)) Current.Summary.Text += " " + Current.Note;
                 }
             });
         }
 
-        private async void Start(List<Account> Accounts)
+        private string Note; // shown after the progress line until the next run starts
+
+        /// <summary>Replaces the list with these accounts and checks them all.</summary>
+        private void Start(List<Account> Accounts)
         {
+            // The launch panel's game, read once per run so every account is tested against the same one
+            PlaceId = AccountManager.State.TryGetPlace(out long Place) ? Place : 0;
+            string Game = PlaceId <= 0 ? null : string.IsNullOrEmpty(AccountManager.State.PlaceName) ? $"place {PlaceId}" : $"{AccountManager.State.PlaceName} ({PlaceId})";
+
+            Explanation.Text = "Checks each account's sign-in and launch without opening Roblox. "
+                + (Game == null ? "Choose a game on the Launch panel to also test joining one." : $"Joining is tested with {Game}; nothing connects, so no one sees the account join.")
+                + " Click an account for the details.";
+
+            Reports.Clear();
+            ToRun.Clear();
+
+            foreach (Account Account in Accounts.Distinct())
+            {
+                HealthReport Report = AccountHealth.Prepare(Account);
+
+                Reports.Add(Report);
+                ToRun.Add(Report);
+            }
+
+            Pump();
+        }
+
+        /// <summary>Checks the queued accounts one after another. Only one pump runs at a time.</summary>
+        private async void Pump()
+        {
+            if (Busy || ToRun.Count == 0) return;
+
             Busy = true;
             AgainButton.IsEnabled = false;
-            SignInButton.Visibility = Visibility.Collapsed;
+            Note = null;
 
             Work?.Cancel();
             Work = new CancellationTokenSource();
             CancellationToken Token = Work.Token;
 
-            // The launch panel's game, read once so every account is tested against the same one
-            long PlaceId = AccountManager.State.TryGetPlace(out long Place) ? Place : 0;
-            string Game = PlaceId <= 0 ? null : string.IsNullOrEmpty(AccountManager.State.PlaceName) ? $"place {PlaceId}" : $"{AccountManager.State.PlaceName} ({PlaceId})";
+            int Done = 0;
 
-            Explanation.Text = "Checks that each account is signed in and would launch, without opening Roblox: it asks Roblox for everything a launch needs and stops before Roblox would start. "
-                + (Game == null ? "Choose a game on the Launch panel to also test joining one." : $"Joining is tested with {Game}, the game on the Launch panel; nothing connects, so the account does not appear in the game.");
-
-            Reports.Clear();
-
-            foreach (Account Account in Accounts.Distinct()) Reports.Add(AccountHealth.Prepare(Account));
-
-            Progress.Maximum = Reports.Count;
             Progress.Value = 0;
-
-            List<HealthReport> Checking = Reports.ToList();
 
             try
             {
-                for (int i = 0; i < Checking.Count; i++)
+                while (ToRun.Count > 0 && !Token.IsCancellationRequested)
                 {
-                    if (Token.IsCancellationRequested) break;
+                    HealthReport Next = ToRun[0];
 
-                    Summary.Text = $"Checking {Checking[i].Name} ({i + 1} of {Checking.Count})...";
+                    ToRun.RemoveAt(0);
 
-                    await AccountHealth.Run(Checking[i], PlaceId, Token);
+                    // Its row was removed while it waited, or the account was removed from the app since
+                    if (!Reports.Contains(Next) || !AccountManager.IsListed(Next.Account)) continue;
 
-                    Progress.Value = i + 1;
+                    Progress.Maximum = Done + 1 + ToRun.Count;
+                    Summary.Text = $"Checking {Next.Name} ({Done + 1} of {Done + 1 + ToRun.Count})...{(Note == null ? "" : " " + Note)}";
+
+                    Checking = Next;
+                    RowWork = CancellationTokenSource.CreateLinkedTokenSource(Token);
+
+                    try { await AccountHealth.Run(Next, PlaceId, RowWork.Token); }
+                    catch (OperationCanceledException) when (!Token.IsCancellationRequested) { } // only this row was stopped
+                    finally
+                    {
+                        Checking = null;
+                        RowWork.Dispose();
+                        RowWork = null;
+                    }
+
+                    Progress.Value = ++Done;
                 }
             }
             catch (OperationCanceledException) { }
@@ -106,23 +149,110 @@ namespace RBX_Alt_Manager.UI
 
             if (!IsLoaded) return; // closed while checking
 
-            int Healthy = Checking.Count(Report => Report.Overall == HealthState.Passed);
-            int Warned = Checking.Count(Report => Report.Overall == HealthState.Warning);
-            int Failed = Checking.Count(Report => Report.Overall == HealthState.Failed);
-
-            Summary.Text = Token.IsCancellationRequested ? "Stopped." : $"Done: {Healthy} healthy, {Warned} with a warning, {Failed} with a problem.";
-
-            SignInButton.Visibility = Checking.Any(Report => Report.NeedsSignIn) ? Visibility.Visible : Visibility.Collapsed;
-            AgainButton.IsEnabled = true;
             Busy = false;
+            AgainButton.IsEnabled = true;
+            Progress.Maximum = Math.Max(Done, 1);
+            Progress.Value = Done;
 
             if (Waiting != null && !Token.IsCancellationRequested)
             {
-                List<Account> Next = Waiting;
+                List<Account> Next = Waiting.Where(AccountManager.IsListed).ToList();
 
                 Waiting = null;
-                Start(Next);
+
+                if (Next.Count > 0)
+                {
+                    Start(Next);
+                    return;
+                }
             }
+
+            ShowTotals(Token.IsCancellationRequested);
+        }
+
+        private void ShowTotals(bool Stopped = false)
+        {
+            int Healthy = Reports.Count(Report => Report.Overall == HealthState.Passed);
+            int Warned = Reports.Count(Report => Report.Overall == HealthState.Warning);
+            int Failed = Reports.Count(Report => Report.Overall == HealthState.Failed);
+
+            Summary.Text = Stopped ? "Stopped." : $"{Healthy} healthy, {Warned} with a warning, {Failed} with a problem.";
+        }
+
+        /// <summary>Checks one account again, after the running check if there is one.</summary>
+        private void Recheck(HealthReport Report)
+        {
+            if (ToRun.Contains(Report) || ReferenceEquals(Checking, Report)) return;
+
+            ToRun.Add(Report);
+            Pump();
+        }
+
+        private static HealthReport RowOf(object sender) => (sender as FrameworkElement)?.DataContext as HealthReport;
+
+        private bool StillListed(HealthReport Report)
+        {
+            if (AccountManager.IsListed(Report.Account)) return true;
+
+            MessageBox.Show($"{Report.Name} is no longer in the account list.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            Reports.Remove(Report);
+            ShowTotalsIfIdle();
+
+            return false;
+        }
+
+        private void ShowTotalsIfIdle() { if (!Busy) ShowTotals(); }
+
+        private void Fix_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(RowOf(sender) is HealthReport Report) || !StillListed(Report)) return;
+
+            switch (Report.Fix)
+            {
+                case HealthFix.SignIn:
+                    // An open sign-in window only comes forward and does not take more accounts
+                    if (Application.Current.Windows.OfType<ReloginDialog>().Any())
+                        MessageBox.Show("A sign-in window is already open. Finish or close it first, then press Sign in again here.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                    ReloginDialog.Open(new List<Account> { Report.Account });
+                    break;
+
+                case HealthFix.OpenOnRoblox: // Roblox's own page for bans and warnings, signed in as the account; a warning is accepted there
+                    _ = new AccountBrowser(Report.Account, "https://www.roblox.com/not-approved");
+                    break;
+
+                case HealthFix.InstallRoblox:
+                    Utilities.OpenUrl("https://www.roblox.com/download");
+                    break;
+
+                case HealthFix.CheckAgain:
+                    Recheck(Report);
+                    break;
+            }
+        }
+
+        private void Remove_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(RowOf(sender) is HealthReport Report)) return;
+
+            if (!AccountManager.IsListed(Report.Account)) // already removed elsewhere: just drop the row
+            {
+                Reports.Remove(Report);
+                ShowTotalsIfIdle();
+                return;
+            }
+
+            if (MessageBox.Show($"Remove {Report.Name} from the app? Its saved sign-in is deleted too, so adding it back needs a new sign-in.",
+                    "Remove Account", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != RBX_Alt_Manager.DialogResult.Yes)
+                return;
+
+            AccountManager.RemoveAccounts(new[] { Report.Account });
+
+            if (ReferenceEquals(Checking, Report)) RowWork?.Cancel(); // stop using its sign-in at once
+            ToRun.Remove(Report);
+            Reports.Remove(Report);
+            ShowTotalsIfIdle();
         }
 
         private void Again_Click(object sender, RoutedEventArgs e)
@@ -130,15 +260,22 @@ namespace RBX_Alt_Manager.UI
             if (Busy) return;
 
             // Accounts removed from the list since are left out
-            List<Account> Again = Reports.Select(Report => Report.Account).Where(Account => AccountManager.AccountsList?.Contains(Account) == true).ToList();
+            List<Account> Again = Reports.Select(Report => Report.Account).Where(AccountManager.IsListed).ToList();
 
             if (Again.Count > 0) Start(Again);
         }
 
-        private void SignIn_Click(object sender, RoutedEventArgs e) => ReloginDialog.Open(Reports.Where(Report => Report.NeedsSignIn).Select(Report => Report.Account).ToList());
-
         private void Copy_Click(object sender, RoutedEventArgs e) => Ui.Copy(string.Join(Environment.NewLine, Reports.Select(Report => Report.ToText())));
 
         private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    }
+
+    /// <summary>Hides the Fix button when there is nothing to fix.</summary>
+    public sealed class FixVisibilityConverter : IValueConverter
+    {
+        public object Convert(object Value, Type TargetType, object Parameter, CultureInfo Culture) =>
+            Value is HealthFix Fix && Fix != HealthFix.None ? Visibility.Visible : Visibility.Collapsed;
+
+        public object ConvertBack(object Value, Type TargetType, object Parameter, CultureInfo Culture) => throw new NotSupportedException();
     }
 }

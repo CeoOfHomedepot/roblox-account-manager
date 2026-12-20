@@ -14,6 +14,9 @@ namespace RBX_Alt_Manager.Classes
 {
     public enum HealthState { Pending, Running, Passed, Warning, Failed, Skipped }
 
+    /// <summary>What the health window's Fix button does for an account's first problem.</summary>
+    public enum HealthFix { None, SignIn, OpenOnRoblox, InstallRoblox, CheckAgain }
+
     /// <summary>One line of a health check: what was checked, how it went, and Roblox's answer in words.</summary>
     public sealed class HealthStep : INotifyPropertyChanged
     {
@@ -50,6 +53,23 @@ namespace RBX_Alt_Manager.Classes
 
         /// <summary>The sign-in itself is broken (no cookie, or Roblox no longer accepts it): signing in again is the fix.</summary>
         public bool NeedsSignIn { get; set; }
+
+        private HealthFix _Fix;
+
+        /// <summary>The Fix button's action for the account's first problem; None hides the button.</summary>
+        public HealthFix Fix { get => _Fix; set { _Fix = value; Changed(nameof(Fix)); Changed(nameof(FixLabel)); } }
+
+        public string FixLabel => Fix switch
+        {
+            HealthFix.SignIn => "Sign in again",
+            HealthFix.OpenOnRoblox => "Open on Roblox",
+            HealthFix.InstallRoblox => "Install Roblox",
+            HealthFix.CheckAgain => "Check again",
+            _ => string.Empty,
+        };
+
+        /// <summary>Roblox has banned the account (a ban, not a warning), as opposed to the ban check itself going wrong.</summary>
+        public bool Banned { get; set; }
 
         public HealthReport(Account Account) => this.Account = Account;
 
@@ -113,6 +133,8 @@ namespace RBX_Alt_Manager.Classes
             Report.Overall = HealthState.Running;
             Report.Summary = "Checking...";
             Report.NeedsSignIn = false;
+            Report.Fix = HealthFix.None;
+            Report.Banned = false;
 
             foreach (HealthStep Step in S) Step.Set(HealthState.Pending, string.Empty);
 
@@ -190,6 +212,8 @@ namespace RBX_Alt_Manager.Classes
                         if (EndDate?.Type == JTokenType.Date) Ends = EndDate.Value<DateTime>().ToLocalTime().ToString("g");
                         else if (EndDate?.Type == JTokenType.String && DateTime.TryParse(EndDate.Value<string>(), out DateTime Parsed)) Ends = Parsed.ToLocalTime().ToString("g");
                         bool Warning = Type.IndexOf("warn", StringComparison.OrdinalIgnoreCase) >= 0 || Type.IndexOf("remind", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                        Report.Banned = !Warning;
 
                         Standing.Set(Warning ? HealthState.Warning : HealthState.Failed,
                             $"Roblox has given this account: {Type}{(string.IsNullOrEmpty(Ends) ? "" : $", until {Ends}")}." + (Warning ? " Sign in on the website once to accept it, or Roblox may not let it play." : " It cannot play until it ends."));
@@ -335,27 +359,39 @@ namespace RBX_Alt_Manager.Classes
 
         private static void Conclude(HealthReport Report)
         {
-            List<HealthStep> Failed = Report.Steps.Where(Step => Step.State == HealthState.Failed).ToList();
+            List<HealthStep> S = Report.Steps;
+            HealthStep Problem = S.FirstOrDefault(Step => Step.State == HealthState.Failed) ?? S.FirstOrDefault(Step => Step.State == HealthState.Warning);
 
-            if (Failed.Count > 0)
+            if (Problem != null)
             {
-                Report.Overall = HealthState.Failed;
-                Report.Summary = $"Problem at \"{Failed[0].Name}\"";
-            }
-            else if (Report.Steps.Any(Step => Step.State == HealthState.Warning))
-            {
-                Report.Overall = HealthState.Warning;
-                Report.Summary = "Signed in, with a warning";
+                bool Failed = Problem.State == HealthState.Failed;
+                int Index = S.IndexOf(Problem);
+
+                Report.Overall = Problem.State;
+
+                // In step order: saved sign-in, signed in, standing, security token, launch ticket, installed, joins a game
+                (Report.Summary, Report.Fix) = Index switch
+                {
+                    0 => ("Not signed in", HealthFix.SignIn),
+                    1 when Report.NeedsSignIn => ("Signed out", HealthFix.SignIn),
+                    1 => ("Roblox could not be reached", HealthFix.CheckAgain),
+                    2 when Report.Banned => ("Banned", HealthFix.OpenOnRoblox),
+                    2 when Failed || Problem.Detail.StartsWith("Could not", StringComparison.Ordinal) => ("Could not check for a ban", HealthFix.CheckAgain),
+                    2 => ("Has a warning to accept", HealthFix.OpenOnRoblox),
+                    3 or 4 => ("Cannot launch", HealthFix.CheckAgain),
+                    5 => ("Roblox is not installed", HealthFix.InstallRoblox),
+                    _ => (Failed ? "Cannot join the game" : "Signed in, joining was not sure", HealthFix.CheckAgain),
+                };
             }
             else if (Report.Steps.Any(Step => Step.State == HealthState.Skipped))
             {
                 Report.Overall = HealthState.Passed;
-                Report.Summary = "Signed in and ready to launch (game join not tested)";
+                Report.Summary = "Healthy (joining not tested)";
             }
             else
             {
                 Report.Overall = HealthState.Passed;
-                Report.Summary = "Healthy: signed in and would launch";
+                Report.Summary = "Healthy";
             }
         }
 
