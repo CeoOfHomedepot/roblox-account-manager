@@ -13,7 +13,7 @@ namespace RBX_Alt_Manager.UI
     {
         private static ThemeEditorWindow Current;
 
-        private readonly ListBox Parts = new ListBox { BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent };
+        private readonly ListBox Parts = new ListBox { BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent, Padding = new Thickness(0) };
         private readonly StackPanel Pane = new StackPanel();
         private readonly TextBlock Heading = new TextBlock(), About = new TextBlock(), Editing = new TextBlock();
 
@@ -65,11 +65,12 @@ namespace RBX_Alt_Manager.UI
             DockPanel.SetDock(ResetAll, Dock.Bottom);
             Left.Children.Add(ResetAll);
 
-            Parts.Items.Add(new ListBoxItem { Content = "Whole app", Tag = null, Padding = new Thickness(12, 8, 12, 8) });
+            Parts.Items.Add(new ListBoxItem { Content = "Whole app", Tag = null });
 
             foreach (ThemeComponent Part in ThemeComponent.All)
-                Parts.Items.Add(new ListBoxItem { Content = Part.Title, Tag = Part, Padding = new Thickness(12, 8, 12, 8) });
+                Parts.Items.Add(new ListBoxItem { Content = Part.Title, Tag = Part });
 
+            Parts.ItemContainerStyle = Shared("MenuRow");
             Parts.SelectionChanged += (s, e) => ShowPart();
 
             Left.Children.Add(new Border { Style = Shared("Card"), Padding = new Thickness(4), Child = Parts });
