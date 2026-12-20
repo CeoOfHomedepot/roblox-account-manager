@@ -166,7 +166,7 @@ namespace RBX_Alt_Manager
         public bool GetAuthTicket(out string Ticket, out string Failure) => GetAuthTicket(out Ticket, out Failure, null);
 
         /// <summary>As GetAuthTicket, using a security token the caller has just fetched instead of asking Roblox for another.</summary>
-        private bool GetAuthTicket(out string Ticket, out string Failure, string KnownToken)
+        public bool GetAuthTicket(out string Ticket, out string Failure, string KnownToken)
         {
             Ticket = string.Empty;
 

@@ -1410,6 +1410,13 @@ namespace RBX_Alt_Manager.UI
         private void About_Click(object sender, RoutedEventArgs e) =>
             MessageBox.Show("Flam's Account Manager, based on Roblox Account Manager by ic3w0lf, under the GNU GPLv3 license.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
+        private void CheckHealth_Click(object sender, RoutedEventArgs e)
+        {
+            if (!NeedSelection()) return;
+
+            AccountHealthDialog.Open(Selected.ToList(), Window.GetWindow(this));
+        }
+
         private async void ShowRobloxWindow_Click(object sender, RoutedEventArgs e)
         {
             if (!NeedSelection()) return;
