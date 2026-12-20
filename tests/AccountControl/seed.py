@@ -1,6 +1,6 @@
 """Writes a fresh data folder for one test: settings, accounts (made up, never signed in) and their Account Control switches.
 
-usage: seed.py <folder> <team|team-relaunch|crowd> [Setting=value ...]   (settings go under [AccountControl])"""
+usage: seed.py <folder> <team|team-relaunch|crowd> [Setting=value ...]   (settings go under [AccountControl], General.Setting=value under [General])"""
 import json, os, sys
 
 folder, kind, extra = sys.argv[1], sys.argv[2], dict(a.split("=", 1) for a in sys.argv[3:])
@@ -38,10 +38,13 @@ else:
         + [{"Username": f"f{i}", "Shared": True} for i in range(1, 4)] + [{"Username": "solo", "Shared": True}]
 
 settings = {"ConnectionSalt": "000102030405060708090a0b0c0d0e0f", "StartOnLaunch": "true", "NexusPort": os.environ.get("RAM_TEST_PORT", "5299"), "LockGraceSeconds": "4", "LauncherDelayNumber": "1", "LaunchesPerMinute": "0"}
-settings.update(extra)
+settings.update({k: v for k, v in extra.items() if not k.startswith("General.")})
+general = {k[len("General."):]: v for k, v in extra.items() if k.startswith("General.")}
 
 with open(os.path.join(folder, "RAMSettings.ini"), "w", newline="\r\n") as ini:
-    ini.write("[General]\nHideRbxAlert=true\nAccountJoinDelay=0\n[Developer]\nEnableWebServer=true\n[AccountControl]\n")
+    ini.write("[General]\nHideRbxAlert=true\nAccountJoinDelay=0\n")
+    ini.writelines(f"{k}={v}\n" for k, v in general.items())
+    ini.write("[Developer]\nEnableWebServer=true\n[AccountControl]\n")
     ini.writelines(f"{k}={v}\n" for k, v in settings.items())
     ini.write(f"[WebServer]\nPassword=test pass 99\nWebServerPort={os.environ.get('RAM_TEST_WEB', '7999')}\nAllowLaunchAccount=true\nAllowGetAccounts=true\n")
 

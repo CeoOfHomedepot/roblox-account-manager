@@ -129,6 +129,11 @@ namespace RBX_Alt_Manager
             if (!General.Exists("ShowPresence")) General.Set("ShowPresence", "true");
             if (!General.Exists(WindowNames.SettingKey)) General.Set(WindowNames.SettingKey, "false"); // opt-in: some macros and tools look for a window titled exactly "Roblox"
             WindowNames.LoadSetting();
+            if (!General.Exists(AntiAfk.SettingKey)) General.Set(AntiAfk.SettingKey, "false", "Keep idle Roblox accounts from being kicked after 20 minutes");
+            if (!General.Exists(AntiAfk.MinutesKey)) General.Set(AntiAfk.MinutesKey, AntiAfk.DefaultMinutes.ToString());
+            if (!General.Exists(AntiAfk.KeyKey)) General.Set(AntiAfk.KeyKey, nameof(AntiAfk.NudgeKey.Camera), "Camera (turn the camera a little and back) or Jump");
+            if (!General.Exists(AntiAfk.UseScriptKey)) General.Set(AntiAfk.UseScriptKey, "true", "Accounts connected to Account Control keep themselves awake from inside the game");
+            AntiAfk.LoadSetting();
             if (!General.Exists("PresenceUpdateRate")) General.Set("PresenceUpdateRate", "5");
             if (!General.Exists("UnlockFPS")) General.Set("UnlockFPS", "false");
             if (!General.Exists("MaxFPSValue")) General.Set("MaxFPSValue", "120");
@@ -168,6 +173,7 @@ namespace RBX_Alt_Manager
 
 
             PerformanceManager.Start();
+            AntiAfk.Start();
 
             // Every client to Roblox saves the new sign-in cookie Roblox sends now and then (see CookieRotation)
             MainClient = CookieRotation.Client("https://www.roblox.com/");
@@ -323,6 +329,7 @@ namespace RBX_Alt_Manager
 
             FlushAccounts();
 
+            AntiAfk.Stop(); // first, so a window in the middle of a key press is put back
             PerformanceManager.Shutdown();
 
             AltManagerWS?.Stop();

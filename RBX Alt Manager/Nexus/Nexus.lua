@@ -549,6 +549,11 @@ do -- Nexus
     end
 
     function Nexus:Stop()
+        if self.AntiAfkConnection then
+            self.AntiAfkConnection:Disconnect()
+            self.AntiAfkConnection = nil
+        end
+
         self.IsConnected = false
         self.Terminated = true
         self.Disconnected:Fire()
@@ -597,7 +602,7 @@ do -- Nexus
 end
 
 do -- Default Commands
-    -- These three only ever come from Account Control itself; other accounts cannot send them
+    -- These (and hive:antiafk below) only ever come from Account Control itself; other accounts cannot send them
     local Pending = Nexus.PendingRequests
 
     Nexus:AddCommand('hive:reply', function(Message)
@@ -636,6 +641,30 @@ do -- Default Commands
             Nexus.AccountReady:Fire(Event.Account, Event.Ready)
         elseif Event.Event == 'Relaunching' then Nexus.Relaunching:Fire(Event.Account, Event.Reason, Event.RetriesLeft)
         elseif Event.Event == 'Queued' then Nexus.Queued:Fire(Event.Position, Event.For, Event.Ticket) end
+    end)
+
+    -- Anti-AFK (Settings page in the manager): keeps this account from being kicked after 20 idle minutes, from inside the
+    -- game, so its window never has to be touched. The manager only treats the account as covered once this answers.
+    Nexus:AddCommand('hive:antiafk', function(Message)
+        if Nexus.AntiAfkConnection then
+            Nexus.AntiAfkConnection:Disconnect()
+            Nexus.AntiAfkConnection = nil
+        end
+
+        local On = Message == 'on'
+
+        if On then
+            local VirtualUser = game:GetService'VirtualUser'
+
+            Nexus.AntiAfkConnection = LocalPlayer.Idled:Connect(function()
+                pcall(function()
+                    VirtualUser:CaptureController()
+                    VirtualUser:ClickButton2(Vector2.new())
+                end)
+            end)
+        end
+
+        Nexus:Send('AntiAfk', { Content = On and 'on' or 'off' })
     end)
 
     Nexus:AddCommand('execute', function(Message)

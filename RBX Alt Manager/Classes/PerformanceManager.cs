@@ -392,6 +392,8 @@ namespace RBX_Alt_Manager.Classes
 
             IntPtr Focused = GetForegroundWindow();
 
+            if (AntiAfk.IsBorrowed(Focused)) Focused = IntPtr.Zero; // only borrowed for a key press: not "in use", so its limits stay on
+
             foreach (Instance Running in Current)
             {
                 try

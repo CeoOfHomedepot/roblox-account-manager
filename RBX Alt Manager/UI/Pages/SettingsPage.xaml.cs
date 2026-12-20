@@ -322,6 +322,8 @@ namespace RBX_Alt_Manager.UI
 
             BuildWindowLayout(Section(Body, "Window layout", "Where each account's Roblox window goes when it opens."));
 
+            BuildAntiAfk(Section(Body, "Anti-AFK", "Roblox disconnects a player after 20 minutes without input. This keeps every open Roblox window in the game while you are away or using other programs."));
+
             StackPanel Servers = Section(Body, "Servers");
 
             Toggle(Servers, "Shuffle chooses the lowest server", "With shuffle on, join the emptiest server instead of a random one.", General, "ShuffleChoosesLowestServer");
@@ -388,6 +390,62 @@ namespace RBX_Alt_Manager.UI
             };
 
             ShowCustom();
+        }
+
+        private void BuildAntiAfk(StackPanel Rows)
+        {
+            NumberBox Every = null;
+            ComboBox Key = null;
+            CheckBox Script = null;
+            Button Now = null;
+            CheckBox On = null;
+            TextBlock State = null;
+
+            On = Toggle(Rows, "Keep accounts from being kicked for being idle",
+                "Accounts connected to Account Control keep themselves awake from inside the game, without their window being touched. " +
+                "Every other Roblox window is made see-through, given focus for about a fifth of a second and pressed, then put back as it was, " +
+                "with the window you were using back in front. That only happens after you have left the keyboard and mouse alone for 3 seconds (or, if you never stop, when a window has gone 17 minutes without input), and never while a full-screen program is in front. " +
+                "The key presses count as using the PC, so while a Roblox window gets them Windows will not lock, turn the screen off or sleep on its own.",
+                General, AntiAfk.SettingKey, Enabled => { AntiAfk.LoadSetting(); ShowState(); });
+
+            Every = Number(Rows, "Press every (minutes)", $"Roblox kicks after 20 minutes, so anything up to {AntiAfk.MaxMinutes} works.", General, AntiAfk.MinutesKey, AntiAfk.MinMinutes, AntiAfk.MaxMinutes, AntiAfk.DefaultMinutes,
+                Value => AntiAfk.LoadSetting());
+
+            string[] Names = { "Turn the camera a little and back", "Jump" };
+            Key = new ComboBox { Width = 230, ItemsSource = Names, SelectedIndex = Enum.TryParse(General.Get(AntiAfk.KeyKey), true, out AntiAfk.NudgeKey Saved) && Enum.IsDefined(Saved) ? (int)Saved : 0 };
+            Key.SelectionChanged += (s, e) =>
+            {
+                General.Set(AntiAfk.KeyKey, ((AntiAfk.NudgeKey)Math.Max(0, Key.SelectedIndex)).ToString());
+                AccountManager.SaveSettings();
+                AntiAfk.LoadSetting();
+            };
+            Row(Rows, "Key to press", "The camera uses the left and right arrow keys. Jump uses the space bar.", Key);
+
+            Script = Toggle(Rows, "Let Account Control keep its accounts awake", "Needs the Nexus.lua from \"Get Nexus.lua\" (Account Control, Help tab) made by this version or later. Accounts with an older copy get the key press instead.",
+                General, AntiAfk.UseScriptKey, Enabled => AntiAfk.LoadSetting());
+            Script.IsChecked = !General.Exists(AntiAfk.UseScriptKey) || General.Get<bool>(AntiAfk.UseScriptKey);
+
+            Now = new Button { Content = "Press now" };
+            Now.Click += (s, e) => AntiAfk.NudgeNow();
+            State = Row(Rows, "Status", null, Now);
+
+            void ShowStatus()
+            {
+                State.Text = AntiAfk.Status;
+                State.Visibility = Visibility.Visible;
+            }
+
+            void ShowState()
+            {
+                bool Active = On.IsChecked == true;
+
+                Every.IsEnabled = Key.IsEnabled = Script.IsEnabled = Now.IsEnabled = Active;
+                ShowStatus();
+            }
+
+            AntiAfk.StatusChanged += () => Dispatcher.BeginInvoke(new Action(ShowStatus)); // this page lives as long as the app
+
+            ShowState();
         }
 
         private void BuildWindowLayout(StackPanel Layout)

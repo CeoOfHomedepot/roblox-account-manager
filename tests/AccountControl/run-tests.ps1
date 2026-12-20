@@ -18,6 +18,8 @@ $Exe = Join-Path $App "Roblox Account Manager.exe"
 $env:RAM_TEST_PORT = "5299"
 $env:RAM_TEST_WEB = "7999"
 $env:RAM_TEST_DIR = $App
+# Anti-AFK in the test copy only looks for this stand-in (test_10 makes one), never a real Roblox that is open on the PC
+$env:RAM_TEST_ROBLOX_PROCESS = (python -c "import os, sys; print(os.path.splitext(os.path.basename(sys.executable))[0])").Trim()
 
 Add-Type -AssemblyName UIAutomationClient
 

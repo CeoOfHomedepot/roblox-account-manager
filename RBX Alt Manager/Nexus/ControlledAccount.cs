@@ -39,6 +39,18 @@ namespace RBX_Alt_Manager.Nexus
         public bool IsChecked { get => _IsChecked; set { _IsChecked = value; Changed(nameof(IsChecked)); } }
         public bool ClientCanReceive;
 
+        public const int AntiAfkUnknown = -1, AntiAfkOff = 0, AntiAfkOn = 1;
+
+        /// <summary>What the account's script last said about keeping the account from being kicked for being idle (anti-AFK, Settings). Unknown again when it connects again.</summary>
+        [JsonIgnore] public volatile int ScriptAntiAfkState = AntiAfkUnknown;
+
+        /// <summary>The script said it keeps the account awake.</summary>
+        [JsonIgnore] public bool ScriptAntiAfk => ScriptAntiAfkState == AntiAfkOn;
+
+        /// <summary>When anti-AFK last asked the script to switch its own on or off, and which. Only the anti-AFK thread uses these.</summary>
+        [JsonIgnore] public DateTime AntiAfkAsked = DateTime.MinValue;
+        [JsonIgnore] public bool? AntiAfkAskedFor;
+
         [JsonIgnore] public NexusConnection Context;
 
         public ControlledAccount(Account account)
@@ -73,6 +85,9 @@ namespace RBX_Alt_Manager.Nexus
                 Status = AccountStatus.Online;
                 LastPing = DateTime.Now;
                 ClientCanReceive = false;
+                ScriptAntiAfkState = AntiAfkUnknown; // a new script: it is told again
+                AntiAfkAsked = DateTime.MinValue;
+                AntiAfkAskedFor = null;
 
                 this.Context = Context;
 
@@ -115,6 +130,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 Status = AccountStatus.Offline;
                 ClientCanReceive = false;
+                ScriptAntiAfkState = AntiAfkUnknown;
 
                 if (Context != null) NexusServer.ContextList.TryRemove(Context, out _);
             }
@@ -157,6 +173,11 @@ namespace RBX_Alt_Manager.Nexus
                     ClientCanReceive = true;
                 }
                 else if (HandleHive(command, Value, From)) { }
+                else if (command.Name == "AntiAfk")
+                {
+                    ScriptAntiAfkState = Value("Content") == "on" ? AntiAfkOn : AntiAfkOff;
+                    Logger.Info($"{Username}'s script turned its anti-AFK {(ScriptAntiAfk ? "on" : "off")}");
+                }
                 else if (command.Name == "Log")
                     NexusServer.LogMessage(Value("Content"));
                 else if (command.Name == "GetText")
