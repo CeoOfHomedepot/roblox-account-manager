@@ -30,10 +30,24 @@ public static class Utilities
         var settings = new JsonSerializerSettings
         {
             Error = (sender, args) => { success = false; args.ErrorContext.Handled = true; },
-            MissingMemberHandling = MissingMemberHandling.Error
+            MissingMemberHandling = MissingMemberHandling.Error,
+            CheckAdditionalContent = true // as JsonConvert.DeserializeObject did
         };
-        result = JsonConvert.DeserializeObject<T>(@this, settings);
+
+        // Read with pooled buffers: every Account Control message passes through here, and each used to get new ones
+        using var reader = new JsonTextReader(new System.IO.StringReader(@this)) { ArrayPool = JsonCharPool.Instance };
+        result = JsonSerializer.CreateDefault(settings).Deserialize<T>(reader);
         return success;
+    }
+
+    /// <summary>Lends Newtonsoft's readers their character buffers from the shared pool instead of new arrays each time.</summary>
+    private sealed class JsonCharPool : IArrayPool<char>
+    {
+        public static readonly JsonCharPool Instance = new JsonCharPool();
+
+        public char[] Rent(int MinimumLength) => System.Buffers.ArrayPool<char>.Shared.Rent(MinimumLength);
+
+        public void Return(char[] Array) => System.Buffers.ArrayPool<char>.Shared.Return(Array);
     }
 
     public static string MD5(string input)
