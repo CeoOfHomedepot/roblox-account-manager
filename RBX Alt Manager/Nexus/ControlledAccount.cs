@@ -31,7 +31,18 @@ namespace RBX_Alt_Manager.Nexus
         public long PlaceId;
         public string JobId;
         [JsonIgnore] public string InGameJobId { get => _InGameJobId; set { _InGameJobId = value; Changed(nameof(InGameJobId)); } }
-        public double RelaunchDelay = 30;
+        /// <summary>
+        /// Seconds this account's script asked for with SetRelaunch: how long it may go without a ping before Auto Relaunch
+        /// launches it again. Null means the global "Relaunch delay" setting. Only lasts for the script session that set it:
+        /// cleared when the account connects again or is relaunched, so a script that stops asking falls back to the setting.
+        /// </summary>
+        [JsonIgnore] public double? ScriptRelaunchDelay;
+
+        /// <summary>How long (seconds) the account may go without a ping before Auto Relaunch launches it again.</summary>
+        [JsonIgnore] public double RelaunchDelay => ScriptRelaunchDelay ?? NexusServer.RelaunchDelay;
+
+        /// <summary>When Auto Relaunch last launched this account; presence is not trusted until the launch has had time to load.</summary>
+        [JsonIgnore] public DateTime LastRelaunch = DateTime.MinValue;
 
         public bool AutoRelaunch { get => _AutoRelaunch; set { _AutoRelaunch = value; Changed(nameof(AutoRelaunch)); } }
 
@@ -88,6 +99,7 @@ namespace RBX_Alt_Manager.Nexus
                 ScriptAntiAfkState = AntiAfkUnknown; // a new script: it is told again
                 AntiAfkAsked = DateTime.MinValue;
                 AntiAfkAskedFor = null;
+                ScriptRelaunchDelay = null; // a new script session: it asks again if it wants its own
 
                 this.Context = Context;
 
@@ -103,6 +115,10 @@ namespace RBX_Alt_Manager.Nexus
             }
 
             Logger.Info($"{Username} has connected");
+
+            // Its script starts over and makes its controls again: the ones from its last session go, or each reconnect
+            // would add another copy (and blank rows) until the panel is full
+            NexusServer.RemoveElementsOf(this);
 
             NexusServer.Joined(this); // also tells whoever holds this account that it is in the game
 
@@ -182,10 +198,10 @@ namespace RBX_Alt_Manager.Nexus
                     NexusServer.LogMessage(Value("Content"));
                 else if (command.Name == "GetText")
                     SendMessage($"ElementText:{NexusServer.GetTextFromElement(Value("Name"))}");
-                else if (command.Name == "SetRelaunch" && double.TryParse(Value("Seconds"), out double Delay))
+                else if (command.Name == "SetRelaunch" && double.TryParse(Value("Seconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double Delay) && Delay >= 1 && !double.IsInfinity(Delay))
                 {
                     Logger.Info($"Relaunch Delay for {Username} has been set to {Delay} through Nexus");
-                    RelaunchDelay = Delay;
+                    ScriptRelaunchDelay = Delay;
                 }
                 else if (command.Name == "SetAutoRelaunch" && bool.TryParse(Value("Content"), out bool bRelaunch))
                     AutoRelaunch = bRelaunch;
@@ -208,7 +224,7 @@ namespace RBX_Alt_Manager.Nexus
                     if (elementType != CommandCreateElement.NewLine && !(command.Payload.ContainsKey("Name") && command.Payload.ContainsKey("Content")))
                         return;
 
-                    NexusElement Element = new NexusElement { Kind = elementType };
+                    NexusElement Element = new NexusElement { Kind = elementType, Owner = this };
 
                     if (command.Payload != null)
                     {

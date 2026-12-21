@@ -354,11 +354,24 @@ namespace RBX_Alt_Manager.Nexus
 
             ControlledAccount Account = Find(Name);
 
-            // The client says which user it is; it must be the account's own user id when that is known
-            if (Account != null && Account.LinkedAccount != null && Account.LinkedAccount.UserID > 0 && UserId != Account.LinkedAccount.UserID)
-                Account = null;
+            // Only the name the client sent is logged (shortened): never the key or anything else from the address
+            if (Account == null)
+                Refusal = $"Refused a connection from {Connection.Address} for \"{Shorten(Printable(Name))}\": that account is not under Account Control. Add it on the Account Control page first.";
 
-            if (Account == null) { Connection.Close(); return null; }
+            // The client says which user it is; it must be the account's own user id when that is known
+            else if (Account.LinkedAccount != null && Account.LinkedAccount.UserID > 0 && UserId != Account.LinkedAccount.UserID)
+            {
+                Refusal = $"Refused a connection from {Connection.Address} for {Account.Username}: the user id it sent is not that account's.";
+                Account = null;
+            }
+
+            if (Account == null)
+            {
+                LogRefusal(Refusal);
+
+                Connection.Close();
+                return null;
+            }
 
             Account.InGameJobId = JobId;
             Account.Connect(Connection);
@@ -380,5 +393,15 @@ namespace RBX_Alt_Manager.Nexus
         }
 
         private static string Shorten(string Text) => Text.Length > 100 ? Text.Substring(0, 100) + "..." : Text;
+
+        // What a client sent, without line breaks or other control characters, so it can't fake extra lines in the output
+        private static string Printable(string Text)
+        {
+            StringBuilder Kept = new StringBuilder(Text.Length);
+
+            foreach (char Each in Text) Kept.Append(char.IsControl(Each) ? '?' : Each);
+
+            return Kept.ToString();
+        }
     }
 }

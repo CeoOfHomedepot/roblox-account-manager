@@ -43,8 +43,8 @@ Nexus:Log('asd', workspace)
 -\> asd workspace
 
 
-## \<void\> Nexus:Echo(\<variant\> ...)
-### Send a message every client connected to the server
+## \<void\> Nexus:Echo(\<string\> Message)
+### Send a message to every client connected to the server. Only the one message is sent: join several values into one string yourself
 ### Messages that start with `execute` are not passed on: only Account Control itself can make accounts run scripts
 ### Example
 ```lua
@@ -54,6 +54,7 @@ Nexus:Echo('hello to all accounts!')
 ## \<void\> Nexus:Create\[Button, TextBox, Label\](\<string\> Name, \<string\> Content, [optional] \<table\> Size, [optional] \<table\> Margins, [optional] \<table\> ExtraPayload)
 ### Create an element of type into the control panel
 ### Name must be unique, you can not create an element that already exists with that name
+### An account's elements are removed when it connects again (and when it leaves Account Control), so a script that makes them each time it starts does not pile up copies. The panel holds at most 200; past that new ones are ignored and the output says so
 ### Example
 ```lua
 Nexus:CreateButton('SendButton', 'Send', { 100, 20 }, { 10, 10, 10, 10 })
@@ -93,10 +94,11 @@ print(Nexus:GetText('Test'))
 -> Hello
 
 ## \<void\> Nexus:SetRelaunch(\<number\> Seconds)
-### Set an account's relaunch timer if Auto Relaunch is enabled
+### Sets how long the executing account may go without pinging Account Control before Auto Relaunch launches it again. It is a timeout, not a timer: an account that stays connected keeps pinging and is never relaunched by it
+### Without it the "Relaunch delay" setting (Account Control's Settings tab) is used. It lasts until the account connects again or is relaunched, so call it each time your script starts. Values under 1 second are ignored. Not used while "Use the presence API" is on
 ### Example
 ```lua
-Nexus:SetRelaunch(60 * 30) -- Account will relaunch in 30 minutes
+Nexus:SetRelaunch(60 * 5) -- relaunch this account if it stops answering for 5 minutes
 ```
 
 ## \<void\> Nexus:SetAutoRelaunch(\<boolean\> Enabled)
@@ -339,7 +341,7 @@ Nexus.Commands.performance()
 ### Unmute the client's game
 
 ## Performance \<Target FPS\>
-### Enables performance mode for the client reducing CPU usage by 70-95%. Sets the FPS cap to 6 (or Target FPS) if FPS unlocker is enabled, the graphics level to 1 and disables rendering when the roblox window is not in focus.
+### Enables performance mode for the client reducing CPU usage by 70-95%. Sets the FPS cap to 8 (or Target FPS) if FPS unlocker is enabled, the graphics level to 1 and disables rendering when the roblox window is not in focus.
 
 
 # Scripts that run in the account manager

@@ -388,6 +388,19 @@ namespace RBX_Alt_Manager.Nexus
             return Count;
         }
 
+        /// <summary>
+        /// "Add to Account Control" from the interface: starts Account Control if it is stopped, then puts the accounts under it.
+        /// Returns how many were not already there, or -1 when it could not start (Start has already said why). Interface thread.
+        /// </summary>
+        public static int AddAndStart(IEnumerable<Account> Added)
+        {
+            Start();
+
+            if (!Running) return -1;
+
+            return AddAccounts(Added);
+        }
+
         public static void RemoveAccounts(IEnumerable<ControlledAccount> Removed)
         {
             lock (Accounts)
@@ -397,7 +410,11 @@ namespace RBX_Alt_Manager.Nexus
             DropLocksOf(Removed.ToList());
 
             // A removed account's client is dropped too; left connected it could go on sending commands as an account that is gone
-            foreach (ControlledAccount account in Removed.ToList()) account.Kick();
+            foreach (ControlledAccount account in Removed.ToList())
+            {
+                account.Kick();
+                RemoveElementsOf(account);
+            }
 
             SaveAccounts();
             AccountsChanged?.Invoke();
@@ -443,10 +460,39 @@ namespace RBX_Alt_Manager.Nexus
         {
             Ui.Post(() =>
             {
-                if (Elements.Count >= MaxElements) return;
+                if (Elements.Count >= MaxElements)
+                {
+                    // Said once each time the panel fills up, not for every control after that
+                    if (!ElementsFullLogged)
+                    {
+                        ElementsFullLogged = true;
+
+                        string From = Element.Owner?.Username ?? "A script";
+                        Program.Logger.Warn($"Account Control: the panel already holds {MaxElements} script-made controls; more are ignored");
+                        LogMessage($"{From} tried to add a control, but the panel already holds {MaxElements}; it and any more are ignored until some are removed (an account's controls are removed when it connects again or leaves Account Control).");
+                    }
+
+                    return;
+                }
+
                 if (Element.Kind != CommandCreateElement.NewLine && Elements.Any(Existing => Existing.Name == Element.Name)) return;
 
                 Elements.Add(Element);
+            });
+        }
+
+        private static bool ElementsFullLogged; // only touched on the interface thread
+
+        /// <summary>Takes away the controls the account's script made (it connected again, or left Account Control). Safe from any thread.</summary>
+        public static void RemoveElementsOf(ControlledAccount Account)
+        {
+            Ui.Post(() =>
+            {
+                for (int i = Elements.Count - 1; i >= 0; i--)
+                    if (ReferenceEquals(Elements[i].Owner, Account))
+                        Elements.RemoveAt(i);
+
+                if (Elements.Count < MaxElements) ElementsFullLogged = false;
             });
         }
 
@@ -485,22 +531,37 @@ namespace RBX_Alt_Manager.Nexus
 
             try
             {
-                int ActualCount = 0, Limit = MaxInstances, Type = AutoCloseType, Minutes = AutoCloseInterval;
+                int Limit = MaxInstances, Type = AutoCloseType, Minutes = AutoCloseInterval;
+
+                List<Process> Windowed = new List<Process>();
 
                 foreach (Process p in Processes)
-                    try { if (p.MainWindowHandle != IntPtr.Zero) ActualCount++; } catch { }
+                    try { if (p.MainWindowHandle != IntPtr.Zero) Windowed.Add(p); } catch { }
+
+                // Over the limit, only the extras are closed: the newest ones, which are what pushed it over. The ones that
+                // have been in their games longest are kept. A process whose start can't be read counts as oldest, so is kept.
+                HashSet<Process> Extras = new HashSet<Process>(Windowed.Count > Limit
+                    ? Windowed.OrderByDescending(GameStarted).Take(Windowed.Count - Limit)
+                    : Enumerable.Empty<Process>());
+
+                if (Extras.Count > 0)
+                    Program.Logger.Info($"AutoClose: {Windowed.Count} Roblox clients are open and Max instances is {Limit}; closing the {Extras.Count} newest");
 
                 foreach (Process p in Processes)
                     try
                     {
+                        if (Extras.Contains(p))
+                        {
+                            RobloxBackground.CloseClient(p);
+                            continue;
+                        }
+
                         // Roblox's idle background process is not a client. Closing it while other Roblox clients are open
                         // makes every later launch crash (see RobloxBackground), so the time limits leave it alone.
-                        if (Type == 0 && ActualCount <= Limit && RobloxBackground.IsIdleBackground(p)) continue;
+                        if (Type == 0 && RobloxBackground.IsIdleBackground(p)) continue;
 
                         // Roblox's second process has elevated permissions meaning we won't be able to kill the second process unless we also have elevated permissions.
-                        if (ActualCount > Limit)
-                            p.Kill();
-                        else if (Type == 0 && (DateTime.Now - (RobloxBackground.AdoptedAt(p.Id) ?? p.StartTime)).TotalMinutes > Minutes) // Per Instance; a background process's own start can be hours before its game
+                        if (Type == 0 && (DateTime.Now - (RobloxBackground.AdoptedAt(p.Id) ?? p.StartTime)).TotalMinutes > Minutes) // Per Instance; a background process's own start can be hours before its game
                             RobloxBackground.CloseClient(p);
                         else if (Type == 1) // Global
                             p.Kill();
@@ -511,6 +572,13 @@ namespace RBX_Alt_Manager.Nexus
             {
                 foreach (Process p in Processes) p.Dispose();
             }
+        }
+
+        // When the client's game started: a background process's own start can be hours before the launch handed to it.
+        private static DateTime GameStarted(Process p)
+        {
+            try { return RobloxBackground.AdoptedAt(p.Id) ?? p.StartTime; }
+            catch { return DateTime.MinValue; }
         }
 
         private static void ClearDeadProcesses()
@@ -558,13 +626,19 @@ namespace RBX_Alt_Manager.Nexus
                     // asked for: relaunching either here would fight its owner, or undo closing it when it was freed.
                     if (account.Shared || account.LockedBy != null) continue;
 
-                    if ((UsePresence && account.LinkedAccount.Presence?.userPresenceType != UserPresenceType.InGame) || (!UsePresence && (DateTime.Now - account.LastPing).TotalSeconds > account.RelaunchDelay))
+                    // Presence says "not in game" for the whole time a launch is still loading, so after a relaunch it is
+                    // only believed once the relaunch delay has passed; otherwise a slow launch would be relaunched every tick.
+                    bool PresenceGone = UsePresence && account.LinkedAccount.Presence?.userPresenceType != UserPresenceType.InGame
+                        && (DateTime.Now - account.LastRelaunch).TotalSeconds > Delay;
+
+                    if (PresenceGone || (!UsePresence && (DateTime.Now - account.LastPing).TotalSeconds > account.RelaunchDelay))
                     {
-                        Program.Logger.Info($"Relaunch Delay: {Delay} | Current Time: {DateTime.Now}");
+                        Program.Logger.Info($"Relaunch Delay: {account.RelaunchDelay} | Current Time: {DateTime.Now}");
                         Program.Logger.Info($"Relaunching {account.Username} to {account.PlaceId}, time since last relaunch: {(DateTime.Now - account.LastPing).TotalSeconds} seconds [{account.LastPing}] | Linked: {account.LinkedAccount}");
 
                         account.LastPing = DateTime.Now;
-                        account.RelaunchDelay = Delay;
+                        account.LastRelaunch = DateTime.Now;
+                        account.ScriptRelaunchDelay = null; // the new launch's script asks again if it wants its own
 
                         await Launcher(account.LinkedAccount, account.PlaceId, account.JobId);
 
@@ -590,6 +664,9 @@ namespace RBX_Alt_Manager.Nexus
 
         public CommandCreateElement Kind { get; set; }
         public string Name { get; set; }
+
+        /// <summary>The account whose script made it; its controls are taken away when it connects again.</summary>
+        public ControlledAccount Owner { get; set; }
 
         /// <summary>The caption of a button or label, or what is typed in a text or number box.</summary>
         public string Text

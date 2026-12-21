@@ -85,7 +85,7 @@
             <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE74D;" Height="30" Width="30" VerticalAlignment="Top" Margin="2,0,0,0" Click="Remove_Click"
                     ToolTip="Remove the selected accounts from Account Control" />
             <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE710;" Height="30" Width="30" VerticalAlignment="Top" Click="AddSelected_Click"
-                    ToolTip="Add the accounts that are selected on the Accounts page" />
+                    ToolTip="Add the accounts that are selected on the Accounts page (starts Account Control if it is stopped)" />
         </DockPanel>
 
         <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4">
@@ -601,11 +601,11 @@
                         <TextBlock Text="Relaunching" Style="{StaticResource SectionTitle}" />
                         <CheckBox x:Name="InternetCheckBox" Style="{StaticResource SettingCheck}" Content="Check for internet before launching" Tag="InternetCheck" Click="Setting_Click" />
                         <CheckBox x:Name="UsePresenceBox" Style="{StaticResource SettingCheck}" Content="Use the presence API" Tag="UsePresence" Click="Setting_Click"
-                                  ToolTip="Uses Roblox's presence API to check if an account is in a game,&#x0a;instead of waiting for Nexus to connect, when deciding to relaunch." />
+                                  ToolTip="Uses Roblox's presence API to check if an account is in a game,&#x0a;instead of waiting for Nexus to connect, when deciding to relaunch.&#x0a;After a relaunch, the relaunch delay below is given for the game to load first." />
                         <DockPanel Style="{StaticResource SettingRow}">
                             <ui:NumberBox VerticalAlignment="Center" x:Name="RelaunchDelayBox" DockPanel.Dock="Right" Minimum="1" Maximum="3600" Tag="RelaunchDelay" ValueChanged="Number_ValueChanged" />
                             <TextBlock Text="Relaunch delay per account (sec)" Style="{StaticResource FieldLabel}"
-                                       ToolTip="How long an account may go without answering before it is launched again" />
+                                       ToolTip="How long an account may go without answering before it is launched again.&#x0a;A script can set its own account's with Nexus:SetRelaunch." />
                         </DockPanel>
                         <DockPanel Style="{StaticResource SettingRow}">
                             <ui:NumberBox VerticalAlignment="Center" x:Name="LauncherDelayBox" DockPanel.Dock="Right" Minimum="1" Maximum="3600" Tag="LauncherDelayNumber" ValueChanged="Number_ValueChanged" />
@@ -648,7 +648,7 @@
                         <DockPanel Style="{StaticResource SettingRow}">
                             <ui:NumberBox VerticalAlignment="Center" x:Name="MaxInstancesBox" DockPanel.Dock="Right" Minimum="1" Maximum="500" Tag="MaxInstances" ValueChanged="Number_ValueChanged" />
                             <TextBlock Text="Max instances" Style="{StaticResource FieldLabel}"
-                                       ToolTip="While auto close is on, every Roblox client is closed if more than this many are open" />
+                                       ToolTip="While auto close is on, the newest Roblox clients are closed&#x0a;until no more than this many are open" />
                         </DockPanel>
                     </StackPanel>
                 </ScrollViewer>

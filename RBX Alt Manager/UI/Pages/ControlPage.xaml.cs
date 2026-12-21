@@ -302,7 +302,11 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            if (NexusServer.AddAccounts(Picked) == 0)
+            int Added = NexusServer.AddAndStart(Picked); // the same as Add to Account Control on the Accounts page
+
+            ShowStatus();
+
+            if (Added == 0)
                 MessageBox.Show(Picked.Count == 1 ? $"{Picked[0].Username} is already under Account Control." : "Those accounts are already under Account Control.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -511,14 +515,15 @@ namespace RBX_Alt_Manager.UI
 
         #region Controls made by scripts
 
-        private void Elements_Changed(object sender, NotifyCollectionChangedEventArgs e) => SyncElements();
+        private void Elements_Changed(object sender, NotifyCollectionChangedEventArgs e) => SyncElements(e.Action != NotifyCollectionChangedAction.Add);
 
-        // Scripts only ever add controls, so normally this appends the new ones. Anything else starts over.
-        private void SyncElements()
+        // Scripts add controls one at a time, so normally this appends the new ones. Anything else (an account's controls
+        // taken away when it connects again, or changes made while the page was not listening) starts over.
+        private void SyncElements(bool Rebuild = true)
         {
             ObservableCollection<NexusElement> Elements = NexusServer.Elements;
 
-            if (Elements.Count < ShownElements)
+            if (Rebuild || Elements.Count < ShownElements)
             {
                 ElementsHost.Children.Clear();
                 ElementRow = null;
