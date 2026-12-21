@@ -1,3 +1,15 @@
+# Flam's Account Manager
+
+Play several Roblox accounts at once, from one window.
+
+## Getting started
+
+1. **[Download Flam's Account Manager](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe)** and open it. It installs itself and adds shortcuts; nothing else to set up. If Windows asks for the .NET 10 Desktop Runtime, let it install it.
+2. Press **Add account** and sign in to Roblox as usual. Do this for each account.
+3. Select the accounts you want, paste a game link into the **Game** box, and press **Join**.
+
+Extras such as Performance Mode, presets and favorites are in the app when you want them. Scripting features (Account Control, the Roblox Watcher and the local web server) are off the menus until you turn on *Settings > General > Advanced*.
+
 > **This is a personal, modernized build** based on [ic3w0lf22/Roblox-Account-Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) 3.7.2 (GPL-3.0). The download button and badges below point at this repository; the original project's docs and FAQ further down still link to it.
 >
 > What is different here:
