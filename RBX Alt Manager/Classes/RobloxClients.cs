@@ -54,6 +54,39 @@ namespace RBX_Alt_Manager.Classes
         }
 
         /// <summary>
+        /// The command lines of every open process with the name, by process id, read straight from Windows (well under a
+        /// millisecond for all of them). WMI, which takes about 350 ms, is only asked about a process Windows would not
+        /// answer for. A value is null when neither gave it. Never throws: a failed WMI fallback is logged.
+        /// </summary>
+        public static Dictionary<int, string> CommandLines(string Name = ProcessName)
+        {
+            Dictionary<int, string> Lines = new Dictionary<int, string>();
+            bool Missing = false;
+
+            foreach (Process Each in Open(Name))
+            {
+                int Pid;
+
+                try { Pid = Each.Id; } catch (InvalidOperationException) { continue; }
+
+                string Line = Utilities.ReadCommandLine(Pid);
+
+                Lines[Pid] = Line;
+                Missing |= Line == null;
+            }
+
+            if (Missing)
+                try
+                {
+                    foreach (KeyValuePair<int, string> Found in CommandLinesByWmi(Name))
+                        if (Lines.TryGetValue(Found.Key, out string Line) && Line == null) Lines[Found.Key] = Found.Value;
+                }
+                catch (Exception x) { Program.Logger.Warn($"Could not read some {Name} command lines through WMI: {x.Message}"); }
+
+            return Lines;
+        }
+
+        /// <summary>
         /// The command lines of every open process with the name, by process id, in one WMI query (slow: about as long as
         /// one query for a single process, so cheaper than <see cref="CommandLineOf"/> for many). A value is null when
         /// Windows did not give it. Throws when the query fails; callers log it their own way.

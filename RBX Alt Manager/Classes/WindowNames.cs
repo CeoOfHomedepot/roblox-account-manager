@@ -173,7 +173,7 @@ namespace RBX_Alt_Manager.Classes
 
             try
             {
-                foreach ((int Pid, string CommandLine) in RobloxClients.CommandLinesByWmi())
+                foreach ((int Pid, string CommandLine) in RobloxClients.CommandLines())
                 {
                     if (CommandLine == null || !RobloxBackground.IsGameClient(Pid, CommandLine) || RobloxBackground.TrackerOf(Pid, CommandLine) != Owner.BrowserTrackerID) continue;
 

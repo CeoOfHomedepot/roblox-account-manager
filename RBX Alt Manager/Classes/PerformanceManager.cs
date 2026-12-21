@@ -515,7 +515,7 @@ namespace RBX_Alt_Manager.Classes
 
             Dictionary<int, string> CommandLines;
 
-            try { CommandLines = RobloxClients.CommandLinesByWmi(); }
+            try { CommandLines = RobloxClients.CommandLines(); }
             catch (Exception x) { CommandLines = new Dictionary<int, string>(); Program.Logger.Error($"Could not read Roblox command lines: {x.Message}"); }
 
             List<Account> Accounts = null;
@@ -911,30 +911,24 @@ namespace RBX_Alt_Manager.Classes
         {
             try
             {
-                using ManagementObjectSearcher Searcher = new ManagementObjectSearcher("SELECT ProcessId, ParentProcessId FROM Win32_Process WHERE Name = 'RobloxCrashHandler.exe'");
-                using ManagementObjectCollection Results = Searcher.Get();
-
-                foreach (ManagementBaseObject Result in Results)
+                // Each handler's parent is read straight from Windows; the WMI query this used took about 350 ms every sweep.
+                foreach (Process Handler in RobloxClients.Open("RobloxCrashHandler")) // each is disposed once the loop ends
                 {
-                    using (Result)
+                    try
                     {
-                        int Pid = Convert.ToInt32(Result["ProcessId"]);
-                        int Parent = Convert.ToInt32(Result["ParentProcessId"]);
+                        int Pid = Handler.Id;
+
+                        if (!(Utilities.ReadParentProcessId(Pid) is int Parent)) continue; // Windows would not say: leave it alone
 
                         if (AliveRoblox.Contains(Parent) || ProcessExists(Parent)) continue; // still attached to something
 
-                        try
-                        {
-                            using Process Handler = Process.GetProcessById(Pid);
+                        if ((DateTime.Now - Handler.StartTime).TotalSeconds < 60) continue;
 
-                            if ((DateTime.Now - Handler.StartTime).TotalSeconds < 60) continue;
+                        Handler.Kill();
 
-                            Handler.Kill();
-
-                            Program.Logger.Info($"Closed leftover RobloxCrashHandler {Pid}");
-                        }
-                        catch (Exception x) when (x is ArgumentException || x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
+                        Program.Logger.Info($"Closed leftover RobloxCrashHandler {Pid}");
                     }
+                    catch (Exception x) when (x is ArgumentException || x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
                 }
             }
             catch (Exception x) { Program.Logger.Error($"Crash handler cleanup failed: {x.Message}"); }

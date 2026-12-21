@@ -72,7 +72,8 @@ public static class Utilities
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr Handle);
 
-    private static string ReadCommandLine(int ProcessId)
+    /// <summary>The command line straight from Windows, or null when Windows will not give it (no WMI fallback).</summary>
+    internal static string ReadCommandLine(int ProcessId)
     {
         IntPtr Handle = OpenProcess(ProcessQueryLimitedInformation, false, ProcessId);
 
@@ -107,6 +108,38 @@ public static class Utilities
             }
 
             return null;
+        }
+        catch (Exception x) when (x is EntryPointNotFoundException || x is DllNotFoundException) { return null; }
+        finally { CloseHandle(Handle); }
+    }
+
+    private const int ProcessBasicInformation = 0;
+
+    /// <summary>
+    /// The id of the process that started this one, straight from Windows (about the cost of reading a command line,
+    /// where the WMI query used for it took about 350 ms), or null when Windows will not say.
+    /// </summary>
+    internal static int? ReadParentProcessId(int ProcessId)
+    {
+        IntPtr Handle = OpenProcess(ProcessQueryLimitedInformation, false, ProcessId);
+
+        if (Handle == IntPtr.Zero) return null;
+
+        try
+        {
+            // PROCESS_BASIC_INFORMATION is six pointer-sized fields; the parent's id is the last one.
+            IntPtr[] Info = new IntPtr[6];
+            GCHandle Pinned = GCHandle.Alloc(Info, GCHandleType.Pinned);
+
+            try
+            {
+                int Size = IntPtr.Size * Info.Length;
+
+                if (NtQueryInformationProcess(Handle, ProcessBasicInformation, Pinned.AddrOfPinnedObject(), Size, out _) != 0) return null;
+
+                return (int)Info[5].ToInt64();
+            }
+            finally { Pinned.Free(); }
         }
         catch (Exception x) when (x is EntryPointNotFoundException || x is DllNotFoundException) { return null; }
         finally { CloseHandle(Handle); }
