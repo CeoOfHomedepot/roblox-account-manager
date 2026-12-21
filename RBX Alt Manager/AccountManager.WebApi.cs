@@ -99,7 +99,14 @@ namespace RBX_Alt_Manager
 
             if (Method == "ImportCookie")
             {
-                Account New = AddAccount(request.QueryString["Cookie"]);
+                if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `ImportCookie` not allowed", false, 401, "Method not allowed");
+
+                // The cookie goes in the body (POST), so it stays out of URLs and logs; older scripts still send ?Cookie=
+                string Cookie = !string.IsNullOrWhiteSpace(Body) ? Body.Trim() : request.QueryString["Cookie"];
+
+                if (string.IsNullOrEmpty(Cookie)) return Reply("[ImportCookie] No cookie was given", false, Raw: "false");
+
+                Account New = AddAccount(Cookie);
 
                 bool Success = New != null;
 
@@ -134,9 +141,12 @@ namespace RBX_Alt_Manager
                 string FollowUser = request.QueryString["FollowUser"];
                 string JoinVIP = request.QueryString["JoinVIP"];
 
-                account.JoinServer(PlaceId, JobID, FollowUser == "true", JoinVIP == "true");
+                // With FollowUser=true, PlaceId is the user id to follow: the same as the FollowUser route
+                if (FollowUser == "true") return Reply(FollowAndJoin(account, PlaceId, PlaceId.ToString(), out bool Followed), Followed);
 
-                return Reply($"Launched {Account} to {PlaceId}", true);
+                string Result = JoinAndWait(account, PlaceId, JobID, false, JoinVIP == "true", out bool Launched);
+
+                return Reply(Launched ? $"Launched {Account} to {PlaceId}" : Result, Launched);
             }
 
             if (Method == "FollowUser") // https://github.com/ic3w0lf22/Roblox-Account-Manager/pull/52
@@ -148,9 +158,7 @@ namespace RBX_Alt_Manager
                 if (!GetUserID(User, out long UserId, out var Response))
                     return Reply($"[{Response.StatusCode} {Response.StatusDescription}] Failed to get UserId: {Response.Content}", false);
 
-                account.JoinServer(UserId, "", true);
-
-                return Reply($"Joining {User}'s game on {Account}", true);
+                return Reply(FollowAndJoin(account, UserId, User, out bool Followed), Followed);
             }
 
             if (Method == "GetCSRFToken") return Reply(Token, true);
@@ -253,6 +261,8 @@ namespace RBX_Alt_Manager
 
             if (Method == "SetAvatar" && Body.TryParseJson(out object _))
             {
+                if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `SetAvatar` not allowed", false, 401, "Method not allowed");
+
                 account.SetAvatar(Body);
 
                 return Reply($"Attempting to set avatar of {account.Username} to {Body}", true);
@@ -260,7 +270,7 @@ namespace RBX_Alt_Manager
 
             if (Method == "SetAlias" && !string.IsNullOrEmpty(Body))
             {
-                if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `SetAlias` not allowed", false, Raw: "Method not allowed");
+                if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `SetAlias` not allowed", false, 401, "Method not allowed");
 
                 account.Alias = Body;
                 account.NotifyChanged();
@@ -278,7 +288,7 @@ namespace RBX_Alt_Manager
             }
             if (Method == "AppendDescription" && !string.IsNullOrEmpty(Body))
             {
-                if (!WebServer.Get<bool>("AllowAccountEditing")) return V2 ? WebServerResponse("Method `AppendDescription` not allowed", false) : "Method not allowed";
+                if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `AppendDescription` not allowed", false, 401, "Method not allowed");
 
                 account.Description += Body;
                 account.NotifyChanged();
@@ -365,6 +375,36 @@ namespace RBX_Alt_Manager
             }
 
             return Reply(Got.Username, true, -1, null);
+        }
+
+        /// <summary>
+        /// Starts Roblox for the account and waits until it is started (not until it is in game), so the reply says
+        /// whether that worked. The web server answers each request on its own thread pool thread, so waiting here holds
+        /// up nothing else.
+        /// </summary>
+        private static string JoinAndWait(Account account, long PlaceId, string JobId, bool FollowUser, bool JoinVIP, out bool Success)
+        {
+            string Result;
+
+            try { Result = account.JoinServer(PlaceId, JobId, FollowUser, JoinVIP).GetAwaiter().GetResult() ?? string.Empty; }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Web API: failed to launch {account.Username}: {x}");
+
+                Result = $"ERROR: {x.Message}";
+            }
+
+            Success = Result.Contains("Success"); // as the launch queue reads it (AccountManager.Launch.cs)
+
+            return Result;
+        }
+
+        /// <summary>The FollowUser route and LaunchAccount with FollowUser=true: joins the game UserId is in.</summary>
+        private static string FollowAndJoin(Account account, long UserId, string Who, out bool Success)
+        {
+            string Result = JoinAndWait(account, UserId, string.Empty, true, false, out Success);
+
+            return Success ? $"Joining {Who}'s game on {account.Username}" : Result;
         }
 
         private const int MaxBodyLength = 64 * 1024;

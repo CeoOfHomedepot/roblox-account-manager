@@ -53,8 +53,9 @@ namespace RBX_Alt_Manager
 
                                 if (ctx.Response.OutputStream.CanWrite)
                                 {
+                                    // The header is a one-line copy; the body always carries the whole message
                                     if (ctx.Response.StatusCode > 299)
-                                        ctx.Response.Headers.Add("ws-error", rstr);
+                                        try { ctx.Response.Headers.Add("ws-error", HeaderValue(rstr)); } catch { }
                                     ctx.Response.ContentType = "text/plain; charset=utf-8";
                                     ctx.Response.OutputStream.Write(buf, 0, buf.Length);
                                 }
@@ -70,6 +71,25 @@ namespace RBX_Alt_Manager
                 catch { }
             });
         }
+
+        /// <summary>A header value can't hold line breaks or other control characters (adding one throws), so they become spaces.</summary>
+        private static string HeaderValue(string Value)
+        {
+            if (string.IsNullOrEmpty(Value)) return string.Empty;
+
+            StringBuilder Clean = new StringBuilder(Math.Min(Value.Length, MaxHeaderLength));
+
+            foreach (char Each in Value)
+            {
+                if (Clean.Length >= MaxHeaderLength) break;
+
+                Clean.Append(char.IsControl(Each) ? ' ' : Each);
+            }
+
+            return Clean.ToString().Trim();
+        }
+
+        private const int MaxHeaderLength = 1024;
 
         public void Stop()
         {

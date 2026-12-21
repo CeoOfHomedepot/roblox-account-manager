@@ -107,10 +107,40 @@ function Account:RemoveField(Field) return GET('RemoveField', self.Username, 'Fi
 function Account:SetServer(PlaceId, JobId) return GET('SetServer', self.Username, 'PlaceId=' .. PlaceId, 'JobId=' .. JobId) end
 function Account:SetRecommendedServer(PlaceId) return GET('SetRecommendedServer', self.Username, PlaceId and ('PlaceId=' .. PlaceId)) end
 
-function Account:ImportCookie(Token) return GET('ImportCookie', '', 'Cookie=' .. HttpService:UrlEncode(Token)) end
+-- The cookie goes in the request body, so it stays out of URLs and logs (needs "Allow account modification methods")
+function Account:ImportCookie(Token) return POST('ImportCookie', '', Token) end
 function Account:GetCookie() return GET('GetCookie', self.Username) end
 function Account:LaunchAccount(PlaceId, JobId, FollowUser, JoinVip) -- if you want to follow someone, PlaceId must be their user id
     return GET('LaunchAccount', self.Username, 'PlaceId=' .. PlaceId, JobId and ('JobId=' .. JobId), FollowUser and 'FollowUser=true', JoinVip and 'JoinVIP=true')
+end
+
+-- Joins the game a user is in, by their username (needs "Allow LaunchAccount")
+function Account:FollowUser(Username) return GET('FollowUser', self.Username, 'Username=' .. HttpService:UrlEncode(Username)) end
+
+-- Wears an avatar: a table (or JSON text) like the one the account manager saves (needs "Allow account modification methods")
+function Account:SetAvatar(Avatar)
+    return POST('SetAvatar', self.Username, typeof(Avatar) == 'table' and HttpService:JSONEncode(Avatar) or Avatar)
+end
+
+-- The usernames of every account, or of one group's (needs "Allow GetAccounts")
+function Account.GetAccounts(Group)
+    local Body = GET('GetAccounts', '', Group and ('Group=' .. HttpService:UrlEncode(Group)))
+
+    if not Body then return false end
+
+    local Names = {}
+
+    for Name in string.gmatch(Body, '[^,]+') do table.insert(Names, Name) end
+
+    return Names
+end
+
+-- Every account (or one group's) as a table: Username, UserID, Alias, Description, Group, LastUsed, Fields and, with
+-- IncludeCookies and "Allow GetCookie" on, Cookie (needs "Allow GetAccounts")
+function Account.GetAccountsJson(Group, IncludeCookies)
+    local Body = GET('GetAccountsJson', '', Group and ('Group=' .. HttpService:UrlEncode(Group)), IncludeCookies and 'IncludeCookies=true')
+
+    return Body and HttpService:JSONDecode(Body)
 end
 
 -- Accounts working together through Account Control (it must be running, and the accounts need "Can use other

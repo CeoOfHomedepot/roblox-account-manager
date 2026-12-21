@@ -70,9 +70,9 @@ jobs:
           fi
 
           # The release number this build comes after: the newest "v<series>.<n>", or 0 before the first one.
-          # (counted the same way as release.yml does)
-          count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name | startswith(\"v$series.\")) | .tag_name" | wc -l)
-          last=$(( count > 0 ? count - 1 : 0 ))
+          # (found the same way as release.yml does)
+          max=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | .tag_name' | sed -n "s:^v${series//./\\.}\.\([0-9][0-9]*\)\$:\1:p" | sort -n | tail -n 1)
+          last=$(( 10#${max:-0} ))
 
           if [ "$GITHUB_RUN_NUMBER" -gt 65000 ]; then
             echo "::error::The run number no longer fits in a Windows file version."

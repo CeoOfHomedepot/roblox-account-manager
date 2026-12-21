@@ -2,7 +2,7 @@
 # (RBX Alt Manager/Classes/Updater.cs) and what its update log shows.
 #
 # Each release gets the version <major>.<minor>.<n>: the first two numbers come from <VersionPrefix> in the project file,
-# and n is how many releases of that series exist already, so a new series starts at .0 (4.1.0, 4.1.1, ...). A run that
+# and n is one more than the highest release of that series (how many exist already, unless one was deleted), so a new series starts at .0 (4.1.0, 4.1.1, ...). A run that
 # fails uses up no number, and running the workflow again for a commit that was released reuses that release.
 #
 # The .NET SDK is pinned by global.json, because the packages.lock.json files record what that SDK brings with it. To move
@@ -81,8 +81,15 @@ jobs:
           if [ -n "$released" ]; then
             version="${released#v}"
           else
-            count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name | startswith(\"v$series.\")) | .tag_name" | wc -l)
-            version="$series.$count"
+            # One more than the highest "v<series>.<n>" (the same as counting them while none is missing). Counting alone could
+            # land on a number that is taken if a release was ever deleted, and publishing below would then skip without a word.
+            last=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | .tag_name' | sed -n "s:^v${series//./\\.}\.\([0-9][0-9]*\)\$:\1:p" | sort -n | tail -n 1)
+
+            if [ -n "$last" ]; then
+              version="$series.$((10#$last + 1))"
+            else
+              version="$series.0"
+            fi
           fi
 
           echo "version=$version" >> "$GITHUB_OUTPUT"
