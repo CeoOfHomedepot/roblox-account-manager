@@ -168,8 +168,13 @@ namespace RBX_Alt_Manager.UI.Widgets
             Body.Children.Add(Running);
             Body.Children.Add(Memory);
 
+            if (Tile?.IsLoaded == true) Scan(); // rebuilt after a resize: show the figures again straight away
+
             return Body;
         }
+
+        // Command lines by process id. Roblox's helper process can only be read through WMI, which is slow, so each is read once.
+        private readonly Dictionary<int, string> CommandLines = new Dictionary<int, string>();
 
         // Listing processes takes a few milliseconds, so it is done off the interface thread.
         private void Scan()
@@ -183,16 +188,32 @@ namespace RBX_Alt_Manager.UI.Widgets
 
                 try
                 {
+                    HashSet<int> Seen = new HashSet<int>();
+
                     foreach (Process Client in Process.GetProcessesByName("RobloxPlayerBeta"))
                         using (Client)
                             try
                             {
-                                if (RobloxBackground.IsIdleBackground(Client)) continue; // Roblox's background process: not a client you can see
+                                Seen.Add(Client.Id);
+
+                                if (!CommandLines.TryGetValue(Client.Id, out string CommandLine))
+                                {
+                                    try { CommandLine = Client.GetCommandLine(); } catch (Exception) { CommandLine = null; } // closed, or not ours to read
+
+                                    // One that can't be read is asked again for its first seconds, in case it was still starting.
+                                    if (CommandLine != null || (DateTime.Now - Client.StartTime).TotalSeconds > 10) CommandLines[Client.Id] = CommandLine;
+                                }
+
+                                // The same rule as Performance Mode and the Watcher: Roblox's helper process and its idle
+                                // background process are not clients; a background process a launch was handed to is.
+                                if (!RobloxBackground.IsGameClient(Client.Id, CommandLine)) continue;
 
                                 Bytes += Client.WorkingSet64;
                                 Count++;
                             }
                             catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // it closed while we were looking
+
+                    foreach (int Gone in CommandLines.Keys.Where(Pid => !Seen.Contains(Pid)).ToList()) CommandLines.Remove(Gone);
                 }
                 catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
                 finally { Interlocked.Exchange(ref Busy, 0); }

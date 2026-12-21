@@ -264,6 +264,8 @@
                                 <TextBlock Text="Custom size (width x height)" Style="{StaticResource FieldLabel}" />
                             </DockPanel>
 
+                            <TextBlock Text="Not used while a window layout is on in Settings: the layout decides the size." Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0" />
+
                             <Border Style="{StaticResource Divider}" Margin="0,8,0,8" />
 
                             <TextBlock Text="Set when Roblox launches" Style="{StaticResource Hint}" Margin="0,0,0,2" />

@@ -57,28 +57,38 @@ namespace RBX_Alt_Manager.Classes
         public static SavedGraphics Plan(SavedGraphics Current, PerformanceSettings Settings, PerformanceStore Store)
         {
             bool WantLow = Settings != null && Settings.LowGraphicsOnLaunch;
-            bool WantFps = Settings != null && Settings.FpsCapOnLaunch;
+
+            // The FPS cap is set by the FastFlag alone (ClientSettingsPatcher.ApplyFps), which wins over FramerateCap here,
+            // so FramerateCap is the player's and is never changed. Older versions wrote it too: until the first pass after
+            // the update, a file that matches one of those writes in full is still recognised, and its FramerateCap put back.
+            bool Legacy = !Store.FpsCapLeftToFlag;
 
             // Instances write this file again when they close, so values we wrote earlier can come back later.
             // Anything that matches none of them is the player's own choice: remember it.
-            bool LooksOurs = Store.WrittenGraphics.Any(Written => Current.SameAs(Written));
+            bool LooksOurs = Store.WrittenGraphics.Any(Written => Legacy ? Current.SameAs(Written) : SameQuality(Current, Written));
 
             if (!LooksOurs || Store.NormalGraphics == null)
                 Store.NormalGraphics = Current;
+            else if (!Legacy) // our quality, but the FPS cap the player has now
+                Store.NormalGraphics = new SavedGraphics { FramerateCap = Current.FramerateCap, GraphicsQualityLevel = Store.NormalGraphics.GraphicsQualityLevel, SavedQualityLevel = Store.NormalGraphics.SavedQualityLevel };
 
             SavedGraphics Normal = Store.NormalGraphics;
 
-            if (!WantLow && !WantFps)
+            // Writes that changed nothing but the FPS cap (older versions) can't be told from the player's own quality any more.
+            Store.WrittenGraphics.RemoveAll(Written => SameQuality(Written, Normal));
+            Store.FpsCapLeftToFlag = true;
+
+            if (!WantLow)
                 return LooksOurs ? Normal : null;
 
             SavedGraphics Target = new SavedGraphics
             {
-                FramerateCap = WantFps && Normal.FramerateCap != null ? Settings.FpsCap : Normal.FramerateCap,
+                FramerateCap = Normal.FramerateCap,
                 GraphicsQualityLevel = Normal.GraphicsQualityLevel, // not the in-game slider (it stays put when the slider moves), so it is left alone
-                SavedQualityLevel = WantLow && Normal.SavedQualityLevel != null ? LowestQuality : Normal.SavedQualityLevel
+                SavedQualityLevel = Normal.SavedQualityLevel != null ? LowestQuality : (int?)null
             };
 
-            if (!Target.SameAs(Normal) && !Store.WrittenGraphics.Any(Written => Target.SameAs(Written)))
+            if (!SameQuality(Target, Normal) && !Store.WrittenGraphics.Any(Written => SameQuality(Target, Written)))
             {
                 Store.WrittenGraphics.Add(Target);
 
@@ -88,6 +98,9 @@ namespace RBX_Alt_Manager.Classes
             return Target;
         }
 
+        private static bool SameQuality(SavedGraphics First, SavedGraphics Second) =>
+            First.GraphicsQualityLevel == Second.GraphicsQualityLevel && First.SavedQualityLevel == Second.SavedQualityLevel;
+
         /// <summary>Call right before an account launches Roblox.</summary>
         public static void PrepareForLaunch(PerformanceSettings Settings, PerformanceStore Store)
         {
@@ -95,7 +108,7 @@ namespace RBX_Alt_Manager.Classes
             {
                 try
                 {
-                    bool Wanted = Settings != null && (Settings.LowGraphicsOnLaunch || Settings.FpsCapOnLaunch);
+                    bool Wanted = Settings != null && Settings.LowGraphicsOnLaunch; // the FPS cap is the FastFlag's job (ClientSettingsPatcher.ApplyFps)
 
                     if (!Wanted && Store.WrittenGraphics.Count == 0) return; // feature never used: never touch the file
 

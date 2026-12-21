@@ -251,40 +251,71 @@ namespace RBX_Alt_Manager.Classes
             {
                 RECT Target = SpotFor(Index, Count, ChosenScreen());
 
-                if (IsIconic(Window))
-                {
-                    // A minimized window (Performance Mode) keeps being minimized and opens in its spot when restored.
-                    // The restored rectangle is in workspace coordinates, which start at the main screen's work area.
-                    WINDOWPLACEMENT Placement = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
-
-                    if (!GetWindowPlacement(Window, ref Placement)) return;
-
-                    RECT Origin = Screens().FirstOrDefault();
-
-                    Placement.rcNormalPosition = new RECT { Left = Target.Left - Origin.Left, Top = Target.Top - Origin.Top, Right = Target.Right - Origin.Left, Bottom = Target.Bottom - Origin.Top };
-                    Placement.flags &= ~WPF_RESTORETOMAXIMIZED;
-                    Placement.showCmd = SW_SHOWMINNOACTIVE;
-
-                    SetWindowPlacement(Window, ref Placement);
-
-                    return;
-                }
-
-                if (IsZoomed(Window)) ShowWindow(Window, SW_SHOWNOACTIVATE);
-
-                // Windows 10 and 11 draw an invisible resize border around windows; grow the window by it so the
-                // visible edges of neighbouring windows meet instead of leaving a gap.
-                if (GetWindowRect(Window, out RECT Outer) && DwmGetWindowAttribute(Window, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT Visible, Marshal.SizeOf<RECT>()) == 0)
-                {
-                    Target.Left -= Visible.Left - Outer.Left;
-                    Target.Top -= Visible.Top - Outer.Top;
-                    Target.Right += Outer.Right - Visible.Right;
-                    Target.Bottom += Outer.Bottom - Visible.Bottom;
-                }
-
-                SetWindowPos(Window, IntPtr.Zero, Target.Left, Target.Top, Target.Right - Target.Left, Target.Bottom - Target.Top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                // A minimized window (Performance Mode) keeps being minimized and opens in its spot when restored.
+                SetBounds(Window, Target.Left, Target.Top, Target.Right - Target.Left, Target.Bottom - Target.Top, MatchVisibleEdges: true);
             }
             catch (Exception x) { Program.Logger.Error($"Could not move a Roblox window: {x.Message}"); }
+        }
+
+        /// <summary>
+        /// Sizes a window, and moves it when <paramref name="Left"/> and <paramref name="Top"/> are given (screen coordinates),
+        /// without bringing it forward. The one place both the window layout and Performance Mode change a Roblox window:
+        /// a minimized window stays minimized and gets the rectangle it opens at when restored; a maximized one is restored first.
+        /// </summary>
+        /// <param name="MatchVisibleEdges">Grow the window by the invisible resize border Windows 10 and 11 draw around it, so the
+        /// visible edges of neighbouring windows meet instead of leaving a gap. Only used when the window is moved.</param>
+        public static void SetBounds(IntPtr Window, int? Left, int? Top, int Width, int Height, bool MatchVisibleEdges = false)
+        {
+            if (Window == IntPtr.Zero) return;
+
+            if (IsIconic(Window))
+            {
+                // The restored rectangle is in workspace coordinates, which start at the main screen's work area.
+                WINDOWPLACEMENT Placement = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+
+                if (!GetWindowPlacement(Window, ref Placement)) return;
+
+                RECT Origin = Left != null || Top != null ? Screens().FirstOrDefault() : default;
+                int X = Left != null ? Left.Value - Origin.Left : Placement.rcNormalPosition.Left;
+                int Y = Top != null ? Top.Value - Origin.Top : Placement.rcNormalPosition.Top;
+
+                Placement.rcNormalPosition = new RECT { Left = X, Top = Y, Right = X + Width, Bottom = Y + Height };
+                Placement.flags &= ~WPF_RESTORETOMAXIMIZED; // restore to this size, not maximized
+                Placement.showCmd = SW_SHOWMINNOACTIVE;
+
+                SetWindowPlacement(Window, ref Placement);
+
+                return;
+            }
+
+            // The layout measures the window's frame below, so it waits for the restore to finish (a maximized window's frame
+            // sticks out about 8 px further, which would place it too high). Performance Mode doesn't measure, so it doesn't wait.
+            if (IsZoomed(Window))
+            {
+                if (MatchVisibleEdges) ShowWindow(Window, SW_SHOWNOACTIVATE);
+                else ShowWindowAsync(Window, SW_SHOWNOACTIVATE);
+            }
+
+            uint Flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+
+            if (Left == null || Top == null)
+            {
+                SetWindowPos(Window, IntPtr.Zero, 0, 0, Width, Height, Flags | SWP_NOMOVE);
+
+                return;
+            }
+
+            RECT Target = new RECT { Left = Left.Value, Top = Top.Value, Right = Left.Value + Width, Bottom = Top.Value + Height };
+
+            if (MatchVisibleEdges && GetWindowRect(Window, out RECT Outer) && DwmGetWindowAttribute(Window, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT Visible, Marshal.SizeOf<RECT>()) == 0)
+            {
+                Target.Left -= Visible.Left - Outer.Left;
+                Target.Top -= Visible.Top - Outer.Top;
+                Target.Right += Outer.Right - Visible.Right;
+                Target.Bottom += Outer.Bottom - Visible.Bottom;
+            }
+
+            SetWindowPos(Window, IntPtr.Zero, Target.Left, Target.Top, Target.Right - Target.Left, Target.Bottom - Target.Top, Flags);
         }
 
         /// <summary>Open Roblox windows, oldest process first.</summary>
@@ -326,7 +357,7 @@ namespace RBX_Alt_Manager.Classes
         private const uint MONITORINFOF_PRIMARY = 1;
         private const int SW_SHOWNOACTIVATE = 4, SW_SHOWMINNOACTIVE = 7;
         private const int WPF_RESTORETOMAXIMIZED = 2;
-        private const uint SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_ASYNCWINDOWPOS = 0x4000;
+        private const uint SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_ASYNCWINDOWPOS = 0x4000;
         private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 
         [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr Dc, IntPtr Clip, MonitorEnumProc Callback, IntPtr Data);
@@ -335,6 +366,7 @@ namespace RBX_Alt_Manager.Classes
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr Window);
+        [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr Window, int Command);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr Window, int Command);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr Window, out RECT Rect);
         [DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr Window, ref WINDOWPLACEMENT Placement);

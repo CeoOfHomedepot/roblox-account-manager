@@ -206,14 +206,14 @@ namespace RBX_Alt_Manager.Classes
     {
         public PerformanceSettings Default = new PerformanceSettings();
         public Dictionary<long, AccountPerformance> Accounts = new Dictionary<long, AccountPerformance>();
-        /// <summary>The one account that gets the Main preset. While it is set, every other account defaults to Background.</summary>
+        /// <summary>The one account that gets the Main preset. While it is set, every other account without a preset of its own uses Background.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? MainUserID;
         /// <summary>Percent of the CPU's cores kept for the main account; background accounts share the rest.</summary>
         public int MainCoreShare = PerformancePresets.DefaultMainShare;
         public bool CloseLeftoverCrashHandlers;
         /// <summary>Set once the mute option has been used, see PerformanceManager.UpdateMute.</summary>
         public bool MuteUsed;
-        /// <summary>Set while ClientAppSettings.json holds an FPS target written for a Performance Mode launch, so the next launch without a cap puts the player's own value back.</summary>
+        /// <summary>Set while ClientAppSettings.json holds an FPS target the manager wrote (Performance Mode or Unlock FPS), so the next launch without one puts the player's own value (kept in PlayerFlags) back.</summary>
         public bool FpsFlagWritten;
         /// <summary>Set once saved limits still on the old 20 second start delay have been moved to the new 1 second default.</summary>
         public bool StartDelayUpdated;
@@ -228,6 +228,11 @@ namespace RBX_Alt_Manager.Classes
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public SavedGraphics NormalGraphics;
         /// <summary>Values we wrote for Performance Mode launches, so they are never mistaken for the player's own.</summary>
         public List<SavedGraphics> WrittenGraphics = new List<SavedGraphics>();
+        /// <summary>
+        /// Set once the FramerateCap in Roblox's own settings file is left to the player. Older versions wrote it for
+        /// Performance Mode launches too; the FPS cap is now only set by the FastFlag (see ClientSettingsPatcher.ApplyFps).
+        /// </summary>
+        public bool FpsCapLeftToFlag;
 
         private static readonly string FilePath = Path.Combine(Environment.CurrentDirectory, "PerformanceSettings.json");
         private static readonly object FileLock = new object();
@@ -443,7 +448,10 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        /// <summary>Only one account is the main one, so marking a new one takes the mark off the last.</summary>
+        /// <summary>
+        /// Only one account is the main one, so marking a new one takes the mark off the last. Other accounts that were
+        /// put on the Main preset by hand go back to automatic too, so only one account keeps the main cores to itself.
+        /// </summary>
         public void SetMain(long UserID, bool Main)
         {
             lock (this)
@@ -453,6 +461,12 @@ namespace RBX_Alt_Manager.Classes
                     MainUserID = UserID;
 
                     if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry != null) Entry.Preset = null; // so it takes the Main preset
+
+                    foreach (KeyValuePair<long, AccountPerformance> Other in Accounts.Where(Each => Each.Key != UserID && Each.Value?.Preset == PerformancePreset.Main).ToList())
+                    {
+                        Other.Value.Preset = null;
+                        Tidy(Other.Key);
+                    }
 
                     Tidy(UserID);
                 }

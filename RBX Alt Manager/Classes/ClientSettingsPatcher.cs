@@ -21,79 +21,106 @@ namespace RBX_Alt_Manager.Classes
 
             string CustomFN = AccountManager.General.Exists("CustomClientSettings") ? AccountManager.General.Get<string>("CustomClientSettings") : string.Empty;
             string SettingsFN = Path.Combine(SettingsFolder.FullName, "ClientAppSettings.json");
-            int MaxFPS = AccountManager.General.Exists("MaxFPSValue") ? AccountManager.General.Get<int>("MaxFPSValue") : 240;
 
+            // The FPS flag is written by ApplyFps alone, right after this.
             if (!string.IsNullOrEmpty(CustomFN) && File.Exists(CustomFN))
                 File.Copy(CustomFN, SettingsFN, true);
-            else if (AccountManager.General.Get<bool>("UnlockFPS"))
-            {
-                JObject Settings = File.Exists(SettingsFN) && File.ReadAllText(SettingsFN).TryParseJson(out JObject Existing) ? Existing : new JObject();
-
-                Settings[FpsFlag] = MaxFPS;
-                File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None));
-
-                SetUnlockWritten(true);
-            }
-            else if (AccountManager.General.Get<bool>(UnlockWrittenKey))
-            {
-                // Unlock FPS was turned off: take its flag out again, or the last Max FPS would stay for good.
-                if (File.Exists(SettingsFN) && File.ReadAllText(SettingsFN).TryParseJson(out JObject Settings) && Settings.Remove(FpsFlag))
-                    File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None));
-
-                SetUnlockWritten(false);
-            }
         }
 
-        /// <summary>Remembers that "Unlock FPS" put its flag in ClientAppSettings.json, so turning it off can take the flag out.</summary>
+        /// <summary>
+        /// Set while the FPS flag in ClientAppSettings.json was written without Performance Mode's store to keep track (older
+        /// versions' "Unlock FPS", or a launch before Performance Mode started), so it is still taken out again later.
+        /// </summary>
         private const string UnlockWrittenKey = "UnlockFPSWritten";
 
         private static void SetUnlockWritten(bool Written)
         {
             if (AccountManager.General.Get<bool>(UnlockWrittenKey) == Written) return;
 
-            AccountManager.General.Set(UnlockWrittenKey, Written ? "true" : "false", "Set while Unlock FPS has its flag in Roblox's ClientAppSettings.json");
+            AccountManager.General.Set(UnlockWrittenKey, Written ? "true" : "false", "Set while the manager's FPS flag is in Roblox's ClientAppSettings.json");
             AccountManager.SaveSettings();
         }
 
         private const string FpsFlag = "DFIntTaskSchedulerTargetFps";
+        private static readonly object NoStore = new object();
 
         /// <summary>
-        /// Gives the next Roblox launch the FPS cap of its account's Performance Mode settings, or puts the player's own value back.
-        /// "Unlock FPS" sets this same flag for every instance, and it wins over the frame-rate cap in Roblox's own settings file,
-        /// so writing only that file was not enough. Like that file, Roblox reads this one once, while starting.
-        /// Call right after <see cref="PatchSettings"/>.
+        /// The one place that writes Roblox's frame-rate flag (DFIntTaskSchedulerTargetFps) into ClientAppSettings.json.
+        /// The flag wins over the frame-rate cap in Roblox's own settings file, which is therefore left to the player.
+        /// Which value a launch gets, first match wins:
+        /// 1. the account's Performance Mode "Limit frame rate" cap;
+        /// 2. Settings › Unlock FPS's Max FPS (not with a custom ClientAppSettings file, which has always taken its place);
+        /// 3. the player's own value, put back as it was before the manager first wrote the flag (or taken out if there was none).
+        /// Roblox reads the file once, while starting. Call right after <see cref="PatchSettings"/>.
         /// </summary>
-        /// <param name="Cap">The FPS cap for this launch, or null for none.</param>
-        public static void ApplyPerformanceFps(int? Cap, PerformanceStore Store)
+        /// <param name="PerformanceCap">The account's Performance Mode FPS cap for this launch, or null for none.</param>
+        /// <param name="Store">Where the player's own value is kept; null while Performance Mode has not started.</param>
+        public static void ApplyFps(int? PerformanceCap, PerformanceStore Store)
         {
-            if (Store == null || (Cap == null && !Store.FpsFlagWritten)) return; // never touch the file for someone who does not use the cap
+            string CustomFN = AccountManager.General.Exists("CustomClientSettings") ? AccountManager.General.Get<string>("CustomClientSettings") : string.Empty;
+            bool UsesCustomFile = !string.IsNullOrEmpty(CustomFN) && File.Exists(CustomFN);
+
+            int? Unlock = !UsesCustomFile && AccountManager.General.Get<bool>("UnlockFPS") ? (AccountManager.General.Exists("MaxFPSValue") ? AccountManager.General.Get<int>("MaxFPSValue") : 240) : (int?)null;
+            int? Wanted = PerformanceCap ?? Unlock;
+            bool Written = Store?.FpsFlagWritten == true || AccountManager.General.Get<bool>(UnlockWrittenKey);
+
+            if (Wanted == null && !Written) return; // never touch the file for someone who uses neither
 
             DirectoryInfo VersionFolder = FindVersionFolder();
 
-            if (VersionFolder == null) return;
+            if (VersionFolder == null) { Program.Logger.Error("Can't set the FPS flag: no installed Roblox version folder was found"); return; }
 
             DirectoryInfo SettingsFolder = new DirectoryInfo(Path.Combine(VersionFolder.FullName, "ClientSettings"));
 
             if (!SettingsFolder.Exists) SettingsFolder.Create();
 
             string SettingsFN = Path.Combine(SettingsFolder.FullName, "ClientAppSettings.json");
-            string CustomFN = AccountManager.General.Exists("CustomClientSettings") ? AccountManager.General.Get<string>("CustomClientSettings") : string.Empty;
-            bool UsesCustomFile = !string.IsNullOrEmpty(CustomFN) && File.Exists(CustomFN);
+            string Before = File.Exists(SettingsFN) ? File.ReadAllText(SettingsFN) : null;
+            bool Readable = Before == null || Before.TryParseJson(out JObject _);
+            JObject Settings = Before != null && Before.TryParseJson(out JObject Existing) ? Existing : new JObject();
 
-            JObject Settings = File.Exists(SettingsFN) && File.ReadAllText(SettingsFN).TryParseJson(out JObject Existing) ? Existing : new JObject();
+            lock ((object)Store ?? NoStore)
+            {
+                if (UsesCustomFile)
+                {
+                    // PatchSettings has just copied the player's own file in: whatever it holds is theirs, and there is nothing to put back.
+                    Store?.PlayerFlags.Remove(FpsFlag);
 
-            if (Cap != null)
-                Settings[FpsFlag] = Cap.Value;
-            else if (UsesCustomFile) { Store.FpsFlagWritten = false; Store.Save(); return; } // PatchSettings has already copied the player's own file back
-            else if (AccountManager.General.Get<bool>("UnlockFPS"))
-                Settings[FpsFlag] = AccountManager.General.Exists("MaxFPSValue") ? AccountManager.General.Get<int>("MaxFPSValue") : 240;
-            else
-                Settings.Remove(FpsFlag);
+                    if (Wanted != null) Settings[FpsFlag] = Wanted.Value;
+                }
+                else if (Wanted != null)
+                {
+                    // The first time the manager writes the flag, the value already there is the player's own.
+                    if (!Written && Store != null)
+                    {
+                        if (Settings.TryGetValue(FpsFlag, out JToken Own)) Store.PlayerFlags[FpsFlag] = Own.DeepClone();
+                        else Store.PlayerFlags.Remove(FpsFlag);
+                    }
 
-            File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None));
+                    Settings[FpsFlag] = Wanted.Value;
+                }
+                else
+                {
+                    if (Store != null && Store.PlayerFlags.TryGetValue(FpsFlag, out JToken Own)) Settings[FpsFlag] = Own.DeepClone();
+                    else Settings.Remove(FpsFlag); // none was recorded: there was none, or an older version wrote this one without keeping it
 
-            Store.FpsFlagWritten = Cap != null;
-            Store.Save();
+                    Store?.PlayerFlags.Remove(FpsFlag);
+                }
+
+                if (Store != null) Store.FpsFlagWritten = Wanted != null;
+            }
+
+            string After = Settings.ToString(Newtonsoft.Json.Formatting.None);
+
+            // A file that can't be read is only replaced to set a value, never just to take one away (that would empty it).
+            if (After != Before && (Readable || Wanted != null)) File.WriteAllText(SettingsFN, After);
+
+            if (Store != null)
+            {
+                Store.Save();
+                SetUnlockWritten(false); // the store keeps track from now on
+            }
+            else SetUnlockWritten(Wanted != null); // no store to keep the player's value in: at least remember the flag is ours
         }
 
         /// <summary>

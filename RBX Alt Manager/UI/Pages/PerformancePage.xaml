@@ -24,14 +24,14 @@
         </DockPanel>
 
         <TextBlock Grid.Row="1" Style="{StaticResource Hint}" Margin="0,4,0,14"
-                   Text="Tick an account to turn Performance Mode on for it. The limits apply to its Roblox window whenever it is running. Presets and the main account are chosen in the Accounts page's sidebar; changing an account's Advanced settings here switches it to Custom. Hover the Settings column to see every limit an account gets. CPU, GPU and window limits change a running game straight away; an FPS cap or graphics change needs a restart." />
+                   Text="Tick an account to turn Performance Mode on for it. The limits apply to its Roblox window whenever it is running. Presets and the main account are chosen in the Accounts page's sidebar; saving an account's Advanced settings switches it to Custom and turns Performance Mode on for it. Hover the Settings column to see every limit an account gets. CPU, GPU and window limits change a running game straight away; an FPS cap or graphics change needs a restart. While a window layout is on in Settings, the layout decides each window's size and place instead of the Window size here." />
 
         <!-- Actions on the selected rows -->
         <DockPanel Grid.Row="2" Margin="0,0,0,10">
             <Button Content="Enable selected" Style="{StaticResource AccentButton}" Click="Enable_Click" />
             <Button Content="Disable selected" Margin="8,0,0,0" Click="Disable_Click" />
             <Button Content="Advanced settings" Margin="8,0,0,0" Click="Advanced_Click"
-                    ToolTip="Give the highlighted accounts their own limits instead of the default settings." />
+                    ToolTip="Give the highlighted accounts their own limits instead of the default settings.&#x0a;Saving switches them to Custom and turns Performance Mode on for them." />
             <Button x:Name="RestartButton" Content="Restart to apply" Margin="8,0,0,0" Click="Restart_Click" Visibility="Collapsed"
                     ToolTipService.ShowDuration="30000"
                     ToolTip="Roblox only reads the FPS cap and graphics level while starting.&#x0a;This closes the Roblox windows whose account settings changed and joins them back to the same server.&#x0a;With rows highlighted, only those are restarted." />
@@ -143,7 +143,8 @@
                             <MenuItem Header="Disable" Click="Disable_Click" />
                             <Separator />
                             <MenuItem Header="Advanced Settings..." Click="Advanced_Click" />
-                            <MenuItem Header="Restart and rejoin to apply settings" Click="RestartSelected_Click" />
+                            <MenuItem Header="Restart to apply FPS / graphics" Click="RestartSelected_Click"
+                                      ToolTip="Closes and rejoins only the highlighted accounts' Roblox that started with an older FPS cap or graphics level." />
                         </ContextMenu>
                     </ListView.ContextMenu>
                 </ListView>

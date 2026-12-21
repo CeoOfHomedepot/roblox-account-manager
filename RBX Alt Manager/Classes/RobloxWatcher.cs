@@ -108,8 +108,16 @@ namespace RBX_Alt_Manager.Classes
                 {
                     if ((DateTime.Now - (RobloxBackground.AdoptedAt(process.Id) ?? process.StartTime)).TotalSeconds > 30) // Roblox shouldn't take that long to startup, right? Surely nobody will be using a potato with these settings. (A background process started long before its game.)
                     {
-                        if (CloseIfMemoryLow && process.WorkingSet64 / 1024 / 1024 < MemoryLowValue)
-                            Kill($"Low Memory ({process.WorkingSet64 / 1024 / 1024} < {MemoryLowValue})");
+                        if (CloseIfMemoryLow)
+                        {
+                            // Performance Mode keeps a limited client's working set small on purpose (trimming, low memory
+                            // priority), so for those the memory it has reserved is measured instead, which trimming does not lower.
+                            bool Limited = PerformanceManager.IsLimiting(process.Id);
+                            long MemoryMB = (Limited ? process.PrivateMemorySize64 : process.WorkingSet64) / 1024 / 1024;
+
+                            if (MemoryMB < MemoryLowValue)
+                                Kill($"Low Memory ({MemoryMB}{(Limited ? " MB committed" : "")} < {MemoryLowValue})");
+                        }
 
                         if (CloseIfWindowTitle && process.MainWindowTitle != ExpectedWindowTitle && !WindowNames.IsOurs(process.MainWindowHandle, process.MainWindowTitle)) // a title the manager set itself is not "wrong"
                             Kill($"Window Title isn't {ExpectedWindowTitle}, got {process.MainWindowTitle}");
@@ -122,15 +130,7 @@ namespace RBX_Alt_Manager.Classes
                     string TrackerID = RobloxBackground.TrackerOf(process.Id, CommandLine) ?? string.Empty;
 
                     if (TrackerID.Length > 0 && AccountManager.AccountsList.FirstOrDefault(Account => Account.BrowserTrackerID == TrackerID) is Account account)
-                        try
-                        {
-                            GetWindowRect(process.MainWindowHandle, out RECT rect);
-
-                            account.SetField("Window_Position_X", $"{rect.Left:0}");
-                            account.SetField("Window_Position_Y", $"{rect.Top:0}");
-                            account.SetField("Window_Width", $"{rect.Right - rect.Left:0}");
-                            account.SetField("Window_Height", $"{rect.Bottom - rect.Top:0}");
-                        }
+                        try { RememberPosition(account, process.MainWindowHandle); }
                         catch { }
                 }
 
@@ -146,6 +146,44 @@ namespace RBX_Alt_Manager.Classes
                 catch (Exception x) { Program.Logger.Error($"Access to Process {process.Id} denied! This may be due to roblox being ran as admin or roblox's second process(This message can be ignored): {x.Message}"); }
             }
         }
+
+        /// <summary>
+        /// Saves where the account's Roblox window is, for "Save window positions". Minimized windows (Performance Mode
+        /// minimizes background clients; Windows parks them at -32000) and windows on no screen are skipped, so a client
+        /// is never put back off-screen. The accounts file is only written when the position actually changed.
+        /// </summary>
+        private static void RememberPosition(Account Owner, IntPtr Window)
+        {
+            if (Window == IntPtr.Zero || IsIconic(Window) || !GetWindowRect(Window, out RECT Rect)) return;
+            if (Rect.Right <= Rect.Left || Rect.Bottom <= Rect.Top || MonitorFromRect(ref Rect, MONITOR_DEFAULTTONULL) == IntPtr.Zero) return;
+
+            bool Changed = false;
+
+            void Keep(string Name, int Value)
+            {
+                string Text = Value.ToString();
+
+                if (Owner.GetField(Name) == Text) return;
+
+                Owner.Fields[Name] = Text;
+                Changed = true;
+            }
+
+            Keep("Window_Position_X", Rect.Left);
+            Keep("Window_Position_Y", Rect.Top);
+            Keep("Window_Width", Rect.Right - Rect.Left);
+            Keep("Window_Height", Rect.Bottom - Rect.Top);
+
+            if (Changed) AccountManager.SaveAccounts();
+        }
+
+        [DllImport("user32.dll")]
+        static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        static extern IntPtr MonitorFromRect(ref RECT lprc, uint dwFlags);
+
+        private const uint MONITOR_DEFAULTTONULL = 0;
 
         public static bool IsHandleEulaAccepted()
         {

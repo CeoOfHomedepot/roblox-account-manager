@@ -266,9 +266,19 @@ namespace RBX_Alt_Manager.UI.Widgets
             System.Windows.Automation.AutomationProperties.SetName(this, Caption.Text + " widget");
         }
 
-        /// <summary>Builds the widget's content again, after its settings changed.</summary>
+        /// <summary>Builds the content again if the widget was resized since it was built: widgets lay out differently by size.</summary>
+        public void RebuildIfResized()
+        {
+            if (Body.Child != null && BuiltSize != Config.Size) Rebuild();
+        }
+
+        private string BuiltSize;
+
+        /// <summary>Builds the widget's content again, after its settings or its size changed.</summary>
         public void Rebuild()
         {
+            BuiltSize = Config.Size;
+
             try { Body.Child = Widget.Build(); }
             catch (Exception x)
             {
@@ -502,6 +512,7 @@ namespace RBX_Alt_Manager.UI.Widgets
                 if (!Tiles.TryGetValue(Config.Id, out WidgetTile Tile)) Tiles[Config.Id] = Tile = new WidgetTile(Config, Sidebar);
 
                 Tile.Refresh();
+                Tile.RebuildIfResized(); // the clock's size, the accounts summary and quick launch's layout follow the tile's size
 
                 Host.Children.Add(Tile);
             }

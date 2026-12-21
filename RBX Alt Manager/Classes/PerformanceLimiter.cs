@@ -247,38 +247,16 @@ namespace RBX_Alt_Manager.Classes
             {
                 case PerformanceWindowSize.Full: Width = ScreenWidth; Height = ScreenHeight; break;
                 case PerformanceWindowSize.Medium: Width = Math.Min(1280, ScreenWidth); Height = Math.Min(720, ScreenHeight); break;
-                case PerformanceWindowSize.Smallest: Width = 1; Height = 1; break; // raised to the smallest size allowed
+                // The smallest size allowed (a minimized window's restore size is not raised by Windows, so it is asked for directly).
+                case PerformanceWindowSize.Smallest: Width = Math.Max(1, GetSystemMetrics(SM_CXMINTRACK)); Height = Math.Max(1, GetSystemMetrics(SM_CYMINTRACK)); break;
                 default: Width = CustomWidth; Height = CustomHeight; break;
             }
 
-            WINDOWPLACEMENT Placement = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
-
-            if (IsIconic(Window) && GetWindowPlacement(Window, ref Placement))
-            {
-                // The restored rectangle is in work-area coordinates. Changing it keeps the window minimized.
-                int Left = Size == PerformanceWindowSize.Full ? 0 : Placement.rcNormalPosition.Left;
-                int Top = Size == PerformanceWindowSize.Full ? 0 : Placement.rcNormalPosition.Top;
-
-                if (Size == PerformanceWindowSize.Smallest) { Width = Math.Max(Width, GetSystemMetrics(SM_CXMINTRACK)); Height = Math.Max(Height, GetSystemMetrics(SM_CYMINTRACK)); }
-
-                Placement.rcNormalPosition = new RECT { Left = Left, Top = Top, Right = Left + Width, Bottom = Top + Height };
-                Placement.flags &= ~WPF_RESTORETOMAXIMIZED; // restore to this size, not maximized
-                Placement.showCmd = SW_SHOWMINNOACTIVE;
-
-                SetWindowPlacement(Window, ref Placement);
-
-                return;
-            }
-
-            if (IsZoomed(Window))
-                ShowWindowAsync(Window, SW_SHOWNOACTIVATE);
-
-            uint Flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
-
+            // Full fills the screen the window is on; every other size keeps the window where it is.
             if (Size == PerformanceWindowSize.Full)
-                SetWindowPos(Window, IntPtr.Zero, Work.Left, Work.Top, Width, Height, Flags);
+                WindowArranger.SetBounds(Window, Work.Left, Work.Top, Width, Height);
             else
-                SetWindowPos(Window, IntPtr.Zero, 0, 0, Width, Height, Flags | SWP_NOMOVE);
+                WindowArranger.SetBounds(Window, null, null, Width, Height);
         }
 
         private static RECT WorkArea(IntPtr Window)
@@ -322,41 +300,17 @@ namespace RBX_Alt_Manager.Classes
         private const uint JOB_OBJECT_CPU_RATE_CONTROL_ENABLE = 0x1;
         private const uint JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP = 0x4;
 
-        private const int SW_SHOWNOACTIVATE = 4;
         private const int SW_MINIMIZE = 6;
         private const int SW_SHOWMINNOACTIVE = 7;
 
         private const uint MONITOR_DEFAULTTONEAREST = 2;
         private const int SM_CXMINTRACK = 34;
         private const int SM_CYMINTRACK = 35;
-        private const int WPF_RESTORETOMAXIMIZED = 0x2;
-
-        private const uint SWP_NOMOVE = 0x0002;
-        private const uint SWP_NOZORDER = 0x0004;
-        private const uint SWP_NOACTIVATE = 0x0010;
-        private const uint SWP_ASYNCWINDOWPOS = 0x4000;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct RECT
         {
             public int Left, Top, Right, Bottom;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct POINT
-        {
-            public int X, Y;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct WINDOWPLACEMENT
-        {
-            public int length;
-            public int flags;
-            public int showCmd;
-            public POINT ptMinPosition;
-            public POINT ptMaxPosition;
-            public RECT rcNormalPosition;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -469,18 +423,6 @@ namespace RBX_Alt_Manager.Classes
 
         [DllImport("user32.dll")]
         private static extern bool IsIconic(IntPtr Window);
-
-        [DllImport("user32.dll")]
-        private static extern bool IsZoomed(IntPtr Window);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool SetWindowPos(IntPtr Window, IntPtr After, int X, int Y, int Width, int Height, uint Flags);
-
-        [DllImport("user32.dll")]
-        private static extern bool GetWindowPlacement(IntPtr Window, ref WINDOWPLACEMENT Placement);
-
-        [DllImport("user32.dll")]
-        private static extern bool SetWindowPlacement(IntPtr Window, ref WINDOWPLACEMENT Placement);
 
         [DllImport("user32.dll")]
         private static extern IntPtr MonitorFromWindow(IntPtr Window, uint Flags);

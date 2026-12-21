@@ -73,6 +73,8 @@ namespace RBX_Alt_Manager.Classes
             public List<string> Failed = new List<string>();
             public DateTime NextGpuRetry;
             public string WindowSignature;
+            public bool GrownForFocus;      // its smallest window was given a usable size while it was in use
+            public bool UnfocusedSinceSized; // it was out of focus at least once after its window was sized (a new window starts in front)
             public DateTime LastTrim = DateTime.UtcNow;
 
             public bool Muted;
@@ -216,7 +218,16 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Called by an account right before it launches Roblox.</summary>
         public static async Task BeforeLaunch(Account Launching, long PlaceID, string JobID, bool FollowUser, bool JoinVIP)
         {
-            if (Store == null || Launching == null) return;
+            if (Launching == null) return;
+
+            if (Store == null)
+            {
+                // Performance Mode is not running yet, but Settings › Unlock FPS still has to reach the launch.
+                try { ClientSettingsPatcher.ApplyFps(null, null); }
+                catch (Exception x) { Program.Logger.Error($"Could not set the FPS cap for {Launching.Username}'s launch: {x.Message}"); }
+
+                return;
+            }
 
             LastJoins[Launching.UserID] = new JoinInfo { PlaceID = PlaceID, JobID = JobID, FollowUser = FollowUser, JoinVIP = JoinVIP };
 
@@ -232,7 +243,7 @@ namespace RBX_Alt_Manager.Classes
 
                 RobloxGraphicsSettings.PrepareForLaunch(Settings, Store);
 
-                try { ClientSettingsPatcher.ApplyPerformanceFps(Settings != null && Settings.FpsCapOnLaunch ? Settings.FpsCap : (int?)null, Store); }
+                try { ClientSettingsPatcher.ApplyFps(Settings != null && Settings.FpsCapOnLaunch ? Settings.FpsCap : (int?)null, Store); }
                 catch (Exception x) { Program.Logger.Error($"Could not set the FPS cap for {Launching.Username}'s launch: {x.Message}"); }
 
                 try { ClientSettingsPatcher.ApplyPerformanceFlags(Settings, Store); }
@@ -279,6 +290,16 @@ namespace RBX_Alt_Manager.Classes
             lock (Sync)
                 return Instances.Values.Where(Running => Running.Account?.UserID == UserID && Running.Window != IntPtr.Zero)
                     .OrderByDescending(Running => Running.StartTime).Select(Running => Running.Window).FirstOrDefault();
+        }
+
+        /// <summary>
+        /// True while Performance Mode has limits on the process. Its working set is then kept small on purpose (trimmed,
+        /// low memory priority), so it says nothing about whether the client is healthy: the Watcher measures it differently.
+        /// </summary>
+        public static bool IsLimiting(int Pid)
+        {
+            lock (Sync)
+                return Instances.TryGetValue(Pid, out Instance Running) && Running.AppliedSignature != null;
         }
 
         /// <summary>True when the window is tracked as a different account's Roblox.</summary>
@@ -564,11 +585,16 @@ namespace RBX_Alt_Manager.Classes
             Running.Window = Running.Process.MainWindowHandle;
         }
 
+        /// <summary>True while the window is being used and the account's settings lift their limits for that.</summary>
+        private static bool PausedForFocus(Instance Running, PerformanceSettings Wanted, IntPtr Focused) =>
+            Wanted != null && Wanted.PauseWhileFocused && Running.Window != IntPtr.Zero && Running.Window == Focused && !PerformanceLimiter.IsMinimized(Running.Window);
+
         private static void Evaluate(Instance Running, DateTime Now, IntPtr Focused)
         {
             PerformanceSettings Wanted = Running.Account == null ? null : Store.GetEffective(Running.Account.UserID, BackgroundRunning);
 
-            UpdateMute(Running, Wanted != null && Wanted.Mute, Now);
+            // The mute is lifted with the other limits while the window is in use, and comes back once it is not.
+            UpdateMute(Running, Wanted != null && Wanted.Mute && !PausedForFocus(Running, Wanted, Focused), Now);
 
             if (Running.Account == null) return;
 
@@ -617,10 +643,22 @@ namespace RBX_Alt_Manager.Classes
                 }
             }
 
-            ApplyWindowMode(Running, Wanted);
+            bool WindowJustSet = ApplyWindowMode(Running, Wanted);
 
-            if (Wanted.PauseWhileFocused && Running.Window != IntPtr.Zero && Running.Window == Focused && !PerformanceLimiter.IsMinimized(Running.Window))
+            if (!WindowJustSet && Running.Window != IntPtr.Zero && Running.Window != Focused) Running.UnfocusedSinceSized = true;
+
+            if (PausedForFocus(Running, Wanted, Focused))
             {
+                // A window opened at the smallest size (Background) is too small to play in, so it is given a usable size
+                // once. It is not shrunk or minimized again when it loses focus: the player brought it up on purpose.
+                // Not in the pass that just sized or minimized it (those changes may not have reached the window yet), and only once
+                // the player has clicked back into it: a new window starts in front, which is not the player bringing it up.
+                if (Wanted.WindowSize == PerformanceWindowSize.Smallest && !Running.GrownForFocus && Running.UnfocusedSinceSized && !WindowJustSet && !WindowArranger.Enabled)
+                {
+                    Running.GrownForFocus = true;
+                    PerformanceLimiter.ResizeWindow(Running.Window, PerformanceWindowSize.Medium, 0, 0);
+                }
+
                 // The limits come off while the window is in use, but boosts stay: that is when they matter most.
                 PerformanceSettings Paused = Wanted.WhilePaused();
 
@@ -720,15 +758,18 @@ namespace RBX_Alt_Manager.Classes
             Program.Logger.Info($"Performance Mode limits removed from {Running.Pid}");
         }
 
-        private static void ApplyWindowMode(Instance Running, PerformanceSettings Wanted)
+        /// <returns>True when the window was changed in this pass.</returns>
+        private static bool ApplyWindowMode(Instance Running, PerformanceSettings Wanted)
         {
-            if (Running.Window == IntPtr.Zero) return;
+            if (Running.Window == IntPtr.Zero) return false;
 
             string Signature = $"{Wanted.MinimizeWindow}:{Wanted.WindowSize}:{Wanted.WindowWidth}x{Wanted.WindowHeight}";
 
-            if (Running.WindowSignature == Signature) return; // done once, so the player can still restore or resize the window
+            if (Running.WindowSignature == Signature) return false; // done once, so the player can still restore or resize the window
 
             Running.WindowSignature = Signature;
+            Running.GrownForFocus = false;
+            Running.UnfocusedSinceSized = false;
 
             // Sized first, so a window that is also minimized opens at that size when restored.
             // With a window layout on, the layout decides each window's size and place.
@@ -737,6 +778,8 @@ namespace RBX_Alt_Manager.Classes
 
             if (Wanted.MinimizeWindow)
                 PerformanceLimiter.MinimizeWindow(Running.Window);
+
+            return true;
         }
 
         private static void UpdateMute(Instance Running, bool WantMute, DateTime Now)
@@ -763,6 +806,7 @@ namespace RBX_Alt_Manager.Classes
 
                 Running.Muted = false;
                 Running.UnmuteDone = true;
+                Running.NextMuteAttempt = Now; // unmuted while its window is in use: mute again as soon as it is not
 
                 return;
             }

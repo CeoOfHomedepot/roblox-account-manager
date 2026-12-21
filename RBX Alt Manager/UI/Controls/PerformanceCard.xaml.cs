@@ -79,7 +79,8 @@ namespace RBX_Alt_Manager.UI
         public bool HasSelection => Store != null && Targets.Count > 0;
         public bool CanMarkMain => Store != null && Targets.Count == 1;
 
-        public bool IsMainPreset { get => AllUse(PerformancePreset.Main); set { if (value) Choose(PerformancePreset.Main); } }
+        // No Main choice here: the Main preset comes with the main-account mark (IsMain), so only one account can have it.
+        public bool IsDefaultPreset { get => AllUse(PerformancePreset.Default); set { if (value) Choose(PerformancePreset.Default); } }
         public bool IsBalancedPreset { get => AllUse(PerformancePreset.Balanced); set { if (value) Choose(PerformancePreset.Balanced); } }
         public bool IsBackgroundPreset { get => AllUse(PerformancePreset.Background); set { if (value) Choose(PerformancePreset.Background); } }
         public bool IsCustomPreset { get => AllUse(PerformancePreset.Custom); set { if (value) Choose(PerformancePreset.Custom); } }
@@ -252,12 +253,12 @@ namespace RBX_Alt_Manager.UI
 
         public void Edit(Window Owner)
         {
-            if (HasSelection) PerformanceActions.EditAccounts(Targets.ToList(), Owner, true);
+            if (HasSelection) PerformanceActions.EditAccounts(Targets.ToList(), Owner);
         }
 
         public void RestartToApply()
         {
-            if (HasSelection) PerformanceActions.RestartToApply(Targets.ToList(), true);
+            if (HasSelection) PerformanceActions.RestartToApply(Targets.ToList());
         }
 
         public void Reset()

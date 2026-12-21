@@ -7,20 +7,14 @@ namespace RBX_Alt_Manager.UI
 {
     /// <summary>
     /// What the interface can do to Performance Mode: turn it on or off for accounts and open the settings editor.
-    /// Shared by the Performance page and the account list's right-click menu.
+    /// Every entry point (the Performance page, the Accounts page's sidebar card) goes through these, so they all behave the same.
     /// </summary>
     public static class PerformanceActions
     {
         public const string Caption = "Performance Mode";
 
         /// <summary>An account's name as the interface shows it: its username, or its alias (or a masked name) while usernames are hidden.</summary>
-        public static string DisplayName(Account Owner)
-        {
-            if (!AccountManager.State.HideUsernames) return Owner.Username;
-            if (!string.IsNullOrEmpty(Owner.Alias)) return Owner.Alias;
-
-            return (Owner.Username.Length > 2 ? Owner.Username.Substring(0, 2) : "") + "****";
-        }
+        public static string DisplayName(Account Owner) => AccountManager.DisplayName(Owner);
 
         /// <summary>"12345 (Username)" for a running account, just the name otherwise.</summary>
         public static string InstanceLabel(Account Owner, IEnumerable<int> Pids)
@@ -42,9 +36,13 @@ namespace RBX_Alt_Manager.UI
             PerformanceManager.SettingsChanged();
         }
 
-        /// <summary>Opens Advanced Settings for the given accounts. Saving gives them their own settings and switches them to the Custom preset.</summary>
-        /// <param name="TurnOn">Also switch accounts that have Performance Mode off. Without it they keep the new values for when they are ticked.</param>
-        public static void EditAccounts(List<Account> Accounts, Window Owner, bool TurnOn = false)
+        /// <summary>
+        /// Opens Advanced Settings for the given accounts: the one editor behind the Performance page's button, menu and
+        /// double-click, the Accounts page and the sidebar card. Saving gives them their own settings and switches them to
+        /// the Custom preset, turning Performance Mode on for accounts that had it off; "Use default settings" switches them
+        /// to the Default preset the same way.
+        /// </summary>
+        public static void EditAccounts(List<Account> Accounts, Window Owner)
         {
             PerformanceStore Store = PerformanceManager.Store;
 
@@ -64,15 +62,12 @@ namespace RBX_Alt_Manager.UI
 
             foreach (Account Selected in Accounts)
             {
-                bool WasOn = Store.IsEnabled(Selected.UserID);
-
                 if (Editor.Outcome != PerformanceEditOutcome.Saved)
                 {
-                    // "Use default settings": drop the account's own values. An account that was on now uses the default
-                    // profile; dropping them alone sent it to Off (or to Background while a main account is marked).
+                    // "Use default settings": drop the account's own values and use the default profile. Dropping them
+                    // alone sent it to Off (or to Background while a main account is marked).
                     Store.SetCustom(Selected.UserID, null);
-
-                    if (WasOn || TurnOn) Store.SetPreset(Selected.UserID, PerformancePreset.Default);
+                    Store.SetPreset(Selected.UserID, PerformancePreset.Default);
 
                     continue;
                 }
@@ -80,7 +75,7 @@ namespace RBX_Alt_Manager.UI
                 Store.SetCustom(Selected.UserID, Editor.Settings.Clone());
 
                 // Values edited by hand are no longer any of the fixed presets.
-                if (TurnOn || WasOn) Store.SetPreset(Selected.UserID, PerformancePreset.Custom);
+                Store.SetPreset(Selected.UserID, PerformancePreset.Custom);
             }
 
             PerformanceManager.SettingsChanged();
@@ -101,9 +96,9 @@ namespace RBX_Alt_Manager.UI
             int UsingDefault = All.Count(Each => Store.GetPreset(Each.UserID) == PerformancePreset.Default);
             int OnPreset = All.Count(Each => Store.GetPreset(Each.UserID) is PerformancePreset.Main or PerformancePreset.Balanced or PerformancePreset.Background);
 
-            string Editing = $"Used by accounts with Performance Mode on and no preset or settings of their own: {UsingDefault} right now.";
+            string Editing = $"Used by accounts on the Default preset: {UsingDefault} right now.";
 
-            if (OnPreset > 0) Editing += $" {OnPreset} account{(OnPreset == 1 ? " is" : "s are")} on Main, Balanced or Background and {(OnPreset == 1 ? "is" : "are")} not changed by this.";
+            if (OnPreset > 0) Editing += $" {OnPreset} account{(OnPreset == 1 ? " is" : "s are")} on Main, Balanced or Background and {(OnPreset == 1 ? "is" : "are")} not changed by this; pick Default for an account in the Accounts page's sidebar to give it these settings.";
 
             PerformanceSettingsDialog Editor = new PerformanceSettingsDialog("Default settings", Editing, Store.Default.Clone(), false);
 
@@ -118,18 +113,19 @@ namespace RBX_Alt_Manager.UI
 
         /// <summary>
         /// Restarts the accounts' running Roblox and joins the same server again, so an FPS cap or graphics change takes effect.
+        /// The one restart behind the Performance page's button and menu and the sidebar card: only instances that started
+        /// with settings their account no longer has are restarted.
         /// </summary>
-        /// <param name="OnlyIfNeeded">Leave out instances that already run with their account's current settings.</param>
-        public static void RestartToApply(List<Account> Accounts, bool OnlyIfNeeded)
+        public static void RestartToApply(List<Account> Accounts)
         {
             if (Accounts == null || Accounts.Count == 0) return;
 
             HashSet<long> Ids = new HashSet<long>(Accounts.Select(Each => Each.UserID));
-            List<PerformanceInstanceInfo> Running = PerformanceManager.Snapshot().Where(Each => !Each.Unmatched && Ids.Contains(Each.UserID) && (!OnlyIfNeeded || Each.NeedsRestart)).ToList();
+            List<PerformanceInstanceInfo> Running = PerformanceManager.Snapshot().Where(Each => !Each.Unmatched && Ids.Contains(Each.UserID) && Each.NeedsRestart).ToList();
 
             if (Running.Count == 0)
             {
-                MessageBox.Show(OnlyIfNeeded ? "None of these accounts' Roblox needs a restart: they already run with their current FPS cap and graphics." : "None of these accounts is running.",
+                MessageBox.Show("None of these accounts' Roblox needs a restart: they are not running, or already run with their current FPS cap and graphics.",
                     Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 return;
@@ -150,7 +146,7 @@ namespace RBX_Alt_Manager.UI
             if (MessageBox.Show($"Close and rejoin the same server for {Rejoinable} Roblox window{(Rejoinable == 1 ? "" : "s")} ({Names}{(Rejoinable > 5 ? ", ..." : "")})?\n\nRoblox only reads the FPS cap and graphics level while starting, so this is how a change reaches a running game.",
                     Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
-            (int _, int Skipped) = PerformanceManager.RestartToApply(Ids, OnlyIfNeeded);
+            (int _, int Skipped) = PerformanceManager.RestartToApply(Ids, true);
 
             if (Skipped > 0)
                 MessageBox.Show($"{Skipped} window{(Skipped == 1 ? " was" : "s were")} not launched from the manager since it was opened, so {(Skipped == 1 ? "it was" : "they were")} left running. Relaunch {(Skipped == 1 ? "it" : "them")} to apply the change.",
@@ -168,15 +164,17 @@ namespace RBX_Alt_Manager.UI
 
             try { All = AccountManager.AccountsList?.ToList() ?? new List<Account>(); } catch (System.InvalidOperationException) { All = new List<Account>(); }
 
-            List<Account> Moving = All.Where(Each => Each.UserID != Target.UserID && Store.IsAutomatic(Each.UserID) && Store.GetPreset(Each.UserID) != PerformancePreset.Background).ToList();
+            // Accounts put on the Main preset by hand also go back to automatic (see PerformanceStore.SetMain): only one account keeps the main cores.
+            List<Account> Moving = All.Where(Each => Each.UserID != Target.UserID && Store.GetPreset(Each.UserID) != PerformancePreset.Background
+                                                     && (Store.IsAutomatic(Each.UserID) || Store.GetPreset(Each.UserID) == PerformancePreset.Main)).ToList();
 
             if (Moving.Count == 0) return true;
 
             string Names = string.Join(", ", Moving.Select(DisplayName).Take(6)) + (Moving.Count > 6 ? $" and {Moving.Count - 6} more" : "");
 
             return MessageBox.Show($"Marking {DisplayName(Target)} as the main account also switches {Moving.Count} other account{(Moving.Count == 1 ? "" : "s")} to the Background preset " +
-                                   $"(low priority, 10 FPS, lowest graphics, muted, small window), because {(Moving.Count == 1 ? "it has" : "they have")} no preset of {(Moving.Count == 1 ? "its" : "their")} own:\n\n{Names}\n\n" +
-                                   "To keep an account as it is, pick a preset for it in the sidebar. Continue?",
+                                   $"(low priority, 10 FPS, lowest graphics and textures, no anti-aliasing or grass, muted, minimized), because {(Moving.Count == 1 ? "it has" : "they have")} no preset of {(Moving.Count == 1 ? "its" : "their")} own:\n\n{Names}\n\n" +
+                                   "To keep an account as it is, pick a preset for it in the sidebar (Default uses the Performance tab's default settings). Continue?",
                                    Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
         }
 

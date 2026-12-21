@@ -35,6 +35,7 @@ namespace RBX_Alt_Manager.UI
         private readonly Dictionary<int, PerformanceRow> UnmatchedRows = new Dictionary<int, PerformanceRow>();
 
         private const string GroupingSetting = "PerformanceGroupBy"; // in [General]: Preset, AccountGroup or None
+        private const string RunningOnlySetting = "PerformanceRunningOnly"; // in [General]: true or false
 
         private Window Host;
         private int RefreshPending;
@@ -49,6 +50,8 @@ namespace RBX_Alt_Manager.UI
             {
                 if (AccountManager.General?.Exists(GroupingSetting) == true && Enum.TryParse(AccountManager.General.Get<string>(GroupingSetting), out PerformanceGrouping Stored))
                     Grouping = Stored;
+
+                RunningOnlyBox.IsChecked = AccountManager.General?.Exists(RunningOnlySetting) == true && AccountManager.General.Get<bool>(RunningOnlySetting);
             }
             catch (Exception x) { Program.Logger.Error($"Could not read the Performance page's grouping: {x.Message}"); }
 
@@ -375,16 +378,21 @@ namespace RBX_Alt_Manager.UI
 
             if (Targets.Count == 0) Targets = Shown.Where(Row => Row.NeedsRestart && Row.Account != null).Select(Row => Row.Account).ToList();
 
-            PerformanceActions.RestartToApply(Targets, true);
+            PerformanceActions.RestartToApply(Targets);
 
             RefreshRows();
         }
 
+        // The same restart as the button, for the highlighted rows: only clients that started with older settings are restarted.
         private void RestartSelected_Click(object sender, RoutedEventArgs e)
         {
             List<Account> Selected = NeedSelection();
 
-            if (Selected != null) PerformanceActions.RestartToApply(Selected, false);
+            if (Selected == null) return;
+
+            PerformanceActions.RestartToApply(Selected);
+
+            RefreshRows();
         }
 
         private void Enabled_Click(object sender, RoutedEventArgs e)
@@ -413,7 +421,13 @@ namespace RBX_Alt_Manager.UI
             }
         }
 
-        private void RunningOnly_Click(object sender, RoutedEventArgs e) => RefreshRows();
+        private void RunningOnly_Click(object sender, RoutedEventArgs e)
+        {
+            try { AccountManager.General?.Set(RunningOnlySetting, RunningOnlyBox.IsChecked == true ? "true" : "false"); AccountManager.SaveSettings(); }
+            catch (Exception x) { Program.Logger.Error($"Could not save the Performance page's running-only filter: {x.Message}"); }
+
+            RefreshRows();
+        }
 
         // The box reports a change while the page is still being built (its minimum moves the value), which must not be saved as the user's choice.
         private bool ShowingCoreShare = true;

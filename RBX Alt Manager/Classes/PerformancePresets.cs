@@ -242,6 +242,9 @@ namespace RBX_Alt_Manager.Classes
         {
             string Size = WindowSizeName(Settings);
 
+            // One rule: while a window layout is on (Settings), the layout decides every window's size and place, so the size here is not used.
+            if (Size != null && WindowArranger.Enabled) Size = $"size set by the window layout in Settings, not {Size}";
+
             if (Settings.MinimizeWindow) return Size == null ? "minimized" : $"minimized ({Size} when restored)";
 
             return Size ?? "unchanged";
