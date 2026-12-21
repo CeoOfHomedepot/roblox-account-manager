@@ -106,6 +106,10 @@ namespace RBX_Alt_Manager.UI
             Startup.Click += (s, e) => Startup.IsChecked = SetStartsWithWindows(Startup.IsChecked == true);
             Row(App, "Run when Windows starts", null, Startup);
 
+            CheckBox ShowControl = Toggle(App, "Show Account Control", "Adds the Account Control page to the sidebar. It is for scripts that run in your games and make accounts work together; you don't need it to play.",
+                General, AccountManager.ShowAccountControlKey, On => MainWindow.Instance?.SetAccountControlShown(On));
+            if (MainWindow.Instance != null) MainWindow.Instance.AccountControlShownChanged += Shown => ShowControl.IsChecked = Shown;
+
             Toggle(App, "Release memory while in the background", "Hands unused memory back to Windows shortly after you switch to another program.", General, "TrimMemoryWhenIdle",
                 On => { if (On) MemoryTrimmer.Start(); else MemoryTrimmer.Stop(); });
             Toggle(App, "Draw the interface with the graphics card", "Smoother scrolling and animation, but uses roughly 25 MB more memory. Takes effect the next time the app starts.", General, "HardwareRendering");
@@ -411,7 +415,7 @@ namespace RBX_Alt_Manager.UI
             };
             Row(Rows, "Key to press", "The camera uses the left and right arrow keys. Jump uses the space bar.", Key);
 
-            Script = Toggle(Rows, "Let Account Control keep its accounts awake", "Needs the Nexus.lua from \"Get Nexus.lua\" (Account Control, Help tab) made by this version or later. Accounts with an older copy get the key press instead.",
+            Script = Toggle(Rows, "Let Account Control keep its accounts awake", "Needs the Nexus.lua from \"Get Nexus.lua\" (Account Control page, Help tab; turn on \"Show Account Control\" on the General tab to see that page) made by this version or later. Accounts with an older copy get the key press instead.",
                 General, AntiAfk.UseScriptKey, Enabled => AntiAfk.LoadSetting());
             Script.IsChecked = !General.Exists(AntiAfk.UseScriptKey) || General.Get<bool>(AntiAfk.UseScriptKey);
 

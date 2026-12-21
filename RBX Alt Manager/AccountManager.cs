@@ -99,6 +99,9 @@ namespace RBX_Alt_Manager
         public static string MaskedName(string Username, string Alias) =>
             !string.IsNullOrEmpty(Alias) ? Alias : (Username != null && Username.Length > 2 ? Username.Substring(0, 2) : "") + "****";
 
+        /// <summary>Whether the Account Control page is in the sidebar (see <see cref="UI.MainWindow.SetAccountControlShown"/>).</summary>
+        public const string ShowAccountControlKey = "ShowAccountControl";
+
         public static void SaveSettings() => IniSettings.Save("RAMSettings.ini");
 
         #region Start-up and shutdown
@@ -106,7 +109,9 @@ namespace RBX_Alt_Manager
         /// <summary>Reads RAMSettings.ini and fills in any setting that is missing. Shows nothing, so it can run before the interface exists.</summary>
         public static void LoadSettings()
         {
-            IniSettings = File.Exists(Path.Combine(Environment.CurrentDirectory, "RAMSettings.ini")) ? new IniFile("RAMSettings.ini") : new IniFile();
+            bool HadSettings = File.Exists(Path.Combine(Environment.CurrentDirectory, "RAMSettings.ini"));
+
+            IniSettings = HadSettings ? new IniFile("RAMSettings.ini") : new IniFile();
 
             General = IniSettings.Section("General");
             Developer = IniSettings.Section("Developer");
@@ -117,6 +122,10 @@ namespace RBX_Alt_Manager
 
             if (!General.Exists("AccountJoinDelay")) General.Set("AccountJoinDelay", "8");
             if (!General.Exists("AsyncJoin")) General.Set("AsyncJoin", "false");
+            // Account Control is for people who run scripts in game, and its page means nothing to someone new: a new install
+            // starts with it hidden. Someone who already used the app (settings or Account Control's own file next to it) keeps
+            // seeing it, so nobody loses a page they use.
+            if (!General.Exists(ShowAccountControlKey)) General.Set(ShowAccountControlKey, HadSettings || File.Exists(Path.Combine(Environment.CurrentDirectory, "AccountControlData.json")) ? "true" : "false", "Show the Account Control page in the sidebar");
             // On unless turned off: playing several accounts at once is what most people get an account manager for, and a
             // new user would not know to look for it in Settings. Someone who turned it off has it saved as false.
             if (!General.Exists("EnableMultiRbx")) General.Set("EnableMultiRbx", "true", "Let more than one Roblox window be open at the same time");

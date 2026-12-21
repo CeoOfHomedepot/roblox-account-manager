@@ -47,6 +47,8 @@ namespace RBX_Alt_Manager.UI
                 { AppPage.Logs, NavLogs }
             };
 
+            NavControl.Visibility = AccountManager.General.Get<bool>(AccountManager.ShowAccountControlKey) ? Visibility.Visible : Visibility.Collapsed;
+
             RestoreSize();
 
             Navigate(StartPage());
@@ -249,7 +251,42 @@ namespace RBX_Alt_Manager.UI
         }
 
         /// <summary>Opens a page, as if its sidebar entry had been clicked.</summary>
-        public void Navigate(AppPage Page) => NavItems[Page].IsChecked = true;
+        public void Navigate(AppPage Page)
+        {
+            // Opening Account Control some other way (Add to Account Control, "-page Control") means it is wanted: it stays in the sidebar from then on.
+            if (Page == AppPage.Control) SetAccountControlShown(true);
+
+            NavItems[Page].IsChecked = true;
+        }
+
+        /// <summary>Raised with the new value when Account Control is put in or taken out of the sidebar, so Settings' switch can follow.</summary>
+        public event Action<bool> AccountControlShownChanged;
+
+        /// <summary>
+        /// Puts the Account Control page in the sidebar or takes it out, and saves that. Hiding it only hides the page:
+        /// Account Control keeps running if it was started.
+        /// </summary>
+        public void SetAccountControlShown(bool Shown)
+        {
+            bool Was = NavControl.Visibility == Visibility.Visible;
+
+            // Its Start and Stop button is on the page: hidden while running, it would carry on with no way to see or stop it.
+            if (!Shown && Was && Nexus.NexusServer.Running
+                && MessageBox.Ask("Account Control is running. Hiding its page doesn't stop it: scripts in your games stay connected.", "Account Control", "Stop Account Control too?", "Stop it", "Keep it running"))
+                Nexus.NexusServer.Stop();
+
+            if (AccountManager.General.Get<bool>(AccountManager.ShowAccountControlKey) != Shown)
+            {
+                AccountManager.General.Set(AccountManager.ShowAccountControlKey, Shown ? "true" : "false");
+                AccountManager.SaveSettings();
+            }
+
+            NavControl.Visibility = Shown ? Visibility.Visible : Visibility.Collapsed;
+
+            if (!Shown && NavControl.IsChecked == true) Navigate(AppPage.Accounts);
+
+            if (Was != Shown) AccountControlShownChanged?.Invoke(Shown);
+        }
 
         private void Nav_Checked(object sender, RoutedEventArgs e)
         {
