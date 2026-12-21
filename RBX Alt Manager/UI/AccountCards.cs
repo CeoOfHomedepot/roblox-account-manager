@@ -121,10 +121,46 @@ namespace RBX_Alt_Manager.UI
 
             if (Asked == 0) Asked = HeadshotSizes[HeadshotSizes.Length - 1];
 
+            // The copy kept on disk from an earlier run is shown first. Roblox is only asked again once that copy has not been
+            // checked for a while, and the picture is only downloaded again when its address changed (the avatar was changed).
+            await HeadshotCache.Ready;
+
+            Dictionary<long, HeadshotCache.Entry> OnDisk = new Dictionary<long, HeadshotCache.Entry>();
+            List<long> Ask = new List<long>();
+
+            // A card that asked while an earlier batch was busy with the same account: that batch has the picture by now
+            List<long> Left = new List<long>();
+
+            foreach (long User in Users)
+                if (Pictures.TryGetValue(User, out Brush Had)) Deliver(User, Had, Final: true);
+                else Left.Add(User);
+
+            // The saved ones are read together, off the interface thread
+            List<(long User, HeadshotCache.Entry Kept)> Saved = Left.Select(User => (User, HeadshotCache.Find(User, Asked))).Where(Each => Each.Item2 != null).ToList();
+            Brush[] Read = await Task.Run(() => Saved.AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(Each => HeadshotCache.Read(Each.Kept, Pixels)).ToArray());
+
+            for (int i = 0; i < Saved.Count; i++)
+            {
+                if (Read[i] == null) { HeadshotCache.Forget(Saved[i].Kept); continue; } // could not be read: downloaded again below
+
+                Deliver(Saved[i].User, Read[i], Final: false);
+
+                OnDisk[Saved[i].User] = Saved[i].Kept;
+            }
+
+            foreach (long User in Left)
+            {
+                if (OnDisk.TryGetValue(User, out HeadshotCache.Entry Kept) && !Kept.Due) { Deliver(User, null, Final: true, Keep: true); continue; }
+
+                Ask.Add(User);
+            }
+
+            if (Ask.Count == 0) return;
+
             try
             {
                 // 150x150 used to be asked for every card, about four times the pixels a 52-pixel card needs at normal scaling.
-                var Found = await Thumbnails.GetUrls(Thumbnails.Headshots, Users, $"{Asked}x{Asked}");
+                var Found = await Thumbnails.GetUrls(Thumbnails.Headshots, Ask, $"{Asked}x{Asked}");
 
                 if (Found.Urls != null) Links = Found.Urls;
                 else Program.Logger.Error($"Failed to look up avatar headshots: {Found.Error}");
@@ -134,12 +170,20 @@ namespace RBX_Alt_Manager.UI
                 Program.Logger.Error($"Failed to look up avatar headshots: {x.Message}");
             }
 
-            await Task.WhenAll(Users.Select(User => LoadPicture(User, Links.TryGetValue(User, out string Link) ? Link : null, Pixels)));
+            await Task.WhenAll(Ask.Select(User => LoadPicture(User, Links.TryGetValue(User, out string Link) ? Link : null, Pixels, Asked, OnDisk.GetValueOrDefault(User))));
         }
 
-        private static async Task LoadPicture(long User, string Link, int Pixels)
+        private static async Task LoadPicture(long User, string Link, int Pixels, int Asked, HeadshotCache.Entry Kept)
         {
             Brush Picture = null;
+
+            if (Kept != null && (Link == null || Kept.Matches(Link))) // unchanged, or Roblox could not say: the saved one stays
+            {
+                if (Link != null) HeadshotCache.Checked(Kept);
+
+                Deliver(User, null, Final: true, Keep: true);
+                return;
+            }
 
             if (Link != null) // no link: Roblox is still drawing the headshot, or the account is gone
             {
@@ -150,15 +194,33 @@ namespace RBX_Alt_Manager.UI
                     byte[] Bytes = await Http.Client.GetByteArrayAsync(Link);
 
                     Picture = await Task.Run(() => Decode(Bytes, Pixels));
+
+                    if (Picture != null) HeadshotCache.Save(User, Asked, Link, Bytes);
                 }
                 catch (Exception) { } // a card without a picture still works
                 finally { Downloads.Release(); }
             }
 
-            Waiting.TryGetValue(User, out List<WeakReference<Shape>> Faces);
-            Waiting.Remove(User);
+            Deliver(User, Picture, Final: true, Keep: Kept != null); // a failed download leaves the saved picture showing
+        }
 
-            if (Picture == null) { Failed[User] = DateTime.UtcNow; return; } // asked again when a card for it next comes into view, after a pause
+        /// <summary>
+        /// Shows a picture on the cards waiting for the account and keeps it for cards to come. Final: nothing more will come
+        /// for it this time, so the waiting cards are let go of (and with no picture, it is asked for again after a pause).
+        /// Keep: what was shown already stays.
+        /// </summary>
+        private static void Deliver(long User, Brush Picture, bool Final, bool Keep = false)
+        {
+            Waiting.TryGetValue(User, out List<WeakReference<Shape>> Faces);
+
+            if (Final) Waiting.Remove(User);
+
+            if (Picture == null)
+            {
+                if (!Keep) Failed[User] = DateTime.UtcNow; // asked again when a card for it next comes into view, after a pause
+
+                return;
+            }
 
             // Full: the oldest quarter goes (the cards on screen keep theirs). Clearing everything made scrolling back fetch it all again.
             if (Pictures.Count >= MostPictures)
@@ -184,6 +246,178 @@ namespace RBX_Alt_Manager.UI
             Brush.Freeze();
 
             return Brush;
+        }
+
+        /// <summary>
+        /// Headshots kept on disk between runs (a few KB each, in the app's folder under %LocalAppData%), so a large list does not
+        /// download every picture again at each start or after scrolling back. A file is named after a keyed hash of the account
+        /// (not its user id, so the folder does not list someone's accounts: the key is random, kept next to them and readable only
+        /// by this Windows user), the size and a short hash of the address Roblox gave for the picture: a changed avatar gets a new
+        /// address, and so a new file.
+        /// The list of files is read once, in the background; after that everything here runs on the interface thread except
+        /// reading and writing the files.
+        /// </summary>
+        private static class HeadshotCache
+        {
+            private static readonly TimeSpan CheckAfter = TimeSpan.FromHours(12); // how long a saved picture is trusted before Roblox is asked whether it changed
+            private static readonly TimeSpan ForgetAfter = TimeSpan.FromDays(60); // not shown or checked in that long: deleted
+
+            public sealed class Entry
+            {
+                public string Name; // the keyed hash of the account
+                public int Size;
+                public string Hash, File;
+                public DateTime Checked;
+
+                public bool Due => DateTime.UtcNow - Checked > CheckAfter;
+                public bool Matches(string Link) => Hash == HashOf(Link);
+            }
+
+            private static readonly Dictionary<(string, int), Entry> Known = new Dictionary<(string, int), Entry>();
+            private static string Folder;
+            private static byte[] Key;
+            private static Task Scanning;
+
+            /// <summary>Done once the saved files are known. First asked for on the interface thread, where the list is then filled in.</summary>
+            public static Task Ready => Scanning ??= Load();
+
+            public static Entry Find(long User, int Size) => Key != null && Known.TryGetValue((NameOf(User), Size), out Entry Found) ? Found : null;
+
+            /// <summary>The saved picture, decoded; null (and the file deleted) if it can no longer be read. Any thread.</summary>
+            public static Brush Read(Entry Kept, int Pixels)
+            {
+                try { return Decode(System.IO.File.ReadAllBytes(Kept.File), Pixels); }
+                catch (Exception) // a damaged picture can fail in many ways inside the decoder
+                {
+                    TryDelete(Kept.File);
+
+                    return null;
+                }
+            }
+
+            /// <summary>Stops offering a saved picture that could not be read.</summary>
+            public static void Forget(Entry Kept)
+            {
+                if (Known.TryGetValue((Kept.Name, Kept.Size), out Entry Now) && ReferenceEquals(Now, Kept)) Known.Remove((Kept.Name, Kept.Size));
+            }
+
+            /// <summary>Roblox said the saved picture is still the current one.</summary>
+            public static void Checked(Entry Kept)
+            {
+                Kept.Checked = DateTime.UtcNow;
+
+                string File = Kept.File;
+
+                _ = Task.Run(() => { try { System.IO.File.SetLastWriteTimeUtc(File, DateTime.UtcNow); } catch (Exception) { } });
+            }
+
+            public static void Save(long User, int Size, string Link, byte[] Bytes)
+            {
+                if (Folder == null) return;
+
+                Entry Old = Find(User, Size);
+                Entry New = new Entry { Name = NameOf(User), Size = Size, Hash = HashOf(Link), Checked = DateTime.UtcNow };
+
+                New.File = System.IO.Path.Combine(Folder, $"{New.Name}_{Size}_{New.Hash}.png");
+                Known[(New.Name, Size)] = New;
+
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        string Part = New.File + ".part"; // written whole first, so a half-written file is never read as a picture
+
+                        System.IO.File.WriteAllBytes(Part, Bytes);
+                        System.IO.File.Move(Part, New.File, true);
+
+                        if (Old != null && Old.File != New.File) TryDelete(Old.File);
+                    }
+                    catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { }
+                });
+            }
+
+            private static async Task Load()
+            {
+                (string Here, byte[] Secret, List<Entry> Found) = await Task.Run(Scan); // back on the interface thread after this
+
+                if (Here == null) return; // they are downloaded as before, and not saved
+
+                // Of two files for the same picture, the newest is kept.
+                foreach (Entry Each in Found.OrderBy(Each => Each.Checked))
+                {
+                    if (Known.TryGetValue((Each.Name, Each.Size), out Entry Older) && Older.File != Each.File) TryDelete(Older.File);
+
+                    Known[(Each.Name, Each.Size)] = Each;
+                }
+
+                Key = Secret;
+                Folder = Here;
+            }
+
+            private const string KeyFile = "key.dat";
+
+            private static (string, byte[], List<Entry>) Scan()
+            {
+                try
+                {
+                    string Here = System.IO.Path.Combine(LocalFiles.AppDataFolder, "Headshots");
+
+                    Directory.CreateDirectory(Here);
+
+                    byte[] Secret = LoadKey(System.IO.Path.Combine(Here, KeyFile), out bool Made);
+                    List<Entry> Found = new List<Entry>();
+
+                    foreach (FileInfo Each in new DirectoryInfo(Here).EnumerateFiles())
+                    {
+                        if (Each.Name == KeyFile) continue;
+
+                        string[] Parts = System.IO.Path.GetFileNameWithoutExtension(Each.Name).Split('_');
+
+                        // Left over from an interrupted write, not ours, unused for long, or saved with a key that is gone: deleted
+                        if (Made || Each.Extension != ".png" || Parts.Length != 3 || Parts[0].Length != 16 || !int.TryParse(Parts[1], out int Size)
+                            || DateTime.UtcNow - Each.LastWriteTimeUtc > ForgetAfter)
+                        {
+                            TryDelete(Each.FullName);
+                            continue;
+                        }
+
+                        Found.Add(new Entry { Name = Parts[0], Size = Size, Hash = Parts[2], File = Each.FullName, Checked = Each.LastWriteTimeUtc });
+                    }
+
+                    return (Here, Secret, Found);
+                }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Saved headshots could not be read: {x.Message}");
+
+                    return (null, null, null);
+                }
+            }
+
+            /// <summary>The random key the file names are made with, kept encrypted for this Windows user (a new one if it is missing or unreadable).</summary>
+            private static byte[] LoadKey(string File, out bool Made)
+            {
+                Made = false;
+
+                try { return System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(File), null, System.Security.Cryptography.DataProtectionScope.CurrentUser); }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException || x is System.Security.Cryptography.CryptographicException) { }
+
+                byte[] Secret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+
+                System.IO.File.WriteAllBytes(File, System.Security.Cryptography.ProtectedData.Protect(Secret, null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+                Made = true;
+
+                return Secret;
+            }
+
+            private static string NameOf(long User) => Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(Key, BitConverter.GetBytes(User)), 0, 8);
+
+            private static string HashOf(string Link) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Link ?? string.Empty)), 0, 8);
+
+            private static void TryDelete(string File)
+            {
+                try { System.IO.File.Delete(File); } catch (Exception) { }
+            }
         }
 
         private static async Task LoadNames(long[] Users)
