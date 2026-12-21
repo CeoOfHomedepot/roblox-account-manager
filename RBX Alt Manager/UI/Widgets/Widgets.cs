@@ -363,10 +363,10 @@ namespace RBX_Alt_Manager.UI.Widgets
             Selected = Note();
             Selected.TextWrapping = TextWrapping.Wrap;
 
-            Join = new Button { Content = "Join server", Style = Shared("AccentButton"), ToolTip = "Join the place with every selected account" };
+            Join = new Button { Content = "Join", Style = Shared("AccentButton"), ToolTip = "Join the place with every selected account" };
             Join.Click += (s, e) =>
             {
-                if (AccountManager.SelectedAccounts.Count == 0 || string.IsNullOrWhiteSpace(AccountManager.State.PlaceId)) return;
+                if (AccountManager.SelectedAccounts.Count == 0) return; // with no game chosen, JoinServer says how to choose one
 
                 AccountManager.Instance.JoinServer();
             };

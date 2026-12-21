@@ -166,7 +166,7 @@ namespace RBX_Alt_Manager.UI.Theming
                 Parts = ThemeParts.RichBackground | ThemeParts.Border | ThemeParts.BorderThickness | ThemeParts.CornerRadius },
             new ThemeComponent { Key = Button, Title = "Buttons", About = "Ordinary buttons.",
                 Parts = ThemeParts.Background | ThemeParts.Foreground | ThemeParts.Border | ThemeParts.Font },
-            new ThemeComponent { Key = AccentButton, Title = "Highlighted buttons", About = "The main action on a page, such as Add account and Join server. These follow the accent colour unless changed here.",
+            new ThemeComponent { Key = AccentButton, Title = "Highlighted buttons", About = "The main action on a page, such as Add account and Join. These follow the accent colour unless changed here.",
                 Parts = ThemeParts.Background | ThemeParts.Foreground },
             new ThemeComponent { Key = Input, Title = "Text and drop-down boxes", About = "Boxes you type in and drop-down lists.",
                 Parts = ThemeParts.Background | ThemeParts.Foreground | ThemeParts.Border | ThemeParts.Font },

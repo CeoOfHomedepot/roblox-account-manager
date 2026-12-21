@@ -112,7 +112,7 @@ namespace RBX_Alt_Manager.UI
             if (TryGetOtherPlace(out PlaceId)) return true;
             if (TryGetLaunchPlace(out PlaceId)) return true;
 
-            MessageBox.Show("Enter a place ID in the launch panel on the Accounts page (or in the \"Other place ID\" box) first.", "Servers", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Choose a game in the launch panel on the Accounts page (or type a place ID in the \"Other place ID\" box) first.", "Servers", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
             return false;
         }

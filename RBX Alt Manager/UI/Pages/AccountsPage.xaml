@@ -442,50 +442,69 @@
                                 </StackPanel>
                             </DockPanel>
 
-                            <TextBlock Text="Place" Style="{StaticResource Hint}" Margin="0,0,0,4" />
+                            <!-- The everyday path: a game, then Join. Servers, friends and following are folded under More options. -->
+                            <TextBlock Text="Game" Style="{StaticResource Hint}" Margin="0,0,0,4" />
                             <ComboBox x:Name="PlaceBox" IsEditable="True" HorizontalAlignment="Stretch" IsTextSearchEnabled="False"
                                       Text="{Binding PlaceId, UpdateSourceTrigger=PropertyChanged}"
                                       DataObject.Pasting="LaunchBox_Pasting"
-                                      ToolTip="A place ID or any Roblox link: paste one and the rest is filled in. The list holds your recent games." />
-
-                            <TextBlock Text="Job ID" Style="{StaticResource Hint}" Margin="0,12,0,4" />
-                            <DockPanel>
-                                <ToggleButton DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8B1;" Margin="4,0,0,0"
-                                              IsChecked="{Binding ShuffleJobId}"
-                                              ToolTip="Shuffle: join a random server every time, while the Job ID is empty" />
-                                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE74E;" Margin="6,0,0,0" Click="SaveToAccount_Click"
-                                        ToolTip="Save this place and job to the selected accounts.&#x0a;Clear both boxes and press again to remove them. Hold Shift to clear them from every account." />
-                                <TextBox Text="{Binding JobId, UpdateSourceTrigger=PropertyChanged}" GotKeyboardFocus="SelectAllOnFocus"
-                                         DataObject.Pasting="LaunchBox_Pasting"
-                                         ToolTip="Job ID is a unique ID assigned to every Roblox server.&#x0a;A private server link also works here." />
-                            </DockPanel>
-
-                            <CheckBox Content="Keep accounts in the same server" IsChecked="{Binding SameServer}" Margin="0,10,0,0"
-                                      ToolTip="When several accounts are launched and the Job ID is empty, one public server with room for all of them is picked first.&#x0a;Without this each account lands wherever Roblox puts it." />
-
-                            <Button x:Name="JoinButton" Content="Join server" Style="{StaticResource AccentWideButton}" Margin="0,12,0,0" Click="Join_Click"
+                                      ToolTip="Paste a game link from your browser, or type a place ID. The list holds your recent games. Games can also be found on the Servers page (Games tab)." />
+                            <Button x:Name="JoinButton" Content="Join" Style="{StaticResource AccentWideButton}" Margin="0,12,0,0" Click="Join_Click"
                                     ToolTip="Launches every selected account, one after another" />
-
-                            <Grid Margin="0,8,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="8" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Button x:Name="PasteLinkButton" Content="Paste link" Style="{StaticResource WideButton}" Click="PasteLink_Click"
-                                        ToolTip="Takes a Roblox link from the clipboard and works out what it is:&#x0a;a game, a server, a private server, a share link or a profile." />
-                                <Button Grid.Column="2" Content="Join friend" Style="{StaticResource WideButton}" Click="JoinFriend_Click"
-                                        ToolTip="Shows which friends of the selected account are online, and joins one" />
-                            </Grid>
                             <TextBlock x:Name="LinkNote" Style="{StaticResource Hint}" Margin="0,8,0,0" Visibility="Collapsed" />
-
-                            <Border Style="{StaticResource Divider}" Margin="0,14,0,12" />
-
-                            <TextBlock Text="Follow a user" Style="{StaticResource Hint}" Margin="0,0,0,4" />
-                            <DockPanel>
-                                <Button x:Name="FollowButton" DockPanel.Dock="Right" Content="Follow" Margin="8,0,0,0" Click="Follow_Click" ToolTip="Follows a user into their game." />
-                                <TextBox Text="{Binding FollowUser, UpdateSourceTrigger=PropertyChanged}" />
-                            </DockPanel>
+                            <ToggleButton x:Name="MoreLaunchToggle" Margin="-6,10,0,0" HorizontalAlignment="Left" Checked="MoreLaunchToggle_Changed" Unchecked="MoreLaunchToggle_Changed"
+                                          AutomationProperties.Name="More launch options" ToolTip="A server, a friend, a user to follow and other ways to join">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Back" Background="Transparent" CornerRadius="{DynamicResource Ram.Control.CornerRadius}" Padding="6,4">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock x:Name="Arrow" Style="{StaticResource Glyph}" Text="&#xE76C;" FontSize="10" Width="12" Margin="0,1,6,0"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <TextBlock Text="More options" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Arrow" Property="Text" Value="&#xE70D;" />
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.List.Hover}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <StackPanel x:Name="MoreLaunchPanel" Margin="0,4,0,0"
+                                        Visibility="{Binding IsChecked, ElementName=MoreLaunchToggle, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="Job ID" Style="{StaticResource Hint}" Margin="0,4,0,4" />
+                                <DockPanel>
+                                    <ToggleButton DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8B1;" Margin="4,0,0,0"
+                                                  IsChecked="{Binding ShuffleJobId}"
+                                                  ToolTip="Shuffle: join a random server every time, while the Job ID is empty" />
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE74E;" Margin="6,0,0,0" Click="SaveToAccount_Click"
+                                            ToolTip="Save this place and job to the selected accounts.&#x0a;Clear both boxes and press again to remove them. Hold Shift to clear them from every account." />
+                                    <TextBox Text="{Binding JobId, UpdateSourceTrigger=PropertyChanged}" GotKeyboardFocus="SelectAllOnFocus"
+                                             DataObject.Pasting="LaunchBox_Pasting"
+                                             ToolTip="Job ID is a unique ID assigned to every Roblox server.&#x0a;A private server link also works here." />
+                                </DockPanel>
+                                <CheckBox Content="Keep accounts in the same server" IsChecked="{Binding SameServer}" Margin="0,10,0,0"
+                                          ToolTip="When several accounts are launched and the Job ID is empty, one public server with room for all of them is picked first.&#x0a;Without this each account lands wherever Roblox puts it." />
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="PasteLinkButton" Content="Paste link" Style="{StaticResource WideButton}" Click="PasteLink_Click"
+                                            ToolTip="Takes a Roblox link from the clipboard and works out what it is:&#x0a;a game, a server, a private server, a share link or a profile." />
+                                    <Button Grid.Column="2" Content="Join friend" Style="{StaticResource WideButton}" Click="JoinFriend_Click"
+                                            ToolTip="Shows which friends of the selected account are online, and joins one" />
+                                </Grid>
+                                <TextBlock Text="Follow a user" Style="{StaticResource Hint}" Margin="0,12,0,4" />
+                                <DockPanel>
+                                    <Button x:Name="FollowButton" DockPanel.Dock="Right" Content="Follow" Margin="8,0,0,0" Click="Follow_Click" ToolTip="Follows a user into their game." />
+                                    <TextBox Text="{Binding FollowUser, UpdateSourceTrigger=PropertyChanged}" />
+                                </DockPanel>
+                            </StackPanel>
                         </StackPanel>
 
                         <!-- Favorite games -->

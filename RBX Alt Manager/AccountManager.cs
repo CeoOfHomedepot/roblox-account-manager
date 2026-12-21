@@ -373,11 +373,9 @@ namespace RBX_Alt_Manager
             AltManagerWS?.Stop();
             AutoCookieRefresh?.Dispose();
 
-            // The follow-user box is saved whatever the Place box holds (an empty one removes the saved name). An empty
-            // Place box keeps the place saved last time, since an empty place would otherwise fall back to the default one.
+            // Both boxes are saved as they are: an empty Game box means no game is chosen, which is what the next start shows.
             General.Set("SavedFollowUser", State.FollowUser ?? string.Empty);
-
-            if (!string.IsNullOrEmpty(State.PlaceId)) General.Set("SavedPlaceId", State.PlaceId);
+            General.Set("SavedPlaceId", State.PlaceId ?? string.Empty);
 
             SaveSettings();
         }
@@ -765,7 +763,11 @@ namespace RBX_Alt_Manager
             State.JobId = JobText;
             State.PlaceId = PlaceText;
 
-            if (!long.TryParse(PlaceText, out long PlaceId)) return;
+            if (!long.TryParse(PlaceText, out long PlaceId) || PlaceId <= 0)
+            {
+                MessageBox.Show("Choose a game first: paste a game link from your browser into the Game box, or find a game on the Servers page (Games tab).", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
             Launch(SelectedAccounts, PlaceId, JobText, Destination, true);
         }
@@ -1063,7 +1065,7 @@ namespace RBX_Alt_Manager
 
         internal void Load()
         {
-            PlaceId = AccountManager.General.Exists("SavedPlaceId") ? AccountManager.General.Get("SavedPlaceId") : "3016661674";
+            PlaceId = AccountManager.General.Exists("SavedPlaceId") ? AccountManager.General.Get("SavedPlaceId") : string.Empty; // a new install starts with no game chosen
             FollowUser = AccountManager.General.Exists("SavedFollowUser") ? AccountManager.General.Get("SavedFollowUser") : string.Empty;
         }
 

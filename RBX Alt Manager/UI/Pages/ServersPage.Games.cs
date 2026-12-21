@@ -364,7 +364,7 @@ namespace RBX_Alt_Manager.UI
             if (PrivateLink?.Kind == LaunchLinkKind.PrivateServer && PrivateLink.PlaceId > 0) PlaceId = PrivateLink.PlaceId;
             else if (!TryGetLaunchPlace(out PlaceId))
             {
-                MessageBox.Show("Enter a place ID in the launch panel on the Accounts page first.", "Favorites", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Choose a game in the launch panel on the Accounts page first.", "Favorites", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 

@@ -48,6 +48,41 @@ namespace RBX_Alt_Manager.UI
 
             ShowCurrentGame();
             ShowOpenLaunchTab();
+            ShowMoreLaunchOptions();
+        }
+
+        private const string MoreLaunchKey = "LaunchMoreOptions";
+
+        /// <summary>
+        /// Opens More options when it was left open, or when it holds something that will be used (a server or a user to
+        /// follow), so nothing that affects the next launch is ever folded away out of sight.
+        /// </summary>
+        private void ShowMoreLaunchOptions()
+        {
+            LaunchState State = AccountManager.State;
+
+            if (AccountManager.General.Get<bool>(MoreLaunchKey) || !string.IsNullOrWhiteSpace(State.JobId) || !string.IsNullOrWhiteSpace(State.FollowUser)
+                || State.ShuffleJobId || !State.SameServer)
+                OpenMoreLaunchOptions();
+        }
+
+        private bool OpeningMoreByCode;
+
+        /// <summary>Opens More options without remembering it: opening it because something was filled in isn't the user's choice.</summary>
+        private void OpenMoreLaunchOptions()
+        {
+            OpeningMoreByCode = true;
+            try { MoreLaunchToggle.IsChecked = true; }
+            finally { OpeningMoreByCode = false; }
+        }
+
+        // A click, the keyboard or a screen reader: all the user's choice, so it is remembered.
+        private void MoreLaunchToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (OpeningMoreByCode || AccountManager.General == null) return;
+
+            AccountManager.General.Set(MoreLaunchKey, MoreLaunchToggle.IsChecked == true ? "true" : "false");
+            AccountManager.SaveSettings();
         }
 
         private void LaunchCardUnloaded()
@@ -145,6 +180,10 @@ namespace RBX_Alt_Manager.UI
         // The place's name arrives from whichever thread looked it up, and typing changes the id on every key.
         private void LaunchState_Changed(object sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(LaunchState.JobId) || e.PropertyName == nameof(LaunchState.FollowUser)
+                || e.PropertyName == nameof(LaunchState.ShuffleJobId) || e.PropertyName == nameof(LaunchState.SameServer))
+                Ui.Post(() => { if (IsLoaded) ShowMoreLaunchOptions(); });
+
             if (e.PropertyName != nameof(LaunchState.PlaceId) && e.PropertyName != nameof(LaunchState.PlaceName) && e.PropertyName != nameof(LaunchState.JobId) && e.PropertyName != nameof(LaunchState.ShuffleJobId)) return;
 
             if (Interlocked.Exchange(ref CurrentGamePending, 1) == 1) return;
@@ -171,7 +210,7 @@ namespace RBX_Alt_Manager.UI
                 CurrentGame.ImageId = 0;
                 CurrentGame.Image = null;
                 CurrentGame.Name = "No game chosen";
-                CurrentGame.Detail = "Type a place ID, paste a link or pick a favorite";
+                CurrentGame.Detail = "Paste a game link below";
             }
             else
             {
@@ -627,6 +666,7 @@ namespace RBX_Alt_Manager.UI
                     State.FollowUser = Username;
 
                     LaunchTab.IsChecked = true;
+                    OpenMoreLaunchOptions(); // the Follow box is under More options (also when the name was there already)
                     ShowLinkNote($"Profile link: {Username} is in the Follow box below. Press Follow to join their game.");
 
                     return;
@@ -637,12 +677,13 @@ namespace RBX_Alt_Manager.UI
                 State.JobId = Link.JobText;
 
                 LaunchTab.IsChecked = true;
+                if (!string.IsNullOrWhiteSpace(Link.JobText)) OpenMoreLaunchOptions(); // the server is shown under More options
 
                 ShowLinkNote(
-                    Link.Kind == LaunchLinkKind.PrivateServer ? "Private server link: the game and its private server are set. Press Join server." :
-                    Link.Kind == LaunchLinkKind.Server && Link.PlaceId > 0 ? "Server link: the game and that server are set. Press Join server." :
-                    Link.Kind == LaunchLinkKind.Server ? "Job ID: that server is set for the game above. Press Join server." :
-                    "Game link: the game is set. Press Join server.");
+                    Link.Kind == LaunchLinkKind.PrivateServer ? "Private server link: the game and its private server are set. Press Join." :
+                    Link.Kind == LaunchLinkKind.Server && Link.PlaceId > 0 ? "Server link: the game and that server are set. Press Join." :
+                    Link.Kind == LaunchLinkKind.Server ? "Job ID: that server is set for the game above. Press Join." :
+                    "Game link: the game is set. Press Join.");
             }
             catch (OperationCanceledException) { }
             catch (Exception x)
