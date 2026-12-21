@@ -360,18 +360,6 @@ namespace RBX_Alt_Manager
             return response.Content;
         }
 
-        public async Task<JToken> GetMobileInfo()
-        {
-            RestRequest DataRequest = MakeRequest("mobileapi/userinfo", Method.Get);
-
-            RestResponse response = await AccountManager.MainClient.ExecuteAsync(DataRequest);
-
-            if (response.StatusCode == HttpStatusCode.OK && Utilities.TryParseJson(response.Content, out JToken Data))
-                return Data;
-
-            return null;
-        }
-
         public async Task<JToken> GetUserInfo()
         {
             RestRequest DataRequest = MakeRequest($"v1/users/{UserID}", Method.Get);
@@ -384,40 +372,36 @@ namespace RBX_Alt_Manager
             return null;
         }
 
-        public async Task<long> GetRobux() => (await GetMobileInfo())?["RobuxBalance"]?.Value<long>() ?? 0;
+        // Roblox retired www.roblox.com/mobileapi/userinfo (404); the balance now comes from economy.roblox.com
+        public async Task<long> GetRobux()
+        {
+            RestResponse response = await AccountManager.EconClient.ExecuteAsync(MakeRequest($"v1/users/{UserID}/currency", Method.Get));
+
+            if (response.StatusCode == HttpStatusCode.OK && Utilities.TryParseJson(response.Content, out JToken Data))
+                return Data?["robux"]?.Value<long?>() ?? 0;
+
+            return 0;
+        }
 
         public bool SetFollowPrivacy(int Privacy)
         {
             if (!CheckPin()) return false;
             if (!GetCSRFToken(out string Token)) return false;
 
-            RestRequest request = MakeRequest("account/settings/follow-me-privacy", Method.Post)
+            // Roblox retired www.roblox.com/account/settings/follow-me-privacy (404). "Who can join me in experiences" is now
+            // one of the user settings on apis.roblox.com, with the same five choices as the menu.
+            string[] Choices = { "AllUsers", "FriendsFollowingAndFollowers", "FriendsAndFollowing", "Friends", "NoOne" };
+
+            if (Privacy < 0 || Privacy >= Choices.Length) return false;
+
+            RestRequest request = MakeRequest("user-settings-api/v1/user-settings", Method.Post)
                 .AddHeader("Referer", "https://www.roblox.com/my/account")
                 .AddHeader("X-CSRF-TOKEN", Token)
-                .AddHeader("Content-Type", "application/x-www-form-urlencoded");
+                .AddJsonBody(new Dictionary<string, string> { ["whoCanJoinMeInExperiences"] = Choices[Privacy] });
 
-            switch (Privacy)
-            {
-                case 0:
-                    request.AddParameter("FollowMePrivacy", "All");
-                    break;
-                case 1:
-                    request.AddParameter("FollowMePrivacy", "Followers");
-                    break;
-                case 2:
-                    request.AddParameter("FollowMePrivacy", "Following");
-                    break;
-                case 3:
-                    request.AddParameter("FollowMePrivacy", "Friends");
-                    break;
-                case 4:
-                    request.AddParameter("FollowMePrivacy", "NoOne");
-                    break;
-            }
+            RestResponse response = AccountManager.ApisClient.Execute(request);
 
-            RestResponse response = AccountManager.MainClient.Execute(request);
-
-            if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK)
+            if (response.IsSuccessful) // 200 or 204
             {
                 MessageBox.Show("Saved who can follow you into games.", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
@@ -498,24 +482,30 @@ namespace RBX_Alt_Manager
             if (!CheckPin(Internal)) return false;
             if (!GetCSRFToken(out string Token)) return false;
 
-            RestRequest request = MakeRequest("authentication/signoutfromallsessionsandreauthenticate", Method.Post)
+            // Roblox retired www.roblox.com/authentication/signoutfromallsessionsandreauthenticate (404); this is its replacement
+            RestRequest request = MakeRequest("v2/logoutfromallsessionsandreauthenticate", Method.Post)
                 .AddHeader("Referer", "https://www.roblox.com/")
                 .AddHeader("X-CSRF-TOKEN", Token)
-                .AddHeader("Content-Type", "application/x-www-form-urlencoded");
+                .AddJsonBody(new { });
 
-            RestResponse response = AccountManager.MainClient.Execute(request);
+            string Sent = SecurityToken;
+            RestResponse response = AccountManager.AuthClient.Execute(request);
 
-            if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK)
+            if (response.IsSuccessful)
             {
-                var SToken = response.Cookies[".ROBLOSECURITY"];
+                // The request's jar always holds the cookie that was sent, so only a different one counts as Roblox's new
+                // cookie. The renewal interceptor (CookieRotation) may already have saved it into SecurityToken.
+                string Renewed = CookieRotation.CookieIn(request, Sent);
 
-                if (SToken != null)
+                if (Renewed != null && Renewed != SecurityToken) SecurityToken = Renewed;
+
+                if (SecurityToken != Sent) AccountManager.SaveAccounts(true);
+                else
                 {
-                    SecurityToken = SToken.Value;
-                    AccountManager.SaveAccounts(true);
+                    Program.Logger.Warn($"{Username}: Roblox signed out the other sessions but sent no new cookie, so this one may be signed out too");
+
+                    if (!Internal) MessageBox.Show("Roblox signed out the other sessions but sent no new sign-in cookie, so this account may need to be signed in again.", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
-                else if (!Internal)
-                    MessageBox.Show("An error occured, you will need to re-login!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
                 if (!Internal) MessageBox.Show("Signed out of all other sessions!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
@@ -553,9 +543,10 @@ namespace RBX_Alt_Manager
             if (!SkipPinCheck && !CheckPin(true)) throw new Exception("Pin Locked");
             if (!GetCSRFToken(out string Token)) throw new Exception("Invalid X-CSRF-Token");
 
-            RestRequest blockReq = MakeRequest($"v1/users/{UserID}/{(Unblock ? "unblock" : "block")}", Method.Post).AddHeader("X-CSRF-TOKEN", Token);
+            // Roblox moved blocking from accountsettings.roblox.com (404 now) to apis.roblox.com's user-blocking-api
+            RestRequest blockReq = MakeRequest($"user-blocking-api/v1/users/{UserID}/{(Unblock ? "unblock-user" : "block-user")}", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { });
 
-            RestResponse blockRes = AccountManager.AccountClient.Execute(blockReq);
+            RestResponse blockRes = AccountManager.ApisClient.Execute(blockReq);
 
             Program.Logger.Info($"Block Response for {UserID} | Unblocking: {Unblock}: [{blockRes.StatusCode}] {blockRes.Content}");
 
@@ -577,21 +568,16 @@ namespace RBX_Alt_Manager
             {
                 Task.Run(async () =>
                 {
-                    JObject List = JObject.Parse(response.Content);
-
-                    if (List.ContainsKey("blockedUsers"))
+                    foreach (string Blocked in BlockedIds(response.Content))
                     {
-                        foreach (var User in List["blockedUsers"])
+                        if (!UnblockUserId(Blocked, true).IsSuccessful)
                         {
-                            if (!UnblockUserId(User["userId"].Value<string>(), true).IsSuccessful)
-                            {
-                                await Task.Delay(20000);
+                            await Task.Delay(20000);
 
-                                UnblockUserId(User["userId"].Value<string>(), true);
+                            UnblockUserId(Blocked, true);
 
-                                if (!CheckPin(true))
-                                    break;
-                            }
+                            if (!CheckPin(true))
+                                break;
                         }
                     }
                 });
@@ -612,13 +598,43 @@ namespace RBX_Alt_Manager
 
             if (!CheckPin(true)) throw new Exception("Pin is Locked");
 
-            RestRequest request = MakeRequest($"v1/users/get-detailed-blocked-users", Method.Get);
+            RestRequest request = MakeRequest("user-blocking-api/v1/users/get-blocked-users", Method.Get);
 
-            RestResponse response = AccountManager.AccountClient.Execute(request);
+            RestResponse response = AccountManager.ApisClient.Execute(request);
 
             if (Context != null) Context.Response.StatusCode = (int)response.StatusCode;
 
             return response;
+        }
+
+        /// <summary>
+        /// The user ids in a blocked-users answer. Roblox's new list isn't documented, so each shape it has used is read:
+        /// a list of ids ("blockedUserIds"), or of users ("blockedUsers" / "data", each with "userId" or "id").
+        /// </summary>
+        internal static List<string> BlockedIds(string Content)
+        {
+            List<string> Ids = new List<string>();
+
+            if (!Utilities.TryParseJson(Content ?? string.Empty, out JToken Answer) || !(Answer is JObject List)) return Ids;
+            if (List["data"] is JObject Inner) List = Inner; // { "data": { "blockedUserIds": [...] } }
+
+            foreach (string Name in new[] { "blockedUserIds", "blockedUsers", "data" })
+            {
+                if (!(List[Name] is JArray Items)) continue;
+
+                foreach (JToken Item in Items)
+                {
+                    JToken Id = Item is JObject User ? User["userId"] ?? User["id"] : Item;
+
+                    // a number, or a number written as text; anything else is not an id
+                    if (Id != null && (Id.Type == JTokenType.Integer || Id.Type == JTokenType.String) && long.TryParse(Id.ToString(), out long Parsed) && Parsed > 0)
+                        Ids.Add(Parsed.ToString());
+                }
+
+                break;
+            }
+
+            return Ids;
         }
 
         public bool ParseAccessCode(RestResponse response, out string Code)
@@ -755,11 +771,14 @@ namespace RBX_Alt_Manager
 
                 if (JoinVIP)
                 {
-                    var request = MakeRequest("/account/settings/private-server-invite-privacy").AddHeader("X-CSRF-TOKEN", Token).AddHeader("Referer", "https://www.roblox.com/my/account");
+                    // Roblox retired www.roblox.com/account/settings/private-server-invite-privacy (404); it is now the
+                    // privateServerPrivacy user setting on apis.roblox.com
+                    var request = MakeRequest("user-settings-api/v1/user-settings").AddHeader("X-CSRF-TOKEN", Token).AddHeader("Referer", "https://www.roblox.com/my/account");
 
-                    RestResponse result = await AccountManager.MainClient.ExecuteAsync(request);
+                    RestResponse result = await AccountManager.ApisClient.ExecuteAsync(request);
+                    string Current = result.IsSuccessful && Utilities.TryParseJson(result.Content ?? string.Empty, out JToken Settings) ? Settings?["privateServerPrivacy"]?.Value<string>() : null;
 
-                    if (result.IsSuccessful && !result.Content.Contains("\"AllUsers\""))
+                    if (Current != null && Current != "AllUsers")
                     {
                         Ui.Invoke(() =>
                         {
@@ -767,15 +786,12 @@ namespace RBX_Alt_Manager
                             {
                                 if (!CheckPin(true)) return;
 
-                                var setRequest = MakeRequest("/account/settings/private-server-invite-privacy", Method.Post);
+                                var setRequest = MakeRequest("user-settings-api/v1/user-settings", Method.Post)
+                                    .AddHeader("X-CSRF-TOKEN", Token)
+                                    .AddHeader("Referer", "https://www.roblox.com/my/account")
+                                    .AddJsonBody(new Dictionary<string, string> { ["privateServerPrivacy"] = "AllUsers" });
 
-                                setRequest.AddHeader("X-CSRF-TOKEN", Token);
-                                setRequest.AddHeader("Referer", "https://www.roblox.com/my/account");
-                                setRequest.AddHeader("Content-Type", "application/x-www-form-urlencoded");
-
-                                setRequest.AddParameter("PrivateServerInvitePrivacy", "AllUsers");
-
-                                AccountManager.MainClient.Execute(setRequest);
+                                AccountManager.ApisClient.Execute(setRequest);
                             }
                         });
                     }

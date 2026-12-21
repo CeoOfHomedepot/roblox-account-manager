@@ -1027,7 +1027,7 @@ internal static class Runner
         if (Host == "auth.roblox.com" && Path == "/v1/authentication-ticket/") return CsrfReply();
         if (Host == "auth.roblox.com" && Path == "/v1/session/refresh") return RefreshReply(Request);
         if (Host == "auth.roblox.com" && Path == "/v1/account/pin/") return Reply(200, "{\"isEnabled\":false,\"unlockedUntil\":null}");
-        if (Host == "www.roblox.com" && Path == "/authentication/signoutfromallsessionsandreauthenticate")
+        if (Host == "auth.roblox.com" && Path == "/v2/logoutfromallsessionsandreauthenticate")
         {
             string Sent = FakeHandler.Values(Request).LastOrDefault();
             return SignOutRenew != null && Sent != null && SignOutRenew.TryGetValue(Sent, out string Next) ? Reply(200, "{}", RenewHeader(Next)) : Reply(200, "{}");
@@ -1171,7 +1171,7 @@ internal static class Runner
         string N3New = NewCookie("N3N");
         Fake.Respond = PassRoute(Request => Reply(404, "{}"), new Dictionary<string, string> { [N3.SecurityToken] = N3New });
         (Took, Posts) = Pass();
-        List<FakeHandler.Seen> SignOuts = To("/authentication/signoutfromallsessionsandreauthenticate");
+        List<FakeHandler.Seen> SignOuts = To("/v2/logoutfromallsessionsandreauthenticate");
         DateTime Until = (DateTime)GetStatic("NotOfferedUntil");
         string L = Logs();
         Check("10f three NotOffered in a row -> the old way for a day", Posts.Count == 3 && Math.Abs((Until - Now.AddDays(1)).TotalMinutes) < 1 && (int)GetStatic("NotOfferedStreak") == 0 && L.Split(" / ").Count(Line => Line.Contains("doesn't offer the sign-in refresh")) == 1,
@@ -1188,7 +1188,7 @@ internal static class Runner
         N2.LastAttemptedRefresh = DateTime.Now; // only NO1 due
         Fake.Respond = PassRoute(Refreshing(Request => Reply(200, "{}")));
         (Took, Posts) = Pass();
-        Check("10f after the day: the refresh is used again", Posts.Count == 1 && Who(Posts[0], NO) == "NO1" && To("signoutfromallsessionsandreauthenticate").Count == 0, $"refresh POSTs from [{string.Join(", ", Posts.Select(Each => Who(Each, NO)))}]");
+        Check("10f after the day: the refresh is used again", Posts.Count == 1 && Who(Posts[0], NO) == "NO1" && To("logoutfromallsessionsandreauthenticate").Count == 0, $"refresh POSTs from [{string.Join(", ", Posts.Select(Each => Who(Each, NO)))}]");
         Logs();
 
         // g) the streak: a non-NotOffered answer resets it; two in a row don't switch
@@ -1205,7 +1205,7 @@ internal static class Runner
         SetHook("NotOfferedStreak", 1);
         Fake.Respond = PassRoute(Request => Reply(404, "{}"));
         Pass();
-        Check("10g streak 1 + NotOffered -> streak 2, no switch, no sign-out", (int)GetStatic("NotOfferedStreak") == 2 && (DateTime)GetStatic("NotOfferedUntil") == DateTime.MinValue && To("signoutfromallsessionsandreauthenticate").Count == 0, $"streak={GetStatic("NotOfferedStreak")}, sign-outs={To("signoutfromallsessionsandreauthenticate").Count}");
+        Check("10g streak 1 + NotOffered -> streak 2, no switch, no sign-out", (int)GetStatic("NotOfferedStreak") == 2 && (DateTime)GetStatic("NotOfferedUntil") == DateTime.MinValue && To("logoutfromallsessionsandreauthenticate").Count == 0, $"streak={GetStatic("NotOfferedStreak")}, sign-outs={To("logoutfromallsessionsandreauthenticate").Count}");
         SetHook("NotOfferedStreak", 2);
         Backoffs.Clear(); // the hour the "not offered" account waits
         Fake.Respond = PassRoute(Request => Reply(500, "{}"));

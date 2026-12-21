@@ -694,7 +694,6 @@ namespace RBX_Alt_Manager
                         builder.AppendLine($"Account Age: {(AccountAge >= 0 ? $"{AccountAge:F1}" : "UNKNOWN")}");
                         builder.AppendLine($"Email Status: {await Account.GetEmailJSON()}");
                         builder.AppendLine($"User Info: {UserInfo}");
-                        builder.AppendLine($"Other: {await Account.GetMobileInfo()}");
                         builder.AppendLine($"Fields: {JsonConvert.SerializeObject(Account.Fields)}");
 
                         string FileName = Path.Combine(Folder, Account.Username + ".txt");
