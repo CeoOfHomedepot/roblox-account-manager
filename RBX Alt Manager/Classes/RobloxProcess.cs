@@ -16,6 +16,10 @@ namespace RBX_Alt_Manager.Classes
         private int LogFileRetries = 0;
         public FileInfo LogFile;
         private FileStream LogStream;
+        private StreamReader LogReader; // reads on from where it stopped, a line at a time, so a long log never has to fit in memory at once
+        private readonly object Reading = new object(); // the 250 ms read timer can fire again while a slow read is still going
+        private bool Killed;
+        private int Exited; // the exit tick can run twice when the 500 ms timer fires while the last one waits on a long read
         private long LastPosition = 0;
         private long CurrentDataModel;
         private bool IsDMPaused;
@@ -42,6 +46,8 @@ namespace RBX_Alt_Manager.Classes
             { "ReturnToApp2", @"\[FLog::SingleSurfaceApp\] returnToLuaApp: \.\.\. App has been initialized, returning from game\." }
         }.ToDictionary(Pattern => Pattern.Key, Pattern => new Regex(Pattern.Value));
 
+        private static readonly Regex LogFileLine = new Regex(@"\w+: File.+(\w+:.+\\logs\\)([\d+.]+_\w+_Player_\w+_last.log)");
+
         public RobloxProcess(Process process)
         {
             Program.Logger.Info($"New RobloxProcess created for {process.Id}");
@@ -57,23 +63,37 @@ namespace RBX_Alt_Manager.Classes
             WaitForExitTimer = new System.Timers.Timer(500);
             WaitForExitTimer.Elapsed += (s, e) =>
             {
-                if (AccountManager.Watcher.Get<bool>("ExitIfNoConnection") && AccountManager.Watcher.Get<double>("NoConnectionTimeout") is double Timeout && Timeout > 0 && !IsConnected && (DateTime.Now - DisconnectedTime).TotalSeconds is double Seconds && Seconds > Timeout)
-                    KillProcess($"Lost connection for more than {Seconds} second(s)");
-
                 try
                 {
+                    // Inside the try: an error here used to stop the exit check below from ever running, so the client was neither closed nor let go.
+                    // Only once its log was found: without it, whether the client is connected is not known (that error is why such clients were never closed).
+                    if (!Killed && LogStream != null && AccountManager.Watcher.Get<bool>("ExitIfNoConnection") && AccountManager.Watcher.Get<double>("NoConnectionTimeout") is double Timeout && Timeout > 0 && !IsConnected && (DateTime.Now - DisconnectedTime).TotalSeconds is double Seconds && Seconds > Timeout)
+                        KillProcess($"Lost connection for more than {Seconds} second(s)");
+
                     if (!RbxProcess.HasExited && !Program.Closed)
                         return;
+
+                    if (System.Threading.Interlocked.Exchange(ref Exited, 1) == 1) return;
 
                     Program.Logger.Info($"{RbxProcess.Id} has exited");
 
                     RobloxWatcher.LogFileRead -= ReadLogFile;
 
-                    RobloxWatcher.Instances.Remove(this);
-                    RobloxWatcher.Seen.Remove(RbxProcess.Id);
+                    lock (RobloxWatcher.Sync)
+                    {
+                        RobloxWatcher.Instances.Remove(this);
+                        RobloxWatcher.Seen.Remove(RbxProcess.Id);
+                    }
 
-                    LogStream?.Dispose();
                     WaitForExitTimer?.Dispose();
+
+                    lock (Reading)
+                    {
+                        StreamDisposed = true;
+                        LogStream?.Dispose();
+                    }
+
+                    RbxProcess.Dispose();
                 }
                 catch (Exception x) { Program.Logger.Error($"WaitForExit Error: {x}"); }
             };
@@ -82,26 +102,19 @@ namespace RBX_Alt_Manager.Classes
 
         private void ReadLogFile(object s, EventArgs e)
         {
-            if (StreamDisposed || LogStream == null || !LogStream.CanRead) return;
+            if (StreamDisposed || LogStream == null) return;
+            if (!System.Threading.Monitor.TryEnter(Reading)) return; // the last read is still going; the next tick picks up the rest
 
             try
             {
-                if (LogStream.Length > LastPosition)
+                if (!StreamDisposed && LogStream.CanRead && LogStream.Length > LastPosition)
                 {
-                    int Length = (int)(LogStream.Length - LastPosition);
+                    LogReader ??= new StreamReader(LogStream, new UTF8Encoding(false), false, 4096, true);
 
-                    if (Length == 0 || Length > LogStream.Length) return;
+                    string Line;
 
-                    LogStream.Seek(-Length, SeekOrigin.End);
-                    byte[] Bytes = new byte[Length];
-                    LogStream.Read(Bytes, 0, Length);
-                    string String = Encoding.Default.GetString(Bytes);
-
-                    string[] Lines = String.Split('\n');
-
-                    for (int i = 0; i < Lines.Length; i++)
+                    for (int i = 0; (Line = LogReader.ReadLine()) != null; i++)
                     {
-                        string Line = Lines[i];
 
                         if (JoiningGame.IsMatch(Line))
                         {
@@ -179,20 +192,30 @@ namespace RBX_Alt_Manager.Classes
                         LastLine = Line;
                     }
 
-                    LastPosition = LogStream.Length;
+                    LastPosition = LogStream.Position; // the reader has read to the end of what Roblox has written so far
+
+                    // As before: each read started with no previous line (the old split left an empty one after the last line break),
+                    // so the beta-menu check below only compares lines that arrived together. Keeps "Exit on beta" closing what it did.
+                    LastLine = string.Empty;
                 }
             }
             catch (Exception x) { Program.Logger.Error($"An error occured while trying to read LogFile of {RbxProcess.Id}: {x}"); }
+            finally { System.Threading.Monitor.Exit(Reading); }
         }
 
         private bool KillProcess(string Reason)
         {
             if (!(RobloxWatcher.IgnoreExistingProcesses || (!RobloxWatcher.IgnoreExistingProcesses && LastPosition > 0))) return false;
 
+            if (Killed) return true; // once is enough: the exit check lets go of everything when the process is gone
+            Killed = true;
+
             Program.Logger.Info($"Attempting to kill process {RbxProcess.Id}, reason: {Reason}");
             StreamDisposed = true;
 
-            LogStream.Dispose();
+            if (System.Threading.Monitor.IsEntered(Reading)) LogStream?.Dispose(); // from a log read: the stream is ours to close
+            else lock (Reading) LogStream?.Dispose();
+
             RobloxBackground.CloseClient(RbxProcess); // Roblox's background process is only sent back to the tray (see there)
 
             return true;
@@ -217,14 +240,25 @@ namespace RBX_Alt_Manager.Classes
                 Arguments = "-p " + RbxProcess.Id
             };
 
-            Process HandleProc = Process.Start(handle);
+            Match LogMatch = Match.Empty;
 
-            HandleProc.WaitForExit(6000);
+            // Its output is read as it comes, a line at a time, and it stops at the log: Handle lists every file Roblox has open,
+            // often hundreds of KB, which used to be read into one string after waiting the full 6 seconds for Handle to finish.
+            using (Process HandleProc = Process.Start(handle))
+            using (System.Threading.CancellationTokenSource Limit = new System.Threading.CancellationTokenSource(6000))
+            using (Limit.Token.Register(() => { try { HandleProc.Kill(true); } catch { } })) // a read already waiting does not see the token; ending Handle closes its output
+            {
+                try
+                {
+                    string Line;
 
-            StreamReader reader = HandleProc.StandardOutput;
-            string output = reader.ReadToEnd();
+                    while ((Line = await HandleProc.StandardOutput.ReadLineAsync(Limit.Token)) != null)
+                        if ((LogMatch = LogFileLine.Match(Line)).Success) break;
+                }
+                catch (OperationCanceledException) { }
 
-            Match LogMatch = Regex.Match(output, @"\w+: File.+(\w+:.+\\logs\\)([\d+.]+_\w+_Player_\w+_last.log)");
+                try { if (!HandleProc.HasExited) HandleProc.Kill(true); } catch { } // stopped reading early: it would wait to write the rest
+            }
 
             if (LogMatch.Success && LogMatch.Groups.Count == 3)
             {

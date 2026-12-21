@@ -40,15 +40,18 @@ namespace RBX_Alt_Manager.Classes
         {
             try
             {
-                byte[] Expected = Properties.Resources.handle;
-
-                HandleHash ??= LocalFiles.Sha256Of(Expected);
+                // Hashed and copied straight from the executable: the 760 KB program is not loaded into memory for every look for a log
+                if (HandleHash == null)
+                    using (Stream Built = Properties.Resources.OpenHandle())
+                        HandleHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Built));
 
                 if (File.Exists(HandlePath) && LocalFiles.Sha256Of(HandlePath) == HandleHash) return true;
 
                 if (File.Exists(HandlePath)) Program.Logger.Warn($"{HandlePath} was not the Handle built into the app; writing it again");
 
-                File.WriteAllBytes(HandlePath, Expected);
+                using (Stream Built = Properties.Resources.OpenHandle())
+                using (FileStream Written = new FileStream(HandlePath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    Built.CopyTo(Written);
 
                 return LocalFiles.Sha256Of(HandlePath) == HandleHash;
             }
@@ -60,6 +63,8 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
+        // Added to by the process check and removed from by each RobloxProcess's own exit timer, on other threads: both under Sync
+        internal static readonly object Sync = new object();
         public static HashSet<int> Seen = new HashSet<int>();
         public static List<RobloxProcess> Instances = new List<RobloxProcess>();
         public static bool VerifyDataModel = true;
@@ -139,15 +144,21 @@ namespace RBX_Alt_Manager.Classes
                             catch { }
                     }
 
-                    if (Seen.Contains(process.Id)) continue;
+                    lock (Sync)
+                        if (Seen.Contains(process.Id)) continue;
 
                     try
                     {
                         if (process.HasExited) continue; // Will throw an exception if we have no access, wrapped in a try-catch to ignore Roblox's second process which is ran with elevated permissions
 
-                        Instances.Add(new RobloxProcess(process));
+                        RobloxProcess Watched = new RobloxProcess(process);
                         Kept = true;
-                        Seen.Add(process.Id);
+
+                        lock (Sync)
+                        {
+                            Instances.Add(Watched);
+                            Seen.Add(process.Id);
+                        }
                     }
                     catch (Exception x) { Program.Logger.Error($"Access to Process {process.Id} denied! This may be due to roblox being ran as admin or roblox's second process(This message can be ignored): {x.Message}"); }
                 }
