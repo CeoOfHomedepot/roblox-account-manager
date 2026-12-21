@@ -171,7 +171,9 @@ namespace RBX_Alt_Manager.Classes
         {
             while (!Stopping)
             {
-                WakeUp.WaitOne(1000);
+                // Off, with no script connected to tell: each pass then only checks that, so it looks every 5 seconds instead of
+                // every second. Turning anti-AFK on (or stopping) wakes it at once.
+                WakeUp.WaitOne(!enabled && Nexus.NexusServer.ContextList.IsEmpty ? 5000 : 1000);
 
                 if (Stopping) break;
 

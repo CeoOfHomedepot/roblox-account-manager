@@ -35,6 +35,22 @@ namespace RBX_Alt_Manager.Classes
     public static class PerformanceManager
     {
         private const int TickMs = 1500;
+
+        /// <summary>
+        /// How often it looks while no Roblox client is open and the Performance page is closed: a pass then only finds
+        /// nothing, so waking every 1.5 seconds was wasted. A launch (and anything else that calls Wake) goes back to
+        /// TickMs for a while, so a new client is still seen at once.
+        /// </summary>
+        private const int QuietTickMs = 5000;
+
+        /// <summary>How long after a Wake the quick pace is kept even with nothing open (a launched client takes a few seconds to appear).</summary>
+        private const long QuickAfterWakeMs = 60_000;
+
+        private static int Period = TickMs;
+        private static long QuickUntil; // Environment.TickCount64
+
+        /// <summary>Wake and SetPace change the pace under this, so one can't undo the other's Timer.Change. Taken before Sync, never inside it.</summary>
+        private static readonly object PaceSync = new object();
         private const int MinSecondsBetweenRestarts = 300;
         private const int MinUptimeBeforeRestart = 120;
 
@@ -176,7 +192,35 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Runs a pass now instead of waiting for the next one. The Performance page calls this when it opens so PIDs show up straight away.</summary>
         public static void Wake()
         {
-            try { TickTimer?.Change(0, TickMs); } catch (ObjectDisposedException) { }
+            lock (PaceSync)
+            {
+                QuickUntil = Environment.TickCount64 + QuickAfterWakeMs;
+                Period = TickMs;
+
+                try { TickTimer?.Change(0, TickMs); } catch (ObjectDisposedException) { }
+            }
+        }
+
+        /// <summary>After a pass: the quiet pace while nothing is open, the quick one otherwise.</summary>
+        private static void SetPace()
+        {
+            lock (PaceSync)
+            {
+                bool Quiet;
+
+                // Roblox's idle background process doesn't count as open: it can stay for hours with nothing to do. One the
+                // manager has limited or muted does, so those are put back promptly.
+                lock (Sync) Quiet = !Stopped && !UiOpen && Environment.TickCount64 >= QuickUntil
+                    && !Instances.Values.Any(Running => Running.GameClient || Running.AppliedSignature != null || Running.Muted);
+
+                int Wanted = Quiet ? QuietTickMs : TickMs;
+
+                if (Period == Wanted) return;
+
+                Period = Wanted;
+
+                try { TickTimer?.Change(Wanted, Wanted); } catch (ObjectDisposedException) { }
+            }
         }
 
         /// <summary>Takes every limit off again. Called when the manager closes.</summary>
@@ -381,7 +425,12 @@ namespace RBX_Alt_Manager.Classes
                 Scanned = true;
             }
             catch (Exception x) { Program.Logger.Error($"Performance Mode pass failed: {x}"); }
-            finally { Volatile.Write(ref Busy, 0); }
+            finally
+            {
+                Volatile.Write(ref Busy, 0);
+
+                if (!Stopped) SetPace();
+            }
 
             if (Scanned)
                 try { Updated?.Invoke(); } catch (Exception x) { Program.Logger.Error($"Performance Mode update handler failed: {x.Message}"); }

@@ -901,6 +901,8 @@ namespace RBX_Alt_Manager
 
                         Step("start Roblox");
 
+                        PerformanceManager.Wake(); // its quick pace, so the new client is limited (and named) as soon as it appears
+
                         // The roblox-player: link is handled by RobloxPlayerBeta.exe itself, so the process started here is
                         // usually the game, which runs until it is closed. Waiting for it to exit held up every other
                         // account, whatever the join delay was. The next account (with "wait for Roblox" joining) may go
