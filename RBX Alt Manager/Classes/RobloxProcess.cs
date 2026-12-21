@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -27,7 +28,11 @@ namespace RBX_Alt_Manager.Classes
         const string TimestampRegex = @"[\d+\-]+T[\d+:]+\.\w+Z,[\d.+]+,\w+,\d+[\s+]?";
 
         // Built in, not downloaded: the app used to replace these at every start with a list from the original author's GitHub
-        private static readonly Dictionary<string, string> Matches = new Dictionary<string, string>{
+        // Built once and kept, instead of being looked up in Regex's small shared cache for every log line read.
+        private static readonly Regex JoiningGame = new Regex($@"^{TimestampRegex}\[FLog::Output\] ! Joining game '[\w+\-]{{36}}' place \d+ at [\d+\.]+");
+        private static readonly Regex SendingDisconnect = new Regex($@"^{TimestampRegex}\[FLog::Network\] Sending disconnect with reason: (\d+)");
+
+        private static readonly Dictionary<string, Regex> Matches = new Dictionary<string, string>{
             { "DataModelInit", @"\[FLog::UGCGameController\] UGCGameController, initialized DataModel\((\w+)\)" },
             { "DataModelInit2", @"\[FLog::SurfaceController\] SurfaceController\[_:1\]::start dataModel\((\w+)\)" },
             { "DataModelStop", @"\[FLog::UGCGameController\] UGCGameController::leave \(blocking:\d+\) dataModel\((\w+)\)" },
@@ -35,7 +40,7 @@ namespace RBX_Alt_Manager.Classes
             { "DataModelPause", @"\[FLog::SurfaceController\] SurfaceController\[_:1\]::pause dataModel\((\w+)\), view\(\w+\), destroyView:\d+\." },
             { "ReturnToApp1", @"\[FLog::SingleSurfaceApp\] returnToLuaApp: \.\.\. App not yet initialized, returning from game\." },
             { "ReturnToApp2", @"\[FLog::SingleSurfaceApp\] returnToLuaApp: \.\.\. App has been initialized, returning from game\." }
-        };
+        }.ToDictionary(Pattern => Pattern.Key, Pattern => new Regex(Pattern.Value));
 
         public RobloxProcess(Process process)
         {
@@ -98,14 +103,14 @@ namespace RBX_Alt_Manager.Classes
                     {
                         string Line = Lines[i];
 
-                        if (Regex.IsMatch(Line, $@"^{TimestampRegex}\[FLog::Output\] ! Joining game '[\w+\-]{{36}}' place \d+ at [\d+\.]+"))
+                        if (JoiningGame.IsMatch(Line))
                         {
                             IsConnected = true;
 
                             continue;
                         }
 
-                        if (Regex.IsMatch(Line, $@"^{TimestampRegex}\[FLog::Network\] Sending disconnect with reason: (\d+)"))
+                        if (SendingDisconnect.IsMatch(Line))
                         {
                             IsConnected = false;
                             DisconnectedTime = DateTime.Now;
@@ -113,10 +118,10 @@ namespace RBX_Alt_Manager.Classes
                             continue;
                         }
 
-                        Match DMI = Regex.Match(Line, Matches["DataModelInit"]);
+                        Match DMI = Matches["DataModelInit"].Match(Line);
 
                         if (!DMI.Success || DMI.Groups.Count != 2)
-                            DMI = Regex.Match(Line, Matches["DataModelInit2"]);
+                            DMI = Matches["DataModelInit2"].Match(Line);
 
                         if (CurrentDataModel <= 0 && DMI.Success && DMI.Groups.Count == 2 && long.TryParse(DMI.Groups[1].Value, System.Globalization.NumberStyles.HexNumber, null, out CurrentDataModel))
                         {
@@ -129,7 +134,7 @@ namespace RBX_Alt_Manager.Classes
 
                         long MatchedDataModel = -2;
 
-                        Match PDM = Regex.Match(Line, Matches["DataModelPause"]);
+                        Match PDM = Matches["DataModelPause"].Match(Line);
 
                         if (PDM.Success && PDM.Groups.Count == 2 && long.TryParse(PDM.Groups[1].Value, System.Globalization.NumberStyles.HexNumber, null, out MatchedDataModel) && MatchedDataModel == CurrentDataModel)
                         {
@@ -138,8 +143,8 @@ namespace RBX_Alt_Manager.Classes
                             continue;
                         }
 
-                        Match RTA1 = Regex.Match(Line, Matches["ReturnToApp1"]);
-                        Match RTA2 = Regex.Match(Line, Matches["ReturnToApp2"]);
+                        Match RTA1 = Matches["ReturnToApp1"].Match(Line);
+                        Match RTA2 = Matches["ReturnToApp2"].Match(Line);
 
                         if (RTA1.Success || RTA2.Success)
                         {
@@ -150,7 +155,7 @@ namespace RBX_Alt_Manager.Classes
 
                             if (RobloxWatcher.VerifyDataModel && !string.IsNullOrEmpty(LastLine))
                             {
-                                Match DMS = Regex.Match(LastLine, Matches["DataModelStop"]);
+                                Match DMS = Matches["DataModelStop"].Match(LastLine);
 
                                 if (IsDMPaused || (DMS.Success && DMS.Groups.Count == 2 && long.TryParse(DMS.Groups[1].Value, System.Globalization.NumberStyles.HexNumber, null, out MatchedDataModel) && MatchedDataModel == CurrentDataModel))
                                 {
@@ -168,7 +173,7 @@ namespace RBX_Alt_Manager.Classes
                             }
                         }
 
-                        if (RobloxWatcher.VerifyDataModel && IsDMPaused && Regex.IsMatch(Line, Matches["DataModelStop2"]))
+                        if (RobloxWatcher.VerifyDataModel && IsDMPaused && Matches["DataModelStop2"].IsMatch(Line))
                             CurrentDataModel = -1;
 
                         LastLine = Line;

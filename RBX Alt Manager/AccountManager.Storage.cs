@@ -250,6 +250,21 @@ namespace RBX_Alt_Manager
             }
         }
 
+        /// <summary>A hash of the accounts as last written, so a save with nothing changed skips the encrypt and the disk write.</summary>
+        private static byte[] LastWrittenHash;
+        private static bool LastWrittenEncrypted;
+
+        /// <summary>The accounts as UTF-8 JSON, written straight to bytes: the same text JsonConvert.SerializeObject gave, without a string copy first.</summary>
+        private static byte[] SerializeAccounts(Account[] Snapshot)
+        {
+            using MemoryStream Buffer = new MemoryStream();
+
+            using (StreamWriter Writer = new StreamWriter(Buffer, new UTF8Encoding(false), 16384, leaveOpen: true))
+                JsonSerializer.CreateDefault().Serialize(Writer, Snapshot);
+
+            return Buffer.ToArray();
+        }
+
         private static void WriteAccounts()
         {
             if (SavingBlocked)
@@ -260,24 +275,30 @@ namespace RBX_Alt_Manager
 
             lock (saveLock)
             {
-                string SaveData = null;
+                byte[] SaveData = null;
 
                 for (int Attempt = 0; SaveData == null; Attempt++) // the list can be edited by the UI while we serialize; just take another snapshot
-                    try { SaveData = JsonConvert.SerializeObject(AccountsList.ToArray()); }
+                    try { SaveData = SerializeAccounts(AccountsList.ToArray()); }
                     catch (Exception x) when ((x is InvalidOperationException || x is ArgumentException) && Attempt < 5) { Thread.Sleep(15); }
 
-                byte[] Output;
-
                 bool Encrypt = !File.Exists(NoEncryptionMarker);
+
+                byte[] Hash = SHA256.HashData(SaveData);
+                FileInfo Current = new FileInfo(SaveFilePath);
+
+                // Nothing changed since the last write (launches, token fetches and refreshes ask for saves that often change nothing)
+                if (!RefreshBackup && LastWrittenHash != null && Current.Exists && Current.Length > 0 && Hash.AsSpan().SequenceEqual(LastWrittenHash) && Encrypt == LastWrittenEncrypted)
+                    return;
+
+                byte[] Output;
 
                 // CurrentUser: only this Windows user can decrypt it (LocalMachine, used before, let every user of the PC do so).
                 // Files saved the old way still load: Unprotect reads both.
                 if (Encrypt)
-                    Output = ProtectedData.Protect(Encoding.UTF8.GetBytes(SaveData), Entropy, DataProtectionScope.CurrentUser);
+                    Output = ProtectedData.Protect(SaveData, Entropy, DataProtectionScope.CurrentUser);
                 else
-                    Output = Encoding.UTF8.GetBytes(SaveData);
+                    Output = SaveData;
 
-                FileInfo Current = new FileInfo(SaveFilePath);
                 FileInfo Backup = new FileInfo($"{SaveFilePath}.backup");
 
                 if (RefreshBackup)
@@ -300,6 +321,9 @@ namespace RBX_Alt_Manager
                 WriteRestricted(TempPath, Output);
 
                 File.Move(TempPath, SaveFilePath, true); // the moved file keeps the temporary file's owner-only permissions
+
+                LastWrittenHash = Hash;
+                LastWrittenEncrypted = Encrypt;
             }
         }
 

@@ -37,6 +37,10 @@ namespace RBX_Alt_Manager.UI
         public static void SetAccount(DependencyObject Target, Account Value) => Target.SetValue(AccountProperty, Value);
 
         private static readonly Dictionary<long, Brush> Pictures = new Dictionary<long, Brush>();
+        private static readonly Queue<long> PictureOrder = new Queue<long>(); // oldest first, so a full cache lets go of the oldest quarter only
+
+        /// <summary>The headshot sizes Roblox makes, smallest first. A card asks for the smallest that is at least as big as it draws.</summary>
+        private static readonly int[] HeadshotSizes = { 48, 60, 75, 100, 110, 150, 180 };
         private static readonly Dictionary<long, List<WeakReference<Shape>>> Waiting = new Dictionary<long, List<WeakReference<Shape>>>();
         private static readonly Dictionary<long, DateTime> Failed = new Dictionary<long, DateTime>();
         private static readonly HashSet<long> WantedPictures = new HashSet<long>(), WantedNames = new HashSet<long>(), NamesAsked = new HashSet<long>();
@@ -112,9 +116,15 @@ namespace RBX_Alt_Manager.UI
 
             Dictionary<long, string> Links = new Dictionary<long, string>();
 
+            int Pixels = (int)Math.Ceiling(DrawnSize * Scale);
+            int Asked = HeadshotSizes.FirstOrDefault(Size => Size >= Pixels);
+
+            if (Asked == 0) Asked = HeadshotSizes[HeadshotSizes.Length - 1];
+
             try
             {
-                var Found = await Thumbnails.GetUrls(Thumbnails.Headshots, Users);
+                // 150x150 used to be asked for every card, about four times the pixels a 52-pixel card needs at normal scaling.
+                var Found = await Thumbnails.GetUrls(Thumbnails.Headshots, Users, $"{Asked}x{Asked}");
 
                 if (Found.Urls != null) Links = Found.Urls;
                 else Program.Logger.Error($"Failed to look up avatar headshots: {Found.Error}");
@@ -123,8 +133,6 @@ namespace RBX_Alt_Manager.UI
             {
                 Program.Logger.Error($"Failed to look up avatar headshots: {x.Message}");
             }
-
-            int Pixels = (int)Math.Ceiling(DrawnSize * Scale);
 
             await Task.WhenAll(Users.Select(User => LoadPicture(User, Links.TryGetValue(User, out string Link) ? Link : null, Pixels)));
         }
@@ -152,7 +160,12 @@ namespace RBX_Alt_Manager.UI
 
             if (Picture == null) { Failed[User] = DateTime.UtcNow; return; } // asked again when a card for it next comes into view, after a pause
 
-            if (Pictures.Count >= MostPictures) Pictures.Clear(); // the cards on screen keep theirs; the rest are fetched again if they come back
+            // Full: the oldest quarter goes (the cards on screen keep theirs). Clearing everything made scrolling back fetch it all again.
+            if (Pictures.Count >= MostPictures)
+                while (Pictures.Count > MostPictures * 3 / 4 && PictureOrder.Count > 0)
+                    Pictures.Remove(PictureOrder.Dequeue());
+
+            if (!Pictures.ContainsKey(User)) PictureOrder.Enqueue(User);
 
             Pictures[User] = Picture;
             Failed.Remove(User);

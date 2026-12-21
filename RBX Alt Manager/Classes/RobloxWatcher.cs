@@ -93,57 +93,64 @@ namespace RBX_Alt_Manager.Classes
 
             foreach (var process in Process.GetProcessesByName(RobloxClients.ProcessName)) // not RobloxClients.Open: a new one is kept in Instances
             {
-                if (process.MainWindowHandle == Focused) continue; // Entirely ignore focused windows
-
-                void Kill(string Reason) { Program.Logger.Info($"Attempting to kill process {process.Id}, reason: {Reason}"); try { RobloxBackground.CloseClient(process); } catch { } }
-
-                string CommandLine = process.GetCommandLine();
-
-                // This ignores the second roblox process which would cause 268 (Unexpected client behavior) kicks if it were closed,
-                // and anything that was not launched with a login ticket and a place to join.
-                // Roblox's idle background process is not a client either; one a launch was handed to is.
-                if (!RobloxBackground.IsGameClient(process.Id, CommandLine)) continue;
+                bool Kept = false; // only a process handed to a RobloxProcess is kept; the others used to wait for the finalizer to close their handles
 
                 try
                 {
-                    if ((DateTime.Now - (RobloxBackground.AdoptedAt(process.Id) ?? process.StartTime)).TotalSeconds > 30) // Roblox shouldn't take that long to startup, right? Surely nobody will be using a potato with these settings. (A background process started long before its game.)
+                    if (process.MainWindowHandle == Focused) continue; // Entirely ignore focused windows
+
+                    void Kill(string Reason) { Program.Logger.Info($"Attempting to kill process {process.Id}, reason: {Reason}"); try { RobloxBackground.CloseClient(process); } catch { } }
+
+                    string CommandLine = process.GetCommandLine();
+
+                    // This ignores the second roblox process which would cause 268 (Unexpected client behavior) kicks if it were closed,
+                    // and anything that was not launched with a login ticket and a place to join.
+                    // Roblox's idle background process is not a client either; one a launch was handed to is.
+                    if (!RobloxBackground.IsGameClient(process.Id, CommandLine)) continue;
+
+                    try
                     {
-                        if (CloseIfMemoryLow)
+                        if ((DateTime.Now - (RobloxBackground.AdoptedAt(process.Id) ?? process.StartTime)).TotalSeconds > 30) // Roblox shouldn't take that long to startup, right? Surely nobody will be using a potato with these settings. (A background process started long before its game.)
                         {
-                            // Performance Mode empties a limited client's working set on purpose every so often, so for those
-                            // the most it filled back up to in the last minute or so is measured instead (see LimitedPeakMB).
-                            long? LimitedMB = PerformanceManager.LimitedPeakMB(process.Id, out bool CanTell);
-                            long MemoryMB = LimitedMB ?? process.WorkingSet64 / 1024 / 1024;
+                            if (CloseIfMemoryLow)
+                            {
+                                // Performance Mode empties a limited client's working set on purpose every so often, so for those
+                                // the most it filled back up to in the last minute or so is measured instead (see LimitedPeakMB).
+                                long? LimitedMB = PerformanceManager.LimitedPeakMB(process.Id, out bool CanTell);
+                                long MemoryMB = LimitedMB ?? process.WorkingSet64 / 1024 / 1024;
 
-                            if (CanTell && MemoryMB < MemoryLowValue)
-                                Kill($"Low Memory ({MemoryMB}{(LimitedMB.HasValue ? " MB at most in the last minute, under Performance Mode" : "")} < {MemoryLowValue})");
+                                if (CanTell && MemoryMB < MemoryLowValue)
+                                    Kill($"Low Memory ({MemoryMB}{(LimitedMB.HasValue ? " MB at most in the last minute, under Performance Mode" : "")} < {MemoryLowValue})");
+                            }
+
+                            if (CloseIfWindowTitle && process.MainWindowTitle != ExpectedWindowTitle && !WindowNames.IsOurs(process.MainWindowHandle, process.MainWindowTitle)) // a title the manager set itself is not "wrong"
+                                Kill($"Window Title isn't {ExpectedWindowTitle}, got {process.MainWindowTitle}");
                         }
-
-                        if (CloseIfWindowTitle && process.MainWindowTitle != ExpectedWindowTitle && !WindowNames.IsOurs(process.MainWindowHandle, process.MainWindowTitle)) // a title the manager set itself is not "wrong"
-                            Kill($"Window Title isn't {ExpectedWindowTitle}, got {process.MainWindowTitle}");
                     }
+                    catch (Exception x) { Program.Logger.Error($"Error with checking for Memory & Window Title: {x.Message}\n{x.StackTrace}"); }
+
+                    if (RememberWindowPositions && (DateTime.Now - process.StartTime).TotalSeconds > 30)
+                    {
+                        string TrackerID = RobloxBackground.TrackerOf(process.Id, CommandLine) ?? string.Empty;
+
+                        if (TrackerID.Length > 0 && AccountManager.AccountsList.FirstOrDefault(Account => Account.BrowserTrackerID == TrackerID) is Account account)
+                            try { RememberPosition(account, process.MainWindowHandle); }
+                            catch { }
+                    }
+
+                    if (Seen.Contains(process.Id)) continue;
+
+                    try
+                    {
+                        if (process.HasExited) continue; // Will throw an exception if we have no access, wrapped in a try-catch to ignore Roblox's second process which is ran with elevated permissions
+
+                        Instances.Add(new RobloxProcess(process));
+                        Kept = true;
+                        Seen.Add(process.Id);
+                    }
+                    catch (Exception x) { Program.Logger.Error($"Access to Process {process.Id} denied! This may be due to roblox being ran as admin or roblox's second process(This message can be ignored): {x.Message}"); }
                 }
-                catch (Exception x) { Program.Logger.Error($"Error with checking for Memory & Window Title: {x.Message}\n{x.StackTrace}"); }
-
-                if (RememberWindowPositions && (DateTime.Now - process.StartTime).TotalSeconds > 30)
-                {
-                    string TrackerID = RobloxBackground.TrackerOf(process.Id, CommandLine) ?? string.Empty;
-
-                    if (TrackerID.Length > 0 && AccountManager.AccountsList.FirstOrDefault(Account => Account.BrowserTrackerID == TrackerID) is Account account)
-                        try { RememberPosition(account, process.MainWindowHandle); }
-                        catch { }
-                }
-
-                if (Seen.Contains(process.Id)) continue;
-
-                try
-                {
-                    if (process.HasExited) continue; // Will throw an exception if we have no access, wrapped in a try-catch to ignore Roblox's second process which is ran with elevated permissions
-
-                    Instances.Add(new RobloxProcess(process));
-                    Seen.Add(process.Id);
-                }
-                catch (Exception x) { Program.Logger.Error($"Access to Process {process.Id} denied! This may be due to roblox being ran as admin or roblox's second process(This message can be ignored): {x.Message}"); }
+                finally { if (!Kept) process.Dispose(); }
             }
         }
 
