@@ -113,6 +113,44 @@ public static class Utilities
         finally { CloseHandle(Handle); }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMemoryCountersEx
+    {
+        public uint cb, PageFaultCount;
+        public UIntPtr PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+            QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage;
+    }
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    private static extern bool GetProcessMemoryInfo(IntPtr Process, out ProcessMemoryCountersEx Counters, uint Size);
+
+    /// <summary>
+    /// A process's working set and private (committed) bytes, straight from Windows: the same numbers as
+    /// Process.WorkingSet64 and PrivateMemorySize64. Those two, read from a Process that was refreshed, make .NET list
+    /// every process on the PC again (about 12 ms each time); this asks about the one process (well under 0.1 ms).
+    /// False when Windows will not say.
+    /// </summary>
+    internal static bool ReadMemory(int ProcessId, out long WorkingSet, out long Private)
+    {
+        WorkingSet = Private = 0;
+
+        IntPtr Handle = OpenProcess(ProcessQueryLimitedInformation, false, ProcessId);
+
+        if (Handle == IntPtr.Zero) return false;
+
+        try
+        {
+            if (!GetProcessMemoryInfo(Handle, out ProcessMemoryCountersEx Counters, (uint)Marshal.SizeOf<ProcessMemoryCountersEx>())) return false;
+
+            WorkingSet = (long)Counters.WorkingSetSize.ToUInt64();
+            Private = (long)Counters.PrivateUsage.ToUInt64();
+
+            return true;
+        }
+        catch (Exception x) when (x is EntryPointNotFoundException || x is DllNotFoundException) { return false; }
+        finally { CloseHandle(Handle); }
+    }
+
     private const int ProcessBasicInformation = 0;
 
     /// <summary>

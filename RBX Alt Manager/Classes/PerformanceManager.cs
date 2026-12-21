@@ -598,8 +598,16 @@ namespace RBX_Alt_Manager.Classes
                 Running.LastCpuSample = Now;
             }
 
-            Running.RamMB = Running.Process.WorkingSet64 / 1024 / 1024;
-            Running.CommittedMB = Running.Process.PrivateMemorySize64 / 1024 / 1024;
+            // Asked of the process itself: WorkingSet64 and PrivateMemorySize64 on a refreshed Process listed every process on
+            // the PC again for each client, about 12 ms apiece every 1.5 seconds (nearly all of the manager's CPU with clients open).
+            if (!Utilities.ReadMemory(Running.Pid, out long WorkingSet, out long Private)) // Windows would not answer for it (e.g. a client run as administrator)
+            {
+                WorkingSet = Running.Process.WorkingSet64;
+                Private = Running.Process.PrivateMemorySize64;
+            }
+
+            Running.RamMB = WorkingSet / 1024 / 1024;
+            Running.CommittedMB = Private / 1024 / 1024;
 
             if ((Now - Running.PeakWindowStart).TotalSeconds >= MemoryWindowSeconds) EndMemoryWindow(Running, Now);
 
