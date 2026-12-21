@@ -144,9 +144,10 @@ namespace RBX_Alt_Manager.UI
                 try
                 {
                     Order.Rebuild(ViewSource);
-                    View.Refresh();
+
+                    if (!ShowMatching()) View.Refresh(); // sorted again (a replacement already was)
                 }
-                catch (InvalidOperationException) { QueueRefresh(); } // the list changed on another thread mid-read; go again
+                catch (Exception x) when (x is InvalidOperationException || x is ArgumentException) { QueueRefresh(); } // the list changed on another thread mid-read; go again
 
             DeselectUnseen(); // an account may have been moved into a collapsed group, or to the other tab
             UpdateGroupFilter();
@@ -159,20 +160,37 @@ namespace RBX_Alt_Manager.UI
 
             Order.Rebuild(ViewSource);
 
-            View = new ListCollectionView(ViewSource);
+            // The view shows the page's own list, so it is made once; a new list from the manager only changes what is in it
+            if (View == null)
+            {
+                View = new ListCollectionView(Shown);
 
-            ApplyViewSettings();
+                ApplyGrouping();
 
-            AccountsView.ItemsSource = View;
+                AccountsView.ItemsSource = View;
+            }
+
+            try
+            {
+                if (!ShowMatching()) View.Refresh();
+            }
+            catch (Exception x) when (x is InvalidOperationException || x is ArgumentException) { QueueRefresh(); }
 
             UpdateGroupFilter();
             UpdateSummary();
         }
 
-        private void ApplyViewSettings()
-        {
-            string Search = SearchBox.Text.Trim();
+        // The accounts this tab, group and search show, which the view sorts and groups. Typing in the search, picking a
+        // group or switching tabs only adds and takes away the accounts that changed, so the cards of the others stay as
+        // they are; a filter on the view itself rebuilt every card (and every group) at each keystroke.
+        private readonly ShownAccounts Shown = new ShownAccounts();
 
+        /// <summary>More changes than this at once are made as one replacement: each single one costs the list some work of its own.</summary>
+        private const int MostSingleChanges = 60;
+
+        /// <summary>Groups and sorting: when the view is made, and when groups are switched on or off.</summary>
+        private void ApplyGrouping()
+        {
             using (View.DeferRefresh())
             {
                 View.GroupDescriptions.Clear();
@@ -182,11 +200,78 @@ namespace RBX_Alt_Manager.UI
                 Order.GroupFirst = ShowGroups;
 
                 View.CustomSort = Order;
+            }
+        }
 
-                string Group = GroupShown;
-                bool Hidden = ShowingHidden;
+        /// <summary>The tab, the group picked and the search: which accounts are shown.</summary>
+        private void ApplyViewSettings()
+        {
+            try { ShowMatching(); }
+            catch (Exception x) when (x is InvalidOperationException || x is ArgumentException) { QueueRefresh(); } // the list changed on another thread mid-read; go again
+        }
 
-                View.Filter = Row => HiddenAccounts.IsHidden((Account)Row) == Hidden && (Group == null || GroupOf((Account)Row) == Group) && (Search.Length == 0 || Matches((Account)Row, Search));
+        /// <summary>Brings Shown up to date. True if it was refilled as a whole (which also sorts it again).</summary>
+        private bool ShowMatching()
+        {
+            string Search = SearchBox.Text.Trim();
+            string Group = GroupShown;
+            bool Hidden = ShowingHidden;
+
+            List<Account> Wanted = new List<Account>();
+
+            foreach (Account Row in ViewSource.ToArray()) // a copy: the manager may change the list on another thread
+                if (Row != null && HiddenAccounts.IsHidden(Row) == Hidden && (Group == null || GroupOf(Row) == Group) && (Search.Length == 0 || Matches(Row, Search)))
+                    Wanted.Add(Row);
+
+            HashSet<Account> Want = new HashSet<Account>(Wanted, ReferenceEqualityComparer.Instance);
+            HashSet<Account> Have = new HashSet<Account>(Shown, ReferenceEqualityComparer.Instance);
+
+            int Changes = Shown.Count(Row => !Want.Contains(Row)) + Wanted.Count(Row => !Have.Contains(Row));
+
+            if (Changes == 0) return false;
+
+            // Many changes, an account listed twice, or a column sort (a sorted value may have changed since, which only a
+            // full sort puts right): all of it again, as before
+            if (Changes > MostSingleChanges || Want.Count != Wanted.Count || Order.Column != null) { Shown.ReplaceAll(Wanted); return true; }
+
+            bool LostSelected = false;
+
+            DeselectingUnseen = true; // one selection update at the end, not one for each account taken away
+
+            try
+            {
+                for (int i = Shown.Count - 1; i >= 0; i--)
+                    if (!Want.Contains(Shown[i]))
+                    {
+                        LostSelected |= AccountsView.SelectedItems.Contains(Shown[i]);
+
+                        Shown.RemoveAt(i);
+                    }
+            }
+            finally { DeselectingUnseen = false; }
+
+            foreach (Account Row in Wanted)
+                if (!Have.Contains(Row)) Shown.Add(Row); // the view puts it in its place in the order
+
+            if (LostSelected) AccountsView_SelectionChanged(AccountsView, null);
+
+            return false;
+        }
+
+        /// <summary>An ObservableCollection that can also be refilled with one notice instead of one for each account.</summary>
+        private sealed class ShownAccounts : System.Collections.ObjectModel.ObservableCollection<Account>
+        {
+            public void ReplaceAll(List<Account> With)
+            {
+                CheckReentrancy();
+
+                Items.Clear();
+
+                foreach (Account Row in With) Items.Add(Row);
+
+                OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+                OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+                OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
             }
         }
 
@@ -1479,6 +1564,7 @@ namespace RBX_Alt_Manager.UI
             AccountManager.General.Set("ShowGroups", ShowGroups ? "true" : "false");
             AccountManager.SaveSettings();
 
+            ApplyGrouping();
             ApplyViewSettings();
             DeselectUnseen(); // groups that were collapsed before are collapsed again
         }
