@@ -28,7 +28,7 @@ namespace RBX_Alt_Manager.UI
     public static class AccountAvatars
     {
         private const int DrawnSize = 52;      // how large a card draws the headshot, in device-independent pixels
-        private const int MostPictures = 1200; // pictures kept for cards that have scrolled away
+        private const int MostPictures = 600; // pictures kept for cards that have scrolled away: about ten screens' worth (one shows about 40-60)
         private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(30);
 
         public static readonly DependencyProperty AccountProperty = DependencyProperty.RegisterAttached("Account", typeof(Account), typeof(AccountAvatars), new PropertyMetadata(null, OnAccountChanged));

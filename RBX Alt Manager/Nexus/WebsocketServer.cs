@@ -179,6 +179,8 @@ namespace RBX_Alt_Manager.Nexus
                     }
 
                     Message.SetLength(0);
+
+                    if (Message.Capacity > 64 * 1024) Message.Capacity = 0; // one large message does not keep its buffer for the whole connection
                 }
             }
             catch (Exception x) when (x is WebSocketException || x is IOException || x is OperationCanceledException || x is ObjectDisposedException || x is SocketException) { } // the client went away

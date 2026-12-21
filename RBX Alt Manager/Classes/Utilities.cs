@@ -240,11 +240,16 @@ public static class Utilities
                 return true;
             });
 
+            foreach (ServerData Server in Found) { Server.playerTokens = null; Server.players = null; } // only the id and the counts are used
+
             List = new ShuffleList { Fetched = DateTime.UtcNow, Servers = Found };
 
             if (Found.Count > 0)
                 lock (ShuffleLists)
                 {
+                    // Lists past their age are never used again: drop them, so every place ever shuffled is not kept.
+                    foreach (var Old in ShuffleLists.Where(Entry => DateTime.UtcNow - Entry.Value.Fetched >= ShuffleListAge).Select(Entry => Entry.Key).ToList()) ShuffleLists.Remove(Old);
+
                     // Two launches that both missed the cache: the first list stored wins, so neither loses the other's counts.
                     if (ShuffleLists.TryGetValue(Key, out ShuffleList Stored) && DateTime.UtcNow - Stored.Fetched < ShuffleListAge) List = Stored;
                     else ShuffleLists[Key] = List;

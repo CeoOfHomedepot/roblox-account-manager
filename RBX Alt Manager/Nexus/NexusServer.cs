@@ -28,6 +28,7 @@ namespace RBX_Alt_Manager.Nexus
     {
         private const int MaxElements = 200; // script-made controls; more than this are ignored
         private const int MaxOutputLines = 500; // older lines are dropped so a chatty script cannot grow memory without limit
+        private const int MaxOutputLineLength = 4000; // shown lines only, the same as script output: a client can send a line of up to 256 KB
 
         private static readonly string ACFile = Path.Combine(Environment.CurrentDirectory, "AccountControlData.json");
         private static readonly object SaveLock = new object();
@@ -447,11 +448,13 @@ namespace RBX_Alt_Manager.Nexus
                 }
                 catch (Exception x) { Program.Logger.Error($"Failed to write Nexus output: {x.Message}"); }
 
+            string Shown = Message.Length > MaxOutputLineLength ? Message.Substring(0, MaxOutputLineLength) + "..." : Message; // the output file above keeps all of it
+
             Ui.Post(() =>
             {
                 while (Output.Count >= MaxOutputLines) Output.RemoveAt(0);
 
-                Output.Add(Message);
+                Output.Add(Shown);
             });
         }
 

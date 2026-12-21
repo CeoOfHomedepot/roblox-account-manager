@@ -437,12 +437,14 @@ namespace RBX_Alt_Manager
 
             using StreamReader Reader = new StreamReader(Request.InputStream, Request.ContentEncoding ?? Encoding.UTF8);
 
-            char[] Buffer = new char[MaxBodyLength];
-            int Total = 0, Read;
+            // Read a little at a time: most bodies are tiny, and a buffer of the largest allowed size would be 128 KB per request.
+            char[] Buffer = new char[4096];
+            StringBuilder Body = new StringBuilder();
+            int Read;
 
-            while (Total < Buffer.Length && (Read = Reader.Read(Buffer, Total, Buffer.Length - Total)) > 0) Total += Read;
+            while (Body.Length < MaxBodyLength && (Read = Reader.Read(Buffer, 0, Math.Min(Buffer.Length, MaxBodyLength - Body.Length))) > 0) Body.Append(Buffer, 0, Read);
 
-            return new string(Buffer, 0, Total);
+            return Body.ToString();
         }
 
         /// <summary>One page of a place's public servers that are not full, or an empty list when Roblox does not answer.</summary>

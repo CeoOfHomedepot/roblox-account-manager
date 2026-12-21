@@ -34,8 +34,21 @@ namespace RBX_Alt_Manager.UI
         private long UniverseRootPlace;
         private string UniverseRootName;
 
+        // Pictures of tiles stay while the page is left only briefly; after a while away they go and are fetched again on return.
+        private static readonly TimeSpan KeepPicturesAway = TimeSpan.FromMinutes(3);
+        private System.Windows.Threading.DispatcherTimer ForgetPictures;
+
         private void InitializeTiles()
         {
+            ForgetPictures = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background) { Interval = KeepPicturesAway };
+            ForgetPictures.Tick += (s, e) =>
+            {
+                ForgetPictures.Stop();
+
+                foreach (ObservableCollection<ThumbTile> List in new[] { Games, Favorites, Places, Outfits })
+                    foreach (ThumbTile Tile in List) Tile.Image = null;
+            };
+
             GamesTiles.ItemsSource = Games;
             GamesGrid.ItemsSource = Games;
             FavoritesTiles.ItemsSource = Favorites;
@@ -44,6 +57,19 @@ namespace RBX_Alt_Manager.UI
             OutfitsTiles.ItemsSource = Outfits;
 
             ShowAsList(AccountManager.General.Get<bool>("ServersListView"));
+        }
+
+        /// <summary>Back on the page: fetches the pictures of tiles that have none, because they were let go or their download was cut short by leaving.</summary>
+        private void RefillTilePictures()
+        {
+            ForgetPictures.Stop();
+
+            static bool Missing(ObservableCollection<ThumbTile> List) => List.Any(Tile => Tile.Image == null && Tile.ImageId > 0);
+
+            if (Missing(Games)) _ = TileImages.Load(Games.ToList(), TileImages.GameIcons, ThumbPixels, Restart(ref GamesWork).Token);
+            if (Missing(Favorites)) _ = TileImages.Load(Favorites.ToList(), TileImages.PlaceIcons, ThumbPixels, Restart(ref FavoritesWork).Token);
+            if (Missing(Places)) _ = TileImages.Load(Places.ToList(), TileImages.PlaceIcons, ThumbPixels, Restart(ref UniverseWork).Token);
+            if (Missing(Outfits)) _ = TileImages.Load(Outfits.ToList(), TileImages.Outfits, ThumbPixels, Restart(ref OutfitsWork).Token);
         }
 
         private void CancelTileWork()
@@ -212,7 +238,7 @@ namespace RBX_Alt_Manager.UI
                 GamesMoreButton.Visibility = GamesTerm.Length == 0 || string.IsNullOrEmpty(Next) || Found.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                 GamesStatus.Text = GamesTerm.Length == 0 ? $"The {Plural(Games.Count, "game")} with the most players right now" : $"{Plural(Games.Count, "game")} for \"{GamesTerm}\"";
 
-                _ = TileImages.Load(Found, TileImages.GameIcons, ThumbPixels, Work.Token);
+                _ = TileImages.Load(Games.ToList(), TileImages.GameIcons, ThumbPixels, Work.Token); // all of them: this cancelled any earlier pictures still loading (those already shown are skipped)
             }
             catch (OperationCanceledException) { }
             catch (Exception x)

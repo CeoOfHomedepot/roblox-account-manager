@@ -104,6 +104,8 @@
   -->
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="4194304" />
+    <!-- Full collections also compact the large-object heap when much of it is gaps (0 = never, 9 = most eager), not only when the app is idle. -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
   </ItemGroup>
 
   <!-- Do not copy the XML API docs that some packages ship next to their DLLs. -->

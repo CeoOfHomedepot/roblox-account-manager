@@ -74,6 +74,7 @@ namespace RBX_Alt_Manager.UI
 
             ThumbPixels = (int)Math.Min(150, Math.Ceiling(104 * VisualTreeHelper.GetDpi(this).DpiScaleX));
 
+            RefillTilePictures();
             ShowPlace();
 
             if (FavoritesOpen) ShowFavorites();
@@ -88,6 +89,7 @@ namespace RBX_Alt_Manager.UI
             RegionWork?.Cancel();
 
             CancelTileWork();
+            ForgetPictures.Start();
         }
 
         private bool FavoritesOpen => Tabs != null && ReferenceEquals(Tabs.SelectedItem, TabFavorites);

@@ -65,6 +65,7 @@ namespace RBX_Alt_Manager.UI
         private readonly ObservableCollection<LogRow> Rows = new ObservableCollection<LogRow>();
         private readonly List<LogLine> Kept = new List<LogLine>();
         private readonly DispatcherTimer Pump;
+        private readonly DispatcherTimer ForgetRows; // after a while away, the shown rows (each with its own copies of the text) go; they are built again from Kept on return
         private long Seen;
         private int Pending;
 
@@ -77,9 +78,14 @@ namespace RBX_Alt_Manager.UI
             Pump = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(150) };
             Pump.Tick += (s, e) => { if (Interlocked.Exchange(ref Pending, 0) == 1) Fetch(); };
 
+            ForgetRows = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(3) };
+            ForgetRows.Tick += (s, e) => { ForgetRows.Stop(); Rows.Clear(); };
+
             Loaded += (s, e) =>
             {
                 LiveLog.Added += OnAdded;
+                ForgetRows.Stop();
+                if (Rows.Count == 0 && Kept.Count > 0) Rebuild(); // the rows were let go while the page was away
                 Fetch();
                 UpdateCount();
                 Pump.Start();
@@ -90,6 +96,7 @@ namespace RBX_Alt_Manager.UI
             {
                 LiveLog.Added -= OnAdded;
                 Pump.Stop();
+                ForgetRows.Start(); // a quick look at another page keeps the scroll position and selection
             };
         }
 

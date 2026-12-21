@@ -33,6 +33,7 @@ namespace RBX_Alt_Manager.UI
 
         public LuaEditor()
         {
+            Document.UndoStack.SizeLimit = 500; // the default keeps every change for as long as the script is open
             FontFamily = new FontFamily("Cascadia Mono, Consolas");
             FontSize = 13;
             Background = Brushes.Transparent;

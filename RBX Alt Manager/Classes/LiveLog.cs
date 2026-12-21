@@ -22,6 +22,7 @@ namespace RBX_Alt_Manager.Classes
     public sealed class LiveLog : AppenderSkeleton
     {
         public const int Capacity = 5000;
+        private const int LongestLine = 8000; // a repeated long error is kept once in log.txt in full, not 5000 times here
 
         private static readonly object Sync = new object();
         private static readonly LinkedList<LogLine> Lines = new LinkedList<LogLine>();
@@ -52,6 +53,8 @@ namespace RBX_Alt_Manager.Classes
             string Message = Event.RenderedMessage ?? string.Empty;
 
             if (Event.ExceptionObject != null) Message += Environment.NewLine + Event.ExceptionObject;
+
+            if (Message.Length > LongestLine) Message = Message.Substring(0, LongestLine) + " … (cut short here; log.txt has all of it)";
 
             lock (Sync)
             {

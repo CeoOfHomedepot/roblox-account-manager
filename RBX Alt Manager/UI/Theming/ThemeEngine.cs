@@ -603,10 +603,15 @@ namespace RBX_Alt_Manager.UI.Theming
         private static readonly Dictionary<string, ImageSource> Pictures = new Dictionary<string, ImageSource>();
         private static readonly HashSet<string> PicturesUsed = new HashSet<string>();
 
-        /// <summary>The brush a fill would paint with, for showing a theme without applying it. Null for "theme default".</summary>
-        public static Brush PreviewFill(ThemeFill Fill) => FillBrush(Fill);
+        private const int PreviewWidth = 240; // theme list tiles are about 112 wide; twice that stays sharp on high-DPI screens
 
-        private static Brush FillBrush(ThemeFill Fill)
+        /// <summary>
+        /// The brush a fill would paint with, for showing a theme without applying it. Null for "theme default".
+        /// Pictures are loaded small and not kept, so a list of picture themes does not hold a screen-sized bitmap for each.
+        /// </summary>
+        public static Brush PreviewFill(ThemeFill Fill) => FillBrush(Fill, PreviewWidth);
+
+        private static Brush FillBrush(ThemeFill Fill, int Preview = 0)
         {
             if (Fill == null || Fill.IsDefault) return null;
 
@@ -633,7 +638,7 @@ namespace RBX_Alt_Manager.UI.Theming
                     if (File != null)
                         try
                         {
-                            ImageSource Source = Compose(File, First, Math.Max(0, Math.Min(1, Fill.ImageOpacity)), Math.Max(0, Fill.Blur));
+                            ImageSource Source = Compose(File, First, Math.Max(0, Math.Min(1, Fill.ImageOpacity)), Math.Max(0, Fill.Blur), Preview);
                             ImageBrush Painted = new ImageBrush(Source) { AlignmentX = AlignmentX.Center, AlignmentY = AlignmentY.Center };
 
                             switch (Fill.Stretch)
@@ -673,31 +678,22 @@ namespace RBX_Alt_Manager.UI.Theming
 
         /// <summary>
         /// Loads a picture and bakes the colour behind it, its fade and its blur into one bitmap, so any surface can use it as a plain brush.
-        /// Large pictures are loaded at screen size rather than full size to keep memory down. Results are kept until a theme stops using them.
+        /// Large pictures are loaded at screen size rather than full size to keep memory down. Results are kept until a theme stops using them;
+        /// a preview (<paramref name="Preview"/> = the width to load at) is loaded small and never kept.
         /// </summary>
-        private static ImageSource Compose(string File, Color? Under, double Opacity, double Blur)
+        private static ImageSource Compose(string File, Color? Under, double Opacity, double Blur, int Preview = 0)
         {
             string Key = $"{File}|{System.IO.File.GetLastWriteTimeUtc(File).Ticks}|{Under}|{Opacity:F3}|{Blur:F1}";
 
-            PicturesUsed.Add(Key);
+            if (Preview == 0)
+            {
+                PicturesUsed.Add(Key);
 
-            if (Pictures.TryGetValue(Key, out ImageSource Cached)) return Cached;
+                if (Pictures.TryGetValue(Key, out ImageSource Cached)) return Cached;
+            }
 
-            int MaxWidth = Blur >= 10 ? 960 : 1920; // a blurred picture has no detail worth the memory
-            int FullWidth;
-
-            using (FileStream Peek = new FileStream(File, FileMode.Open, FileAccess.Read, FileShare.Read))
-                FullWidth = BitmapDecoder.Create(Peek, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0].PixelWidth;
-
-            BitmapImage Loaded = new BitmapImage();
-
-            Loaded.BeginInit();
-            Loaded.CacheOption = BitmapCacheOption.OnLoad; // read it all now so the file is not kept open
-            Loaded.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            Loaded.UriSource = new Uri(File, UriKind.Absolute);
-            if (FullWidth > MaxWidth) Loaded.DecodePixelWidth = MaxWidth;
-            Loaded.EndInit();
-            Loaded.Freeze();
+            int MaxWidth = Preview > 0 ? Preview : Blur >= 10 ? 960 : 1920; // a blurred picture has no detail worth the memory
+            BitmapImage Loaded = Decode(File, MaxWidth, Preview == 0);
 
             ImageSource Result = Loaded;
 
@@ -729,9 +725,51 @@ namespace RBX_Alt_Manager.UI.Theming
                 Result = Baked;
             }
 
-            Pictures[Key] = Result;
+            if (Preview == 0) Pictures[Key] = Result;
 
             return Result;
+        }
+
+        private const long MostPixels = 1920L * 2160; // a very tall picture is not loaded at its full height (one up to 1440x2560 still is, to fill a wide window sharply)
+        private static (string Key, WeakReference<BitmapImage> Picture) LastDecoded;
+
+        /// <summary>
+        /// Loads a picture at most <paramref name="MaxWidth"/> wide (never wider than it is) and about one screen in area. The last one loaded can be remembered
+        /// weakly, so dragging the fade or blur slider bakes again without reading and decoding the file each time.
+        /// </summary>
+        internal static BitmapImage Decode(string File, int MaxWidth, bool Remember = false)
+        {
+            string Key = $"{File}|{System.IO.File.GetLastWriteTimeUtc(File).Ticks}|{MaxWidth}";
+
+            if (LastDecoded.Key == Key && LastDecoded.Picture.TryGetTarget(out BitmapImage Known)) return Known;
+
+            int FullWidth, FullHeight;
+
+            using (FileStream Peek = new FileStream(File, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                BitmapFrame First = BitmapDecoder.Create(Peek, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
+
+                FullWidth = First.PixelWidth;
+                FullHeight = First.PixelHeight;
+            }
+
+            double Scale = Math.Min(1, (double)MaxWidth / Math.Max(1, FullWidth));
+
+            if ((double)FullWidth * FullHeight * Scale * Scale > MostPixels) Scale = Math.Sqrt(MostPixels / ((double)FullWidth * FullHeight));
+
+            BitmapImage Loaded = new BitmapImage();
+
+            Loaded.BeginInit();
+            Loaded.CacheOption = BitmapCacheOption.OnLoad; // read it all now so the file is not kept open
+            Loaded.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            Loaded.UriSource = new Uri(File, UriKind.Absolute);
+            if (Scale < 1) Loaded.DecodePixelWidth = Math.Max(1, (int)Math.Round(FullWidth * Scale)); // the height follows, keeping the shape
+            Loaded.EndInit();
+            Loaded.Freeze();
+
+            if (Remember) LastDecoded = (Key, new WeakReference<BitmapImage>(Loaded));
+
+            return Loaded;
         }
 
         private static void ForgetUnusedPictures()

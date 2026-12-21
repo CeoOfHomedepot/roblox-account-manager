@@ -533,19 +533,12 @@ namespace RBX_Alt_Manager.UI.Widgets
             if (File != null)
                 try
                 {
-                    BitmapImage Loaded = new BitmapImage();
-
-                    Loaded.BeginInit();
-                    Loaded.CacheOption = BitmapCacheOption.OnLoad;
-                    Loaded.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-                    Loaded.UriSource = new Uri(File, UriKind.Absolute);
-                    Loaded.DecodePixelWidth = 720; // plenty for a tile, and a fraction of a photo's full size in memory
-                    Loaded.EndInit();
-                    Loaded.Freeze();
+                    // Plenty for a tile (half that in the narrow sidebar), and a fraction of a photo's full size in memory. A smaller picture is not enlarged.
+                    BitmapImage Loaded = ThemeEngine.Decode(File, Compact ? 360 : 720);
 
                     return new Image { Source = Loaded, Stretch = Config.Get("Fit") == "Fit" ? Stretch.Uniform : Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 }
-                catch (Exception x) when (x is IOException || x is NotSupportedException || x is UnauthorizedAccessException || x is ArgumentException)
+                catch (Exception x) when (x is IOException || x is NotSupportedException || x is UnauthorizedAccessException || x is ArgumentException || x is FormatException) // FormatException: not a picture it can read
                 {
                     Program.Logger.Error($"Could not show the widget picture '{File}': {x.Message}");
                 }
