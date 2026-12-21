@@ -91,7 +91,7 @@ namespace RBX_Alt_Manager.Classes
         {
             IntPtr Focused = GetForegroundWindow();
 
-            foreach (var process in Process.GetProcessesByName(RobloxClients.ProcessName)) // not RobloxClients.Open: a new one is kept in Instances
+            foreach (var process in RobloxClients.Shared()) // not OpenShared: a new one is kept in Instances
             {
                 bool Kept = false; // only a process handed to a RobloxProcess is kept; the others used to wait for the finalizer to close their handles
 
@@ -117,7 +117,8 @@ namespace RBX_Alt_Manager.Classes
                                 // Performance Mode empties a limited client's working set on purpose every so often, so for those
                                 // the most it filled back up to in the last minute or so is measured instead (see LimitedPeakMB).
                                 long? LimitedMB = PerformanceManager.LimitedPeakMB(process.Id, out bool CanTell);
-                                long MemoryMB = LimitedMB ?? process.WorkingSet64 / 1024 / 1024;
+                                // Asked of the process itself: WorkingSet64 on a refreshed Process lists every process on the PC again.
+                                long MemoryMB = LimitedMB ?? (Utilities.ReadMemory(process.Id, out long WorkingSet, out _) ? WorkingSet : process.WorkingSet64) / 1024 / 1024;
 
                                 if (CanTell && MemoryMB < MemoryLowValue)
                                     Kill($"Low Memory ({MemoryMB}{(LimitedMB.HasValue ? " MB at most in the last minute, under Performance Mode" : "")} < {MemoryLowValue})");

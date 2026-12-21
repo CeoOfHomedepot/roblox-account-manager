@@ -191,7 +191,7 @@ namespace RBX_Alt_Manager.UI.Widgets
                 {
                     HashSet<int> Seen = new HashSet<int>();
 
-                    foreach (Process Client in RobloxClients.Open())
+                    foreach (Process Client in RobloxClients.OpenShared())
                         try
                         {
                             Seen.Add(Client.Id);
@@ -202,7 +202,7 @@ namespace RBX_Alt_Manager.UI.Widgets
                             // background process are not clients; a background process a launch was handed to is.
                             if (!RobloxBackground.IsGameClient(Client.Id, CommandLine)) continue;
 
-                            Bytes += Client.WorkingSet64;
+                            Bytes += Utilities.ReadMemory(Client.Id, out long WorkingSet, out _) ? WorkingSet : Client.WorkingSet64;
                             Count++;
                         }
                         catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // it closed while we were looking

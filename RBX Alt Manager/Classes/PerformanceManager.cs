@@ -392,7 +392,7 @@ namespace RBX_Alt_Manager.Classes
             DateTime Now = DateTime.UtcNow;
             HashSet<int> Alive = new HashSet<int>();
 
-            foreach (Process Found in Process.GetProcessesByName(RobloxClients.ProcessName)) // not RobloxClients.Open: a new one is kept
+            foreach (Process Found in RobloxClients.Shared()) // not OpenShared: a new one is kept
             {
                 bool Keep = false;
 
@@ -920,7 +920,7 @@ namespace RBX_Alt_Manager.Classes
             try
             {
                 // Each handler's parent is read straight from Windows; the WMI query this used took about 350 ms every sweep.
-                foreach (Process Handler in RobloxClients.Open("RobloxCrashHandler")) // each is disposed once the loop ends
+                foreach (Process Handler in RobloxClients.OpenShared("RobloxCrashHandler")) // each is disposed once the loop ends
                 {
                     try
                     {

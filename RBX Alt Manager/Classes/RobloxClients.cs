@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Management;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace RBX_Alt_Manager.Classes
 {
@@ -37,6 +39,193 @@ namespace RBX_Alt_Manager.Classes
             }
             finally { foreach (Process Each in Found) Each.Dispose(); }
         }
+
+        #region Shared listing
+
+        // Listing processes by name makes Windows describe every process on the PC (about 10 ms with 450 of them), and
+        // Performance Mode, the Watcher, anti-AFK and the Running Roblox widget each did that every few seconds: most of
+        // the manager's CPU with Roblox open. The ids of all processes come far cheaper (about 0.05 ms), so the name of a
+        // process is only looked up when its id is new. Everything is listed in full again every few seconds anyway, in
+        // case Windows gave a closed process's id to a new one in between.
+
+        [DllImport("psapi.dll", SetLastError = true)]
+        private static extern bool EnumProcesses([Out] int[] ProcessIds, int Size, out int Returned);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint Access, bool Inherit, int ProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr Handle);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryFullProcessImageName(IntPtr Process, int Flags, StringBuilder Name, ref int Size);
+
+        private const uint QueryLimitedInformation = 0x1000;
+
+        // In milliseconds of Environment.TickCount64, which only moves forward: a clock set back must not stop the listing.
+
+        /// <summary>How long the names known from the last full listing are trusted before everything is listed again.</summary>
+        private const long FullListingEvery = 10_000;
+
+        /// <summary>A pass this soon after the last one uses its result as it is.</summary>
+        private const long ReuseFor = 250;
+
+        /// <summary>A new process Windows won't name lists everything again, but not more often than this (busy PCs start many short-lived ones).</summary>
+        private const long ForcedListingEvery = 2_000;
+
+        private const int ErrorInvalidParameter = 87; // OpenProcess: no process has the id (it already closed)
+
+        private static readonly object SharedSync = new object();
+        private static readonly Dictionary<int, string> NameOfId = new Dictionary<int, string>(); // without ".exe"; null until the next full listing names it
+        private static int[] Ids = new int[2048];
+        private static long ListedAt = long.MinValue / 2, CheckedAt = long.MinValue / 2, ForcedAt = long.MinValue / 2;
+
+        /// <summary>The name of the process's file without ".exe", or null when Windows will not say (it closed, or it is protected).</summary>
+        public static string NameOf(int ProcessId)
+        {
+            string Name = ImageNameOf(ProcessId);
+
+            if (Name != null) return Name;
+
+            lock (SharedSync) return NameOfId.TryGetValue(ProcessId, out Name) ? Name : null; // e.g. a client run as administrator: the last full listing named it
+        }
+
+        private static string ImageNameOf(int ProcessId) => ImageNameOf(ProcessId, out _);
+
+        private static string ImageNameOf(int ProcessId, out bool Closed)
+        {
+            Closed = false;
+
+            IntPtr Handle = OpenProcess(QueryLimitedInformation, false, ProcessId);
+
+            if (Handle == IntPtr.Zero) { Closed = Marshal.GetLastWin32Error() == ErrorInvalidParameter; return null; }
+
+            try
+            {
+                StringBuilder Name = new StringBuilder(1024);
+                int Size = Name.Capacity;
+
+                if (!QueryFullProcessImageName(Handle, 0, Name, ref Size)) return null;
+
+                string File = System.IO.Path.GetFileName(Name.ToString(0, Size));
+
+                return File.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? File.Substring(0, File.Length - 4) : File;
+            }
+            finally { CloseHandle(Handle); }
+        }
+
+        private static void ListEverything(long Now)
+        {
+            NameOfId.Clear();
+
+            foreach (Process Each in Process.GetProcesses())
+                using (Each)
+                    try { NameOfId[Each.Id] = Each.ProcessName; }
+                    catch (InvalidOperationException) { } // closed while it was listed
+
+            ListedAt = CheckedAt = Now;
+        }
+
+        /// <summary>Brings the names by id up to date. Under SharedSync.</summary>
+        private static void UpdateShared()
+        {
+            long Now = Environment.TickCount64;
+
+            if (Now - CheckedAt < ReuseFor) return;
+
+            if (Now - ListedAt > FullListingEvery) { ListEverything(Now); return; }
+
+            int Count;
+
+            while (true)
+            {
+                if (!EnumProcesses(Ids, Ids.Length * sizeof(int), out int Returned)) { ListEverything(Now); return; }
+
+                Count = Returned / sizeof(int);
+
+                if (Count < Ids.Length) break;
+
+                Ids = new int[Ids.Length * 2]; // it may not have fit
+            }
+
+            HashSet<int> Open = new HashSet<int>();
+
+            for (int i = 0; i < Count; i++)
+            {
+                int Id = Ids[i];
+
+                Open.Add(Id);
+
+                if (NameOfId.ContainsKey(Id)) continue;
+
+                string Name = ImageNameOf(Id, out bool Gone);
+
+                if (Name == null)
+                {
+                    if (Gone) { Open.Remove(Id); continue; } // gone already
+
+                    if (Now - ForcedAt >= ForcedListingEvery) { ForcedAt = Now; ListEverything(Now); return; } // one Windows won't name this way: the full listing names every one
+                }
+
+                NameOfId[Id] = Name;
+            }
+
+            List<int> Closed = null;
+
+            foreach (int Id in NameOfId.Keys)
+                if (!Open.Contains(Id)) (Closed ??= new List<int>()).Add(Id);
+
+            if (Closed != null) foreach (int Id in Closed) NameOfId.Remove(Id);
+
+            CheckedAt = Now;
+        }
+
+        /// <summary>
+        /// The open processes with the name, from the listing every periodic check shares (see above), as the caller's
+        /// own: dispose each one. Values that make .NET list every process again (ProcessName, WorkingSet64,
+        /// PrivateMemorySize64, Threads and the like) are as slow as before on these; read memory with Utilities.ReadMemory.
+        /// </summary>
+        public static List<Process> Shared(string Name = ProcessName)
+        {
+            List<int> Matching = new List<int>();
+
+            lock (SharedSync)
+            {
+                UpdateShared();
+
+                foreach (KeyValuePair<int, string> Each in NameOfId)
+                    if (string.Equals(Each.Value, Name, StringComparison.OrdinalIgnoreCase)) Matching.Add(Each.Key);
+            }
+
+            List<Process> Found = new List<Process>(Matching.Count);
+
+            foreach (int Id in Matching)
+            {
+                string Now = ImageNameOf(Id); // the id is asked about again, in case it closed and was given to another program since the listing
+
+                if (Now != null && !string.Equals(Now, Name, StringComparison.OrdinalIgnoreCase)) continue;
+
+                try { Found.Add(Process.GetProcessById(Id)); }
+                catch (ArgumentException) { } // closed since
+                catch (InvalidOperationException) { }
+            }
+
+            return Found;
+        }
+
+        /// <summary><see cref="Shared"/> as an enumeration that disposes every one when it ends, like <see cref="Open(string)"/>.</summary>
+        public static IEnumerable<Process> OpenShared(string Name = ProcessName)
+        {
+            List<Process> Found = Shared(Name);
+
+            try
+            {
+                foreach (Process Each in Found) yield return Each;
+            }
+            finally { foreach (Process Each in Found) Each.Dispose(); }
+        }
+
+        #endregion
 
         /// <summary><see cref="Open(string)"/> for each name in turn.</summary>
         public static IEnumerable<Process> Open(IEnumerable<string> Names)

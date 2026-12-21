@@ -330,7 +330,7 @@ namespace RBX_Alt_Manager.Classes
         {
             HashSet<IntPtr> Seen = new HashSet<IntPtr>();
 
-            foreach (Process Found in RobloxClients.Open(RobloxProcess))
+            foreach (Process Found in RobloxClients.OpenShared(RobloxProcess))
                 try
                 {
                     IntPtr Window = Found.MainWindowHandle;
@@ -433,13 +433,8 @@ namespace RBX_Alt_Manager.Classes
 
             if (!Title.ToString().StartsWith(WindowNames.RobloxTitle, StringComparison.Ordinal)) return false;
 
-            try
-            {
-                using Process Owner = Process.GetProcessById((int)Pid);
-
-                return string.Equals(Owner.ProcessName, RobloxProcess, StringComparison.OrdinalIgnoreCase);
-            }
-            catch (Exception x) when (x is ArgumentException || x is InvalidOperationException) { return false; }
+            // Asked of the process itself: Process.ProcessName lists every process on the PC (about 10 ms), once per window per pass.
+            return string.Equals(RobloxClients.NameOf((int)Pid), RobloxProcess, StringComparison.OrdinalIgnoreCase);
         }
 
         #endregion
