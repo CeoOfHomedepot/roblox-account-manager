@@ -389,8 +389,10 @@ namespace RBX_Alt_Manager
             if (!GetCSRFToken(out string Token)) return false;
 
             // Roblox retired www.roblox.com/account/settings/follow-me-privacy (404). "Who can join me in experiences" is now
-            // one of the user settings on apis.roblox.com, with the same five choices as the menu.
-            string[] Choices = { "AllUsers", "FriendsFollowingAndFollowers", "FriendsAndFollowing", "Friends", "NoOne" };
+            // one of the user settings on apis.roblox.com. Its values are not the "AllUsers"/"FriendsAndFollowing" ones the
+            // inventory and private-server settings use (Roblox answers those with a 500). Its own values come in the same order
+            // as the menu: Everyone, Friends+followed+followers, Friends+followed, Friends, No one.
+            string[] Choices = { "All", "Followers", "Following", "Friends", "NoOne" };
 
             if (Privacy < 0 || Privacy >= Choices.Length) return false;
 
@@ -408,7 +410,7 @@ namespace RBX_Alt_Manager
                 return true;
             }
 
-            MessageBox.Show(RobloxRefusal(response, $"Roblox did not change who can follow you ({(int)response.StatusCode} {response.StatusDescription})."), "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(RobloxRefusal(response, $"Roblox did not change who can follow you ({(int)response.StatusCode} {response.StatusDescription}). Roblox only allows this up to your \"who can see when I'm online\" setting, so try a smaller choice or raise that one on the Roblox site."), "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
             return false;
         }
