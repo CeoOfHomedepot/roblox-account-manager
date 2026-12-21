@@ -102,6 +102,9 @@ namespace RBX_Alt_Manager
         /// <summary>Whether the Account Control page is in the sidebar (see <see cref="UI.MainWindow.SetAccountControlShown"/>).</summary>
         public const string ShowAccountControlKey = "ShowAccountControl";
 
+        /// <summary>Whether Settings shows its Watcher and Developer tabs (see SettingsPage.ShowAdvancedTabs).</summary>
+        public const string ShowAdvancedSettingsKey = "ShowAdvancedSettings";
+
         public static void SaveSettings() => IniSettings.Save("RAMSettings.ini");
 
         #region Start-up and shutdown
@@ -126,6 +129,8 @@ namespace RBX_Alt_Manager
             // starts with it hidden. Someone who already used the app (settings or Account Control's own file next to it) keeps
             // seeing it, so nobody loses a page they use.
             if (!General.Exists(ShowAccountControlKey)) General.Set(ShowAccountControlKey, HadSettings || File.Exists(Path.Combine(Environment.CurrentDirectory, "AccountControlData.json")) ? "true" : "false", "Show the Account Control page in the sidebar");
+            // Settings' Watcher and Developer tabs are hidden on a new install for the same reason; existing users keep them.
+            if (!General.Exists(ShowAdvancedSettingsKey)) General.Set(ShowAdvancedSettingsKey, HadSettings ? "true" : "false", "Show the Watcher and Developer tabs in Settings");
             // On unless turned off: playing several accounts at once is what most people get an account manager for, and a
             // new user would not know to look for it in Settings. Someone who turned it off has it saved as false.
             if (!General.Exists("EnableMultiRbx")) General.Set("EnableMultiRbx", "true", "Let more than one Roblox window be open at the same time");

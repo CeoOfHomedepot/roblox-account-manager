@@ -36,9 +36,39 @@ namespace RBX_Alt_Manager.UI
             if (Flag >= 0 && Flag + 1 < Arguments.Length)
                 foreach (TabItem Tab in Tabs.Items)
                     if (string.Equals(Tab.Tag as string, Arguments[Flag + 1], StringComparison.OrdinalIgnoreCase))
-                        Tabs.SelectedItem = Tab;
+                    {
+                        // Asking for a hidden tab by name means it is wanted: the advanced tabs are shown from then on.
+                        if (IsAdvancedTab(Tab) && !AdvancedTabsWanted(Tab))
+                        {
+                            General.Set(AccountManager.ShowAdvancedSettingsKey, "true");
+                            AccountManager.SaveSettings();
+                        }
 
+                        Tabs.SelectedItem = Tab;
+                    }
+
+            ShowAdvancedTabs();
             BuildSelected();
+
+            // Here rather than with the General tab's switch, which may never be built: the page is made once and kept.
+            if (MainWindow.Instance != null) MainWindow.Instance.AccountControlShownChanged += Shown => ShowAdvancedTabs();
+            Nexus.NexusServer.RunningChanged += () => Ui.Post(ShowAdvancedTabs);
+        }
+
+        private static bool IsAdvancedTab(TabItem Tab) => Tab.Tag as string == "Watcher" || Tab.Tag as string == "Developer";
+
+        // The Developer tab holds the web server password that Account Control needs (so it is there while Account Control is
+        // shown or running) and the test-branch picker (so it is there once that is unlocked).
+        private static bool AdvancedTabsWanted(TabItem Tab) =>
+            General.Get<bool>(AccountManager.ShowAdvancedSettingsKey)
+            || (Tab.Tag as string == "Developer" && (General.Get<bool>(AccountManager.ShowAccountControlKey) || Nexus.NexusServer.Running || Updater.TestBranchesUnlocked));
+
+        /// <summary>Shows or hides the Watcher and Developer tabs. A new install starts without them, to keep Settings short.</summary>
+        private void ShowAdvancedTabs()
+        {
+            foreach (TabItem Tab in Tabs.Items)
+                if (IsAdvancedTab(Tab))
+                    Tab.Visibility = AdvancedTabsWanted(Tab) ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void Tabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -106,7 +136,14 @@ namespace RBX_Alt_Manager.UI
             Startup.Click += (s, e) => Startup.IsChecked = SetStartsWithWindows(Startup.IsChecked == true);
             Row(App, "Run when Windows starts", null, Startup);
 
-            CheckBox ShowControl = Toggle(App, "Show Account Control", "Adds the Account Control page to the sidebar. It is for scripts that run in your games and make accounts work together; you don't need it to play.",
+            BuildRobloxFiles(Section(Body, "Roblox files"));
+
+            StackPanel Advanced = Section(Body, "Advanced", "Extra pages and settings for people who run scripts or want more control. You don't need them to play.");
+
+            Toggle(Advanced, "Show advanced settings", "Adds the Watcher tab (closes Roblox when it gets stuck, disconnects or runs out of memory) and the Developer tab (a local web server for scripts) to Settings. The Developer tab also shows while Account Control is in use.",
+                General, AccountManager.ShowAdvancedSettingsKey, On => ShowAdvancedTabs());
+
+            CheckBox ShowControl = Toggle(Advanced, "Show Account Control", "Adds the Account Control page to the sidebar. It is for scripts that run in your games and make accounts work together; you don't need it to play.",
                 General, AccountManager.ShowAccountControlKey, On => MainWindow.Instance?.SetAccountControlShown(On));
             if (MainWindow.Instance != null) MainWindow.Instance.AccountControlShownChanged += Shown => ShowControl.IsChecked = Shown;
 
@@ -548,7 +585,11 @@ namespace RBX_Alt_Manager.UI
                 On => RobloxWatcher.IgnoreExistingProcesses = On);
             Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time. Needs the Roblox Watcher to be on. Minimized windows are not recorded. Not used while a window layout is on (Settings, Launching).", Watcher, "SaveWindowPositions",
                 On => RobloxWatcher.RememberWindowPositions = On);
+        }
 
+        /// <summary>Roblox's own log and cache files: on the General tab, since everyone may need to clear the cache, watcher or not.</summary>
+        private void BuildRobloxFiles(StackPanel Rows)
+        {
             StackPanel LogButtons = new StackPanel { Orientation = Orientation.Horizontal };
             Button Logs = new Button { Content = "Open folder" };
             Button ClearLogs = new Button { Content = "Clear", Margin = new Thickness(8, 0, 0, 0) };
@@ -560,24 +601,24 @@ namespace RBX_Alt_Manager.UI
                 string Folder = RobloxCache.LogsFolder;
 
                 if (Directory.Exists(Folder)) Process.Start("explorer.exe", $"\"{Folder}\"");
-                else MessageBox.Show("Roblox has not written any logs on this PC yet.", "Roblox Watcher", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else MessageBox.Show("Roblox has not written any logs on this PC yet.", "Roblox logs", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
             ClearLogs.Click += (s, e) => RunClear(ClearLogs, "Clear Roblox logs",
                 () => MessageBox.Show("Delete Roblox's log files?\n\nLogs of Roblox windows that are still open are kept.", "Clear Roblox logs", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes,
                 RobloxCache.ClearLogs, "log files");
-            Row(Other, "Roblox logs", "The log files the watcher reads.", LogButtons);
+            Row(Rows, "Roblox logs", "Roblox's own log files, which the Roblox Watcher reads.", LogButtons);
 
             // On demand here; the sidebar card offers the same clear by itself once the cache is large. Both ask the same question.
             Button ClearCache = new Button { Content = "Clear" };
             ClearCache.Click += (s, e) => RunClear(ClearCache, "Clear Roblox cache", () => MainWindow.ConfirmClearCache(false), RobloxCache.ClearCache, "cache files");
-            Row(Other, "Roblox cache", "Frees disk space, can fix games that load broken textures or sounds, and may improve performance slightly.", ClearCache);
+            Row(Rows, "Roblox cache", "Frees disk space, can fix games that load broken textures or sounds, and may improve performance slightly.", ClearCache);
 
-            Toggle(Other, "Tell me when the cache is large", "Shows a card in the sidebar offering to clear the cache once it grows past the size below.", General, "CacheWarning", On =>
+            Toggle(Rows, "Tell me when the cache is large", "Shows a card in the sidebar offering to clear the cache once it grows past the size below.", General, "CacheWarning", On =>
             {
                 if (On) MainWindow.Instance?.CheckCacheSize();
                 else MainWindow.Instance?.HideCacheNotice();
             });
-            Number(Other, "Large means more than (MB)", null, General, "CacheWarningMB", 256, 102400, 2048);
+            Number(Rows, "Large means more than (MB)", null, General, "CacheWarningMB", 256, 102400, 2048);
         }
 
         /// <summary>Asks, then runs a clear on a background thread and says what it freed.</summary>

@@ -111,7 +111,7 @@ namespace RBX_Alt_Manager.UI
         }
 
         /// <summary>
-        /// Asks before the Roblox cache is cleared, from this card or from Settings (Roblox Watcher, Other), and warns when Roblox is open.
+        /// Asks before the Roblox cache is cleared, from this card or from Settings (General, Roblox files), and warns when Roblox is open.
         /// <paramref name="Offered"/> is for this card, which has already asked: then the question only comes up when Roblox is open.
         /// </summary>
         public static bool ConfirmClearCache(bool Offered)
