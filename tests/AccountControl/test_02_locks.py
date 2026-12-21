@@ -42,7 +42,9 @@ async def main():
     await alpha.send("Echo", Content="execute print(1)")
     await alpha.send("Echo", Content="plain echo")
     await asyncio.sleep(0.5)
-    check("Echo still relays plain text, but cannot forge a message or event or make others run code", beta.take() == ["plain echo"])
+    # Account Control also tells each script whether anti-AFK is on; that can arrive at any moment, so it is left out here
+    got = [m for m in beta.take() if not m.startswith("hive:antiafk")]
+    check("Echo still relays plain text, but cannot forge a message or event or make others run code", got == ["plain echo"], got)
 
     check("launching an account you do not hold is refused", "do not hold" in (await delta.req("Hive.Launch", Account="beta", PlaceId="1")).get("Error", ""))
     launch = await alpha.req("Hive.Launch", timeout=30, Account="beta", PlaceId="1")
