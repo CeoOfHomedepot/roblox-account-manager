@@ -154,7 +154,7 @@ namespace RBX_Alt_Manager.Classes
         {
             if (string.IsNullOrWhiteSpace(JobId)) return string.Empty;
 
-            return JobId.Contains("privateServerLinkCode") || JobId.StartsWith("VIP:", StringComparison.Ordinal) ? "Private server" : "Chosen server";
+            return LaunchLink.IsPrivateServerText(JobId) ? "Private server" : "Chosen server";
         }
     }
 }

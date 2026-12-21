@@ -23,15 +23,13 @@ namespace RBX_Alt_Manager.Classes
 
         private static readonly RestClient ThumbnailAPI = CookieRotation.Client("https://thumbnails.roblox.com/");
         private static readonly RestClient GamesAPI = CookieRotation.Client("https://games.roblox.com/");
-        private static readonly RestClient PublicApis = CookieRotation.Client("https://apis.roblox.com/");
 
         private static readonly object PlaceTaskLock = new object();
         private static readonly object BatchTaskLock = new object();
 
-        private static Task<JArray> CurrentBatchTask;
+        private static ImageBatch OpenBatch; // the thumbnail batch still taking requests, under BatchTaskLock
         private static Task CurrentPlaceTask;
 
-        private static readonly List<object> PendingBatch = new List<object>();
         private static readonly List<long> PendingPlace = new List<long>();
 
         private static readonly Dictionary<long, long> PlaceUniversePair = new Dictionary<long, long>();
@@ -50,31 +48,47 @@ namespace RBX_Alt_Manager.Classes
             if (AccountManager.General.Get<bool>("DisableImages"))
                 return string.Empty;
 
+            string RequestId = $"{AssetId}:undefined:{Type}:{Size}:{Format}:regular";
+            ImageBatch Mine;
+
+            // The request joins the batch that is still collecting, or opens a new one, in one step under the lock.
+            // It used to be added after the lock, so it could land just after a batch had been sent and wait on that
+            // batch, which never asked for it: the picture came back unknown.
             lock (BatchTaskLock)
             {
-                if (CurrentBatchTask == null || CurrentBatchTask.IsCompleted || CurrentBatchTask.IsCanceled)
+                if (OpenBatch == null)
                 {
-                    CurrentBatchTask?.Dispose();
-                    CurrentBatchTask = Task.Run(DoBatchRequest);
+                    ImageBatch Opened = new ImageBatch();
+
+                    Opened.Task = Task.Run(() => DoBatchRequest(Opened));
+                    OpenBatch = Opened;
                 }
+
+                OpenBatch.Items.Add(new
+                {
+                    requestId = RequestId,
+                    type = Type,
+                    targetId = AssetId,
+                    size = Size,
+                    format = Format ?? null
+                });
+
+                Mine = OpenBatch;
             }
 
-            PendingBatch.Add(new
-            {
-                requestId = $"{AssetId}:undefined:{Type}:{Size}:{Format}:regular",
-                type = Type,
-                targetId = AssetId,
-                size = Size,
-                format = Format ?? null
-            });
+            JArray Results = await Mine.Task; // throws when the batch request failed, as before
 
-            return await CurrentBatchTask.ContinueWith(task =>
-            {
-                if (CurrentBatchTask.IsFaulted)
-                    throw CurrentBatchTask.Exception;
+            JToken Found = Results?.FirstOrDefault(x => x["requestId"]?.Value<string>() == RequestId)
+                ?? Results?.FirstOrDefault(x => (x["targetId"]?.Value<long>() ?? 0) == AssetId);
 
-                return task.Result?.Where(x => x["errorCode"].Value<int>() == 0 && (x["targetId"]?.Value<long>() ?? 0) == AssetId).FirstOrDefault()?["imageUrl"]?.Value<string>() ?? "UNK";
-            });
+            return Found != null && (Found["errorCode"]?.Value<int>() ?? 0) == 0 ? Found["imageUrl"]?.Value<string>() ?? "UNK" : "UNK";
+        }
+
+        /// <summary>The thumbnail requests made within the same 50 ms, sent together.</summary>
+        private sealed class ImageBatch
+        {
+            public readonly List<object> Items = new List<object>(); // only touched under BatchTaskLock
+            public Task<JArray> Task;
         }
 
         /// <summary>
@@ -131,9 +145,7 @@ namespace RBX_Alt_Manager.Classes
 
         private static async Task<GameDetails> GetPublicPlaceDetails(long PlaceId)
         {
-            RestResponse UniverseResponse = await (AccountManager.ApisClient ?? PublicApis).ExecuteAsync(new RestRequest($"universes/v1/places/{PlaceId}/universe"));
-
-            long UniverseId = UniverseResponse.IsSuccessful ? JObject.Parse(UniverseResponse.Content)["universeId"]?.Value<long?>() ?? 0 : 0;
+            long UniverseId = await RobloxPlaces.GetUniverseId(PlaceId);
 
             if (UniverseId <= 0) return null;
 
@@ -186,18 +198,25 @@ namespace RBX_Alt_Manager.Classes
             return await GetImage(UniverseId, "GameIcon", "512x512", "png");
         }
 
-        private static async Task<JArray> DoBatchRequest()
+        private static async Task<JArray> DoBatchRequest(ImageBatch Batch)
         {
             await Task.Delay(50);
 
+            List<object> All;
+
+            // Closes the batch: from here on new requests open the next one, so none can be left out of this one unanswered.
+            lock (BatchTaskLock)
+            {
+                if (ReferenceEquals(OpenBatch, Batch)) OpenBatch = null;
+
+                All = Batch.Items.ToList();
+            }
+
             JArray ReturnArray = new JArray();
 
-            while (PendingBatch.Count > 0)
+            for (int Start = 0; Start < All.Count; Start += 100)
             {
-                List<object> Pending = new List<object>();
-
-                Pending.AddRange(PendingBatch.GetRange(0, Math.Min(PendingBatch.Count, 100)));
-                PendingBatch.RemoveRange(0, Math.Min(PendingBatch.Count, 100));
+                List<object> Pending = All.GetRange(Start, Math.Min(All.Count - Start, 100));
 
                 var Request = new RestRequest("v1/batch", Method.Post);
                 Request.AddJsonBody(Pending.ToArray());
@@ -231,7 +250,8 @@ namespace RBX_Alt_Manager.Classes
 
                 lock (PlaceTaskLock)
                 {
-                    if (PendingPlace.Count == 0) return;
+                    // Ends under the lock: a place added from now on starts a new request instead of waiting on this finished one.
+                    if (PendingPlace.Count == 0) { CurrentPlaceTask = null; return; }
 
                     Pending = PendingPlace.GetRange(0, Math.Min(PendingPlace.Count, 50)).Distinct().ToList();
                     PendingPlace.RemoveRange(0, Math.Min(PendingPlace.Count, 50));

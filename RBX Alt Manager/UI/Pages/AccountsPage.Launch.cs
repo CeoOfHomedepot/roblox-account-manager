@@ -72,8 +72,7 @@ namespace RBX_Alt_Manager.UI
         private static string Plural(int Count, string Noun) => $"{Count:N0} {Noun}{(Count == 1 ? "" : "s")}";
 
         /// <summary>True for what the Job ID box holds when it leads to a private server rather than a public one.</summary>
-        private static bool IsPrivateServer(string JobText) =>
-            !string.IsNullOrEmpty(JobText) && (JobText.Contains("privateServerLinkCode") || (JobText.Length > 4 && JobText.StartsWith("VIP:", StringComparison.Ordinal)));
+        private static bool IsPrivateServer(string JobText) => LaunchLink.IsPrivateServerText(JobText);
 
         // A click on the play button inside a row is the button's business, not the row's.
         private static bool OnButton(object Source)
@@ -229,15 +228,7 @@ namespace RBX_Alt_Manager.UI
         #region Favorites
 
         // The favorite that is exactly what the Launch tab holds: the same game, and the same private server if there is one.
-        private FavoriteGame CurrentFavorite()
-        {
-            if (CurrentPlace <= 0) return null;
-
-            string Job = (AccountManager.State.JobId ?? string.Empty).Trim();
-            string Private = IsPrivateServer(Job) ? Job : string.Empty;
-
-            return ServerList.FavoritesSnapshot().FirstOrDefault(Each => Each.PlaceID == CurrentPlace && (Each.PrivateServer ?? string.Empty) == Private);
-        }
+        private FavoriteGame CurrentFavorite() => ServerList.FindFavorite(CurrentPlace, AccountManager.State.JobId);
 
         private void ShowFavoriteStar()
         {
@@ -272,26 +263,8 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            long PlaceId = CurrentPlace;
-            string Job = (AccountManager.State.JobId ?? string.Empty).Trim(), Name = CurrentGame.Name;
-            bool Private = IsPrivateServer(Job);
-
-            if (Name == $"Place {PlaceId}")
-                try
-                {
-                    string Found = await AccountManager.GetPlaceName(PlaceId);
-
-                    if (!string.IsNullOrEmpty(Found)) Name = Found;
-                }
-                catch (OperationCanceledException) { }
-
-            FavoriteGame Favorite = new FavoriteGame(Private ? $"{Name} (VIP)" : Name, PlaceId, Private ? Job : string.Empty)
-            {
-                // Enough to save and show the favorite straight away; the full details replace this when Roblox answers.
-                Details = GameDetails.Unknown(PlaceId, Name)
-            };
-
-            if (ServerList.AddFavorite(Favorite)) ServerList.SaveFavorites();
+            // The same add the Servers page's Favorites tab uses, so both save a favorite the same way.
+            await ServerList.AddFavoriteAsync(CurrentPlace, AccountManager.State.JobId, CurrentGame.Name);
         }
 
         // Favorites can change from any thread; one redraw covers a burst, and the list is only drawn while its tab is open.
@@ -344,11 +317,7 @@ namespace RBX_Alt_Manager.UI
             Use(Row.Favorite);
         }
 
-        private static void Use(FavoriteGame Favorite)
-        {
-            AccountManager.State.PlaceId = Favorite.PlaceID.ToString();
-            AccountManager.State.JobId = Favorite.PrivateServer ?? string.Empty;
-        }
+        private static void Use(FavoriteGame Favorite) => ServerList.UseFavorite(Favorite);
 
         /// <summary>One click: every selected account goes into the favorite.</summary>
         private void LaunchFavorite(FavoriteGame Favorite)
@@ -371,17 +340,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (!(MenuFavorite is FavoriteGame Favorite)) return;
 
-            string NewName = InputDialog.Ask("Name", "Rename favorite", Favorite.Name);
-
-            if (string.IsNullOrWhiteSpace(NewName)) return;
-
-            Favorite.Name = NewName.Trim();
-
-            if (Favorite.Details != null) Favorite.Details.name = Favorite.Name;
-
-            ServerList.SaveFavorites();
-
-            ShowFavoriteRows();
+            if (ServerList.RenameFavorite(Favorite, InputDialog.Ask("Name", "Rename favorite", Favorite.Name))) ShowFavoriteRows();
         }
 
         private void FavoriteRemove_Click(object sender, RoutedEventArgs e)
@@ -394,11 +353,7 @@ namespace RBX_Alt_Manager.UI
 
         private void FavoriteCopyLink_Click(object sender, RoutedEventArgs e)
         {
-            if (!(MenuFavorite is FavoriteGame Favorite)) return;
-
-            string Private = Favorite.PrivateServer ?? string.Empty;
-
-            Ui.Copy(Private.Contains("privateServerLinkCode") ? Private : $"https://www.roblox.com/games/{Favorite.PlaceID}/-");
+            if (MenuFavorite is FavoriteGame Favorite) Ui.Copy(ServerList.FavoriteLink(Favorite));
         }
 
         private void FavoriteCopyId_Click(object sender, RoutedEventArgs e)

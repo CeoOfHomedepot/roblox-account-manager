@@ -388,9 +388,72 @@ namespace RBX_Alt_Manager.UI
             if (ServersView.SelectedItem is ServerData Server) Use(Server);
         }
 
-        private void Use(ServerData Server)
+        /// <summary>
+        /// True when the listed servers belong to a place of the game other than its main one (the "Other place ID" box),
+        /// with the main place in the launch panel. A public server there is not launched into directly: the account is
+        /// booked into it, and lands there when it joins the main place.
+        /// </summary>
+        private bool ListedIsOtherPlace(out long Listed)
         {
-            AccountManager.State.JobId = Server.JoinsByAccessCode ? "VIP:" + Server.accessCode : Server.id;
+            Listed = ServerList.CurrentPlaceID;
+
+            if (!TryGetOtherPlace(out long Other) || Other != Listed) return false;
+
+            return TryGetLaunchPlace(out long Main) && Main != Listed;
+        }
+
+        /// <summary>Makes the launch panel's place the one the listed servers belong to, unless it already is.</summary>
+        private static void UseListedPlace(long Listed)
+        {
+            if (Listed > 0 && !(TryGetLaunchPlace(out long Current) && Current == Listed)) AccountManager.State.PlaceId = Listed.ToString();
+        }
+
+        private async void Use(ServerData Server)
+        {
+            bool Vip = Server.JoinsByAccessCode;
+
+            if (!Vip && ListedIsOtherPlace(out long Listed))
+            {
+                // As Join Server does: book the selected accounts into the server, and leave the main place to be launched.
+                List<Account> Joiners = AccountManager.SelectedAccounts.ToList();
+
+                if (Joiners.Count == 0)
+                {
+                    MessageBox.Show("This server is in another place of the game, which cannot be launched into directly. Select the accounts that should join it on the Accounts page first: they are booked into the server, then land there when they launch the game.", "Servers", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                AccountManager.State.JobId = string.Empty;
+                ServersStatus.Text = $"Booking {Plural(Joiners.Count, "account")} into this server…";
+
+                string JobId = Server.id;
+                List<string> Problems = await Task.Run(() =>
+                {
+                    List<string> Failed = new List<string>();
+
+                    foreach (Account Joiner in Joiners)
+                    {
+                        string Result = Joiner.SetServer(Listed, JobId, out bool Successful);
+
+                        if (!Successful) Failed.Add($"{Joiner.Username}: {Result}");
+                    }
+
+                    return Failed;
+                });
+
+                if (Problems.Count > 0) MessageBox.Show(string.Join("\n\n", Problems), "Servers", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+                ServersStatus.Text = Problems.Count == Joiners.Count
+                    ? "No account could be booked into this server"
+                    : $"{Plural(Joiners.Count - Problems.Count, "account")} set to join this server. Launch the game from the launch panel now";
+
+                return;
+            }
+
+            // A server, private or not, goes with the place it was listed for.
+            UseListedPlace(ServerList.CurrentPlaceID);
+
+            AccountManager.State.JobId = Vip ? "VIP:" + Server.accessCode : Server.id;
 
             ServersStatus.Text = "Server put in the launch panel";
         }
@@ -409,20 +472,22 @@ namespace RBX_Alt_Manager.UI
             if (Joiner == null) return;
 
             bool Vip = Server.JoinsByAccessCode;
+            long Listed = ServerList.CurrentPlaceID;
 
-            if (!Vip && TryGetOtherPlace(out long OtherPlace))
+            if (!Vip && ListedIsOtherPlace(out Listed))
             {
                 // A place other than the game's main one cannot be launched into directly:
                 // the account is booked into the server and then lands there when it joins the game.
                 bool Successful = false;
-                string Result = await Task.Run(() => Joiner.SetServer(OtherPlace, Server.id, out Successful));
+                string Result = await Task.Run(() => Joiner.SetServer(Listed, Server.id, out Successful));
 
                 if (!Successful) MessageBox.Show(Result);
                 else ServersStatus.Text = $"{Joiner.Username} is set to join this server";
             }
-            else if (TryGetLaunchPlace(out long PlaceId))
+            else if (Listed > 0)
             {
-                string Result = await Task.Run(() => Joiner.JoinServer(PlaceId, Vip ? Server.accessCode : Server.id, false, Vip));
+                // A server (a private server's access code above all) only works with the place it was listed for.
+                string Result = await Task.Run(() => Joiner.JoinServer(Listed, Vip ? Server.accessCode : Server.id, false, Vip));
 
                 if (!Result.Contains("Success")) MessageBox.Show(Result);
             }
@@ -537,7 +602,8 @@ namespace RBX_Alt_Manager.UI
             if (Response.StatusCode != HttpStatusCode.OK) { Server.region = $"{Response.StatusCode}"; return; }
 
             JObject Join = JObject.Parse(Response.Content);
-            string Address = (Join["joinScript"] as JObject)?["MachineAddress"]?.Value<string>();
+            JObject Script = Join["joinScript"] as JObject;
+            string Address = Script?["MachineAddress"]?.Value<string>();
 
             if (string.IsNullOrEmpty(Address))
             {
@@ -548,6 +614,24 @@ namespace RBX_Alt_Manager.UI
                 Server.region = $"{(string.IsNullOrEmpty(Message) ? "Error:" : Message)} {Reason}";
 
                 return;
+            }
+
+            string Port = Script["ServerPort"]?.Value<string>() ?? string.Empty;
+
+            // Roblox now often gives the server's address inside its own network (10.x, 192.168.x, ...), which says nothing
+            // about where it is and cannot be pinged. The address players really connect to is then in UdmuxEndpoints
+            // (or ServerConnections).
+            if (!IsPublicAddress(Address))
+            {
+                JToken Endpoint = new[] { Script["UdmuxEndpoints"], Script["ServerConnections"] }
+                    .OfType<JArray>()
+                    .SelectMany(Each => Each)
+                    .FirstOrDefault(Each => IsPublicAddress(EndpointField(Each, "Address")));
+
+                if (Endpoint == null) { Server.region = "Unknown (Roblox gave no public address)"; return; }
+
+                Address = EndpointField(Endpoint, "Address");
+                Port = EndpointField(Endpoint, "Port") ?? Port;
             }
 
             string Lookup = AccountManager.General.Get<string>("IPApiLink");
@@ -574,7 +658,7 @@ namespace RBX_Alt_Manager.UI
             Alias("timezone", Location["timezone"] is JObject Zone ? Zone["id"] : null);
 
             Location["address"] = Address;
-            Location["port"] = (Join["joinScript"] as JObject)?["ServerPort"]?.Value<string>() ?? string.Empty;
+            Location["port"] = Port;
 
             string Format = AccountManager.General.Get<string>("ServerRegionFormat");
 
@@ -588,6 +672,35 @@ namespace RBX_Alt_Manager.UI
             Server.ip = Address;
             Server.region = Region;
             Server.regionLoaded = true;
+        }
+
+        private static string EndpointField(JToken Endpoint, string Name) =>
+            (Endpoint as JObject)?.Properties().FirstOrDefault(Each => string.Equals(Each.Name, Name, StringComparison.OrdinalIgnoreCase))?.Value?.ToString();
+
+        /// <summary>False for an address that only means something inside a private network: 10/8, 172.16/12, 192.168/16, 100.64/10 (carrier NAT), loopback, link-local and their IPv6 equivalents.</summary>
+        private static bool IsPublicAddress(string Text)
+        {
+            if (string.IsNullOrWhiteSpace(Text) || !IPAddress.TryParse(Text.Trim(), out IPAddress Address)) return false;
+
+            if (Address.IsIPv4MappedToIPv6) Address = Address.MapToIPv4();
+
+            if (IPAddress.IsLoopback(Address) || Address.Equals(IPAddress.Any) || Address.Equals(IPAddress.IPv6Any)) return false;
+
+            if (Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+            {
+                byte First = Address.GetAddressBytes()[0];
+
+                return !(Address.IsIPv6LinkLocal || Address.IsIPv6SiteLocal || (First & 0xFE) == 0xFC); // fc00::/7 is private
+            }
+
+            byte[] Bytes = Address.GetAddressBytes();
+
+            return !(Bytes[0] == 10
+                || (Bytes[0] == 172 && Bytes[1] >= 16 && Bytes[1] <= 31)
+                || (Bytes[0] == 192 && Bytes[1] == 168)
+                || (Bytes[0] == 100 && Bytes[1] >= 64 && Bytes[1] <= 127)
+                || (Bytes[0] == 169 && Bytes[1] == 254)
+                || Bytes[0] == 0);
         }
 
         private async void FindPlayer_Click(object sender, RoutedEventArgs e)

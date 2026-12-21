@@ -1,12 +1,11 @@
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using RBX_Alt_Manager.Classes;
 using RestSharp;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Net;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -30,6 +29,10 @@ namespace RBX_Alt_Manager.UI
         private string GamesTerm = string.Empty, GamesNext;
         private int ThumbPixels = 104;
         private int FavoritesPending;
+
+        // The start place of the universe on the Universe tab, and its name, once Roblox has said.
+        private long UniverseRootPlace;
+        private string UniverseRootName;
 
         private void InitializeTiles()
         {
@@ -77,8 +80,9 @@ namespace RBX_Alt_Manager.UI
             GamesGrid.Visibility = FavoritesGrid.Visibility = AsList ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        private static ThumbTile TileOf(object MenuItemSender) =>
-            (((MenuItemSender as MenuItem)?.Parent as ContextMenu)?.PlacementTarget as ListView)?.SelectedItem as ThumbTile;
+        private static ListView ListOf(object MenuItemSender) => ((MenuItemSender as MenuItem)?.Parent as ContextMenu)?.PlacementTarget as ListView;
+
+        private static ThumbTile TileOf(object MenuItemSender) => ListOf(MenuItemSender)?.SelectedItem as ThumbTile;
 
         #region Shared menu actions
 
@@ -97,14 +101,32 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            AccountManager.Instance.Launch(Joiners, Tile.Id, Tile.Favorite?.PrivateServer, Tile.Name);
+            long PlaceId = Tile.Id;
+            string Name = Tile.Name;
+
+            // A place of a universe other than its start place cannot be launched into directly in most games:
+            // players reach it when the start place teleports them there.
+            if (ReferenceEquals(ListOf(sender), PlacesTiles) && UniverseRootPlace > 0 && PlaceId != UniverseRootPlace)
+            {
+                string Root = string.IsNullOrEmpty(UniverseRootName) ? $"place {UniverseRootPlace}" : UniverseRootName;
+
+                if (MessageBox.Show($"{Name} is not the start place of its game, and Roblox usually only lets players into it from the start place.\n\nYes: join the start place, {Root}, instead.\nNo: try {Name} anyway.", "Join Game", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    PlaceId = UniverseRootPlace;
+                    Name = UniverseRootName;
+                }
+            }
+
+            if (Tile.Favorite != null) ServerList.UseFavorite(Tile.Favorite); // the launch panel shows where they went, as it does for the Accounts page's favorites
+
+            AccountManager.Instance.Launch(Joiners, PlaceId, Tile.Favorite?.PrivateServer, Name);
 
             if (Joiners.Count > 1) MainWindow.Instance.Navigate(AppPage.Accounts);
         }
 
-        private void AddGameToFavorites_Click(object sender, RoutedEventArgs e)
+        private async void AddGameToFavorites_Click(object sender, RoutedEventArgs e)
         {
-            if (TileOf(sender) is ThumbTile Tile) AddFavorite(Tile.Name, Tile.Id, string.Empty);
+            if (TileOf(sender) is ThumbTile Tile) await AddFavorite(Tile.Id, string.Empty, Tile.Name);
         }
 
         private void CopyPlaceId_Click(object sender, RoutedEventArgs e)
@@ -119,7 +141,7 @@ namespace RBX_Alt_Manager.UI
 
         private void CopyLink_Click(object sender, RoutedEventArgs e)
         {
-            if (TileOf(sender) is ThumbTile Tile) Ui.Copy($"https://www.roblox.com/games/{Tile.Id}/-");
+            if (TileOf(sender) is ThumbTile Tile) Ui.Copy(Tile.Favorite != null ? ServerList.FavoriteLink(Tile.Favorite) : $"https://www.roblox.com/games/{Tile.Id}/-");
         }
 
         // Clicking a game, a place or a favourite puts it in the launch panel.
@@ -288,54 +310,41 @@ namespace RBX_Alt_Manager.UI
         {
             if (!(ItemAt<ThumbTile>(e.OriginalSource) is ThumbTile Tile) || Tile.Favorite == null) return;
 
-            AccountManager.State.PlaceId = Tile.Id.ToString();
-            AccountManager.State.JobId = Tile.Favorite.PrivateServer ?? string.Empty;
+            ServerList.UseFavorite(Tile.Favorite);
         }
 
-        private void AddFavorite(string Name, long PlaceId, string PrivateServer)
+        // The same add the Accounts page's launch panel uses (ServerList.AddFavoriteAsync), so both save a favorite the same way.
+        private async Task AddFavorite(long PlaceId, string JobText, string KnownName)
         {
-            FavoriteGame Favorite = new FavoriteGame(Name, PlaceId, PrivateServer)
-            {
-                // Enough to save and show the favourite straight away; the full details replace this when Roblox answers.
-                Details = GameDetails.Unknown(PlaceId, Name)
-            };
+            FavoriteGame Added = await ServerList.AddFavoriteAsync(PlaceId, JobText, KnownName);
 
-            if (!ServerList.AddFavorite(Favorite))
+            if (Added == null)
             {
-                MessageBox.Show($"{Name} is already a favorite.", "Favorites", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show($"{(string.IsNullOrWhiteSpace(KnownName) ? $"Place {PlaceId}" : KnownName)} is already a favorite.", "Favorites", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            ServerList.SaveFavorites();
-
-            GamesStatus.Text = UniverseStatus.Text = $"Added {Name} to the favorites";
+            GamesStatus.Text = UniverseStatus.Text = $"Added {Added.Name} to the favorites";
         }
 
         private async void FavoriteCurrent_Click(object sender, RoutedEventArgs e)
         {
             string JobText = AccountManager.State.JobId ?? string.Empty;
-            bool PrivateLink = JobText.Contains("privateServerLinkCode");
-            Match LinkPlace = Regex.Match(JobText, @"\/games\/(\d+)\/");
+            LaunchLink PrivateLink = LaunchLink.Parse(JobText);
 
             long PlaceId;
 
-            if (PrivateLink && LinkPlace.Success) PlaceId = long.Parse(LinkPlace.Groups[1].Value);
+            // A private server link carries its own place; a "VIP:" access code goes with the launch panel's place.
+            if (PrivateLink?.Kind == LaunchLinkKind.PrivateServer && PrivateLink.PlaceId > 0) PlaceId = PrivateLink.PlaceId;
             else if (!TryGetLaunchPlace(out PlaceId))
             {
                 MessageBox.Show("Enter a place ID in the launch panel on the Accounts page first.", "Favorites", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            RestResponse Response = await AccountManager.EconClient.ExecuteAsync(new RestRequest($"v2/assets/{PlaceId}/details", Method.Get).AddHeader("Accept", "application/json"));
+            string KnownName = TryGetLaunchPlace(out long LaunchPlace) && LaunchPlace == PlaceId ? AccountManager.State.PlaceName : null;
 
-            if (Response.IsSuccessful && Response.StatusCode == HttpStatusCode.OK)
-            {
-                string Name = JsonConvert.DeserializeObject<ProductInfo>(Response.Content)?.Name ?? PlaceId.ToString();
-
-                AddFavorite(PrivateLink ? $"{Name} (VIP)" : Name, PlaceId, PrivateLink ? JobText : string.Empty);
-            }
-            else
-                MessageBox.Show($"[{Response.StatusCode} {Response.StatusDescription}]\n{Response.Content}", $"Can't add {PlaceId} to favorites!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            await AddFavorite(PlaceId, JobText, KnownName);
         }
 
         private void RenameFavorite_Click(object sender, RoutedEventArgs e)
@@ -344,17 +353,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Tile?.Favorite == null) return;
 
-            string NewName = InputDialog.Ask("Name", "Rename favorite", Tile.Name);
-
-            if (string.IsNullOrWhiteSpace(NewName)) return;
-
-            Tile.Favorite.Name = NewName;
-
-            if (Tile.Favorite.Details != null) Tile.Favorite.Details.name = NewName;
-
-            ServerList.SaveFavorites();
-
-            Tile.Name = NewName;
+            if (ServerList.RenameFavorite(Tile.Favorite, InputDialog.Ask("Name", "Rename favorite", Tile.Name))) Tile.Name = Tile.Favorite.Name;
         }
 
         private void RemoveFavorite_Click(object sender, RoutedEventArgs e)
@@ -393,12 +392,11 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                RestResponse Response = await AccountManager.ApisClient.ExecuteAsync(new RestRequest($"universes/v1/places/{PlaceId}/universe"));
-                string UniverseId = Response.IsSuccessful ? JObject.Parse(Response.Content)["universeId"]?.Value<string>() : null;
+                long UniverseId = await RobloxPlaces.GetUniverseId(PlaceId);
 
-                if (string.IsNullOrEmpty(UniverseId)) { UniverseStatus.Text = $"Roblox knows no universe for place {PlaceId}"; return; }
+                if (UniverseId <= 0) { UniverseStatus.Text = $"Roblox knows no universe for place {PlaceId}"; return; }
 
-                UniverseBox.Text = UniverseId;
+                UniverseBox.Text = UniverseId.ToString();
                 UniverseStatus.Text = $"Place {PlaceId} belongs to universe {UniverseId}";
             }
             catch (Exception x) { UniverseStatus.Text = $"Lookup failed: {x.Message}"; }
@@ -413,9 +411,17 @@ namespace RBX_Alt_Manager.UI
             Places.Clear();
             PlacesEmpty.Visibility = Visibility.Collapsed;
             UniverseStatus.Text = "Loading places…";
+            UniverseRootPlace = 0;
+            UniverseRootName = null;
 
             try
             {
+                long Root = await RobloxPlaces.GetRootPlace(UniverseId, Work.Token);
+
+                if (Work.IsCancellationRequested) return;
+
+                UniverseRootPlace = Root;
+
                 string Cursor = string.Empty;
 
                 do
@@ -434,7 +440,13 @@ namespace RBX_Alt_Manager.UI
                         {
                             long PlaceId = Place["id"]?.Value<long?>() ?? 0;
 
-                            if (PlaceId != 0) Found.Add(new ThumbTile { Id = PlaceId, ImageId = PlaceId, Name = Place["name"]?.Value<string>() ?? PlaceId.ToString(), Detail = PlaceId.ToString() });
+                            if (PlaceId == 0) continue;
+
+                            string Name = Place["name"]?.Value<string>() ?? PlaceId.ToString();
+
+                            if (PlaceId == Root) UniverseRootName = Name;
+
+                            Found.Add(new ThumbTile { Id = PlaceId, ImageId = PlaceId, Name = Name, Detail = PlaceId == Root ? $"{PlaceId} · start place" : PlaceId.ToString() });
                         }
 
                     foreach (ThumbTile Tile in Found) Places.Add(Tile);

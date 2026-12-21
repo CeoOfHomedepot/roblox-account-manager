@@ -60,6 +60,13 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>The form of a private server link that the launcher understands.</summary>
         public static string PrivateServerLink(long PlaceId, string LinkCode) => $"https://www.roblox.com/games/{PlaceId}/-?privateServerLinkCode={LinkCode}";
 
+        /// <summary>
+        /// True when what the launch panel's Job ID box holds leads to a private server rather than a public one:
+        /// a private server link, or "VIP:" plus an access code (what the Servers page's "Use in Launch Panel" writes).
+        /// </summary>
+        public static bool IsPrivateServerText(string JobText) =>
+            !string.IsNullOrEmpty(JobText) && (JobText.Contains("privateServerLinkCode") || (JobText.Length > 4 && JobText.StartsWith("VIP:", StringComparison.Ordinal)));
+
         /// <summary>True when the text is an address rather than something typed: a link, with or without the https:// in front.</summary>
         public static bool LooksLikeLink(string Text) =>
             !string.IsNullOrWhiteSpace(Text) && (Text.IndexOf("://", StringComparison.Ordinal) >= 0 || Text.IndexOf("roblox.com/", StringComparison.OrdinalIgnoreCase) >= 0 || Text.IndexOf("ro.blox.com/", StringComparison.OrdinalIgnoreCase) >= 0);
@@ -204,14 +211,7 @@ namespace RBX_Alt_Manager.Classes
             return (null, "That share link does not lead to a game, a server or a profile.");
         }
 
-        private static async Task<long> RootPlace(long UniverseId, CancellationToken Cancel)
-        {
-            RestResponse Response = await ServerList.GamesClient.ExecuteAsync(new RestRequest($"v1/games?universeIds={UniverseId}"), Cancel);
-
-            if (!Response.IsSuccessful || !(Response.Content ?? string.Empty).TryParseJson(out JObject Answer)) return 0;
-
-            return (Answer?["data"] as JArray)?.First?["rootPlaceId"]?.Value<long?>() ?? 0;
-        }
+        private static Task<long> RootPlace(long UniverseId, CancellationToken Cancel) => RobloxPlaces.GetRootPlace(UniverseId, Cancel);
     }
 
     /// <summary>Requests made to Roblox's website on behalf of one account.</summary>
