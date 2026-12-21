@@ -329,10 +329,11 @@ namespace RBX_Alt_Manager.Nexus
             if (string.IsNullOrEmpty(Name) || string.IsNullOrEmpty(Connection.QueryString["id"])) { Connection.Close(); return null; }
 
             // Every client must send the key made from the Web API password (the Nexus.lua from "Get Nexus.lua" has it built in), even from this PC.
-            // Web pages are refused as well, password or not: browsers always send Origin on websockets, executors don't.
+            // Web pages are refused as well, password or not: a browser always sends the page's Origin (http, https, "null" or
+            // an extension), never a ws:// one. Some executors send no Origin, others send the websocket address itself.
             string Refusal = null;
 
-            if (!string.IsNullOrEmpty(Connection.Origin))
+            if (FromWebPage(Connection.Origin))
                 Refusal = $"Refused a connection from a web page ({Shorten(Connection.Origin)}).";
             else if (!HasPassword)
                 Refusal = "Refused a connection: Account Control is locked until you set a Web API password (at least 6 characters) in Settings > Web server. Then click \"Get Nexus.lua\" again.";
@@ -363,6 +364,19 @@ namespace RBX_Alt_Manager.Nexus
             Account.Connect(Connection);
 
             return Account;
+        }
+
+        /// <summary>
+        /// True when the Origin header says a web page opened the connection. Executors send none, or the ws:// address
+        /// they connect to; a browser never sends a ws or wss origin.
+        /// </summary>
+        internal static bool FromWebPage(string Origin)
+        {
+            if (string.IsNullOrWhiteSpace(Origin)) return false;
+
+            string Sent = Origin.Trim();
+
+            return !(Sent.StartsWith("ws://", StringComparison.OrdinalIgnoreCase) || Sent.StartsWith("wss://", StringComparison.OrdinalIgnoreCase));
         }
 
         private static string Shorten(string Text) => Text.Length > 100 ? Text.Substring(0, 100) + "..." : Text;
