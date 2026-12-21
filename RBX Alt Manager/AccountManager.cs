@@ -316,8 +316,19 @@ namespace RBX_Alt_Manager
         /// <summary>Things that wait until the main window is on screen.</summary>
         public void OnWindowShown()
         {
-            if (!UpdateMultiRoblox() && !General.Get<bool>("HideRbxAlert"))
-                MessageBox.Show("WARNING: Multi Roblox could not be turned on because an open Roblox client is holding it. Close all Roblox windows and launch again; the account manager tries again before every launch.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            // Taking Multi Roblox can scan every open handle in Windows when a Roblox client is already open, which froze the
+            // window just after it appeared (up to 15 seconds at worst). It runs in the background now; launches still wait
+            // for it, since they ask the same worker before each start.
+            Task.Run(() =>
+            {
+                bool Taken;
+
+                try { Taken = UpdateMultiRoblox(); }
+                catch (Exception x) { Program.Logger.Error($"Multi Roblox could not be set up: {x}"); return; }
+
+                if (!Taken && !General.Get<bool>("HideRbxAlert"))
+                    Ui.Post(() => MessageBox.Show("WARNING: Multi Roblox could not be turned on because an open Roblox client is holding it. Close all Roblox windows and launch again; the account manager tries again before every launch.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning));
+            });
 
             if (General.Get<bool>("TrimMemoryWhenIdle"))
                 MemoryTrimmer.Start();
