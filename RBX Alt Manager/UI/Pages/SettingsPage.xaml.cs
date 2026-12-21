@@ -306,6 +306,13 @@ namespace RBX_Alt_Manager.UI
             Delay = Number(Launch, "Launch delay (seconds)", "The longest wait between accounts when async launching is off. The next account starts as soon as the last one's Roblox window opens (at least 2 seconds apart).", General, "AccountJoinDelay", 0, 60, 8);
             Delay.IsEnabled = !General.Get<bool>("AsyncJoin");
 
+            NumberBox BatchPause = null;
+
+            Number(Launch, "Launch in batches of", "When several accounts are launched, start this many, then pause so they can load before the next batch starts. 0 or 1 launches them all without a pause. With \"same server\" on, a long batched launch gives others time to fill that server.", General, "LaunchBatchSize", 0, 50, 0,
+                Size => BatchPause.IsEnabled = Size >= 2);
+            BatchPause = Number(Launch, "Pause between batches (seconds)", "How long each batch gets to load, counted from when its last account has started (and, with a launch delay, its Roblox window has opened).", General, "LaunchBatchPause", 5, 600, 30);
+            BatchPause.IsEnabled = AccountManager.LaunchBatchSize >= 2;
+
             Toggle(Launch, "Name Roblox windows after their account", "Each Roblox window and its taskbar button show which account it is, for example \"Roblox - Main (Username)\". Turn this off if a macro or other tool can't find your Roblox window.", General, WindowNames.SettingKey,
                 On => { WindowNames.LoadSetting(); PerformanceManager.Wake(); });
 

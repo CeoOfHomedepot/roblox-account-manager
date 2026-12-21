@@ -28,6 +28,24 @@ namespace RBX_Alt_Manager
         private CancellationTokenSource LauncherToken; // the running launch; a new launch or Cancel ends it
 
         /// <summary>
+        /// How many accounts a launch starts before it pauses so they can load ("Launch in batches of" in Settings).
+        /// 0 or 1 means no batches: every account goes one after another, as before.
+        /// </summary>
+        public static int LaunchBatchSize => WholeSetting("LaunchBatchSize", 0, 0, 50);
+
+        /// <summary>The pause after each batch, counted from when its last account has started: after the usual wait for its window.</summary>
+        public static TimeSpan LaunchBatchPause => TimeSpan.FromSeconds(WholeSetting("LaunchBatchPause", 30, 5, 600));
+
+        private static int WholeSetting(string Key, int Fallback, int Minimum, int Maximum)
+        {
+            string Saved = General?.Get(Key);
+
+            if (!decimal.TryParse(Saved, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal Value)) return Fallback;
+
+            return (int)Math.Max(Minimum, Math.Min(Maximum, Math.Round(Value)));
+        }
+
+        /// <summary>
         /// Launches accounts into a place, one after another. JobText is what the launch panel's Job ID box takes:
         /// empty, a job id, "VIP:" plus an access code, or a private server link.
         /// UseSaved lets an account's own saved place and job replace the given ones when several accounts are launched.
@@ -150,6 +168,13 @@ namespace RBX_Alt_Manager
             int Delay = General.Exists("AccountJoinDelay") ? Math.Max(0, General.Get<int>("AccountJoinDelay")) : 8;
             bool AsyncJoin = General.Get<bool>("AsyncJoin");
 
+            // Batches: start BatchSize accounts, then let them load for BatchPause before the next ones start.
+            int BatchSize = LaunchBatchSize;
+            bool Batched = BatchSize >= 2 && Count > BatchSize;
+            int Batches = Batched ? (Count + BatchSize - 1) / BatchSize : 1, StartedInBatch = 0;
+            TimeSpan BatchPause = LaunchBatchPause;
+            string BatchOf(int At) => Batched ? $"  ·  batch {At / BatchSize + 1} of {Batches}" : string.Empty;
+
             List<string> Failed = new List<string>(), FailedInFull = new List<string>();
             string Who = Count == 1 ? DisplayName(Accounts[0]) : $"{Count} accounts";
             string Where = !string.IsNullOrWhiteSpace(Destination) ? Destination.Trim() : FollowUser ? "a user" : $"place {PlaceID}";
@@ -172,7 +197,8 @@ namespace RBX_Alt_Manager
 
                         JobID = await PickSharedServer(Accounts.FirstOrDefault(Each => !Each.NeedsLogin), PlaceID, Unplaced, Token.Token);
 
-                        Together = string.IsNullOrEmpty(JobID) ? "  ·  no server had room for everyone, so Roblox chooses" : "  ·  all in the same server";
+                        // A batched launch takes long enough for others to fill the server, so it does not promise everyone got in.
+                        Together = string.IsNullOrEmpty(JobID) ? "  ·  no server had room for everyone, so Roblox chooses" : Batched ? "  ·  sent to the same server" : "  ·  all in the same server";
                     }
                 }
 
@@ -192,7 +218,7 @@ namespace RBX_Alt_Manager
 
                     if (Token.IsCancellationRequested) break;
 
-                    Progress.Report(Token, Index + 0.4, Count == 1 ? "Starting Roblox…" : $"{Index + 1} of {Count}  ·  starting {DisplayName(account)}");
+                    Progress.Report(Token, Index + 0.4, Count == 1 ? "Starting Roblox…" : $"{Index + 1} of {Count}{BatchOf(Index)}  ·  starting {DisplayName(account)}");
 
                     string Result;
 
@@ -209,7 +235,7 @@ namespace RBX_Alt_Manager
 
                     bool Succeeded = Result.Contains("Success");
 
-                    if (Succeeded) Started++;
+                    if (Succeeded) { Started++; StartedInBatch++; }
                     else
                     {
                         string Reason = Result.StartsWith("ERROR: ", StringComparison.Ordinal) ? Result.Substring(7) : Result;
@@ -223,16 +249,26 @@ namespace RBX_Alt_Manager
 
                     Progress.Report(Token, Index + 1, $"{Index + 1} of {Count} done");
 
-                    if (Index == Count - 1 || !Succeeded) { LaunchNext = false; continue; }
+                    bool EndOfBatch = Batched && (Index + 1) % BatchSize == 0;
+                    bool PauseForBatch = EndOfBatch && StartedInBatch > 0; // a batch where nothing started has nothing to load
+
+                    if (EndOfBatch) StartedInBatch = 0;
+
+                    if (Index == Count - 1 || (!Succeeded && !PauseForBatch)) { LaunchNext = false; continue; }
 
                     // Roblox needs a moment between accounts, or it refuses the next one.
-                    if (AsyncJoin)
-                        while (!LaunchNext && !Token.IsCancellationRequested)
-                            await Task.Delay(50);
-                    else
-                        await WaitBeforeNextAccount(Token, Index, Count, TimeSpan.FromSeconds(Delay));
+                    if (Succeeded)
+                    {
+                        if (AsyncJoin)
+                            while (!LaunchNext && !Token.IsCancellationRequested)
+                                await Task.Delay(50);
+                        else
+                            await WaitBeforeNextAccount(Token, Index, Count, TimeSpan.FromSeconds(Delay));
+                    }
 
                     LaunchNext = false;
+
+                    if (PauseForBatch) await WaitForBatchToLoad(Token, Index, Count, Index / BatchSize + 1, Batches, BatchPause);
                 }
             }
             catch (Exception x)
@@ -328,6 +364,31 @@ namespace RBX_Alt_Manager
                 }
 
                 await Task.Delay(100);
+            }
+        }
+
+        /// <summary>
+        /// The pause after a batch of accounts, so their games can load before the next batch adds to the load.
+        /// Close all Roblox, Cancel or a new launch ends it.
+        /// </summary>
+        private static async Task WaitForBatchToLoad(CancellationTokenSource Token, int Index, int Count, int Batch, int Batches, TimeSpan Pause)
+        {
+            Program.Logger.Info($"Launch: batch {Batch} of {Batches} started, pausing {Pause.TotalSeconds:0}s so it can load");
+
+            System.Diagnostics.Stopwatch Waited = System.Diagnostics.Stopwatch.StartNew();
+            int Shown = -1;
+
+            while (!Token.IsCancellationRequested && Waited.Elapsed < Pause)
+            {
+                int Left = (int)Math.Ceiling((Pause - Waited.Elapsed).TotalSeconds);
+
+                if (Left != Shown)
+                {
+                    Shown = Left;
+                    Progress.Report(Token, Index + 1, $"{Index + 1} of {Count} started  ·  batch {Batch} of {Batches} is loading, next batch in {Left}s");
+                }
+
+                await Task.Delay(200);
             }
         }
 

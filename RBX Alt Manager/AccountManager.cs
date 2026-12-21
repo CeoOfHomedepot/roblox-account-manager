@@ -107,6 +107,8 @@ namespace RBX_Alt_Manager
 
             if (!General.Exists("AccountJoinDelay")) General.Set("AccountJoinDelay", "8");
             if (!General.Exists("AsyncJoin")) General.Set("AsyncJoin", "false");
+            if (!General.Exists("LaunchBatchSize")) General.Set("LaunchBatchSize", "0"); // 0 or 1: no batches
+            if (!General.Exists("LaunchBatchPause")) General.Set("LaunchBatchPause", "30");
             if (!General.Exists("DisableAgingAlert")) General.Set("DisableAgingAlert", "false");
             if (!General.Exists("SavePasswords")) General.Set("SavePasswords", "true");
             if (!General.Exists("ServerRegionFormat")) General.Set("ServerRegionFormat", "<city>, <countryCode>", "Visit http://ip-api.com/json/1.1.1.1 to see available format options");
