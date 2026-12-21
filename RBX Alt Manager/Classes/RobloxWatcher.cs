@@ -110,13 +110,13 @@ namespace RBX_Alt_Manager.Classes
                     {
                         if (CloseIfMemoryLow)
                         {
-                            // Performance Mode keeps a limited client's working set small on purpose (trimming, low memory
-                            // priority), so for those the memory it has reserved is measured instead, which trimming does not lower.
-                            bool Limited = PerformanceManager.IsLimiting(process.Id);
-                            long MemoryMB = (Limited ? process.PrivateMemorySize64 : process.WorkingSet64) / 1024 / 1024;
+                            // Performance Mode empties a limited client's working set on purpose every so often, so for those
+                            // the most it filled back up to in the last minute or so is measured instead (see LimitedPeakMB).
+                            long? LimitedMB = PerformanceManager.LimitedPeakMB(process.Id, out bool CanTell);
+                            long MemoryMB = LimitedMB ?? process.WorkingSet64 / 1024 / 1024;
 
-                            if (MemoryMB < MemoryLowValue)
-                                Kill($"Low Memory ({MemoryMB}{(Limited ? " MB committed" : "")} < {MemoryLowValue})");
+                            if (CanTell && MemoryMB < MemoryLowValue)
+                                Kill($"Low Memory ({MemoryMB}{(LimitedMB.HasValue ? " MB at most in the last minute, under Performance Mode" : "")} < {MemoryLowValue})");
                         }
 
                         if (CloseIfWindowTitle && process.MainWindowTitle != ExpectedWindowTitle && !WindowNames.IsOurs(process.MainWindowHandle, process.MainWindowTitle)) // a title the manager set itself is not "wrong"

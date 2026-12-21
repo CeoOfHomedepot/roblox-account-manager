@@ -76,6 +76,11 @@ namespace RBX_Alt_Manager.Classes
             public bool GrownForFocus;      // its smallest window was given a usable size while it was in use
             public bool UnfocusedSinceSized; // it was out of focus at least once after its window was sized (a new window starts in front)
             public DateTime LastTrim = DateTime.UtcNow;
+            public long PeakMB;                                  // highest working set seen in the current memory window
+            public long LastPeakMB = -1;                         // highest in the window before it; -1 until one has ended
+            public DateTime PeakWindowStart = DateTime.UtcNow;   // UTC
+            public DateTime LastRealTrim = DateTime.MinValue;    // UTC; when its working set was last emptied (LastTrim also moves when limits change)
+            public int TrimEverySeconds;                         // the trim interval in use at the last trim
 
             public bool Muted;
             public bool UnmuteDone;
@@ -284,13 +289,43 @@ namespace RBX_Alt_Manager.Classes
         }
 
         /// <summary>
-        /// True while Performance Mode has limits on the process. Its working set is then kept small on purpose (trimmed,
-        /// low memory priority), so it says nothing about whether the client is healthy: the Watcher measures it differently.
+        /// For the Watcher's "memory too low" check. Null while Performance Mode has no limits on the process: its working
+        /// set can then be read as it is. While it has, the working set is emptied on purpose every so often, so right after
+        /// a trim even a healthy client looks tiny; its committed memory stays high even once the client is dead, so that
+        /// says nothing either. What this returns is the most RAM the client used in the last full memory window and the
+        /// current one (each about a minute, ending at a trim): a working client fills back up between trims, a dead or
+        /// stuck one does not. This is also used for a while after the limits come off, since the last trim may have just
+        /// emptied it. <paramref name="CanTell"/> is false when trims come so often that a client has no time to fill back
+        /// up: then nothing can be said and the check is skipped.
         /// </summary>
-        public static bool IsLimiting(int Pid)
+        public static long? LimitedPeakMB(int Pid, out bool CanTell)
         {
+            CanTell = true;
+
             lock (Sync)
-                return Instances.TryGetValue(Pid, out Instance Running) && Running.AppliedSignature != null;
+            {
+                if (!Instances.TryGetValue(Pid, out Instance Running)) return null;
+
+                bool RecentlyTrimmed = (DateTime.UtcNow - Running.LastRealTrim).TotalSeconds < 2 * MemoryWindowSeconds;
+
+                if (Running.AppliedSignature == null && !RecentlyTrimmed) return null;
+
+                CanTell = !RecentlyTrimmed || Running.TrimEverySeconds >= MinTrimSecondsToJudge;
+
+                return Math.Max(Running.LastPeakMB, Running.PeakMB);
+            }
+        }
+
+        private const int MinTrimSecondsToJudge = 20; // with trims closer together than this, even a working client may look nearly empty
+
+        private const int MemoryWindowSeconds = 60;      // a window ends after this long at most
+        private const int MemoryWindowMinSeconds = 30;   // and at a trim once it is this old, so it holds a full refill
+
+        private static void EndMemoryWindow(Instance Running, DateTime Now)
+        {
+            Running.LastPeakMB = Running.PeakMB;
+            Running.PeakMB = 0;
+            Running.PeakWindowStart = Now;
         }
 
         /// <summary>True when the window is tracked as a different account's Roblox.</summary>
@@ -565,6 +600,10 @@ namespace RBX_Alt_Manager.Classes
 
             Running.RamMB = Running.Process.WorkingSet64 / 1024 / 1024;
             Running.CommittedMB = Running.Process.PrivateMemorySize64 / 1024 / 1024;
+
+            if ((Now - Running.PeakWindowStart).TotalSeconds >= MemoryWindowSeconds) EndMemoryWindow(Running, Now);
+
+            Running.PeakMB = Math.Max(Running.PeakMB, Running.RamMB);
             Running.Window = Running.Process.MainWindowHandle;
         }
 
@@ -662,8 +701,12 @@ namespace RBX_Alt_Manager.Classes
 
             if (Wanted.TrimRam && (Now - Running.LastTrim).TotalSeconds >= Wanted.TrimIntervalSeconds)
             {
+                if ((Now - Running.PeakWindowStart).TotalSeconds >= MemoryWindowMinSeconds) EndMemoryWindow(Running, Now); // the window holds what it filled back up to since the last trim
+
                 Running.Limiter.TrimWorkingSet();
                 Running.LastTrim = Now;
+                Running.LastRealTrim = Now;
+                Running.TrimEverySeconds = Wanted.TrimIntervalSeconds;
             }
 
             Running.Status = Running.Failed.Count > 0 ? $"Active (could not set: {string.Join(", ", Running.Failed)})" : "Active";
