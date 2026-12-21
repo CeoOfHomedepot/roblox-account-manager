@@ -27,6 +27,13 @@ namespace RBX_Alt_Manager.Classes
         public long Size;
         public string Sha256;
         public string SignatureUrl; // "….exe.sig", see UpdateSignature
+
+        /// <summary>For a branch test build: its release tag ("test-feature-x") and branch. Empty for a normal release.</summary>
+        public string Tag = string.Empty;
+        public string Branch = string.Empty;
+        public string Commit = string.Empty;
+
+        public bool IsTest => Tag.Length > 0;
     }
 
     /// <summary>The update log, and why it may be out of date.</summary>
@@ -76,6 +83,14 @@ namespace RBX_Alt_Manager.Classes
     ///
     /// Only builds made by the release workflow replace themselves. A build made on a PC can check and show the
     /// update log, but is never overwritten.
+    ///
+    /// Branch test builds (.github/workflows/test-build.yml): every push to a branch other than master is built as a
+    /// pre-release tagged "test-&lt;branch&gt;", signed with a separate test key. Ordinary copies never look at them
+    /// (/releases/latest and the update log skip pre-releases). Only a copy whose RAMSettings.ini has
+    /// [Developer] TestBranches=true shows the branch picker (Settings > Developer); the branch picked is
+    /// [Developer] TestBranch. Picking one is a "switch": its build is installed even when its version number is lower,
+    /// and picking master (or turning TestBranches off) switches back to the normal releases the same way.
+    /// The test key is only trusted for a build fetched as a test build, which only happens on such a copy.
     /// </summary>
     public static class Updater
     {
@@ -109,9 +124,23 @@ namespace RBX_Alt_Manager.Classes
 
         public static Version CurrentVersion { get; } = Normalize(typeof(Updater).Assembly.GetName().Version);
 
-        /// <summary>Builds made by the release workflow are marked "release"; anything built on a PC is not.</summary>
-        public static bool IsReleaseBuild { get; } = typeof(Updater).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .Any(Attribute => Attribute.Key == "UpdateChannel" && string.Equals(Attribute.Value, "release", StringComparison.OrdinalIgnoreCase));
+        private static string BuildMetadata(string Key) => typeof(Updater).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(Attribute => Attribute.Key == Key)?.Value ?? string.Empty;
+
+        /// <summary>A branch test build, made by the test-build workflow and installed through the branch picker.</summary>
+        public static bool IsTestBuild { get; } = string.Equals(BuildMetadata("UpdateChannel"), "test", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Builds made by the release (or test-build) workflow replace themselves; anything built on a PC does not.</summary>
+        public static bool IsReleaseBuild { get; } = IsTestBuild || string.Equals(BuildMetadata("UpdateChannel"), "release", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>The test release this build came from ("test-feature-x"), empty for a normal release.</summary>
+        public static string BuildTag { get; } = IsTestBuild && IsValidTestTag(BuildMetadata("TestTag")) ? BuildMetadata("TestTag") : string.Empty;
+
+        /// <summary>The branch this test build was made from, empty for a normal release.</summary>
+        public static string BuildBranch { get; } = BuildTag.Length == 0 ? string.Empty : BuildMetadata("TestBranch").Length > 0 ? BuildMetadata("TestBranch") : BuildTag.Substring(TestTagPrefix.Length);
+
+        /// <summary>The commit this build was made from, when the workflow recorded it.</summary>
+        public static string BuildCommit { get; } = BuildMetadata("Commit");
 
 #pragma warning disable IL3000 // an empty Location is exactly how a single-file build is recognised
         private static bool IsSingleFile { get; } = string.IsNullOrEmpty(typeof(Updater).Assembly.Location);
@@ -126,6 +155,12 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>"4.0.12" for a version (the fourth number only when it is used).</summary>
         public static string Display(Version Version) => Version == null ? string.Empty : Version.Revision > 0 ? Version.ToString(4) : Version.ToString(3);
 
+        /// <summary>"version 4.1.12" for a release, "the feature/x test build (4.1.12.345)" for a test build.</summary>
+        private static string Describe(ReleaseInfo Release) =>
+            Release.IsTest ? $"the {(Release.Branch.Length > 0 ? Release.Branch : Release.Tag.Substring(TestTagPrefix.Length))} test build ({Display(Release.Version)})" : $"version {Display(Release.Version)}";
+
+        private static string Sentence(string Text) => Text.Length == 0 ? Text : char.ToUpperInvariant(Text[0]) + Text.Substring(1);
+
         private static void Set(UpdateState NewState, string Text)
         {
             State = NewState;
@@ -134,7 +169,99 @@ namespace RBX_Alt_Manager.Classes
             try { Changed?.Invoke(); } catch (Exception x) { Program.Logger.Error($"Updater: a listener failed: {x.Message}"); }
         }
 
-        private static void SetReady() => Set(UpdateState.Ready, $"Version {Display(Staged.Version)} is ready. It installs when you close the app.");
+        private static void SetReady() => Set(UpdateState.Ready, $"{Sentence(Describe(Staged))} is ready. It installs when you close the app.");
+
+        #endregion
+
+        #region Branch test builds
+
+        public const string TestTagPrefix = "test-";
+
+        /// <summary>A test release tag as the workflow makes them: "test-" and then letters, digits, '.', '_' or '-'.</summary>
+        public static bool IsValidTestTag(string Tag)
+        {
+            if (string.IsNullOrEmpty(Tag) || Tag.Length <= TestTagPrefix.Length || Tag.Length > 120 || !Tag.StartsWith(TestTagPrefix, StringComparison.Ordinal)) return false;
+
+            foreach (char C in Tag)
+                if (!(C is >= 'a' and <= 'z' || C is >= 'A' and <= 'Z' || C is >= '0' and <= '9' || C == '.' || C == '_' || C == '-')) return false;
+
+            return true;
+        }
+
+        /// <summary>The hidden switch that shows the branch picker: [Developer] TestBranches=true in RAMSettings.ini.</summary>
+        public static bool TestBranchesUnlocked
+        {
+            get
+            {
+                try { return AccountManager.Developer != null && AccountManager.Developer.Get<bool>("TestBranches"); }
+                catch { return false; } // anything but true/false
+            }
+        }
+
+        /// <summary>The test release that should be installed, or empty for the normal releases from master.</summary>
+        public static string WantedTag
+        {
+            get
+            {
+                if (!TestBranchesUnlocked) return string.Empty;
+
+                string Tag = AccountManager.Developer.Get("TestBranch") ?? string.Empty;
+
+                return IsValidTestTag(Tag) ? Tag : string.Empty;
+            }
+        }
+
+        /// <summary>
+        /// A test build started on a copy that never had the picker (the first one is installed by hand) unlocks it and
+        /// keeps its own branch, instead of switching itself straight back to master. Turning TestBranches off afterwards
+        /// is respected.
+        /// </summary>
+        private static void AdoptTestBuild()
+        {
+            IniSection Developer = AccountManager.Developer;
+
+            if (BuildTag.Length == 0 || Developer == null || Developer.Exists("TestBranches")) return;
+
+            Developer.Set("TestBranches", "true", "Shows the branch picker in Settings > Developer (branch test builds)");
+            Developer.Set("TestBranch", BuildTag, "The branch test build to run (Settings > Developer); empty for the normal releases");
+            AccountManager.SaveSettings();
+        }
+
+        /// <summary>Picks the branch to run (empty for master) and starts installing its build straight away.</summary>
+        public static async Task SwitchToAsync(string Tag)
+        {
+            if (!TestBranchesUnlocked) return;
+
+            AccountManager.Developer.Set("TestBranch", IsValidTestTag(Tag) ? Tag : string.Empty, "The branch test build to run (Settings > Developer); empty for the normal releases");
+            AccountManager.SaveSettings();
+
+            await CheckAsync(true).ConfigureAwait(false);
+        }
+
+        /// <summary>Every branch that has a test build right now, newest first. Throws an <see cref="UpdateException"/> when GitHub cannot be asked.</summary>
+        public static async Task<IReadOnlyList<ReleaseInfo>> GetTestBuildsAsync()
+        {
+            (HttpStatusCode Status, string Body, string _) = await GetAsync("/releases?per_page=100", null).ConfigureAwait(false);
+
+            if (Status == HttpStatusCode.NotFound) return Array.Empty<ReleaseInfo>();
+
+            return JArray.Parse(Body).OfType<JObject>().Select(Release => ParseTest(Release, null)).Where(Release => Release != null).OrderByDescending(Release => Release.Published).ToList();
+        }
+
+        private static string TestETag, TestETagFor;
+        private static ReleaseInfo TestSeen;
+
+        private static async Task<ReleaseInfo> FetchTestAsync(string Tag)
+        {
+            (HttpStatusCode Status, string Body, string ETag) = await GetAsync("/releases/tags/" + Uri.EscapeDataString(Tag), TestETagFor == Tag ? TestETag : null).ConfigureAwait(false);
+
+            if (Status == HttpStatusCode.NotModified && TestETagFor == Tag) return TestSeen;
+
+            TestETag = ETag;
+            TestETagFor = Tag;
+
+            return TestSeen = Status == HttpStatusCode.NotFound ? null : ParseTest(JObject.Parse(Body), Tag);
+        }
 
         #endregion
 
@@ -143,6 +270,7 @@ namespace RBX_Alt_Manager.Classes
         private static ReleaseInfo Staged; // downloaded, checked and waiting next to the exe
         private static Timer CheckTimer;
         private static int Busy;
+        private static int InstallAgain;
         private static bool InstallFailed;
         private static string LatestETag;
         private static ReleaseInfo LatestSeen;
@@ -153,10 +281,13 @@ namespace RBX_Alt_Manager.Classes
             InstallFailed = Array.IndexOf(Environment.GetCommandLineArgs(), FailedFlag) >= 0;
 
             NoteVersionSeen();
+            AdoptTestBuild();
 
             Task.Run(() =>
             {
                 CleanUp();
+
+                if (Staged != null && Staged.Tag != WantedTag) DiscardStaged(); // downloaded for a branch that is no longer picked
 
                 if (InstallFailed)
                 {
@@ -188,19 +319,40 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public static async Task CheckAsync(bool Install)
         {
-            if (Interlocked.Exchange(ref Busy, 1) == 1) return;
+            if (Interlocked.Exchange(ref Busy, 1) == 1)
+            {
+                if (!Install) return;
+
+                // E.g. a branch was picked during a background check: that check runs again once it is done. If it finished
+                // in between, nobody would see the flag, so try once more to run now.
+                Volatile.Write(ref InstallAgain, 1);
+
+                if (Interlocked.Exchange(ref Busy, 1) == 1) return;
+
+                Volatile.Write(ref InstallAgain, 0);
+            }
 
             try
             {
-                if (Staged == null) Set(UpdateState.Checking, "Checking for updates...");
+                string Wanted = WantedTag;
+                bool Switching = Wanted != BuildTag;
 
-                ReleaseInfo Newest = await FetchLatestAsync().ConfigureAwait(false);
+                // A download for the branch (or master) that is no longer the one picked must not be installed.
+                if (Staged != null && Staged.Tag != Wanted) DiscardStaged();
 
-                if (Newest == null || Newest.Version <= CurrentVersion)
+                if (Staged == null) Set(UpdateState.Checking, Wanted.Length > 0 ? "Checking for a new test build..." : "Checking for updates...");
+
+                ReleaseInfo Newest = Wanted.Length > 0 ? await FetchTestAsync(Wanted).ConfigureAwait(false) : await FetchLatestAsync().ConfigureAwait(false);
+
+                // Normally only a newer version is installed. Switching branch (or back to master) takes whatever that build is.
+                bool Take = Newest != null && (Newest.Version > CurrentVersion || (Switching && Newest.Version != CurrentVersion));
+
+                if (!Take)
                 {
                     Latest = null;
 
                     if (Staged != null) SetReady(); // cannot be older than what is staged in practice, but never drop a checked download
+                    else if (Wanted.Length > 0) Set(UpdateState.UpToDate, Newest == null ? $"{Wanted.Substring(TestTagPrefix.Length)} has no test build yet. One is made a few minutes after each push." : $"You have the newest test build of {(Newest.Branch.Length > 0 ? Newest.Branch : BuildBranch)}.");
                     else Set(UpdateState.UpToDate, Newest == null ? "No updates have been published yet." : "You have the latest version.");
 
                     return;
@@ -216,13 +368,14 @@ namespace RBX_Alt_Manager.Classes
 
                 if (!CanInstall)
                 {
-                    Set(UpdateState.Available, $"Version {Display(Newest.Version)} has been released. This is a local build, so it does not replace itself.");
+                    Set(UpdateState.Available, $"{Sentence(Describe(Newest))} has been released. This is a local build, so it does not replace itself.");
                     return;
                 }
 
-                if (!Install && !Automatic)
+                // Picking a branch is the user asking for its build, so a switch does not wait for "Install update".
+                if (!Install && !Automatic && !Switching)
                 {
-                    Set(UpdateState.Available, $"Version {Display(Newest.Version)} is available.");
+                    Set(UpdateState.Available, $"{Sentence(Describe(Newest))} is available.");
                     return;
                 }
 
@@ -239,7 +392,23 @@ namespace RBX_Alt_Manager.Classes
                 if (Staged != null) SetReady();
                 else Set(UpdateState.Failed, x is UpdateException ? x.Message : $"The update could not be downloaded: {x.Message}");
             }
-            finally { Volatile.Write(ref Busy, 0); }
+            finally
+            {
+                Volatile.Write(ref Busy, 0);
+
+                if (Interlocked.Exchange(ref InstallAgain, 0) == 1) _ = CheckAsync(true);
+            }
+        }
+
+        /// <summary>Throws away a checked download that is no longer wanted (another branch was picked since).</summary>
+        private static void DiscardStaged()
+        {
+            Program.Logger.Info($"Updater: {Describe(Staged)} was downloaded but is no longer the build picked, so it is thrown away.");
+
+            Staged = null;
+
+            TryDelete(StagedPath(Environment.ProcessPath));
+            TryDelete(DownloadRecordPath);
         }
 
         private static async Task<ReleaseInfo> FetchLatestAsync()
@@ -255,12 +424,12 @@ namespace RBX_Alt_Manager.Classes
 
         private static async Task DownloadAsync(ReleaseInfo Release)
         {
-            if (string.IsNullOrEmpty(Release.DownloadUrl)) throw new UpdateException($"Version {Display(Release.Version)} has no download attached to it yet.");
+            if (string.IsNullOrEmpty(Release.DownloadUrl)) throw new UpdateException($"{Sentence(Describe(Release))} has no download attached to it yet.");
 
             string Target = StagedPath(Environment.ProcessPath);
             string Part = Target + ".part";
 
-            Set(UpdateState.Downloading, $"Downloading version {Display(Release.Version)}...");
+            Set(UpdateState.Downloading, $"Downloading {Describe(Release)}...");
 
             try
             {
@@ -298,7 +467,7 @@ namespace RBX_Alt_Manager.Classes
                             int Percent = Release.Size > 0 ? (int)(Received * 100 / Release.Size) / 10 * 10 : -1;
 
                             if (Percent != LastPercent && Percent >= 0)
-                                Set(UpdateState.Downloading, $"Downloading version {Display(Release.Version)}... {LastPercent = Percent}%");
+                                Set(UpdateState.Downloading, $"Downloading {Describe(Release)}... {LastPercent = Percent}%");
                         }
 
                         Hash = Convert.ToHexString(Hasher.GetHashAndReset());
@@ -315,18 +484,19 @@ namespace RBX_Alt_Manager.Classes
                 // The check that matters: signed with the release key, for this exact file and version. Without it, anyone who
                 // could change the releases on GitHub could send any program to every copy of the app.
                 if (!await IsSignedAsync(Release, Hash).ConfigureAwait(false))
-                    throw new UpdateException($"Version {Display(Release.Version)} is not signed by the app's release key, so it was not installed.");
+                    throw new UpdateException($"{Sentence(Describe(Release))} is not signed by the app's {(Release.IsTest ? "test" : "release")} key, so it was not installed.");
 
                 if (VersionOf(Part) != Release.Version)
                     throw new UpdateException($"The download is not version {Display(Release.Version)} of this app, so it was thrown away.");
 
                 File.Move(Part, Target, true);
 
-                RememberDownload(Target, Hash);
+                // A switch to another branch (or back to master) may go to a lower version number; the record says it was asked for.
+                RememberDownload(Target, Hash, Release.Tag, Release.Version <= CurrentVersion);
 
                 Staged = Release;
 
-                Program.Logger.Info($"Updater: version {Display(Release.Version)} is downloaded and will be installed when the app closes.");
+                Program.Logger.Info($"Updater: {Describe(Release)} is downloaded and will be installed when the app closes.");
             }
             catch (OperationCanceledException x) { throw new UpdateException("The download took too long and was stopped. It will be tried again.", x); }
             finally { TryDelete(Part); }
@@ -356,7 +526,7 @@ namespace RBX_Alt_Manager.Classes
 
                 try
                 {
-                    (HttpStatusCode Status, string Body, string ETag) = await GetAsync("/releases?per_page=50", LogETag).ConfigureAwait(false);
+                    (HttpStatusCode Status, string Body, string ETag) = await GetAsync("/releases?per_page=100", LogETag).ConfigureAwait(false);
 
                     if (Status == HttpStatusCode.NotFound)
                         return new UpdateLog { Releases = LogReleases ?? new List<ReleaseInfo>(), Problem = LogReleases == null ? "No updates have been published yet." : null };
@@ -493,7 +663,8 @@ namespace RBX_Alt_Manager.Classes
 
                 string Signature = await Response.Content.ReadAsStringAsync(Limit.Token).ConfigureAwait(false);
 
-                bool Valid = UpdateSignature.Verify(Signature, Release.Version, Sha256Hex, TestFeedKeys);
+                // The test key only counts for a build fetched as a branch test build, which only a copy with the branch picker unlocked asks for.
+                bool Valid = UpdateSignature.Verify(Signature, Release.Version, Sha256Hex, Release.IsTest ? TestFeedKeys.Concat(UpdateSignature.TestKeys).ToArray() : TestFeedKeys);
 
                 if (!Valid) Program.Logger.Warn($"Updater: the signature of version {Display(Release.Version)} does not match");
 
@@ -572,9 +743,49 @@ namespace RBX_Alt_Manager.Classes
                 Published = Release.Value<DateTime?>("published_at")?.ToLocalTime() ?? DateTime.MinValue
             };
 
+            ReadAssets(Release, Info, DownloadPrefix);
+
+            return Info;
+        }
+
+        /// <summary>
+        /// Reads a branch test build: a pre-release tagged "test-…" whose notes carry "Version: x.y.z.w" and "Branch: name".
+        /// With <paramref name="Tag"/> set, only that one. Anything else is skipped.
+        /// </summary>
+        private static ReleaseInfo ParseTest(JObject Release, string Tag)
+        {
+            string Name = Release.Value<string>("tag_name") ?? string.Empty;
+
+            if (Release.Value<bool?>("draft") == true || Release.Value<bool?>("prerelease") != true || !IsValidTestTag(Name)) return null;
+            if (Tag != null && Name != Tag) return null;
+
+            string Body = Release.Value<string>("body") ?? string.Empty;
+            string Field(string Key) => Body.Split('\n').Select(Line => Line.Trim()).FirstOrDefault(Line => Line.StartsWith(Key + ":", StringComparison.OrdinalIgnoreCase))?.Substring(Key.Length + 1).Trim() ?? string.Empty;
+
+            if (!TryParseVersion(Field("Version"), out Version Parsed)) return null;
+
+            ReleaseInfo Info = new ReleaseInfo
+            {
+                Version = Parsed,
+                Tag = Name,
+                Branch = Field("Branch"),
+                Commit = Field("Commit"),
+                Title = Release.Value<string>("name"),
+                Notes = Body,
+                Published = Release.Value<DateTime?>("published_at")?.ToLocalTime() ?? DateTime.MinValue
+            };
+
+            ReadAssets(Release, Info, DownloadPrefix + Name + "/"); // only this release's own files
+
+            return Info;
+        }
+
+        /// <summary>The exe, its checksum and its signature file, taken only from links that start with <paramref name="Prefix"/>.</summary>
+        private static void ReadAssets(JObject Release, ReleaseInfo Info, string Prefix)
+        {
             if (Release["assets"] is JArray Assets)
             {
-                JObject[] Files = Assets.OfType<JObject>().Where(Asset => (Asset.Value<string>("browser_download_url") ?? string.Empty).StartsWith(DownloadPrefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+                JObject[] Files = Assets.OfType<JObject>().Where(Asset => (Asset.Value<string>("browser_download_url") ?? string.Empty).StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)).ToArray();
 
                 JObject Exe = Files.FirstOrDefault(Asset => (Asset.Value<string>("name") ?? string.Empty).EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
 
@@ -589,8 +800,6 @@ namespace RBX_Alt_Manager.Classes
                     Info.SignatureUrl = Files.FirstOrDefault(Asset => string.Equals(Asset.Value<string>("name"), SignatureName, StringComparison.OrdinalIgnoreCase))?.Value<string>("browser_download_url");
                 }
             }
-
-            return Info;
         }
 
         private static bool TryParseVersion(string Text, out Version Parsed)
@@ -676,7 +885,7 @@ namespace RBX_Alt_Manager.Classes
 
                 string Download = StagedPath(Environment.ProcessPath);
 
-                if (!File.Exists(Download) || VersionOf(Download) <= CurrentVersion) return false; // a stale download is deleted by Start()
+                if (!File.Exists(Download) || !MayInstall(Download)) return false; // a stale download is deleted by Start()
 
                 // Another copy of the app is open and still reading from this exe, so it must not be replaced now.
                 using (Mutex Instance = new Mutex(false, Program.InstanceMutexName))
@@ -732,8 +941,30 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         private static string DownloadRecordPath => Path.Combine(LocalFiles.AppDataFolder, "update.sha256");
 
-        private static void RememberDownload(string Staged, string Hash) =>
-            File.WriteAllLines(DownloadRecordPath, new[] { Hash, Path.GetFullPath(Staged) });
+        /// <summary>Lines: the hash, the staged file's path, the test tag it came from (empty for a release), and "switch" when it may be an older version.</summary>
+        private static void RememberDownload(string Staged, string Hash, string Tag, bool Switch) =>
+            File.WriteAllLines(DownloadRecordPath, new[] { Hash, Path.GetFullPath(Staged), Tag ?? string.Empty, Switch ? "switch" : string.Empty });
+
+        private static string[] ReadRecord()
+        {
+            try { return File.Exists(DownloadRecordPath) ? File.ReadAllLines(DownloadRecordPath) : Array.Empty<string>(); }
+            catch { return Array.Empty<string>(); }
+        }
+
+        /// <summary>
+        /// Whether a staged download should be installed over this version: it is newer, or it is the exact file this app
+        /// downloaded for a switch of branch, which may be older. Runs before settings are read, so it uses only the record.
+        /// </summary>
+        private static bool MayInstall(string Download)
+        {
+            Version Downloaded = VersionOf(Download);
+
+            if (Downloaded > CurrentVersion) return true;
+
+            string[] Record = ReadRecord();
+
+            return Downloaded != CurrentVersion && Downloaded.Major > 0 && Record.Length >= 4 && Record[3] == "switch" && IsOwnDownload(Download);
+        }
 
         /// <summary>
         /// Whether the staged "….update.exe" is the exact file this app downloaded: the hash recorded at download time
@@ -899,11 +1130,17 @@ namespace RBX_Alt_Manager.Classes
 
             Version Downloaded = File.Exists(Download) ? VersionOf(Download) : null;
 
-            if (Downloaded != null && Downloaded > CurrentVersion && CanInstall && !InstallFailed)
+            if (Downloaded != null && CanInstall && !InstallFailed && MayInstall(Download))
             {
-                Staged = new ReleaseInfo { Version = Downloaded }; // still waiting; it goes in when the app closes
+                string[] Record = ReadRecord();
+                string Tag = Record.Length >= 3 && IsValidTestTag(Record[2]) ? Record[2] : string.Empty;
+
+                Staged = new ReleaseInfo { Version = Downloaded, Tag = Tag }; // still waiting; it goes in when the app closes
                 Downloaded = null;
             }
+
+            // Nothing is waiting, so the record of the last download (which may allow a switch to an older version) has done its job.
+            if (Staged == null) TryDelete(DownloadRecordPath);
 
             // The copy that did the installing may still be on its way out, and its file cannot be deleted until it is.
             for (int Attempt = 0; Attempt < 20; Attempt++)

@@ -1,0 +1,153 @@
+# Branch test builds: every push to a branch other than master is built and published as a pre-release tagged
+# "test-<branch>" (one per branch, replaced on each push), so the maintainer can switch to it from the app
+# (Settings > Developer > Test branches, shown only with [Developer] TestBranches=true in RAMSettings.ini).
+#
+# Ordinary copies never see these: the updater's /releases/latest and the update log skip pre-releases, and the
+# release workflow numbers only "v…" tags. A test build is signed with the test key (TEST_SIGNING_KEY of the
+# "test-builds" environment), which the app trusts only for a build it fetched as a test build. The release key stays
+# master-only.
+#
+# Version: <major>.<minor>.<latest release number>.<run number>, so it sits above the release it was made after and
+# below the next one, and each new push to a branch is newer than the one before.
+#
+# Deleting a branch deletes its test build.
+name: Test build
+
+on:
+  push:
+    branches-ignore: [master]
+    paths-ignore:
+      - '**.md'
+      - 'Images/**'
+      - 'LICENSE'
+      - '.gitignore'
+      - '.editorconfig'
+  delete:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per branch at a time. Not cancelled: a run stopped between deleting the old build and publishing the new one
+# would leave the branch with none. A newer push waits, and only the newest waiting one runs.
+concurrency:
+  group: test-build-${{ github.event_name == 'delete' && github.event.ref || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name != 'delete' && github.ref_type == 'branch' && github.ref != 'refs/heads/master'
+    runs-on: windows-latest
+    environment: test-builds
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      PROJECT: RBX Alt Manager/RBX Alt Manager.csproj
+      BRANCH: ${{ github.ref_name }}
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: global.json
+
+      - name: Work out the version and tag
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          series=$(sed -n 's:.*<VersionPrefix>\([0-9][0-9]*\.[0-9][0-9]*\)\..*</VersionPrefix>.*:\1:p' "$PROJECT" | head -n 1)
+
+          if [ -z "$series" ]; then
+            echo "::error::Could not read <VersionPrefix> from the project file."
+            exit 1
+          fi
+
+          # The release number this build comes after: the newest "v<series>.<n>", or 0 before the first one.
+          # (counted the same way as release.yml does)
+          count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name | startswith(\"v$series.\")) | .tag_name" | wc -l)
+          last=$(( count > 0 ? count - 1 : 0 ))
+
+          if [ "$GITHUB_RUN_NUMBER" -gt 65000 ]; then
+            echo "::error::The run number no longer fits in a Windows file version."
+            exit 1
+          fi
+
+          version="$series.$last.$GITHUB_RUN_NUMBER"
+
+          # Same rule as Updater.IsValidTestTag: "test-" and then letters, digits, '.', '_' or '-'. The short hash of the
+          # exact branch name keeps "feature/x" and "feature-x" apart. The remove job below must work it out the same way.
+          slug=$(printf '%s' "$BRANCH" | LC_ALL=C sed 's:[^A-Za-z0-9._-]:-:g' | cut -c1-90)
+          tag="test-$slug-$(printf '%s' "$BRANCH" | sha256sum | cut -c1-6)"
+
+          # The branch name goes into the exe only when it is plain enough to pass through MSBuild untouched.
+          if printf '%s' "$BRANCH" | grep -Eq '^[A-Za-z0-9._/-]{1,100}$'; then branch="$BRANCH"; else branch="$slug"; fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "Test build $version of $branch as $tag"
+
+      - name: Build
+        run: >
+          dotnet publish "$PROJECT" -c Release -o publish
+          -p:Version=${{ steps.version.outputs.version }}
+          -p:UpdateChannel=test
+          -p:TestTag=${{ steps.version.outputs.tag }}
+          "-p:TestBranch=${{ steps.version.outputs.branch }}"
+          -p:SourceCommit=$GITHUB_SHA
+          -p:RestoreLockedMode=true
+
+      - name: Sign the test build
+        env:
+          TEST_SIGNING_KEY: ${{ secrets.TEST_SIGNING_KEY }}
+        run: dotnet run --project tools/ReleaseSigner -c Release -p:RestoreLockedMode=true -- sign-test "publish/Roblox Account Manager.exe" "${{ steps.version.outputs.version }}"
+
+      - name: Publish the test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SHOWN_BRANCH: ${{ steps.version.outputs.branch }}
+        run: |
+          # The app reads these lines (Updater.ParseTest).
+          {
+            echo "Branch: $SHOWN_BRANCH"
+            echo "Version: $VERSION"
+            echo "Commit: $GITHUB_SHA"
+            echo
+            echo "Test build of a branch, for trying it out before it reaches master. Not offered to anyone as an update."
+          } > notes.md
+
+          # One test build per branch: the one before goes, along with its tag.
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes > /dev/null 2>&1 || true
+
+          gh release create "$TAG" "publish/Roblox Account Manager.exe" "publish/Roblox Account Manager.exe.sig" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Test build: $SHOWN_BRANCH ($VERSION)" \
+            --notes-file notes.md \
+            --prerelease \
+            --latest=false
+
+  remove:
+    # Runs from master's copy of this file, so it only works once this file is on master.
+    if: github.event_name == 'delete' && github.event.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the branch's test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.ref }}
+        run: |
+          slug=$(printf '%s' "$BRANCH" | LC_ALL=C sed 's:[^A-Za-z0-9._-]:-:g' | cut -c1-90)
+          tag="test-$slug-$(printf '%s' "$BRANCH" | sha256sum | cut -c1-6)"
+          gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || echo "No test build for $BRANCH."

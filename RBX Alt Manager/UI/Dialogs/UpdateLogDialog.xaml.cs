@@ -53,7 +53,7 @@ namespace RBX_Alt_Manager.UI
         // The line under the title and the buttons along the bottom follow the updater.
         private void ShowState()
         {
-            Summary.Text = $"You have version {Updater.Display(Updater.CurrentVersion)}" + (Updater.IsReleaseBuild ? "." : " (a local build).");
+            Summary.Text = $"You have version {Updater.Display(Updater.CurrentVersion)}" + (Updater.IsTestBuild ? $" (a test build of {Updater.BuildBranch})." : Updater.IsReleaseBuild ? "." : " (a local build).");
             Status.Text = Updater.StatusText;
 
             bool Working = Updater.State == UpdateState.Checking || Updater.State == UpdateState.Downloading;

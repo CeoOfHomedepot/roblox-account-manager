@@ -125,7 +125,7 @@ namespace RBX_Alt_Manager.UI
             Buttons.Children.Add(Check);
             Buttons.Children.Add(Log);
 
-            TextBlock State = Row(Updates, $"Version {Updater.Display(Updater.CurrentVersion)}", string.Empty, Buttons);
+            TextBlock State = Row(Updates, $"Version {Updater.Display(Updater.CurrentVersion)}" + (Updater.IsTestBuild ? $" (test build of {Updater.BuildBranch})" : string.Empty), string.Empty, Buttons);
 
             // The first button is whatever the next step is: look for an update, install the one that was found, or restart into the one that is ready.
             void Show()
@@ -549,6 +549,10 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(Mode, "Developer mode", "Adds a Developer menu to the account list's right-click menu.", Developer, "DevMode");
 
+            // Hidden from everyone but the maintainer: only shown with [Developer] TestBranches=true in RAMSettings.ini.
+            if (Updater.TestBranchesUnlocked)
+                BuildTestBranches(Section(Body, "Test branches", "Run the test build of a branch instead of the normal releases. Every push to a branch makes one within a few minutes. Pick master to go back."));
+
             StackPanel Launch = Section(Body, "Launch options", "These last until the account manager is closed.");
 
             CheckBox Teleport = Switch(AccountManager.IsTeleport);
@@ -581,6 +585,92 @@ namespace RBX_Alt_Manager.UI
             Toggle(Server, "Allow account modification methods", null, WebServer, "AllowAccountEditing");
             Toggle(Server, "Allow external connections", "Accept requests from other devices on your network, not just this PC.", WebServer, "AllowExternalConnections",
                 On => MessageBox.Show("Restart Flam's Account Manager to apply this.\n\nThe first time, Windows asks once for administrator permission to let the web server listen on its port; the app itself does not run as administrator.", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
+        }
+
+        /// <summary>The branch picker: master or any branch with a test build. Picking one downloads its build; it goes in when the app restarts.</summary>
+        private void BuildTestBranches(StackPanel Rows)
+        {
+            ComboBox Branch = new ComboBox { Width = 300, IsEnabled = false };
+            Button Refresh = new Button { Content = "Refresh", Margin = new Thickness(8, 0, 0, 0) };
+            StackPanel Controls = new StackPanel { Orientation = Orientation.Horizontal };
+            Controls.Children.Add(Branch);
+            Controls.Children.Add(Refresh);
+
+            string Running = Updater.IsTestBuild
+                ? $"Running the {Updater.BuildBranch} test build ({Updater.Display(Updater.CurrentVersion)}{(Updater.BuildCommit.Length >= 7 ? ", commit " + Updater.BuildCommit.Substring(0, 7) : string.Empty)})."
+                : $"Running version {Updater.Display(Updater.CurrentVersion)} from master.";
+
+            TextBlock Hint = Row(Rows, "Branch", Running, Controls);
+
+            Button Restart = new Button { Content = "Restart now", Visibility = Visibility.Collapsed };
+            TextBlock State = Row(Rows, "Status", string.Empty, Restart);
+
+            bool Filling = false;
+
+            void ShowState()
+            {
+                State.Text = Updater.StatusText;
+                State.Visibility = State.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                Restart.Visibility = Updater.State == UpdateState.Ready ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            async System.Threading.Tasks.Task Fill()
+            {
+                Filling = true;
+                Branch.IsEnabled = Refresh.IsEnabled = false;
+                Branch.Items.Clear();
+
+                string Wanted = Updater.WantedTag;
+
+                Branch.Items.Add(new ComboBoxItem { Content = "master (normal releases)", Tag = string.Empty });
+
+                try
+                {
+                    foreach (ReleaseInfo Build in await Updater.GetTestBuildsAsync())
+                        Branch.Items.Add(new ComboBoxItem
+                        {
+                            Content = $"{(Build.Branch.Length > 0 ? Build.Branch : Build.Tag)}  ·  {Updater.Display(Build.Version)}  ·  {Build.Published:MMM d, HH:mm}",
+                            Tag = Build.Tag,
+                            ToolTip = Build.Commit.Length > 0 ? "Commit " + Build.Commit : null
+                        });
+
+                    Hint.Text = Running;
+                }
+                catch (Exception x) { Hint.Text = Running + " The list of branches could not be loaded: " + (x is UpdateException ? x.Message : "GitHub did not answer as expected."); }
+
+                ComboBoxItem Selected = null;
+
+                foreach (ComboBoxItem Item in Branch.Items)
+                    if ((string)Item.Tag == Wanted) Selected = Item;
+
+                if (Selected == null) // picked earlier, but its build is gone (the branch was deleted, or it is being rebuilt)
+                    Branch.Items.Add(Selected = new ComboBoxItem { Content = Wanted.Substring(Updater.TestTagPrefix.Length) + "  ·  no test build right now", Tag = Wanted });
+
+                Branch.SelectedItem = Selected;
+                Branch.IsEnabled = Refresh.IsEnabled = true;
+                Filling = false;
+            }
+
+            Branch.SelectionChanged += async (s, e) =>
+            {
+                if (Filling || !(Branch.SelectedItem is ComboBoxItem Item) || (string)Item.Tag == Updater.WantedTag) return;
+
+                try { await Updater.SwitchToAsync((string)Item.Tag); }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Could not switch branch: {x}");
+                    State.Text = "The branch could not be switched: " + x.Message;
+                    State.Visibility = Visibility.Visible;
+                }
+            };
+
+            Refresh.Click += async (s, e) => await Fill();
+            Restart.Click += (s, e) => Updater.RestartToInstall();
+
+            Updater.Changed += () => Ui.Post(ShowState); // the page is built once and kept, so this is subscribed once
+
+            ShowState();
+            _ = Fill();
         }
 
         #endregion

@@ -28,6 +28,15 @@ namespace RBX_Alt_Manager.Classes
         };
 
         /// <summary>
+        /// Accepted only for a branch test build (see Updater, "Branch test builds"), never for a normal release: its private
+        /// half is the TEST_SIGNING_KEY secret of the "test-builds" environment, which every branch but master may use.
+        /// </summary>
+        public static readonly string[] TestKeys =
+        {
+            "HgSkzaP7MmaMSZSFEKSrSv1yVbD6g+1fFFAMp4fyFoU=", // test key (GitHub Actions secret TEST_SIGNING_KEY)
+        };
+
+        /// <summary>
         /// The exact text that is signed. It names the version as well as the file, so a signed older build can't be
         /// passed off as a newer release.
         /// </summary>

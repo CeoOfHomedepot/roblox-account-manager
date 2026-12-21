@@ -16,11 +16,12 @@ static class ReleaseSigner
             switch (Args.Length > 0 ? Args[0] : "")
             {
                 case "keygen" when Args.Length == 2: return KeyGen(Args[1]);
-                case "sign" when Args.Length == 3: return Sign(Args[1], Version.Parse(Args[2]));
+                case "sign" when Args.Length == 3: return Sign(Args[1], Version.Parse(Args[2]), false);
+                case "sign-test" when Args.Length == 3: return Sign(Args[1], Version.Parse(Args[2]), true);
                 case "verify" when Args.Length >= 3: return Verify(Args[1], Version.Parse(Args[2]), Args.Length > 3 ? Args[3] : null);
             }
 
-            Console.Error.WriteLine("Usage: keygen <folder> | sign <exe> <version> | verify <exe> <version> [<public key>]");
+            Console.Error.WriteLine("Usage: keygen <folder> | sign <exe> <version> | sign-test <exe> <version> | verify <exe> <version> [<public key>]");
             return 2;
         }
         catch (Exception x)
@@ -54,15 +55,17 @@ static class ReleaseSigner
         return 0;
     }
 
-    static int Sign(string Exe, Version Version)
+    // "sign" is for releases (RELEASE_SIGNING_KEY, a key in TrustedKeys); "sign-test" for branch test builds (TEST_SIGNING_KEY, a key in TestKeys).
+    static int Sign(string Exe, Version Version, bool Test)
     {
-        string Key = Environment.GetEnvironmentVariable("RELEASE_SIGNING_KEY");
+        string Variable = Test ? "TEST_SIGNING_KEY" : "RELEASE_SIGNING_KEY";
+        string Key = Environment.GetEnvironmentVariable(Variable);
 
-        if (string.IsNullOrWhiteSpace(Key)) throw new InvalidOperationException("RELEASE_SIGNING_KEY is not set; refusing to publish an unsigned release");
+        if (string.IsNullOrWhiteSpace(Key)) throw new InvalidOperationException($"{Variable} is not set; refusing to publish an unsigned build");
 
         byte[] Secret = Convert.FromBase64String(Key.Trim());
 
-        if (Secret.Length != 64) throw new InvalidOperationException("RELEASE_SIGNING_KEY is not a 64-byte Ed25519 secret key");
+        if (Secret.Length != 64) throw new InvalidOperationException($"{Variable} is not a 64-byte Ed25519 secret key");
 
         string Hash = Sha256(Exe);
         string Signature = UpdateSignature.Sign(Version, Hash, Secret);
@@ -71,8 +74,10 @@ static class ReleaseSigner
         byte[] Public = PublicKeyAuth.ExtractEd25519PublicKeyFromEd25519SecretKey(Secret);
         if (!UpdateSignature.Verify(Signature, Version, Hash, Convert.ToBase64String(Public))) throw new InvalidOperationException("the new signature does not verify");
 
-        if (Array.IndexOf(UpdateSignature.TrustedKeys, Convert.ToBase64String(Public)) < 0)
-            throw new InvalidOperationException("RELEASE_SIGNING_KEY is not one of the keys in UpdateSignature.TrustedKeys, so the app would refuse this release");
+        string[] Expected = Test ? UpdateSignature.TestKeys : UpdateSignature.TrustedKeys;
+
+        if (Array.IndexOf(Expected, Convert.ToBase64String(Public)) < 0)
+            throw new InvalidOperationException($"{Variable} is not one of the keys in UpdateSignature.{(Test ? "TestKeys" : "TrustedKeys")}, so the app would refuse this build");
 
         File.WriteAllText(Exe + UpdateSignature.AssetSuffix, Signature);
         Array.Clear(Secret);

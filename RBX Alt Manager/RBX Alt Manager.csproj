@@ -22,7 +22,8 @@
     <!--
       The app's version. Change the first two numbers here by hand; the third is filled in by the Release workflow
       (.github/workflows/release.yml), which counts up with every release so the updater can tell which build is newer.
-      UpdateChannel is "release" only for builds made by that workflow: a build made on a PC never replaces itself.
+      UpdateChannel is "release" only for builds made by that workflow ("test" for branch test builds, made by
+      test-build.yml): a build made on a PC never replaces itself.
     -->
     <VersionPrefix>4.1.0</VersionPrefix>
     <UpdateChannel Condition="'$(UpdateChannel)' == ''">local</UpdateChannel>
@@ -52,6 +53,19 @@
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>UpdateChannel</_Parameter1>
       <_Parameter2>$(UpdateChannel)</_Parameter2>
+    </AssemblyAttribute>
+    <!-- Set only by .github/workflows/test-build.yml: which branch test build this is (see Classes/Updater.cs). -->
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>TestTag</_Parameter1>
+      <_Parameter2>$(TestTag)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>TestBranch</_Parameter1>
+      <_Parameter2>$(TestBranch)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>Commit</_Parameter1>
+      <_Parameter2>$(SourceCommit)</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
 

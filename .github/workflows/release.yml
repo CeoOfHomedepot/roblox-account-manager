@@ -75,12 +75,13 @@ jobs:
           fi
 
           # This commit was released already (the run was started again): same version, and publishing below skips it
-          released=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.target_commitish == \"$GITHUB_SHA\") | .tag_name" | head -n 1)
+          # (--paginate: branch test builds, see test-build.yml, are on the same list and could push older releases off the first page)
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.prerelease == false and .target_commitish == \"$GITHUB_SHA\") | .tag_name" | sed -n 1p)
 
           if [ -n "$released" ]; then
             version="${released#v}"
           else
-            count=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name | startswith(\"v$series.\"))] | length")
+            count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name | startswith(\"v$series.\")) | .tag_name" | wc -l)
             version="$series.$count"
           fi
 
