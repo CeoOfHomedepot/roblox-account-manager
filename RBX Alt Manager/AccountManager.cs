@@ -313,13 +313,16 @@ namespace RBX_Alt_Manager
             else if (AutoCookieRefresh != null) AutoCookieRefresh.Enabled = Enabled;
         }
 
+        /// <summary>Multi Roblox's set-up when the window opened; launches wait for it. Done already until then.</summary>
+        public static Task MultiRobloxReady { get; private set; } = Task.CompletedTask;
+
         /// <summary>Things that wait until the main window is on screen.</summary>
         public void OnWindowShown()
         {
             // Taking Multi Roblox can scan every open handle in Windows when a Roblox client is already open, which froze the
             // window just after it appeared (up to 15 seconds at worst). It runs in the background now; launches still wait
             // for it, since they ask the same worker before each start.
-            Task.Run(() =>
+            MultiRobloxReady = Task.Run(() =>
             {
                 bool Taken;
 

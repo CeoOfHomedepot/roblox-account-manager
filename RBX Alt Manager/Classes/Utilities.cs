@@ -164,6 +164,21 @@ public static class Utilities
     private static readonly TimeSpan ShuffleListAge = TimeSpan.FromSeconds(60);
     private static readonly Random ShuffleRNG = new Random();
 
+    /// <summary>Gives back the place a shuffle counted an account into, when that account's launch stopped before Roblox started.</summary>
+    public static void ReturnShuffledServer(long PlaceId, string ServerId)
+    {
+        if (string.IsNullOrEmpty(ServerId)) return;
+
+        lock (ShuffleLists)
+            foreach (KeyValuePair<(long, bool, int), ShuffleList> Entry in ShuffleLists)
+                if (Entry.Key.Item1 == PlaceId && Entry.Value.Sent.TryGetValue(ServerId, out int Count))
+                {
+                    if (Count <= 1) Entry.Value.Sent.Remove(ServerId);
+                    else Entry.Value.Sent[ServerId] = Count - 1;
+                    return;
+                }
+    }
+
     public static async Task<string> GetRandomJobId(long PlaceId, bool ChooseLowestServer = false)
     {
         // Choosing the lowest server only needs the first page, which is sorted emptiest first.
@@ -189,7 +204,13 @@ public static class Utilities
 
             List = new ShuffleList { Fetched = DateTime.UtcNow, Servers = Found };
 
-            if (Found.Count > 0) lock (ShuffleLists) ShuffleLists[Key] = List; // an empty answer is asked again next time
+            if (Found.Count > 0)
+                lock (ShuffleLists)
+                {
+                    // Two launches that both missed the cache: the first list stored wins, so neither loses the other's counts.
+                    if (ShuffleLists.TryGetValue(Key, out ShuffleList Stored) && DateTime.UtcNow - Stored.Fetched < ShuffleListAge) List = Stored;
+                    else ShuffleLists[Key] = List;
+                }
         }
 
         lock (ShuffleLists)

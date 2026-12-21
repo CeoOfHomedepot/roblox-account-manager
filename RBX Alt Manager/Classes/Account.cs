@@ -52,12 +52,13 @@ namespace RBX_Alt_Manager
         /// <summary>The cookie <see cref="CSRFToken"/> was fetched with: a token from before a cookie renewal is not reused.</summary>
         [JsonIgnore] private string TokenCookie;
 
-        /// <summary>Set once Roblox said this account lets anyone invite it to private servers, so later launches skip asking again.</summary>
-        [JsonIgnore] private bool PrivateServerInvitesOpen;
+        /// <summary>When Roblox last said this account lets anyone invite it to private servers; launches in the next few minutes skip asking again.</summary>
+        [JsonIgnore] private DateTime PrivateServerInvitesOpenAt;
+        private static readonly TimeSpan PrivateServerInvitesAge = TimeSpan.FromMinutes(5);
 
         /// <summary>Access codes read from private-server link pages, by place and link code, so every account launched into one link reads the page once.</summary>
         private static readonly Dictionary<(long, string), (string Code, DateTime Read)> LinkAccessCodes = new Dictionary<(long, string), (string, DateTime)>();
-        private static readonly TimeSpan LinkAccessCodeAge = TimeSpan.FromMinutes(10);
+        private static readonly TimeSpan LinkAccessCodeAge = TimeSpan.FromMinutes(5); // a link whose server was remade works again after this
 
         /// <summary>How long a fetched security token is reused for launches before a new one is asked for.</summary>
         private static readonly TimeSpan TokenReuse = TimeSpan.FromMinutes(5);
@@ -220,6 +221,9 @@ namespace RBX_Alt_Manager
                 {
                     Ticket = Fetched;
                     LastUse = DateTime.Now;
+
+                    AccountManager.LastValidAccount = this;
+                    AccountManager.SaveAccounts(); // fetching a new token used to save this; with a reused token, the ticket does
 
                     return true;
                 }
@@ -727,9 +731,11 @@ namespace RBX_Alt_Manager
 
             Step("security token");
 
+            string Shuffled = null; // a server the shuffle counted this account into: given back if the launch stops before Roblox starts
+
             if (AccountManager.ShuffleJobID && string.IsNullOrEmpty(JobID))
             {
-                JobID = await Utilities.GetRandomJobId(PlaceID, AccountManager.General.Get<bool>("ShuffleChoosesLowestServer"));
+                JobID = Shuffled = await Utilities.GetRandomJobId(PlaceID, AccountManager.General.Get<bool>("ShuffleChoosesLowestServer"));
                 Step("shuffle server");
             }
 
@@ -823,7 +829,7 @@ namespace RBX_Alt_Manager
                     if (Parsed) lock (LinkAccessCodes) LinkAccessCodes[(PlaceID, LinkCode)] = (AccessCode, DateTime.UtcNow); // only a code the page spelled out is kept
                 }
 
-                if (JoinVIP && !PrivateServerInvitesOpen)
+                if (JoinVIP && !(DateTime.UtcNow - PrivateServerInvitesOpenAt < PrivateServerInvitesAge))
                 {
                     // Roblox retired www.roblox.com/account/settings/private-server-invite-privacy (404); it is now the
                     // privateServerPrivacy user setting on apis.roblox.com
@@ -832,7 +838,7 @@ namespace RBX_Alt_Manager
                     RestResponse result = await AccountManager.ApisClient.ExecuteAsync(request);
                     string Current = result.IsSuccessful && Utilities.TryParseJson(result.Content ?? string.Empty, out JToken Settings) ? Settings?["privateServerPrivacy"]?.Value<string>() : null;
 
-                    if (Current == "AllUsers") PrivateServerInvitesOpen = true;
+                    if (Current == "AllUsers") PrivateServerInvitesOpenAt = DateTime.UtcNow;
 
                     if (Current != null && Current != "AllUsers")
                     {
@@ -857,13 +863,19 @@ namespace RBX_Alt_Manager
 
                 double LaunchTime = Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
 
-                if (AccountManager.ClosedAllAt >= Asked) return "ERROR: Stopped by Close all Roblox";
+                if (AccountManager.ClosedAllAt >= Asked)
+                {
+                    Utilities.ReturnShuffledServer(PlaceID, Shuffled);
+                    return "ERROR: Stopped by Close all Roblox";
+                }
 
                 Step("close last process / private server");
 
                 // Roblox's background process can take the launch over (see RobloxBackground). First, so an idle one it
                 // closes isn't searched for Multi Roblox's names for nothing.
                 RobloxBackground.Snapshot Background = await Task.Run(RobloxBackground.BeforeLaunch);
+
+                await AccountManager.MultiRobloxReady; // the set-up started when the window opened, so Ensure below does not time out behind it
 
                 if (!await Task.Run(MultiRoblox.Ensure)) // can scan every handle in the system: keep it off the UI thread
                     Program.Logger.Warn($"{Username}: Multi Roblox is on but could not be set up, so this launch may close the other Roblox clients.");
@@ -916,7 +928,10 @@ namespace RBX_Alt_Manager
                 return "Success";
             }
             else
+            {
+                Utilities.ReturnShuffledServer(PlaceID, Shuffled);
                 return $"ERROR: Roblox would not give {Username} a launch ticket, so the game could not start.\n\nRoblox replied: {TicketFailure}";
+            }
         }
 
         /// <summary>
