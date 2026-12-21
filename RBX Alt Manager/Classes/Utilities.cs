@@ -119,25 +119,60 @@ public static class Utilities
         return objects.Cast<ManagementBaseObject>().SingleOrDefault()?["CommandLine"]?.ToString();
     }
 
+    /// <summary>One shuffle lookup's servers, kept for a minute so a multi-account launch reads the list once instead of once per account.</summary>
+    private sealed class ShuffleList
+    {
+        public DateTime Fetched;
+        public List<ServerData> Servers;
+        public readonly Dictionary<string, int> Sent = new Dictionary<string, int>(); // accounts this list has already sent to each server
+    }
+
+    private static readonly Dictionary<(long, bool, int), ShuffleList> ShuffleLists = new Dictionary<(long, bool, int), ShuffleList>();
+    private static readonly TimeSpan ShuffleListAge = TimeSpan.FromSeconds(60);
+    private static readonly Random ShuffleRNG = new Random();
+
     public static async Task<string> GetRandomJobId(long PlaceId, bool ChooseLowestServer = false)
     {
-        Random RNG = new Random();
-        List<string> ValidServers = new List<string>();
         // Choosing the lowest server only needs the first page, which is sorted emptiest first.
         int StopAt = ChooseLowestServer ? 1 : Math.Max(AccountManager.General.Get<int>("ShufflePageCount"), 1);
+        var Key = (PlaceId, ChooseLowestServer, StopAt);
+        ShuffleList List;
 
-        await PublicServers.ForEachPage(new ServerQuery { PlaceId = PlaceId, SortOrder = "Asc", MaxPages = StopAt }, Page =>
+        lock (ShuffleLists)
+            List = ShuffleLists.TryGetValue(Key, out ShuffleList Known) && DateTime.UtcNow - Known.Fetched < ShuffleListAge ? Known : null;
+
+        if (List == null)
         {
-            foreach (ServerData Server in Page.data)
-                if (Server.playing != Server.maxPlayers && Server.playing > 0 && Server.maxPlayers > 1)
-                    ValidServers.Add(Server.id);
+            List<ServerData> Found = new List<ServerData>();
 
-            return true;
-        });
+            await PublicServers.ForEachPage(new ServerQuery { PlaceId = PlaceId, SortOrder = "Asc", MaxPages = StopAt }, Page =>
+            {
+                foreach (ServerData Server in Page.data)
+                    if (Server.playing != Server.maxPlayers && Server.playing > 0 && Server.maxPlayers > 1)
+                        Found.Add(Server);
 
-        if (ValidServers.Count == 0) return string.Empty;
+                return true;
+            });
 
-        return ValidServers[ChooseLowestServer ? 0 : RNG.Next(ValidServers.Count)];
+            List = new ShuffleList { Fetched = DateTime.UtcNow, Servers = Found };
+
+            if (Found.Count > 0) lock (ShuffleLists) ShuffleLists[Key] = List; // an empty answer is asked again next time
+        }
+
+        lock (ShuffleLists)
+        {
+            // Servers counted as full with the accounts this list already sent there are skipped, so a cached list never overfills one.
+            List<ServerData> Open = List.Servers.Where(Server => Server.playing + List.Sent.GetValueOrDefault(Server.id) < Server.maxPlayers).ToList();
+
+            if (Open.Count == 0) return string.Empty;
+
+            // As before: the emptiest server Roblox listed (the first), or a random one; the first is only passed over once it is full.
+            ServerData Chosen = ChooseLowestServer ? Open[0] : Open[ShuffleRNG.Next(Open.Count)];
+
+            List.Sent[Chosen.id] = List.Sent.GetValueOrDefault(Chosen.id) + 1;
+
+            return Chosen.id;
+        }
     }
 
     public static bool YesNoPrompt(string Caption, string Instruction, string Text, bool CanSave = true, bool SaveIfNo = true)

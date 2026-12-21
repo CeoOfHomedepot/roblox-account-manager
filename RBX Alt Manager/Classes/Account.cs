@@ -49,6 +49,18 @@ namespace RBX_Alt_Manager
         [JsonIgnore] public DateTime PinUnlocked;
         [JsonIgnore] public DateTime TokenSet;
         [JsonIgnore] public string CSRFToken;
+        /// <summary>The cookie <see cref="CSRFToken"/> was fetched with: a token from before a cookie renewal is not reused.</summary>
+        [JsonIgnore] private string TokenCookie;
+
+        /// <summary>Set once Roblox said this account lets anyone invite it to private servers, so later launches skip asking again.</summary>
+        [JsonIgnore] private bool PrivateServerInvitesOpen;
+
+        /// <summary>Access codes read from private-server link pages, by place and link code, so every account launched into one link reads the page once.</summary>
+        private static readonly Dictionary<(long, string), (string Code, DateTime Read)> LinkAccessCodes = new Dictionary<(long, string), (string, DateTime)>();
+        private static readonly TimeSpan LinkAccessCodeAge = TimeSpan.FromMinutes(10);
+
+        /// <summary>How long a fetched security token is reused for launches before a new one is asked for.</summary>
+        private static readonly TimeSpan TokenReuse = TimeSpan.FromMinutes(5);
         [JsonIgnore] public UserPresence Presence { get => _Presence; set { _Presence = value; NotifyChanged(nameof(Presence)); } }
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -179,7 +191,7 @@ namespace RBX_Alt_Manager
 
             string Token = KnownToken;
 
-            if (string.IsNullOrEmpty(Token) && !GetCSRFToken(out Token))
+            if (string.IsNullOrEmpty(Token) && !GetLaunchToken(out Token))
             {
                 Failure = Token;
                 return false;
@@ -223,6 +235,7 @@ namespace RBX_Alt_Manager
                 {
                     Token = CSRFToken = NewToken;
                     TokenSet = DateTime.Now;
+                    TokenCookie = SecurityToken;
                     continue;
                 }
 
@@ -231,7 +244,29 @@ namespace RBX_Alt_Manager
 
             Program.Logger.Error($"Failed to get an authentication ticket for {Username}: {Failure}");
 
+            TokenSet = DateTime.MinValue; // the next launch asks for a fresh token instead of reusing this one
+
             return false;
+        }
+
+        /// <summary>
+        /// The security token for a launch: the one fetched in the last few minutes for this cookie, or a new one. A launch
+        /// used to ask Roblox for a new token every time, one round-trip more than needed. Reusing it is safe because
+        /// <see cref="GetAuthTicket(out string, out string, string)"/> takes the new token Roblox hands back with a 403 and
+        /// tries again, so a token Roblox has since replaced costs the same two requests as before.
+        /// </summary>
+        public bool GetLaunchToken(out string Result)
+        {
+            string Cached = CSRFToken;
+            DateTime Now = DateTime.Now;
+
+            if (!NeedsLogin && !string.IsNullOrEmpty(Cached) && TokenCookie == SecurityToken && Now >= TokenSet && Now - TokenSet < TokenReuse)
+            {
+                Result = Cached;
+                return true;
+            }
+
+            return GetCSRFToken(out Result);
         }
 
         public bool GetCSRFToken(out string Result)
@@ -267,6 +302,7 @@ namespace RBX_Alt_Manager
 
             CSRFToken = Token;
             TokenSet = DateTime.Now;
+            TokenCookie = SecurityToken;
             Result = Token;
 
             return !string.IsNullOrEmpty(Result);
@@ -687,7 +723,7 @@ namespace RBX_Alt_Manager
 
             Step("settings");
 
-            if (!GetCSRFToken(out string Token)) return $"ERROR: Account Session Expired, re-add the account or try again. (Invalid X-CSRF-Token)\n{Token}";
+            if (!GetLaunchToken(out string Token)) return $"ERROR: Account Session Expired, re-add the account or try again. (Invalid X-CSRF-Token)\n{Token}";
 
             Step("security token");
 
@@ -700,6 +736,8 @@ namespace RBX_Alt_Manager
             if (GetAuthTicket(out string Ticket, out string TicketFailure, Token))
             {
                 Step("launch ticket");
+
+                if (!string.IsNullOrEmpty(CSRFToken)) Token = CSRFToken; // the ticket request may have been handed a newer token
 
                 if (AccountManager.General.Get<bool>("AutoCloseLastProcess"))
                 {
@@ -729,8 +767,21 @@ namespace RBX_Alt_Manager
                 string LinkCode = LaunchLink.FindLinkCode(JobID);
                 string AccessCode = JobID;
 
+                bool KnownLink = false;
+
                 if (!string.IsNullOrEmpty(LinkCode))
+                    lock (LinkAccessCodes)
+                        if (LinkAccessCodes.TryGetValue((PlaceID, LinkCode), out var Known) && DateTime.UtcNow - Known.Read < LinkAccessCodeAge)
+                        {
+                            JoinVIP = true;
+                            AccessCode = Known.Code;
+                            KnownLink = true;
+                        }
+
+                if (!string.IsNullOrEmpty(LinkCode) && !KnownLink)
                 {
+                    bool Parsed = false;
+
                     RestRequest request = MakeRequest(string.Format("/games/{0}?privateServerLinkCode={1}", PlaceID, LinkCode), Method.Get).AddHeader("X-CSRF-TOKEN", Token).AddHeader("Referer", "https://www.roblox.com/games/4924922222/Brookhaven-RP");
 
                     RestResponse response = await AccountManager.MainClient.ExecuteAsync(request);
@@ -741,6 +792,7 @@ namespace RBX_Alt_Manager
                         {
                             JoinVIP = true;
                             AccessCode = Code;
+                            Parsed = true;
                         }
                     }
                     else if (response.StatusCode == HttpStatusCode.Redirect) // thx wally (p.s. i hate wally)
@@ -755,6 +807,7 @@ namespace RBX_Alt_Manager
                             {
                                 JoinVIP = true;
                                 AccessCode = Code;
+                                Parsed = true;
                             }
                         }
                     }
@@ -766,9 +819,11 @@ namespace RBX_Alt_Manager
                         JoinVIP = true;
                         AccessCode = string.Empty;
                     }
+
+                    if (Parsed) lock (LinkAccessCodes) LinkAccessCodes[(PlaceID, LinkCode)] = (AccessCode, DateTime.UtcNow); // only a code the page spelled out is kept
                 }
 
-                if (JoinVIP)
+                if (JoinVIP && !PrivateServerInvitesOpen)
                 {
                     // Roblox retired www.roblox.com/account/settings/private-server-invite-privacy (404); it is now the
                     // privateServerPrivacy user setting on apis.roblox.com
@@ -776,6 +831,8 @@ namespace RBX_Alt_Manager
 
                     RestResponse result = await AccountManager.ApisClient.ExecuteAsync(request);
                     string Current = result.IsSuccessful && Utilities.TryParseJson(result.Content ?? string.Empty, out JToken Settings) ? Settings?["privateServerPrivacy"]?.Value<string>() : null;
+
+                    if (Current == "AllUsers") PrivateServerInvitesOpen = true;
 
                     if (Current != null && Current != "AllUsers")
                     {
