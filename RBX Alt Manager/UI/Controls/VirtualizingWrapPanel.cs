@@ -9,6 +9,8 @@ namespace RBX_Alt_Manager.UI
     /// <summary>
     /// Lays a list's items out as a grid of equal cells that wraps to the width it is given, and only creates the cells
     /// that are on screen (plus a row either side), so a list of hundreds of cards costs about as much as one screenful.
+    /// A cell that scrolls out of view is kept and handed the next item that scrolls in, instead of a new one being built:
+    /// building a card (its template and everything in it) is most of what scrolling costs.
     ///
     /// It does not scroll itself: it asks for the height of every row, and the ScrollViewer around it scrolls by pixel
     /// (ScrollViewer.CanContentScroll="False"). It finds out which rows are showing from where it sits inside that
@@ -113,7 +115,10 @@ namespace RBX_Alt_Manager.UI
 
             Range(Count, out int First, out int Last);
 
-            // Cells that have left the view go first, so the ones that stay are one unbroken run.
+            // Cells that have left the view go first, so the ones that stay are one unbroken run. They are given back to the
+            // generator to be used again for the items coming into view below.
+            IRecyclingItemContainerGenerator Recycler = Generator as IRecyclingItemContainerGenerator;
+
             for (int i = Cells.Count - 1; i >= 0; i--)
             {
                 GeneratorPosition Position = new GeneratorPosition(i, 0);
@@ -121,7 +126,11 @@ namespace RBX_Alt_Manager.UI
 
                 if (Index >= First && Index <= Last) continue;
 
-                Generator.Remove(Position, 1);
+                // Not one with keyboard focus or the mouse held down on it: reused straight away for another account, Enter or
+                // letting go would act on that account instead. Such a cell is let go of as before.
+                if (Recycler != null && !Cells[i].IsKeyboardFocusWithin && !Cells[i].IsMouseCaptureWithin) Recycler.Recycle(Position, 1);
+                else Generator.Remove(Position, 1);
+
                 RemoveInternalChildRange(i, 1);
             }
 
@@ -136,7 +145,9 @@ namespace RBX_Alt_Manager.UI
                     {
                         if (!(Generator.GenerateNext(out bool Fresh) is UIElement Made)) break;
 
-                        if (Fresh)
+                        // New, or one given back above (it was taken out of the panel then): either way it goes in at its place
+                        // and is prepared for its item. One that already had this item stays as it is.
+                        if (Fresh || VisualTreeHelper.GetParent(Made) != this)
                         {
                             if (At >= Cells.Count) AddInternalChild(Made);
                             else InsertInternalChild(At, Made);

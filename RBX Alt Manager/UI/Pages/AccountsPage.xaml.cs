@@ -222,6 +222,7 @@ namespace RBX_Alt_Manager.UI
             try
             {
                 AccountsView.ItemsSource = null; // the rows are built again from nothing, in the other layout
+                ((System.Windows.Controls.Primitives.IItemContainerGenerator)AccountsView.ItemContainerGenerator).RemoveAll(); // and no card kept for reuse turns up as a table row
 
                 if (ShowCards)
                 {
