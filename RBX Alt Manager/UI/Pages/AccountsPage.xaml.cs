@@ -552,6 +552,7 @@ namespace RBX_Alt_Manager.UI
             catch (InvalidOperationException) { } // edited on another thread mid-count; the next refresh corrects it
 
             CountText.Text = (Shown == Total ? $"{Total} account{(Total == 1 ? "" : "s")}" : $"{Shown} of {Total} accounts") + (Selected > 1 ? $"  ·  {Selected} selected" : "");
+            ExportButton.IsEnabled = AccountManager.AccountsList.Count > 0; // Export saves every account, hidden ones too
 
             SignInBanner.Visibility = Waiting > 0 ? Visibility.Visible : Visibility.Collapsed;
             SignInBannerText.Text = Waiting == 1 ? "1 account is not signed in yet." : $"{Waiting} accounts are not signed in yet.";
@@ -699,6 +700,7 @@ namespace RBX_Alt_Manager.UI
         {
             SelectionTitle.Text = Selected.Count == 0 ? "No account selected" : Selected.Count == 1 ? DisplayName(Selected[0]) : $"{Selected.Count} accounts selected";
             JoinButton.Content = Selected.Count > 1 ? $"Launch {Selected.Count} accounts" : "Join";
+            RemoveButton.IsEnabled = Selected.Count > 0; // greyed out until there is something to remove
 
             PerformanceCard.Show(Selected);
         }

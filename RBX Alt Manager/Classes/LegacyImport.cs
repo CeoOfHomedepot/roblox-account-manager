@@ -86,8 +86,10 @@ namespace RBX_Alt_Manager.Classes
                         return;
                     }
 
+                    Program.Logger.Info($"First start: the original Roblox Account Manager was found in {Folder}");
+
                     if (!MessageBox.Ask(
-                        $"The original Roblox Account Manager is on this PC with saved accounts:\n\n{Folder}\n\n" +
+                        "The original Roblox Account Manager is on this PC with saved accounts.\n\n" +
                         "Transferring copies every account with its cookie, so they are signed in here straight away, along with aliases, descriptions, groups, custom fields and saved passwords.\n\n" +
                         "The original and its files are not changed. You can also do this later from Settings.",
                         Caption, "Transfer your accounts from Roblox Account Manager?", "Transfer my accounts", "Start fresh"))
