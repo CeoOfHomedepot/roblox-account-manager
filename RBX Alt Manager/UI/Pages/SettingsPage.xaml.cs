@@ -93,7 +93,7 @@ namespace RBX_Alt_Manager.UI
                     MessageBox.Show($"Deleted the saved password of {Cleared} account{(Cleared == 1 ? "" : "s")}.", "Save passwords", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             });
-            Toggle(Accounts, "Refresh cookies automatically", "Keeps accounts from expiring. Warning: this logs the account out of its other sessions.", General, "AutoCookieRefresh",
+            Toggle(Accounts, "Refresh cookies automatically", "Keeps accounts signed in: every few days each account asks Roblox for a fresh sign-in cookie, without signing it out anywhere else. If Roblox ever stops offering this, accounts unused for 20 days are refreshed the old way, which signs them out of their other sessions. New cookies Roblox sends are always saved, with this on or off, so a cookie you copied or exported earlier may stop working after a while.", General, "AutoCookieRefresh",
                 On => AccountManager.Instance.SetCookieRefresh(On));
 
             Button Import = new Button { Content = "Transfer..." };

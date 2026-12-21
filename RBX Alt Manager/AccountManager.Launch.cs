@@ -382,6 +382,8 @@ namespace RBX_Alt_Manager
 
             while (!Token.IsCancellationRequested && Waited.Elapsed < Pause)
             {
+                CookieRotation.LastLaunch = DateTime.UtcNow; // still launching: the automatic sign-in refresh keeps waiting
+
                 int Left = (int)Math.Ceiling((Pause - Waited.Elapsed).TotalSeconds);
 
                 if (Left != Shown)

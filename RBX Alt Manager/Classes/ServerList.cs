@@ -33,9 +33,9 @@ namespace RBX_Alt_Manager
 
         public static void Start()
         {
-            ThumbClient = new RestClient("https://thumbnails.roblox.com/");
-            GamesClient = new RestClient("https://games.roblox.com/");
-            DevelopClient = new RestClient("https://develop.roblox.com/");
+            ThumbClient = Classes.CookieRotation.Client("https://thumbnails.roblox.com/");
+            GamesClient = Classes.CookieRotation.Client("https://games.roblox.com/");
+            DevelopClient = Classes.CookieRotation.Client("https://develop.roblox.com/");
         }
 
         private static bool FavoritesLoaded;

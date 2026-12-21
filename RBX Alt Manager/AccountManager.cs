@@ -83,6 +83,9 @@ namespace RBX_Alt_Manager
         private readonly static object rgSaveLock = new object();
         private readonly static object ListLock = new object(); // held while the account list is added to, removed from or replaced
 
+        /// <summary>A copy of the account list, safe to make from any thread.</summary>
+        internal static Account[] AccountsSnapshot() { lock (ListLock) return AccountsList?.ToArray() ?? Array.Empty<Account>(); }
+
         private WebServer AltManagerWS;
 
         private AccountManager() { }
@@ -166,16 +169,19 @@ namespace RBX_Alt_Manager
 
             PerformanceManager.Start();
 
-            MainClient = new RestClient("https://www.roblox.com/");
-            AvatarClient = new RestClient("https://avatar.roblox.com/");
-            AuthClient = new RestClient("https://auth.roblox.com/");
-            EconClient = new RestClient("https://economy.roblox.com/");
-            AccountClient = new RestClient("https://accountsettings.roblox.com/");
-            GameJoinClient = new RestClient(new RestClientOptions("https://gamejoin.roblox.com/") { UserAgent = "Roblox/WinInet" });
-            UsersClient = new RestClient("https://users.roblox.com");
-            FriendsClient = new RestClient("https://friends.roblox.com");
-            Web13Client = new RestClient("https://web.roblox.com/");
-            ApisClient = new RestClient("https://apis.roblox.com/");
+            // Every client to Roblox saves the new sign-in cookie Roblox sends now and then (see CookieRotation)
+            MainClient = CookieRotation.Client("https://www.roblox.com/");
+            AvatarClient = CookieRotation.Client("https://avatar.roblox.com/");
+            AuthClient = CookieRotation.Client("https://auth.roblox.com/");
+            EconClient = CookieRotation.Client("https://economy.roblox.com/");
+            AccountClient = CookieRotation.Client("https://accountsettings.roblox.com/");
+            RestClientOptions GameJoin = CookieRotation.Options("https://gamejoin.roblox.com/");
+            GameJoin.UserAgent = "Roblox/WinInet";
+            GameJoinClient = new RestClient(GameJoin);
+            UsersClient = CookieRotation.Client("https://users.roblox.com");
+            FriendsClient = CookieRotation.Client("https://friends.roblox.com");
+            Web13Client = CookieRotation.Client("https://web.roblox.com/");
+            ApisClient = CookieRotation.Client("https://apis.roblox.com/");
 
             ServerList.Start();
             WatcherControl.Start();
@@ -267,23 +273,18 @@ namespace RBX_Alt_Manager
             catch (System.ComponentModel.Win32Exception) { return false; } // the administrator prompt was declined
         }
 
+        private int CookieRefreshBusy;
+
         private void StartCookieRefresh()
         {
             AutoCookieRefresh = new System.Timers.Timer(60000 * 5) { Enabled = true };
             AutoCookieRefresh.Elapsed += async (s, e) =>
             {
-                foreach (var Account in AccountsList.ToArray())
-                {
-                    if (!Account.NeedsLogin && Account.GetField("NoCookieRefresh") != "true" && (DateTime.Now - Account.LastUse).TotalDays > 20 && (DateTime.Now - Account.LastAttemptedRefresh).TotalDays >= 7)
-                    {
-                        Program.Logger.Info($"Attempting to refresh {Account.Username} | Last Use: {Account.LastUse}");
+                if (Interlocked.Exchange(ref CookieRefreshBusy, 1) == 1) return; // the last pass is still going (it waits between accounts)
 
-                        Account.LastAttemptedRefresh = DateTime.Now;
-                        Account.LogOutOfOtherSessions(true);
-
-                        await Task.Delay(5000);
-                    }
-                }
+                try { await CookieRotation.RefreshPass(); }
+                catch (Exception x) { Program.Logger.Error($"Automatic sign-in refresh failed: {x.Message}"); }
+                finally { Volatile.Write(ref CookieRefreshBusy, 0); }
             };
         }
 
@@ -363,7 +364,12 @@ namespace RBX_Alt_Manager
         /// <summary>Adds an account from its cookie, or refreshes the cookie of an account that is already in the list. Makes a blocking web request.</summary>
         public static Account AddAccount(string SecurityToken, string Password = "", string AccountJSON = null)
         {
-            Account account = new Account(SecurityToken, AccountJSON);
+            Account account;
+
+            // A value that can't be a cookie (a pasted line with ";" or ",") is refused by the cookie code with the whole
+            // value in its message: only the type is logged
+            try { account = new Account(SecurityToken, AccountJSON); }
+            catch (System.Net.CookieException) { Program.Logger.Warn("Could not add an account: what was given is not a valid sign-in cookie"); return null; }
 
             if (!account.Valid) return null;
 
@@ -384,11 +390,15 @@ namespace RBX_Alt_Manager
 
             if (exists != null)
             {
+                Account Fresh = account; // what was just signed in to; its values go to the listed account
+
                 account = exists;
 
-                exists.SecurityToken = SecurityToken;
-                exists.UserID = account.UserID;
-                exists.Username = account.Username;
+                if (LastValidAccount == Fresh) LastValidAccount = exists; // Fresh isn't kept: requests on its behalf would use a cookie that is never renewed
+
+                lock (exists) exists.SecurityToken = Fresh.SecurityToken; // Fresh's, not the parameter: Roblox may have renewed it while Fresh was made
+                exists.UserID = Fresh.UserID;
+                exists.Username = Fresh.Username;
                 exists.Valid = true;
                 if (!string.IsNullOrEmpty(Password) || string.IsNullOrEmpty(exists.Password)) exists.Password = Password; // signing in again without typing a password keeps the saved one
                 exists.LastUse = DateTime.Now;
@@ -408,8 +418,10 @@ namespace RBX_Alt_Manager
 
             int Added = 0;
 
-            foreach (Match Cookie in Regex.Matches(Text, @"(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|\w+)"))
-                if (AddAccount(Cookie.Value) != null)
+            // The characters a cookie holds: newer cookies (and "GgIQAQ."-style ones) have dots, dashes and more, which \w stopped at.
+            // A dot at the end is the end of a sentence.
+            foreach (Match Cookie in Regex.Matches(Text, @"(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_[A-Za-z0-9._+/=%-]+)"))
+                if (AddAccount(Cookie.Value.TrimEnd('.')) != null)
                     Added++;
 
             return Added;

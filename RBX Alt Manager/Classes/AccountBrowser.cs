@@ -74,6 +74,61 @@ namespace RBX_Alt_Manager.Classes
 
                 View.CoreWebView2.CookieManager.AddOrUpdateCookie(Cookie);
 
+                // Roblox's website may renew the cookie while the window is open: keep the newest, and save it when the window closes
+                string Original = account.SecurityToken, Latest = null;
+
+                async Task ReadCookie()
+                {
+                    try
+                    {
+                        if (!IsOpen) return;
+
+                        // The site may set the new one for www only, next to the original one for all of roblox.com: take the newest
+                        // that differs from the original (the list is oldest first)
+                        List<string> Found = (await View.CoreWebView2.CookieManager.GetCookiesAsync("https://www.roblox.com/")).Where(x => x.Name == ".ROBLOSECURITY" && !string.IsNullOrEmpty(x.Value)).Select(x => x.Value).ToList();
+
+                        if (Found.Count > 0) Latest = Found.LastOrDefault(Value => Value != Original) ?? Found[0];
+                    }
+                    catch (Exception x) when (x is InvalidOperationException || x is System.Runtime.InteropServices.COMException || x is ObjectDisposedException || x is NullReferenceException) { } // the window closed meanwhile
+                    catch (Exception x) { Program.Logger.Error($"Could not read the cookie of {account.Username}'s browser window: {x.GetType().Name}"); } // never the value
+                }
+
+                // After each page, and every half minute (the site can renew it in a request of its own, without a new page)
+                System.Windows.Threading.DispatcherTimer Every = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+
+                Every.Tick += async (s, e) => await ReadCookie();
+                Every.Start();
+
+                View.CoreWebView2.NavigationCompleted += async (s, e) => await ReadCookie();
+
+                // One last look as the window closes: the site may have renewed it since the last one
+                bool LastLook = false;
+
+                Window.Closing += async (s, e) =>
+                {
+                    if (LastLook || !IsOpen) return;
+
+                    e.Cancel = true;
+                    LastLook = true;
+
+                    try { await ReadCookie(); }
+                    finally { Close(); }
+                };
+
+                Window.Closed += (s, e) =>
+                {
+                    Every.Stop();
+
+                    string Renewed = Latest;
+
+                    if (Renewed != null && Renewed != Original && !AccountAdded)
+                        _ = CookieRotation.Background(() => // counted: closing the app waits a few seconds for it
+                        {
+                            try { CookieRotation.AcceptFromBrowser(account, Original, Renewed); }
+                            catch (Exception x) { Program.Logger.Error($"Could not check {account.Username}'s cookie from its browser window: {x.GetType().Name}"); }
+                        });
+                };
+
                 return Task.CompletedTask;
             });
         }

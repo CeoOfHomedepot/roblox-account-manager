@@ -140,6 +140,9 @@ namespace RBX_Alt_Manager
                             App.MainWindow = Window;
                             App.ShutdownMode = ShutdownMode.OnMainWindowClose;
                             App.Run(Window);
+
+                            CookieRotation.Finish(TimeSpan.FromSeconds(5)); // a refresh or browser check still going may yet renew a cookie
+                            AccountManager.FlushAccounts();
                         }
                     }
                 }

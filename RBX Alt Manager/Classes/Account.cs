@@ -105,8 +105,15 @@ namespace RBX_Alt_Manager
         public Account(string Cookie, string AccountJSON = null)
         {
             SecurityToken = Cookie;
-            
-            AccountJSON ??= AccountManager.MainClient.Execute(MakeRequest("my/account/json", Method.Get)).Content;
+
+            if (AccountJSON == null)
+            {
+                RestRequest Me = MakeRequest("my/account/json", Method.Get);
+
+                AccountJSON = AccountManager.MainClient.Execute(Me).Content;
+
+                SecurityToken = CookieRotation.Newest(Me, Cookie); // Roblox may have renewed it in that very reply; no listed account has it yet
+            }
 
             if (!string.IsNullOrEmpty(AccountJSON) && Utilities.TryParseJson(AccountJSON, out AccountJson Data))
             {
@@ -625,6 +632,8 @@ namespace RBX_Alt_Manager
             }
 
             EnsureOwnTrackerID();
+
+            CookieRotation.LastLaunch = DateTime.UtcNow; // the automatic sign-in refresh waits while accounts are being launched
 
             try { ClientSettingsPatcher.PatchSettings(); } catch (Exception Ex) { Program.Logger.Error($"Failed to patch ClientAppSettings: {Ex}"); }
             try { await PerformanceManager.BeforeLaunch(this, PlaceID, JobID, FollowUser, JoinVIP); } catch (Exception Ex) { Program.Logger.Error($"Failed to prepare Performance Mode for launch: {Ex}"); }

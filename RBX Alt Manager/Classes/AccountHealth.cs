@@ -97,7 +97,9 @@ namespace RBX_Alt_Manager.Classes
     /// </summary>
     public static class AccountHealth
     {
-        private static readonly RestClient ModerationClient = new RestClient("https://usermoderation.roblox.com/");
+        private const string RenewLater = "Check again later.";
+
+        private static readonly RestClient ModerationClient = CookieRotation.Client("https://usermoderation.roblox.com/");
 
         // Roblox's game join statuses; 0 and 1 mean "ask again", 2 means a server is ready for the account.
         private static readonly Dictionary<int, string> JoinStatuses = new Dictionary<int, string>
@@ -192,6 +194,19 @@ namespace RBX_Alt_Manager.Classes
                 }
 
                 SignedIn.Set(HealthState.Passed, $"Signed in as {SignedInName}" + (!string.Equals(SignedInName, Account.Username, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(Account.Username) ? $" (the list still says {Account.Username}: the username was changed)" : ""));
+
+                // Roblox rejects cookies in its old formats, the oldest first; one that still signs in may stop any day: renew it now
+                if (CookieRotation.IsOutdated(Account.SecurityToken))
+                {
+                    CookieRotation.RefreshResult Renewal = CookieRotation.Refresh(Account);
+
+                    if (Renewal == CookieRotation.RefreshResult.Renewed)
+                        SignedIn.Detail += ". Its sign-in cookie was in Roblox's old format and has been renewed";
+                    else if (Renewal == CookieRotation.RefreshResult.Failed)
+                        SignedIn.Set(HealthState.Warning, SignedIn.Detail + ", but its sign-in cookie is in Roblox's old format, which Roblox may stop accepting any day, and Roblox could not be asked to renew it just now. " + RenewLater);
+                    else
+                        SignedIn.Set(HealthState.Warning, SignedIn.Detail + ", but its sign-in cookie is in Roblox's old format, which Roblox may stop accepting any day, and Roblox did not renew it. Sign in to it again.");
+                }
 
                 // 3. Not banned. A banned account still signs in, but Roblox will not let it play.
                 Token.ThrowIfCancellationRequested();
@@ -374,6 +389,8 @@ namespace RBX_Alt_Manager.Classes
                 {
                     0 => ("Not signed in", HealthFix.SignIn),
                     1 when Report.NeedsSignIn => ("Signed out", HealthFix.SignIn),
+                    1 when !Failed && Problem.Detail.EndsWith(RenewLater, StringComparison.Ordinal) => ("Old sign-in cookie", HealthFix.CheckAgain),
+                    1 when !Failed => ("Old sign-in cookie", HealthFix.SignIn),
                     1 => ("Roblox could not be reached", HealthFix.CheckAgain),
                     2 when Report.Banned => ("Banned", HealthFix.OpenOnRoblox),
                     2 when Failed || Problem.Detail.StartsWith("Could not", StringComparison.Ordinal) => ("Could not check for a ban", HealthFix.CheckAgain),

@@ -11,7 +11,7 @@ namespace RBX_Alt_Manager.Classes
 {
     public static class Presence
     {
-        public static RestClient PresenceClient = new RestClient("https://presence.roblox.com/");
+        public static RestClient PresenceClient = CookieRotation.Client("https://presence.roblox.com/");
 
         /// <summary>
         /// Refreshes the presence shown next to the accounts with these user ids. Roblox only answers a signed-in request,

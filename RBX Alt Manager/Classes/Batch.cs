@@ -21,9 +21,9 @@ namespace RBX_Alt_Manager.Classes
         /// </para>
         /// </summary>
 
-        private static readonly RestClient ThumbnailAPI = new RestClient("https://thumbnails.roblox.com/");
-        private static readonly RestClient GamesAPI = new RestClient("https://games.roblox.com/");
-        private static readonly RestClient PublicApis = new RestClient("https://apis.roblox.com/");
+        private static readonly RestClient ThumbnailAPI = CookieRotation.Client("https://thumbnails.roblox.com/");
+        private static readonly RestClient GamesAPI = CookieRotation.Client("https://games.roblox.com/");
+        private static readonly RestClient PublicApis = CookieRotation.Client("https://apis.roblox.com/");
 
         private static readonly object PlaceTaskLock = new object();
         private static readonly object BatchTaskLock = new object();
