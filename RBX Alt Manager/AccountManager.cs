@@ -117,6 +117,9 @@ namespace RBX_Alt_Manager
 
             if (!General.Exists("AccountJoinDelay")) General.Set("AccountJoinDelay", "8");
             if (!General.Exists("AsyncJoin")) General.Set("AsyncJoin", "false");
+            // On unless turned off: playing several accounts at once is what most people get an account manager for, and a
+            // new user would not know to look for it in Settings. Someone who turned it off has it saved as false.
+            if (!General.Exists("EnableMultiRbx")) General.Set("EnableMultiRbx", "true", "Let more than one Roblox window be open at the same time");
             if (!General.Exists("LaunchBatchSize")) General.Set("LaunchBatchSize", "0"); // 0 or 1: no batches
             if (!General.Exists("LaunchBatchPause")) General.Set("LaunchBatchPause", "30");
             if (!General.Exists("DisableAgingAlert")) General.Set("DisableAgingAlert", "false");
@@ -330,7 +333,7 @@ namespace RBX_Alt_Manager
                 catch (Exception x) { Program.Logger.Error($"Multi Roblox could not be set up: {x}"); return; }
 
                 if (!Taken && !General.Get<bool>("HideRbxAlert"))
-                    Ui.Post(() => MessageBox.Show("WARNING: Multi Roblox could not be turned on because an open Roblox client is holding it. Close all Roblox windows and launch again; the account manager tries again before every launch.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning));
+                    Ui.Post(() => MessageBox.Show(MultiRobloxBlocked, MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning));
             });
 
             if (General.Get<bool>("TrimMemoryWhenIdle"))
@@ -371,6 +374,8 @@ namespace RBX_Alt_Manager
         }
 
         /// <summary>Applies the Multi Roblox setting (see <see cref="MultiRoblox"/>). False if it is on but could not be set up.</summary>
+        public const string MultiRobloxBlocked = "Only one Roblox window can be open at a time for now: Roblox is already running (a window, Roblox in the system tray, or Roblox run as administrator) or another multi-instance tool is holding it. Close Roblox and launch again: the account manager tries again before every launch.";
+
         public bool UpdateMultiRoblox() => MultiRoblox.Update(General.Get<bool>("EnableMultiRbx"));
 
         #endregion

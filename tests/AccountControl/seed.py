@@ -42,7 +42,7 @@ settings.update({k: v for k, v in extra.items() if not k.startswith("General.")}
 general = {k[len("General."):]: v for k, v in extra.items() if k.startswith("General.")}
 
 with open(os.path.join(folder, "RAMSettings.ini"), "w", newline="\r\n") as ini:
-    ini.write("[General]\nHideRbxAlert=true\nAccountJoinDelay=0\n")
+    ini.write("[General]\nEnableMultiRbx=false\nHideRbxAlert=true\nAccountJoinDelay=0\n")
     ini.writelines(f"{k}={v}\n" for k, v in general.items())
     ini.write("[Developer]\nEnableWebServer=true\n[AccountControl]\n")
     ini.writelines(f"{k}={v}\n" for k, v in settings.items())

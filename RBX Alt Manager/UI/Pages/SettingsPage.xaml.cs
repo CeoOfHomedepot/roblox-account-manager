@@ -282,10 +282,10 @@ namespace RBX_Alt_Manager.UI
         {
             StackPanel Launch = Section(Body, "Launching accounts");
 
-            Toggle(Launch, "Multi Roblox", "Allows more than one Roblox client to be open at the same time.", General, "EnableMultiRbx", On =>
+            Toggle(Launch, "Multi Roblox", "Lets more than one Roblox window be open at the same time, so you can play several accounts at once. Turned off, only one account can be in a game at a time.", General, "EnableMultiRbx", On =>
             {
                 if (!AccountManager.Instance.UpdateMultiRoblox())
-                    MessageBox.Show("Multi Roblox could not be turned on because an open Roblox client is holding it. Close all Roblox windows; the account manager tries again before every launch.", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(AccountManager.MultiRobloxBlocked, "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             });
             Toggle(Launch, "Hide the multi Roblox alert", "Do not warn at start-up when Multi Roblox could not be turned on.", General, "HideRbxAlert");
 
