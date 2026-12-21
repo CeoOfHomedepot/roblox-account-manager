@@ -1147,14 +1147,6 @@ namespace RBX_Alt_Manager.UI
         // Every account on this tab that is waiting for it. The other tab's are left alone: a sign-in window shows the account's name.
         private void SignInAll_Click(object sender, RoutedEventArgs e) => ReloginDialog.Open(AccountManager.AccountsList.Where(Account => OnThisTab(Account) && Account.NeedsLogin).ToList());
 
-        // Signs in again to whatever is selected: imported accounts, or ones whose session has expired.
-        private void SignIn_Click(object sender, RoutedEventArgs e)
-        {
-            if (Selected.Count == 0) { SignInAll_Click(sender, e); return; }
-
-            ReloginDialog.Open(Selected.ToList());
-        }
-
         private void AddMenu_Click(object sender, RoutedEventArgs e)
         {
             ContextMenu Menu = AddMenuButton.ContextMenu;

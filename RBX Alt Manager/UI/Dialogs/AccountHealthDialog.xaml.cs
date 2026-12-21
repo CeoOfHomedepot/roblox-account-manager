@@ -95,6 +95,8 @@ namespace RBX_Alt_Manager.UI
                 ToRun.Add(Report);
             }
 
+            UpdateSignInButton();
+
             Pump();
         }
 
@@ -105,6 +107,7 @@ namespace RBX_Alt_Manager.UI
 
             Busy = true;
             AgainButton.IsEnabled = false;
+            UpdateSignInButton();
             Note = null;
 
             Work?.Cancel();
@@ -142,6 +145,7 @@ namespace RBX_Alt_Manager.UI
                     }
 
                     Progress.Value = ++Done;
+                    UpdateSignInButton();
                 }
             }
             catch (OperationCanceledException) { }
@@ -177,6 +181,8 @@ namespace RBX_Alt_Manager.UI
             int Failed = Reports.Count(Report => Report.Overall == HealthState.Failed);
 
             Summary.Text = Stopped ? "Stopped." : $"{Healthy} healthy, {Warned} with a warning, {Failed} with a problem.";
+
+            UpdateSignInButton();
         }
 
         /// <summary>Checks one account again, after the running check if there is one.</summary>
@@ -211,11 +217,7 @@ namespace RBX_Alt_Manager.UI
             switch (Report.Fix)
             {
                 case HealthFix.SignIn:
-                    // An open sign-in window only comes forward and does not take more accounts
-                    if (Application.Current.Windows.OfType<ReloginDialog>().Any())
-                        MessageBox.Show("A sign-in window is already open. Finish or close it first, then press Sign in again here.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                    ReloginDialog.Open(new List<Account> { Report.Account });
+                    ReloginDialog.Open(new List<Account> { Report.Account }); // an open sign-in window takes it in as well
                     break;
 
                 case HealthFix.OpenOnRoblox: // Roblox's own page for bans and warnings, signed in as the account; a warning is accepted there
@@ -263,6 +265,30 @@ namespace RBX_Alt_Manager.UI
             List<Account> Again = Reports.Select(Report => Report.Account).Where(AccountManager.IsListed).ToList();
 
             if (Again.Count > 0) Start(Again);
+        }
+
+        private List<Account> SignedOut() =>
+            Reports.Where(Report => Report.Fix == HealthFix.SignIn).Select(Report => Report.Account).Where(AccountManager.IsListed).ToList();
+
+        /// <summary>The sign-in button names the accounts the check found signed out, or offers to sign them all in again.</summary>
+        private void UpdateSignInButton()
+        {
+            int Count = SignedOut().Count;
+
+            SignInButton.Content = Count > 0 ? $"Sign in {Count} signed out..." : "Sign in again...";
+            SignInButton.IsEnabled = Count > 0 || !Busy; // while checking, only the ones already found signed out: the rest aren't known yet
+            SignInButton.ToolTip = Count > 0
+                ? "Signs in the accounts the check found signed out, one after another, with each username filled in"
+                : "Signs in every account in this list again, one after another, with each username filled in";
+        }
+
+        private void SignIn_Click(object sender, RoutedEventArgs e)
+        {
+            List<Account> Signing = SignedOut();
+
+            if (Signing.Count == 0 && Busy) return;
+            if (Signing.Count == 0) Signing = Reports.Select(Report => Report.Account).Where(AccountManager.IsListed).ToList();
+            if (Signing.Count > 0) ReloginDialog.Open(Signing);
         }
 
         private void Copy_Click(object sender, RoutedEventArgs e) => Ui.Copy(string.Join(Environment.NewLine, Reports.Select(Report => Report.ToText())));

@@ -266,7 +266,7 @@
                                                      Fill="{Binding Presence, Converter={x:Static ui:PresenceBrushConverter.Instance}}" />
                                             <TextBlock Text="{Binding Username}" VerticalAlignment="Center" />
                                             <TextBlock Text="Sign in needed" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="11"
-                                                       ToolTip="Imported without its cookie. Right-click and choose Sign In to finish adding it."
+                                                       ToolTip="Imported without its cookie. Right-click and choose Check Health / Sign In to finish adding it."
                                                        Foreground="{DynamicResource SystemFillColorCautionBrush}"
                                                        Visibility="{Binding NeedsLogin, Converter={StaticResource BoolToVisibility}}" />
                                             <Ellipse Width="6" Height="6" Margin="8,0,0,0" VerticalAlignment="Center"
@@ -312,14 +312,9 @@
 
                     <ListView.ContextMenu>
                         <ContextMenu>
-                            <MenuItem Header="Add Account" Click="Add_Click" />
-                            <MenuItem Header="Remove Account" Click="Remove_Click" />
-                            <MenuItem Header="Sign In..." Click="SignIn_Click" ToolTip="Sign in to the selected accounts again, one after another, with each username filled in" />
-                            <Separator />
-                            <!-- Both read "Unhide ..." on the Hidden tab; the headers are set as the menu opens -->
-                            <MenuItem x:Name="HideAccountItem" Header="Hide Account" Click="HideAccount_Click" />
-                            <MenuItem x:Name="HideGroupItem" Header="Hide Group" Click="HideGroup_Click" />
-                            <Separator />
+                            <!-- The everyday actions; everything else is under More, which opens when the mouse is over it -->
+                            <MenuItem Header="Check Health / Sign In" Click="CheckHealth_Click" ToolTip="Checks that the selected accounts are signed in and would launch, without opening Roblox, and signs in the ones that need it" />
+                            <MenuItem Header="Show Roblox Window" Click="ShowRobloxWindow_Click" ToolTip="Brings the selected account's Roblox window to the front, restoring it if it is minimized" />
                             <MenuItem Header="Copy">
                                 <MenuItem Header="Username" Click="CopyUsername_Click" />
                                 <MenuItem Header="Password" Click="CopyPassword_Click" />
@@ -329,35 +324,42 @@
                                 <MenuItem Header="User ID" Click="CopyUserId_Click" />
                                 <MenuItem Header="Group" Click="CopyGroup_Click" />
                             </MenuItem>
-                            <MenuItem Header="Check Health" Click="CheckHealth_Click" ToolTip="Checks that the selected accounts are signed in and would launch, without opening Roblox" />
-                            <MenuItem Header="Show Roblox Window" Click="ShowRobloxWindow_Click" ToolTip="Brings the selected account's Roblox window to the front, restoring it if it is minimized" />
-                            <MenuItem Header="Open Browser">
-                                <MenuItem Header="Roblox home" Click="OpenBrowser_Click" />
-                                <MenuItem Header="URL..." Click="OpenBrowserUrl_Click" />
-                                <MenuItem Header="URL + JavaScript..." Click="OpenBrowserUrlScript_Click" />
-                                <MenuItem Header="Join Group..." Click="OpenBrowserJoinGroup_Click" />
-                            </MenuItem>
-                            <MenuItem Header="Groups">
-                                <MenuItem Header="Move Account To..." Click="MoveToGroup_Click" />
-                                <MenuItem x:Name="ToggleGroupsItem" Header="Show Groups" IsCheckable="True" Click="ToggleGroups_Click" />
-                                <MenuItem x:Name="CollapseAllGroupsItem" Header="Collapse All Groups" Click="CollapseAllGroups_Click" />
-                                <MenuItem x:Name="ExpandAllGroupsItem" Header="Expand All Groups" Click="ExpandAllGroups_Click" />
-                                <MenuItem Header="How groups work" Click="GroupsHelp_Click" />
-                            </MenuItem>
-                            <!-- Turning it on or off and its settings are on the Performance page and the card beside this list -->
-                            <MenuItem Header="Open Performance Mode" Click="PerformanceOpen_Click" />
-                            <MenuItem Header="Add to Account Control" Click="AddToControl_Click" />
-                            <Separator />
                             <MenuItem Header="Account Utilities..." Click="Utilities_Click" />
-                            <MenuItem Header="Quick Log In..." Click="QuickLogIn_Click" />
-                            <MenuItem Header="Dump Details" Click="DumpDetails_Click" />
-                            <MenuItem Header="Sort Alphabetically" Click="SortAlphabetically_Click" />
-                            <MenuItem x:Name="DeveloperMenu" Header="Developer">
-                                <MenuItem Header="View Fields" Click="ViewFields_Click" />
-                                <MenuItem Header="Get Authentication Ticket" Click="CopyAuthTicket_Click" />
-                            </MenuItem>
+                            <MenuItem Header="Move to Group..." Click="MoveToGroup_Click" />
                             <Separator />
-                            <MenuItem Header="About" Click="About_Click" />
+                            <!-- Both read "Unhide ..." on the Hidden tab; the headers are set as the menu opens -->
+                            <MenuItem x:Name="HideAccountItem" Header="Hide Account" Click="HideAccount_Click" />
+                            <MenuItem Header="Remove Account" Click="Remove_Click" />
+                            <Separator />
+                            <MenuItem Header="More">
+                                <MenuItem Header="Add Account" Click="Add_Click" />
+                                <MenuItem x:Name="HideGroupItem" Header="Hide Group" Click="HideGroup_Click" />
+                                <MenuItem Header="Open Browser">
+                                    <MenuItem Header="Roblox home" Click="OpenBrowser_Click" />
+                                    <MenuItem Header="URL..." Click="OpenBrowserUrl_Click" />
+                                    <MenuItem Header="URL + JavaScript..." Click="OpenBrowserUrlScript_Click" />
+                                    <MenuItem Header="Join Group..." Click="OpenBrowserJoinGroup_Click" />
+                                </MenuItem>
+                                <MenuItem Header="Groups">
+                                    <MenuItem x:Name="ToggleGroupsItem" Header="Show Groups" IsCheckable="True" Click="ToggleGroups_Click" />
+                                    <MenuItem x:Name="CollapseAllGroupsItem" Header="Collapse All Groups" Click="CollapseAllGroups_Click" />
+                                    <MenuItem x:Name="ExpandAllGroupsItem" Header="Expand All Groups" Click="ExpandAllGroups_Click" />
+                                    <MenuItem Header="How groups work" Click="GroupsHelp_Click" />
+                                </MenuItem>
+                                <!-- Turning it on or off and its settings are on the Performance page and the card beside this list -->
+                                <MenuItem Header="Open Performance Mode" Click="PerformanceOpen_Click" />
+                                <MenuItem Header="Add to Account Control" Click="AddToControl_Click" />
+                                <Separator />
+                                <MenuItem Header="Quick Log In..." Click="QuickLogIn_Click" />
+                                <MenuItem Header="Dump Details" Click="DumpDetails_Click" />
+                                <MenuItem Header="Sort Alphabetically" Click="SortAlphabetically_Click" />
+                                <MenuItem x:Name="DeveloperMenu" Header="Developer">
+                                    <MenuItem Header="View Fields" Click="ViewFields_Click" />
+                                    <MenuItem Header="Get Authentication Ticket" Click="CopyAuthTicket_Click" />
+                                </MenuItem>
+                                <Separator />
+                                <MenuItem Header="About" Click="About_Click" />
+                            </MenuItem>
                         </ContextMenu>
                     </ListView.ContextMenu>
                 </ListView>

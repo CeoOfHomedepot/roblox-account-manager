@@ -152,6 +152,8 @@
             <Button x:Name="AgainButton" DockPanel.Dock="Right" Content="Check all again" MinWidth="96" Margin="8,0,0,0" Click="Again_Click" />
             <Button x:Name="CopyButton" DockPanel.Dock="Right" Content="Copy report" MinWidth="96" Click="Copy_Click"
                     ToolTip="Copies the results as text. It holds no cookies or tickets." />
+            <!-- What the account menu's "Sign In..." used to do: the signed-out accounts if the check found any, else all of them again -->
+            <Button x:Name="SignInButton" DockPanel.Dock="Left" Content="Sign in again..." MinWidth="96" Click="SignIn_Click" />
         </DockPanel>
     </Grid>
 </Window>
