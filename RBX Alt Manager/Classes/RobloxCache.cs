@@ -41,15 +41,7 @@ namespace RBX_Alt_Manager.Classes
             Path.Combine(Local, "rbx-storage.db-wal"),
         };
 
-        public static bool RobloxIsRunning()
-        {
-            Process[] Found = Process.GetProcessesByName("RobloxPlayerBeta");
-            bool Any = Found.Length > 0;
-
-            foreach (Process P in Found) P.Dispose();
-
-            return Any;
-        }
+        public static bool RobloxIsRunning() => RobloxClients.Open().Any();
 
         /// <summary>The total size of the cache in bytes. Unreadable files are left out.</summary>
         public static long MeasureCache() => MeasureCache(LocalRoblox, TempRoblox);

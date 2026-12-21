@@ -719,9 +719,9 @@ namespace RBX_Alt_Manager
             string PlaceText = State.PlaceId ?? string.Empty, JobText = State.JobId ?? string.Empty;
             string Destination = long.TryParse(PlaceText.Trim(), out _) ? State.PlaceName : null;
 
-            Match IDMatch = Regex.Match(PlaceText, @"\/games\/(\d+)[\/|\?]?"); // idiotproofing
+            string LinkPlace = LaunchLink.FindGamesPlaceText(PlaceText); // idiotproofing: a game link pasted into the Place ID box
 
-            if (PlaceText.Contains("privateServerLinkCode") && IDMatch.Success)
+            if (PlaceText.Contains("privateServerLinkCode") && LinkPlace != null)
                 JobText = PlaceText;
 
             Game G = FindRecentGame(PlaceText); // a recent game picked by name
@@ -732,7 +732,7 @@ namespace RBX_Alt_Manager
                 if (!G.HasUnknownName) Destination = G.Details.name;
             }
 
-            PlaceText = IDMatch.Success ? IDMatch.Groups[1].Value : Regex.Replace(PlaceText, "[^0-9]", "");
+            PlaceText = LinkPlace ?? Regex.Replace(PlaceText, "[^0-9]", "");
 
             State.JobId = JobText;
             State.PlaceId = PlaceText;
@@ -1010,9 +1010,7 @@ namespace RBX_Alt_Manager
 
             if (long.TryParse(Text, out Place)) return true;
 
-            Match Link = Regex.Match(Text, @"\/games\/(\d+)");
-
-            if (Link.Success && long.TryParse(Link.Groups[1].Value, out Place)) return true;
+            if (long.TryParse(LaunchLink.FindGamesPlaceText(Text), out Place)) return true;
 
             Game Recent = AccountManager.FindRecentGame(Text);
 

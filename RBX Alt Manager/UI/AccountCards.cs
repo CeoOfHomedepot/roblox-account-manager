@@ -114,15 +114,10 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                string Reply = await Http.Client.GetStringAsync($"https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={string.Join(",", Users)}&size=150x150&format=Png&isCircular=false");
+                var Found = await Thumbnails.GetUrls(Thumbnails.Headshots, Users);
 
-                if (JObject.Parse(Reply)["data"] is JArray Data)
-                    foreach (JToken Entry in Data)
-                    {
-                        string Link = Entry["imageUrl"]?.Value<string>();
-
-                        if (!string.IsNullOrEmpty(Link)) Links[Entry["targetId"]?.Value<long>() ?? 0] = Link;
-                    }
+                if (Found.Urls != null) Links = Found.Urls;
+                else Program.Logger.Error($"Failed to look up avatar headshots: {Found.Error}");
             }
             catch (Exception x) when (x is HttpRequestException || x is TaskCanceledException || x is Newtonsoft.Json.JsonException)
             {
@@ -171,20 +166,7 @@ namespace RBX_Alt_Manager.UI
         // Decoded at the size it is drawn and frozen, so one brush serves every card of the account from any thread.
         private static Brush Decode(byte[] Bytes, int Pixels)
         {
-            BitmapImage Image = new BitmapImage();
-
-            using (MemoryStream Stream = new MemoryStream(Bytes))
-            {
-                Image.BeginInit();
-                Image.CacheOption = BitmapCacheOption.OnLoad;
-                Image.DecodePixelWidth = Pixels;
-                Image.StreamSource = Stream;
-                Image.EndInit();
-            }
-
-            Image.Freeze();
-
-            ImageBrush Brush = new ImageBrush(Image) { Stretch = Stretch.UniformToFill };
+            ImageBrush Brush = new ImageBrush(Thumbnails.Decode(Bytes, Pixels)) { Stretch = Stretch.UniformToFill };
 
             Brush.Freeze();
 

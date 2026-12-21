@@ -1251,23 +1251,19 @@ namespace RBX_Alt_Manager.Nexus
 
             if (string.IsNullOrEmpty(Tracker)) return 0;
 
-            foreach (string Name in ClientProcessNames)
-                foreach (Process Client in Process.GetProcessesByName(Name))
-                    using (Client)
-                        try
-                        {
-                            if (RobloxBackground.TrackerOf(Client.Id, Client.GetCommandLine()) != Tracker) continue;
+            // The game itself, and the launcher that starts it: both carry the launch id of the account they were started for
+            foreach (Process Client in RobloxClients.Open(RobloxClients.ClientAndLauncherNames))
+                try
+                {
+                    if (RobloxBackground.TrackerOf(Client.Id, Client.GetCommandLine()) != Tracker) continue;
 
-                            RobloxBackground.CloseClient(Client); // kills it, or ends the game of Roblox's background process (see there)
-                            Closed++;
-                        }
-                        catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception || x is NotSupportedException) { } // already closing, or not ours to read
+                    RobloxBackground.CloseClient(Client); // kills it, or ends the game of Roblox's background process (see there)
+                    Closed++;
+                }
+                catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception || x is NotSupportedException) { } // already closing, or not ours to read
 
             return Closed;
         }
-
-        // The game itself, and the launcher that starts it: both carry the launch id of the account they were started for
-        private static readonly string[] ClientProcessNames = { "RobloxPlayerBeta", "RobloxPlayerLauncher" };
 
         /// <summary>
         /// <see cref="CloseClient"/>, then once more a moment later. A Roblox that was only just started may not exist yet,

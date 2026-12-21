@@ -450,13 +450,9 @@ namespace RBX_Alt_Manager
         {
             try
             {
-                if (PlaceId <= 0 || ServerList.GamesClient == null) return new List<ServerData>();
+                if (PlaceId <= 0) return new List<ServerData>();
 
-                RestResponse Response = ServerList.GamesClient.Execute(new RestRequest($"v1/games/{PlaceId}/servers/public?sortOrder=Desc&excludeFullGames=true&limit=100"));
-
-                if (Response.StatusCode != HttpStatusCode.OK || string.IsNullOrEmpty(Response.Content)) return new List<ServerData>();
-
-                return JsonConvert.DeserializeObject<ServersInfo>(Response.Content)?.data ?? new List<ServerData>();
+                return PublicServers.FetchPage(new ServerQuery { PlaceId = PlaceId, SortOrder = "Desc", ExcludeFullGames = true }).Page?.data ?? new List<ServerData>();
             }
             catch (Exception x)
             {

@@ -123,35 +123,17 @@ public static class Utilities
     {
         Random RNG = new Random();
         List<string> ValidServers = new List<string>();
-        int StopAt = Math.Max(AccountManager.General.Get<int>("ShufflePageCount"), 1);
-        int PageCount = 0;
+        // Choosing the lowest server only needs the first page, which is sorted emptiest first.
+        int StopAt = ChooseLowestServer ? 1 : Math.Max(AccountManager.General.Get<int>("ShufflePageCount"), 1);
 
-        async Task GetServers(string Cursor = "")
+        await PublicServers.ForEachPage(new ServerQuery { PlaceId = PlaceId, SortOrder = "Asc", MaxPages = StopAt }, Page =>
         {
-            if (PageCount >= StopAt) return;
+            foreach (ServerData Server in Page.data)
+                if (Server.playing != Server.maxPlayers && Server.playing > 0 && Server.maxPlayers > 1)
+                    ValidServers.Add(Server.id);
 
-            PageCount++;
-
-            RestRequest request = new RestRequest("v1/games/" + PlaceId + "/servers/public?sortOrder=Asc&limit=100" + (string.IsNullOrEmpty(Cursor) ? "" : "&cursor=" + Cursor), Method.Get);
-            var response = await ServerList.GamesClient?.ExecuteAsync(request);
-
-            if (response == null || !response.IsSuccessful) return;
-
-            JObject Servers = JObject.Parse(response.Content);
-
-            if (!Servers.ContainsKey("data")) return;
-
-            Cursor = Servers["nextPageCursor"]?.Value<string>() ?? string.Empty;
-
-            foreach (JToken a in Servers["data"])
-                if (a["playing"]?.Value<int>() != a["maxPlayers"]?.Value<int>() && a["playing"]?.Value<int>() > 0 && a["maxPlayers"]?.Value<int>() > 1)
-                    ValidServers.Add(a["id"].Value<string>());
-
-            if (!string.IsNullOrEmpty(Cursor) && !ChooseLowestServer)
-                await GetServers(Cursor);
-        }
-
-        await GetServers();
+            return true;
+        });
 
         if (ValidServers.Count == 0) return string.Empty;
 

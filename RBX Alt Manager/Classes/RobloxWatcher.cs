@@ -91,7 +91,7 @@ namespace RBX_Alt_Manager.Classes
         {
             IntPtr Focused = GetForegroundWindow();
 
-            foreach (var process in Process.GetProcessesByName("RobloxPlayerBeta"))
+            foreach (var process in Process.GetProcessesByName(RobloxClients.ProcessName)) // not RobloxClients.Open: a new one is kept in Instances
             {
                 if (process.MainWindowHandle == Focused) continue; // Entirely ignore focused windows
 

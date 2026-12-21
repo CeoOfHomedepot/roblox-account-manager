@@ -58,7 +58,7 @@ namespace RBX_Alt_Manager
 
             JobText = (JobText ?? string.Empty).Trim();
 
-            bool VIPServer = JobText.Length > 4 && JobText.StartsWith("VIP:", StringComparison.Ordinal);
+            bool VIPServer = LaunchLink.IsVipText(JobText);
             string JobId = VIPServer ? JobText.Substring(4) : JobText;
 
             _ = Task.Run(() => AddRecentGame(new Game(PlaceId)));
@@ -124,8 +124,6 @@ namespace RBX_Alt_Manager
         /// <summary>When Close all Roblox was last pressed (UTC). A launch that began before then does not start its game.</summary>
         public static DateTime ClosedAllAt { get; private set; } = DateTime.MinValue;
 
-        private static readonly string[] RobloxProcessNames = { "RobloxPlayerBeta", "RobloxPlayerLauncher" };
-
         /// <summary>
         /// Stops the running launch (the accounts still queued are not started), then closes every Roblox client:
         /// the ones in game and the ones still loading. Returns how many were closed.
@@ -152,15 +150,13 @@ namespace RBX_Alt_Manager
         {
             int Closed = 0;
 
-            foreach (string Name in RobloxProcessNames)
-                foreach (System.Diagnostics.Process Client in System.Diagnostics.Process.GetProcessesByName(Name))
-                    using (Client)
-                        try
-                        {
-                            Client.Kill();
-                            Closed++;
-                        }
-                        catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // already closing
+            foreach (System.Diagnostics.Process Client in RobloxClients.Open(RobloxClients.ClientAndLauncherNames)) // disposed by Open
+                try
+                {
+                    Client.Kill();
+                    Closed++;
+                }
+                catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // already closing
 
             if (Closed > 0) Program.Logger.Info($"Close all Roblox: closed {Closed} Roblox process(es)");
 
@@ -431,25 +427,15 @@ namespace RBX_Alt_Manager
                 // "Shuffle chooses the lowest server" only applies with shuffle on, as its setting says.
                 bool Emptiest = ShuffleJobID && General.Get<bool>("ShuffleChoosesLowestServer");
                 List<ServerData> Fits = new List<ServerData>();
-                string Cursor = null;
+                ServerQuery Query = new ServerQuery { PlaceId = PlaceId, SortOrder = Emptiest ? "Asc" : "Desc", ExcludeFullGames = true, MaxPages = 3, Viewer = Viewer };
 
-                for (int Page = 0; Page < 3; Page++)
+                // A page Roblox refuses ends the search with whatever fitted so far.
+                await PublicServers.ForEachPage(Query, Listed =>
                 {
-                    string Path = $"v1/games/{PlaceId}/servers/public?sortOrder={(Emptiest ? "Asc" : "Desc")}&excludeFullGames=true&limit=100" + (string.IsNullOrEmpty(Cursor) ? "" : "&cursor=" + Cursor);
-                    RestResponse Response = await ServerList.GamesClient.ExecuteAsync(Viewer != null ? Viewer.MakeRequest(Path) : new RestRequest(Path), Cancel);
-
-                    if (Response.StatusCode != HttpStatusCode.OK || string.IsNullOrEmpty(Response.Content)) break;
-
-                    ServersInfo Listed = JsonConvert.DeserializeObject<ServersInfo>(Response.Content);
-
-                    if (Listed?.data == null) break;
-
                     Fits.AddRange(Listed.data.Where(Server => !string.IsNullOrEmpty(Server.id) && Server.maxPlayers - Server.playing >= Needed));
 
-                    Cursor = Listed.nextPageCursor;
-
-                    if ((Fits.Count > 0 && (!ShuffleJobID || Emptiest)) || string.IsNullOrEmpty(Cursor) || Cursor == "_") break;
-                }
+                    return !(Fits.Count > 0 && (!ShuffleJobID || Emptiest));
+                }, Cancel);
 
                 if (Fits.Count == 0) return string.Empty;
 

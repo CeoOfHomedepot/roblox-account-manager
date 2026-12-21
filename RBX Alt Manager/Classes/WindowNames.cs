@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq;
-using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -174,31 +173,23 @@ namespace RBX_Alt_Manager.Classes
 
             try
             {
-                using ManagementObjectSearcher Searcher = new ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'RobloxPlayerBeta.exe'");
-                using ManagementObjectCollection Results = Searcher.Get();
+                foreach ((int Pid, string CommandLine) in RobloxClients.CommandLinesByWmi())
+                {
+                    if (CommandLine == null || !RobloxBackground.IsGameClient(Pid, CommandLine) || RobloxBackground.TrackerOf(Pid, CommandLine) != Owner.BrowserTrackerID) continue;
 
-                foreach (ManagementBaseObject Result in Results)
-                    using (Result)
+                    try
                     {
-                        string CommandLine = Result["CommandLine"]?.ToString();
+                        using Process Found = Process.GetProcessById(Pid);
 
-                        int Pid = Convert.ToInt32(Result["ProcessId"]);
-
-                        if (CommandLine == null || !RobloxBackground.IsGameClient(Pid, CommandLine) || RobloxBackground.TrackerOf(Pid, CommandLine) != Owner.BrowserTrackerID) continue;
-
-                        try
+                        // Two accounts can share a launch id from before this session: skip a window already shown as the other one's.
+                        if (Found.MainWindowHandle != IntPtr.Zero && Found.StartTime > BestStart && !BelongsToAnother(Found.MainWindowHandle))
                         {
-                            using Process Found = Process.GetProcessById(Pid);
-
-                            // Two accounts can share a launch id from before this session: skip a window already shown as the other one's.
-                            if (Found.MainWindowHandle != IntPtr.Zero && Found.StartTime > BestStart && !BelongsToAnother(Found.MainWindowHandle))
-                            {
-                                Best = Found.MainWindowHandle;
-                                BestStart = Found.StartTime;
-                            }
+                            Best = Found.MainWindowHandle;
+                            BestStart = Found.StartTime;
                         }
-                        catch (Exception x) when (x is ArgumentException || x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // exited, or elevated
                     }
+                    catch (Exception x) when (x is ArgumentException || x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // exited, or elevated
+                }
             }
             catch (Exception x) { Program.Logger.Error($"Could not look for {Owner.Username}'s Roblox window: {x.Message}"); }
 

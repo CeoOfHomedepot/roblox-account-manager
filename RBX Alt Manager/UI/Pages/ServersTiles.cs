@@ -1,15 +1,11 @@
-using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager.Classes;
-using RestSharp;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace RBX_Alt_Manager.UI
 {
@@ -66,10 +62,10 @@ namespace RBX_Alt_Manager.UI
     /// </summary>
     internal static class TileImages
     {
-        public const string GameIcons = "v1/games/icons?universeIds=";
-        public const string PlaceIcons = "v1/places/gameicons?placeIds=";
-        public const string Outfits = "v1/users/outfits?userOutfitIds=";
-        public const string Headshots = "v1/users/avatar-headshot?userIds=";
+        public const string GameIcons = Thumbnails.GameIcons;
+        public const string PlaceIcons = Thumbnails.PlaceIcons;
+        public const string Outfits = Thumbnails.Outfits;
+        public const string Headshots = Thumbnails.Headshots;
 
         private static readonly SemaphoreSlim Downloads = new SemaphoreSlim(6);
 
@@ -85,22 +81,9 @@ namespace RBX_Alt_Manager.UI
 
                     if (Chunk.Count == 0) continue;
 
-                    string Ids = string.Join(",", Chunk.Select(Tile => Tile.ImageId).Distinct());
-                    RestResponse Response = await ServerList.ThumbClient.ExecuteAsync(new RestRequest($"{Endpoint}{Ids}&size=150x150&format=Png&isCircular=false"), Token).ConfigureAwait(false);
+                    Dictionary<long, string> Urls = (await Thumbnails.GetUrls(Endpoint, Chunk.Select(Tile => Tile.ImageId), Token: Token).ConfigureAwait(false)).Urls;
 
-                    Token.ThrowIfCancellationRequested();
-
-                    if (!Response.IsSuccessful || string.IsNullOrEmpty(Response.Content)) continue;
-
-                    Dictionary<long, string> Urls = new Dictionary<long, string>();
-
-                    if (JObject.Parse(Response.Content)["data"] is JArray Data)
-                        foreach (JToken Entry in Data)
-                        {
-                            string Url = Entry["imageUrl"]?.Value<string>();
-
-                            if (!string.IsNullOrEmpty(Url)) Urls[Entry["targetId"]?.Value<long>() ?? 0] = Url;
-                        }
+                    if (Urls == null) continue;
 
                     await Task.WhenAll(Chunk.Select(Tile => Urls.TryGetValue(Tile.ImageId, out string Url) ? Fetch(Tile, Url, Pixels, Token) : Task.CompletedTask)).ConfigureAwait(false);
                 }
@@ -117,20 +100,7 @@ namespace RBX_Alt_Manager.UI
             {
                 byte[] Bytes = await Http.Client.GetByteArrayAsync(Url, Token).ConfigureAwait(false);
 
-                BitmapImage Picture = new BitmapImage();
-
-                using (MemoryStream Stream = new MemoryStream(Bytes))
-                {
-                    Picture.BeginInit();
-                    Picture.CacheOption = BitmapCacheOption.OnLoad; // decode now, so neither the stream nor the downloaded bytes are kept
-                    Picture.DecodePixelWidth = Pixels;
-                    Picture.StreamSource = Stream;
-                    Picture.EndInit();
-                }
-
-                Picture.Freeze(); // made on a worker thread, drawn on the interface thread
-
-                Tile.Image = Picture;
+                Tile.Image = Thumbnails.Decode(Bytes, Pixels);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { } // a tile without a picture still works

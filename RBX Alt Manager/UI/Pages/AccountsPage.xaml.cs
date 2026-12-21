@@ -5,7 +5,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -1411,8 +1410,8 @@ namespace RBX_Alt_Manager.UI
 
                 string SavedPlace = PlaceId;
 
-                if (JobId.Contains("privateServerLinkCode") && Regex.IsMatch(JobId, @"\/games\/(\d+)\/"))
-                    SavedPlace = Regex.Match(JobId, @"\/games\/(\d+)\/").Groups[1].Value;
+                if (JobId.Contains("privateServerLinkCode"))
+                    SavedPlace = LaunchLink.FindGamesPlaceText(JobId, SlashAfter: true) ?? SavedPlace;
 
                 account.SetField("SavedPlaceId", SavedPlace);
                 account.SetField("SavedJobId", JobId);

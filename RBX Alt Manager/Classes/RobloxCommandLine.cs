@@ -31,9 +31,12 @@ namespace RBX_Alt_Manager.Classes
         public static bool IsGameClient(string CommandLine)
         {
             if (string.IsNullOrEmpty(CommandLine)) return false;
-            if (CommandLine.StartsWith("\\??\\")) return false; // Roblox's second process
+            if (IsHelperProcess(CommandLine)) return false; // Roblox's second process
 
             return CommandLine.Contains("-t ") || CommandLine.Contains("-j ") || CommandLine.IndexOf("roblox-player:", System.StringComparison.OrdinalIgnoreCase) >= 0;
         }
+
+        /// <summary>True for the command line of Roblox's helper ("second") process, which starts with \??\. Closing it gets the game kicked (error 268).</summary>
+        public static bool IsHelperProcess(string CommandLine) => CommandLine != null && CommandLine.StartsWith("\\??\\");
     }
 }

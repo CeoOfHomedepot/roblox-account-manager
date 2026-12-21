@@ -701,11 +701,9 @@ namespace RBX_Alt_Manager
 
                 if (AccountManager.General.Get<bool>("AutoCloseLastProcess"))
                 {
-                    Process[] Running = Process.GetProcessesByName("RobloxPlayerBeta");
-
                     try
                     {
-                        foreach(Process proc in Running)
+                        foreach (Process proc in RobloxClients.Open()) // each is disposed once the loop ends
                         {
                             string TrackerID = RobloxBackground.TrackerOf(proc.Id, proc.GetCommandLine()) ?? string.Empty;
 
@@ -724,10 +722,9 @@ namespace RBX_Alt_Manager
                         }
                     }
                     catch (Exception x) { Program.Logger.Error($"An error occured attempting to close {Username}'s last process(es): {x}"); }
-                    finally { foreach (Process Each in Running) Each.Dispose(); }
                 }
 
-                string LinkCode = string.IsNullOrEmpty(JobID) ? string.Empty : Regex.Match(JobID, @"privateServerLinkCode=([^&\s]+)")?.Groups[1]?.Value;
+                string LinkCode = LaunchLink.FindLinkCode(JobID);
                 string AccessCode = JobID;
 
                 if (!string.IsNullOrEmpty(LinkCode))
@@ -943,7 +940,7 @@ namespace RBX_Alt_Manager
             {
                 await Task.Delay(350);
 
-                Process[] Running = Process.GetProcessesByName("RobloxPlayerBeta");
+                Process[] Running = Process.GetProcessesByName(RobloxClients.ProcessName);
 
                 try
                 {

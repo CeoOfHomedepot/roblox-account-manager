@@ -31,7 +31,7 @@ namespace RBX_Alt_Manager.Classes
         private static readonly object StartLock = new object();
         private static Thread Worker;
 
-        internal static string ClientProcessName = "RobloxPlayerBeta"; // the tests point this at a stand-in process
+        internal static string ClientProcessName = RobloxClients.ProcessName; // the tests point this at a stand-in process
 
         /// <summary>True while the account manager holds both names.</summary>
         public static bool Active { get; private set; }
@@ -103,13 +103,9 @@ namespace RBX_Alt_Manager.Classes
             return Ok;
         }
 
-        private static string ClientIds()
-        {
-            Process[] Clients = Process.GetProcessesByName(ClientProcessName);
+        private static string ClientIds() => string.Join(",", ClientPids().OrderBy(Id => Id));
 
-            try { return string.Join(",", Clients.Select(P => P.Id).OrderBy(Id => Id)); }
-            finally { foreach (Process P in Clients) P.Dispose(); }
-        }
+        private static List<int> ClientPids() => RobloxClients.Open(ClientProcessName).Select(P => P.Id).ToList();
 
         private static bool Release()
         {
@@ -221,13 +217,13 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Closes every handle to the named Event or Mutant that open RobloxPlayerBeta processes hold. Returns how many were closed.</summary>
         private static int CloseRobloxHandles(string Name)
         {
-            Process[] Clients = Process.GetProcessesByName(ClientProcessName);
+            List<int> Clients = ClientPids();
 
             try
             {
-                if (Clients.Length == 0) return 0;
+                if (Clients.Count == 0) return 0;
 
-                HashSet<long> Ids = new HashSet<long>(Clients.Select(P => (long)P.Id));
+                HashSet<long> Ids = new HashSet<long>(Clients.Select(Pid => (long)Pid));
                 int Closed = 0;
                 Dictionary<long, IntPtr> Opened = new Dictionary<long, IntPtr>();
 
@@ -277,10 +273,6 @@ namespace RBX_Alt_Manager.Classes
             {
                 Program.Logger.Error($"Multi Roblox: could not close Roblox's handle to {Name}: {Ex}");
                 return 0;
-            }
-            finally
-            {
-                foreach (Process P in Clients) P.Dispose();
             }
         }
 

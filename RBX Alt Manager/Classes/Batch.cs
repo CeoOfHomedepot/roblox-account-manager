@@ -21,7 +21,7 @@ namespace RBX_Alt_Manager.Classes
         /// </para>
         /// </summary>
 
-        private static readonly RestClient ThumbnailAPI = CookieRotation.Client("https://thumbnails.roblox.com/");
+        private static RestClient ThumbnailAPI => Thumbnails.Client;
         private static readonly RestClient GamesAPI = CookieRotation.Client("https://games.roblox.com/");
 
         private static readonly object PlaceTaskLock = new object();
@@ -226,7 +226,7 @@ namespace RBX_Alt_Manager.Classes
                 if (!Response.IsSuccessful)
                     throw new System.Net.Http.HttpRequestException($"{Response.StatusCode} Batch request failed\nBody: {Pending.ToArray()}\nError: {Response.ErrorMessage}");
 
-                JArray Data = JObject.Parse(Response.Content)?["data"]?.Value<JArray>();
+                JArray Data = Thumbnails.Data(Response.Content);
 
                 if (Data != null)
                     foreach (JToken Token in Data)
@@ -289,7 +289,7 @@ namespace RBX_Alt_Manager.Classes
             if (AccountManager.General.Get<bool>("DisableImages"))
                 return string.Empty;
 
-            var Request = new RestRequest($"v1/assets?assetIds={AssetId}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false");
+            var Request = Thumbnails.Request(Thumbnails.Assets, new[] { AssetId });
 
             Request.AddCookie(".ROBLOSECURITY", AccountManager.LastValidAccount?.SecurityToken, "/", ".roblox.com");
 
@@ -300,7 +300,7 @@ namespace RBX_Alt_Manager.Classes
                 return "UNK"; // throw new System.Net.Http.HttpRequestException($"{Response.StatusCode} Asset Image request failed\nError: {Response.ErrorMessage}");
                               }
 
-            JArray Data = JObject.Parse(Response.Content)?["data"]?.Value<JArray>();
+            JArray Data = Thumbnails.Data(Response.Content);
 
             if (Data != null && Data.Count > 0)
                 return Data[0]?["imageUrl"]?.Value<string>();

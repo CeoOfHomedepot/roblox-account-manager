@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -319,24 +318,9 @@ namespace RBX_Alt_Manager.Classes
         }
 
         /// <summary>Open Roblox windows, oldest process first.</summary>
-        private static List<IntPtr> RobloxWindows()
-        {
-            List<(DateTime Started, IntPtr Window)> Found = new List<(DateTime, IntPtr)>();
-
-            foreach (Process Roblox in Process.GetProcessesByName("RobloxPlayerBeta"))
-                using (Roblox)
-                {
-                    try
-                    {
-                        IntPtr Window = Roblox.MainWindowHandle;
-
-                        if (Window != IntPtr.Zero && IsWindowVisible(Window)) Found.Add((Roblox.StartTime, Window));
-                    }
-                    catch { } // the process closed while it was being looked at
-                }
-
-            return Found.OrderBy(Entry => Entry.Started).Select(Entry => Entry.Window).ToList();
-        }
+        private static List<IntPtr> RobloxWindows() =>
+            RobloxClients.Windows().Where(Roblox => Roblox.StartTime != null && IsWindowVisible(Roblox.Window)) // a start time that can't be read: left out, as before
+                .OrderBy(Roblox => Roblox.StartTime.Value).Select(Roblox => Roblox.Window).ToList();
 
         #region Win32
 

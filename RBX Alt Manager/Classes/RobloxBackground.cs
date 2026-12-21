@@ -41,7 +41,7 @@ namespace RBX_Alt_Manager.Classes
         private const string TrayArgument = "launch-to-tray";
 
         // Tests point these at stand-ins
-        internal static string ProcessName = "RobloxPlayerBeta";
+        internal static string ProcessName = RobloxClients.ProcessName;
         internal static string LogsFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "logs");
         internal static string AppStoragePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "LocalStorage", "appStorage.json");
         internal static string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -176,11 +176,7 @@ namespace RBX_Alt_Manager.Classes
             catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { return false; }
         }
 
-        private static string CommandLineOf(Process Target)
-        {
-            try { return Target.GetCommandLine(); }
-            catch (Exception) { return null; } // closed, not ours to read, or WMI (its fallback) failed: treated as unknown
-        }
+        private static string CommandLineOf(Process Target) => RobloxClients.CommandLineOf(Target); // null (closed, not ours to read, or WMI failed) is treated as unknown
 
         /// <summary>
         /// True when a Roblox other than the given ones is open. Roblox's helper process (command line starting with \??\)
@@ -188,29 +184,23 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         private static bool OtherRobloxOpen(ICollection<int> Except)
         {
-            Process[] Running = Process.GetProcessesByName(ProcessName);
-
-            try
+            foreach (Process Each in RobloxClients.Open(ProcessName))
             {
-                foreach (Process Each in Running)
+                if (Except.Contains(Each.Id)) continue;
+
+                try
                 {
-                    if (Except.Contains(Each.Id)) continue;
-
-                    try
-                    {
-                        if (Each.HasExited) continue;
-                        if (Each.MainWindowHandle != IntPtr.Zero) return true;
-                    }
-                    catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
-
-                    string CommandLine = CommandLineOf(Each);
-
-                    if (CommandLine == null || !CommandLine.StartsWith("\\??\\")) return true;
+                    if (Each.HasExited) continue;
+                    if (Each.MainWindowHandle != IntPtr.Zero) return true;
                 }
+                catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
 
-                return false;
+                string CommandLine = CommandLineOf(Each);
+
+                if (!RobloxCommandLine.IsHelperProcess(CommandLine)) return true; // also when it can't be read
             }
-            finally { foreach (Process Each in Running) Each.Dispose(); }
+
+            return false;
         }
 
         /// <summary>

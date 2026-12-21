@@ -16,7 +16,7 @@ namespace RBX_Alt_Manager
     /// </summary>
     public static class ServerList
     {
-        public static RestClient ThumbClient;
+        public static RestClient ThumbClient => Classes.Thumbnails.Client;
         public static RestClient DevelopClient;
         public static RestClient GamesClient;
 
@@ -36,7 +36,6 @@ namespace RBX_Alt_Manager
 
         public static void Start()
         {
-            ThumbClient = Classes.CookieRotation.Client("https://thumbnails.roblox.com/");
             GamesClient = Classes.CookieRotation.Client("https://games.roblox.com/");
             DevelopClient = Classes.CookieRotation.Client("https://develop.roblox.com/");
         }

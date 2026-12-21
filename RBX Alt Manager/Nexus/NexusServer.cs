@@ -511,23 +511,21 @@ namespace RBX_Alt_Manager.Nexus
 
         public static void MinimizeRoblox()
         {
-            foreach (Process p in Process.GetProcessesByName("RobloxPlayerBeta"))
-                using (p)
-                    try { Utilities.PostMessage(p.MainWindowHandle, 0x0112, 0xF020, 0); } catch { }
+            foreach (Process p in RobloxClients.Open())
+                try { Utilities.PostMessage(p.MainWindowHandle, 0x0112, 0xF020, 0); } catch { }
         }
 
         public static void CloseRoblox()
         {
-            foreach (Process p in Process.GetProcessesByName("RobloxPlayerBeta"))
-                using (p)
-                    try { p.Kill(); } catch { }
+            foreach (Process p in RobloxClients.Open())
+                try { p.Kill(); } catch { }
         }
 
         private static void CloseTick()
         {
             if (!Running) return;
 
-            Process[] Processes = Process.GetProcessesByName("RobloxPlayerBeta");
+            Process[] Processes = Process.GetProcessesByName(RobloxClients.ProcessName); // looked through twice, so not RobloxClients.Open
 
             try
             {
@@ -583,14 +581,13 @@ namespace RBX_Alt_Manager.Nexus
 
         private static void ClearDeadProcesses()
         {
-            foreach (Process process in Process.GetProcessesByName("RobloxPlayerBeta"))
-                using (process)
-                    try
-                    {
-                        if (Utilities.MD5(process.MainWindowTitle) == "6B19DD3A0E36191A937AB6FD96869A9D")
-                            process.Kill();
-                    }
-                    catch { }
+            foreach (Process process in RobloxClients.Open())
+                try
+                {
+                    if (Utilities.MD5(process.MainWindowTitle) == "6B19DD3A0E36191A937AB6FD96869A9D")
+                        process.Kill();
+                }
+                catch { }
         }
 
         #endregion

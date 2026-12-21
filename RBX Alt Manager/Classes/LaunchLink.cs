@@ -65,7 +65,31 @@ namespace RBX_Alt_Manager.Classes
         /// a private server link, or "VIP:" plus an access code (what the Servers page's "Use in Launch Panel" writes).
         /// </summary>
         public static bool IsPrivateServerText(string JobText) =>
-            !string.IsNullOrEmpty(JobText) && (JobText.Contains("privateServerLinkCode") || (JobText.Length > 4 && JobText.StartsWith("VIP:", StringComparison.Ordinal)));
+            !string.IsNullOrEmpty(JobText) && (JobText.Contains("privateServerLinkCode") || IsVipText(JobText));
+
+        /// <summary>True when the text is "VIP:" followed by an access code.</summary>
+        public static bool IsVipText(string JobText) => JobText != null && JobText.Length > 4 && JobText.StartsWith("VIP:", StringComparison.Ordinal);
+
+        private static readonly Regex GamesId = new Regex(@"\/games\/(\d+)", RegexOptions.Compiled);
+        private static readonly Regex GamesIdSlash = new Regex(@"\/games\/(\d+)\/", RegexOptions.Compiled);
+        private static readonly Regex LinkCodeParameter = new Regex(@"privateServerLinkCode=([^&\s]+)", RegexOptions.Compiled);
+
+        /// <summary>
+        /// The digits after the first "/games/" anywhere in the text, on any host, or null when there are none.
+        /// With SlashAfter the digits must be followed by a "/" (as in /games/123/Name). Lenient on purpose:
+        /// it is what the launch panel and Save to Account have always accepted; <see cref="Parse"/> is the strict reader.
+        /// </summary>
+        public static string FindGamesPlaceText(string Text, bool SlashAfter = false)
+        {
+            if (string.IsNullOrEmpty(Text)) return null;
+
+            Match Found = (SlashAfter ? GamesIdSlash : GamesId).Match(Text);
+
+            return Found.Success ? Found.Groups[1].Value : null;
+        }
+
+        /// <summary>The value of privateServerLinkCode= anywhere in the text (up to the next &amp; or space), or "" when there is none.</summary>
+        public static string FindLinkCode(string Text) => string.IsNullOrEmpty(Text) ? string.Empty : LinkCodeParameter.Match(Text).Groups[1].Value;
 
         /// <summary>True when the text is an address rather than something typed: a link, with or without the https:// in front.</summary>
         public static bool LooksLikeLink(string Text) =>

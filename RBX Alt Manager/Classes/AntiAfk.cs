@@ -58,7 +58,7 @@ namespace RBX_Alt_Manager.Classes
 #if DEBUG
             Environment.GetEnvironmentVariable("RAM_TEST_ROBLOX_PROCESS") ??
 #endif
-            "RobloxPlayerBeta";
+            RobloxClients.ProcessName;
 
         private static volatile bool enabled, UseScript = true;
         private static volatile int Minutes = DefaultMinutes;
@@ -330,32 +330,29 @@ namespace RBX_Alt_Manager.Classes
         {
             HashSet<IntPtr> Seen = new HashSet<IntPtr>();
 
-            foreach (Process Found in Process.GetProcessesByName(RobloxProcess))
-                using (Found)
+            foreach (Process Found in RobloxClients.Open(RobloxProcess))
+                try
                 {
-                    try
-                    {
-                        IntPtr Window = Found.MainWindowHandle;
+                    IntPtr Window = Found.MainWindowHandle;
 
-                        if (Window == IntPtr.Zero || !IsRobloxWindow(Window)) continue;
+                    if (Window == IntPtr.Zero || !IsRobloxWindow(Window)) continue;
 
-                        Seen.Add(Window);
+                    Seen.Add(Window);
 
-                        if (Windows.TryGetValue(Window, out Tracked Known) && Known.Pid == Found.Id) continue;
+                    if (Windows.TryGetValue(Window, out Tracked Known) && Known.Pid == Found.Id) continue;
 
-                        RepairLeftInvisible(Window);
+                    RepairLeftInvisible(Window);
 
-                        bool Elevated = IsElevated(Found.Id);
+                    bool Elevated = IsElevated(Found.Id);
 
-                        if (Elevated) Program.Logger.Warn($"Anti-AFK cannot press Roblox window {Window} (process {Found.Id}): it runs as administrator and the manager does not");
+                    if (Elevated) Program.Logger.Warn($"Anti-AFK cannot press Roblox window {Window} (process {Found.Id}): it runs as administrator and the manager does not");
 
-                        // A window that opens while anti-AFK is on was just used (launched); one already open may have sat idle.
-                        Windows[Window] = FirstScan
-                            ? new Tracked { Pid = Found.Id, Elevated = Elevated, Due = Now + FirstNudgeOfOpenWindows, LastAwake = Now.AddMinutes(-Minutes) }
-                            : new Tracked { Pid = Found.Id, Elevated = Elevated, Due = Now.AddMinutes(Minutes), LastAwake = Now };
-                    }
-                    catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception || x is NotSupportedException) { } // exited, or elevated
+                    // A window that opens while anti-AFK is on was just used (launched); one already open may have sat idle.
+                    Windows[Window] = FirstScan
+                        ? new Tracked { Pid = Found.Id, Elevated = Elevated, Due = Now + FirstNudgeOfOpenWindows, LastAwake = Now.AddMinutes(-Minutes) }
+                        : new Tracked { Pid = Found.Id, Elevated = Elevated, Due = Now.AddMinutes(Minutes), LastAwake = Now };
                 }
+                catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception || x is NotSupportedException) { } // exited, or elevated
 
             foreach (IntPtr Gone in Windows.Keys.Where(Window => !Seen.Contains(Window)).ToList())
                 Windows.Remove(Gone);

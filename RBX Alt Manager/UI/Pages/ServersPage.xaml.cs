@@ -244,17 +244,11 @@ namespace RBX_Alt_Manager.UI
             {
                 // A signed-in request is allowed far more often than an anonymous one, and private servers are only listed for their account.
                 Account Viewer = AccountManager.SelectedAccount ?? AccountManager.LastValidAccount, Owner = AccountManager.SelectedAccount;
-                string Cursor = null;
 
                 ServersStatus.Text = "Loading servers…";
 
-                do
+                string Error = await PublicServers.ForEachPage(ListQuery(PlaceId, Viewer, "Asc"), Page =>
                 {
-                    string Path = $"v1/games/{PlaceId}/servers/public?sortOrder=Asc&limit=100" + (Cursor == null ? "" : "&cursor=" + Cursor);
-                    ServersInfo Page = await FetchServers(() => Viewer == null ? new RestRequest(Path) : Viewer.MakeRequest(Path), Work.Token);
-
-                    if (Page?.data == null) { Note = Servers.Count == 0 ? $"Could not list the servers of {PlaceId} ({LastServerError})" : null; break; }
-
                     foreach (ServerData Server in Page.data)
                     {
                         Server.type = "Public";
@@ -265,27 +259,26 @@ namespace RBX_Alt_Manager.UI
                         Servers.Add(Server);
                     }
 
-                    Cursor = Page.nextPageCursor;
-
                     ServersStatus.Text = $"{Plural(Servers.Count, "server")}, loading more…";
 
-                    if (Servers.Count >= MaxServers) { Note = $"Stopped at {MaxServers:N0} servers"; break; }
-                }
-                while (!string.IsNullOrEmpty(Cursor));
+                    if (Servers.Count >= MaxServers) { Note = $"Stopped at {MaxServers:N0} servers"; return false; }
+
+                    return true;
+                }, Work.Token);
+
+                if (Error != null && Servers.Count == 0) Note = $"Could not list the servers of {PlaceId} ({Error})";
 
                 if (Owner != null)
                 {
                     int Position = 0;
+                    ServerQuery VipQuery = ListQuery(PlaceId, Owner, "Asc");
 
-                    Cursor = null;
+                    VipQuery.Private = true;
+                    VipQuery.Limit = 25;
+                    VipQuery.AcceptJson = true;
 
-                    do
+                    await PublicServers.ForEachPage(VipQuery, Page =>
                     {
-                        string Path = $"v1/games/{PlaceId}/servers/VIP?sortOrder=Asc&limit=25" + (Cursor == null ? "" : "&cursor=" + Cursor);
-                        ServersInfo Page = await FetchServers(() => Owner.MakeRequest(Path).AddHeader("Accept", "application/json"), Work.Token);
-
-                        if (Page?.data == null) break;
-
                         foreach (ServerData Server in Page.data)
                         {
                             // Keep Roblox's job id: name is only filled in for servers this account owns, and is often empty.
@@ -295,9 +288,8 @@ namespace RBX_Alt_Manager.UI
                             Servers.Insert(Position++, Server); // private servers lead the list, there are only ever a few
                         }
 
-                        Cursor = Page.nextPageCursor;
-                    }
-                    while (!string.IsNullOrEmpty(Cursor));
+                        return true;
+                    }, Work.Token);
                 }
             }
             catch (OperationCanceledException) { }
@@ -314,49 +306,18 @@ namespace RBX_Alt_Manager.UI
             }
         }
 
-        private string LastServerError;
-
         /// <summary>
-        /// Fetches one page of a server list, waiting out Roblox's request limit when it is hit.
-        /// Returns null when the request was refused for another reason (<see cref="LastServerError"/> says which).
+        /// A server list request for this page: up to 10 tries when Roblox limits requests, counting the wait down in the status line.
+        /// Null SortOrder leaves it to Roblox.
         /// </summary>
-        private async Task<ServersInfo> FetchServers(Func<RestRequest> Build, CancellationToken Token)
+        private ServerQuery ListQuery(long PlaceId, Account Viewer, string SortOrder) => new ServerQuery
         {
-            for (int Attempt = 0; Attempt < 10; Attempt++)
-            {
-                RestResponse Response = await ServerList.GamesClient.ExecuteAsync(Build(), Token);
-
-                Token.ThrowIfCancellationRequested();
-
-                if (Response.StatusCode == HttpStatusCode.OK)
-                {
-                    string Json = Response.Content;
-
-                    return await Task.Run(() => JsonConvert.DeserializeObject<ServersInfo>(Json), Token);
-                }
-
-                if ((int)Response.StatusCode != 429)
-                {
-                    LastServerError = Response.StatusCode == 0 ? Response.ErrorMessage ?? "no connection" : $"{(int)Response.StatusCode} {Response.StatusDescription}";
-
-                    return null;
-                }
-
-                string RetryAfter = Response.Headers?.FirstOrDefault(Header => string.Equals(Header.Name, "Retry-After", StringComparison.OrdinalIgnoreCase))?.Value?.ToString();
-                int Wait = int.TryParse(RetryAfter, out int Seconds) ? Math.Max(1, Math.Min(Seconds, 60)) : 5;
-
-                for (int Left = Wait; Left > 0; Left--)
-                {
-                    ServersStatus.Text = (Servers.Count > 0 ? Plural(Servers.Count, "server") + ". " : "") + $"Roblox is limiting requests, continuing in {Left}s…";
-
-                    await Task.Delay(1000, Token);
-                }
-            }
-
-            LastServerError = "Roblox kept limiting requests";
-
-            return null;
-        }
+            PlaceId = PlaceId,
+            SortOrder = SortOrder,
+            Viewer = Viewer,
+            RateLimitAttempts = 10,
+            RateLimitWait = Left => ServersStatus.Text = (Servers.Count > 0 ? Plural(Servers.Count, "server") + ". " : "") + $"Roblox is limiting requests, continuing in {Left}s…"
+        };
 
         private void ServerHeader_Click(object sender, RoutedEventArgs e)
         {
@@ -725,25 +686,22 @@ namespace RBX_Alt_Manager.UI
 
                 Account Viewer = AccountManager.SelectedAccount ?? AccountManager.LastValidAccount;
                 ServerData Found = null;
-                string Cursor = null;
                 int Searched = 0;
+                ServerQuery Query = ListQuery(PlaceId, Viewer, null);
 
-                do
+                Query.PageDelay = TimeSpan.FromMilliseconds(750);
+
+                string ListError = await PublicServers.ForEachPage(Query, async Page =>
                 {
-                    string Path = $"v1/games/{PlaceId}/servers/public?limit=100" + (Cursor == null ? "" : "&cursor=" + Cursor);
-                    ServersInfo Page = await FetchServers(() => Viewer == null ? new RestRequest(Path) : Viewer.MakeRequest(Path), Work.Token);
-
-                    if (Page?.data == null) { Note = $"Could not search the servers of {PlaceId} ({LastServerError})"; break; }
-
                     Found = await MatchPlayer(Page.data, Headshot, Work.Token);
                     Searched += Page.data.Count;
-                    Cursor = Page.nextPageCursor;
 
                     ServersStatus.Text = $"Searched {Plural(Searched, "server")} for {Username}…";
 
-                    if (Found == null && !string.IsNullOrEmpty(Cursor)) await Task.Delay(750, Work.Token);
-                }
-                while (Found == null && !string.IsNullOrEmpty(Cursor));
+                    return Found == null;
+                }, Work.Token);
+
+                if (ListError != null) Note = $"Could not search the servers of {PlaceId} ({ListError})";
 
                 if (Found != null)
                 {
@@ -782,7 +740,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (!AccountManager.GetUserID(Username, out long UserId, out _)) return (null, $"Failed to get the user ID of {Username}");
 
-            RestResponse Response = ServerList.ThumbClient.Execute(new RestRequest($"v1/users/avatar-headshot?size=48x48&format=png&userIds={UserId}", Method.Get));
+            RestResponse Response = Thumbnails.Client.Execute(Thumbnails.Request(Thumbnails.Headshots, new[] { UserId }, "48x48", "png", Circular: null)); // the exact size the v1/batch match below compares against
 
             if (Response.StatusCode != HttpStatusCode.OK) return (null, $"Failed to get the avatar picture of {Username}\n\n{Response.StatusCode}: {Response.Content}");
 
@@ -801,7 +759,7 @@ namespace RBX_Alt_Manager.UI
             {
                 for (int Attempt = 0; Attempt < 4; Attempt++)
                 {
-                    RestResponse Response = await ServerList.ThumbClient.ExecuteAsync(new RestRequest("v1/batch", Method.Post).AddJsonBody(Pending.ToArray()), Token);
+                    RestResponse Response = await Thumbnails.Client.ExecuteAsync(new RestRequest("v1/batch", Method.Post).AddJsonBody(Pending.ToArray()), Token);
 
                     Token.ThrowIfCancellationRequested();
 

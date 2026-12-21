@@ -267,16 +267,7 @@ namespace RBX_Alt_Manager.Classes
 
             while (DateTime.Now < Ends)
             {
-                bool Started = false;
-
-                foreach (Process Found in Process.GetProcessesByName("RobloxPlayerBeta"))
-                {
-                    using (Found)
-                    {
-                        try { Started |= Found.StartTime >= Since && Found.MainWindowHandle != IntPtr.Zero; }
-                        catch (Exception x) when (x is System.ComponentModel.Win32Exception || x is InvalidOperationException) { }
-                    }
-                }
+                bool Started = RobloxClients.Windows().Any(Found => Found.StartTime >= Since); // a start time that can't be read doesn't count
 
                 if (Started || RobloxBackground.LastAdoption >= Since) return; // or the launch was handed to Roblox's background process, which started long before
 
@@ -366,7 +357,7 @@ namespace RBX_Alt_Manager.Classes
             DateTime Now = DateTime.UtcNow;
             HashSet<int> Alive = new HashSet<int>();
 
-            foreach (Process Found in Process.GetProcessesByName("RobloxPlayerBeta"))
+            foreach (Process Found in Process.GetProcessesByName(RobloxClients.ProcessName)) // not RobloxClients.Open: a new one is kept
             {
                 bool Keep = false;
 
@@ -487,18 +478,10 @@ namespace RBX_Alt_Manager.Classes
 
             if (Pending.Count == 0) return;
 
-            Dictionary<int, string> CommandLines = new Dictionary<int, string>();
+            Dictionary<int, string> CommandLines;
 
-            try
-            {
-                using ManagementObjectSearcher Searcher = new ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'RobloxPlayerBeta.exe'");
-                using ManagementObjectCollection Results = Searcher.Get();
-
-                foreach (ManagementBaseObject Result in Results)
-                    using (Result)
-                        CommandLines[Convert.ToInt32(Result["ProcessId"])] = Result["CommandLine"]?.ToString();
-            }
-            catch (Exception x) { Program.Logger.Error($"Could not read Roblox command lines: {x.Message}"); }
+            try { CommandLines = RobloxClients.CommandLinesByWmi(); }
+            catch (Exception x) { CommandLines = new Dictionary<int, string>(); Program.Logger.Error($"Could not read Roblox command lines: {x.Message}"); }
 
             List<Account> Accounts = null;
 

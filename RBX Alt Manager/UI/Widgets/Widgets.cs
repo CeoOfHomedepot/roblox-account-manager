@@ -174,7 +174,8 @@ namespace RBX_Alt_Manager.UI.Widgets
         }
 
         // Command lines by process id. Roblox's helper process can only be read through WMI, which is slow, so each is read once.
-        private readonly Dictionary<int, string> CommandLines = new Dictionary<int, string>();
+        // One that can't be read is asked again for its first seconds, in case it was still starting.
+        private readonly RobloxClients.CommandLineCache CommandLines = new RobloxClients.CommandLineCache(TimeSpan.FromSeconds(10));
 
         // Listing processes takes a few milliseconds, so it is done off the interface thread.
         private void Scan()
@@ -190,30 +191,23 @@ namespace RBX_Alt_Manager.UI.Widgets
                 {
                     HashSet<int> Seen = new HashSet<int>();
 
-                    foreach (Process Client in Process.GetProcessesByName("RobloxPlayerBeta"))
-                        using (Client)
-                            try
-                            {
-                                Seen.Add(Client.Id);
+                    foreach (Process Client in RobloxClients.Open())
+                        try
+                        {
+                            Seen.Add(Client.Id);
 
-                                if (!CommandLines.TryGetValue(Client.Id, out string CommandLine))
-                                {
-                                    try { CommandLine = Client.GetCommandLine(); } catch (Exception) { CommandLine = null; } // closed, or not ours to read
+                            string CommandLine = CommandLines.Get(Client);
 
-                                    // One that can't be read is asked again for its first seconds, in case it was still starting.
-                                    if (CommandLine != null || (DateTime.Now - Client.StartTime).TotalSeconds > 10) CommandLines[Client.Id] = CommandLine;
-                                }
+                            // The same rule as Performance Mode and the Watcher: Roblox's helper process and its idle
+                            // background process are not clients; a background process a launch was handed to is.
+                            if (!RobloxBackground.IsGameClient(Client.Id, CommandLine)) continue;
 
-                                // The same rule as Performance Mode and the Watcher: Roblox's helper process and its idle
-                                // background process are not clients; a background process a launch was handed to is.
-                                if (!RobloxBackground.IsGameClient(Client.Id, CommandLine)) continue;
+                            Bytes += Client.WorkingSet64;
+                            Count++;
+                        }
+                        catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // it closed while we were looking
 
-                                Bytes += Client.WorkingSet64;
-                                Count++;
-                            }
-                            catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // it closed while we were looking
-
-                    foreach (int Gone in CommandLines.Keys.Where(Pid => !Seen.Contains(Pid)).ToList()) CommandLines.Remove(Gone);
+                    CommandLines.KeepOnly(Seen);
                 }
                 catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
                 finally { Interlocked.Exchange(ref Busy, 0); }
