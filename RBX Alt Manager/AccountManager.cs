@@ -92,6 +92,13 @@ namespace RBX_Alt_Manager
 
         public static void RaiseAccountsChanged() => AccountsChanged?.Invoke();
 
+        /// <summary>
+        /// What an account is called while usernames are hidden: its alias, or the first two letters of its username and "****".
+        /// The one copy of the masking rule: <see cref="DisplayName"/> uses it, and so should anything that only has the texts (the account cards' converter).
+        /// </summary>
+        public static string MaskedName(string Username, string Alias) =>
+            !string.IsNullOrEmpty(Alias) ? Alias : (Username != null && Username.Length > 2 ? Username.Substring(0, 2) : "") + "****";
+
         public static void SaveSettings() => IniSettings.Save("RAMSettings.ini");
 
         #region Start-up and shutdown
@@ -114,12 +121,17 @@ namespace RBX_Alt_Manager
             if (!General.Exists("LaunchBatchPause")) General.Set("LaunchBatchPause", "30");
             if (!General.Exists("DisableAgingAlert")) General.Set("DisableAgingAlert", "false");
             if (!General.Exists("SavePasswords")) General.Set("SavePasswords", "true");
-            if (!General.Exists("ServerRegionFormat")) General.Set("ServerRegionFormat", "<city>, <countryCode>", "Visit http://ip-api.com/json/1.1.1.1 to see available format options");
+            // Also rewrites the comment saved by older versions, which pointed to ip-api.com (no longer what regions are looked up with).
+            General.Set("ServerRegionFormat", string.IsNullOrWhiteSpace(General.Get("ServerRegionFormat")) ? "<city>, <countryCode>" : General.Get("ServerRegionFormat"), "Visit https://ipwho.is to see available format options");
             if (!General.Exists("MaxRecentGames")) General.Set("MaxRecentGames", "8");
             if (!General.Exists("CacheWarning")) General.Set("CacheWarning", "true");
             if (!General.Exists("CacheWarningMB")) General.Set("CacheWarningMB", "2048");
             if (!General.Exists("ShuffleChoosesLowestServer")) General.Set("ShuffleChoosesLowestServer", "false");
             if (!General.Exists("ShufflePageCount")) General.Set("ShufflePageCount", "5");
+            // Hidden settings (no Settings row): browser windows use the first working proxy in proxies.txt. The numbers are AccountBrowser's own fallbacks.
+            if (!General.Exists("UseProxies")) General.Set("UseProxies", "false", "Browser windows use the first working proxy listed in proxies.txt next to the app");
+            if (!General.Exists("ProxyTimeout")) General.Set("ProxyTimeout", "3000", "How long each proxy gets to answer when it is tested, in milliseconds");
+            if (!General.Exists("ProxyTestLimit")) General.Set("ProxyTestLimit", "10", "How many proxies from proxies.txt are tested before giving up");
             // Server regions are looked up over https. The old default (ip-api.com) only offers plain http for free, which
             // anyone on the network can read and change; a saved copy of that default moves to the new one.
             if (!General.Exists("IPApiLink") || General.Get("IPApiLink") == "http://ip-api.com/json/<ip>") General.Set("IPApiLink", DefaultRegionLookup);
@@ -335,10 +347,12 @@ namespace RBX_Alt_Manager
             AltManagerWS?.Stop();
             AutoCookieRefresh?.Dispose();
 
-            if (string.IsNullOrEmpty(State.PlaceId)) return;
-
-            General.Set("SavedPlaceId", State.PlaceId);
+            // The follow-user box is saved whatever the Place box holds (an empty one removes the saved name). An empty
+            // Place box keeps the place saved last time, since an empty place would otherwise fall back to the default one.
             General.Set("SavedFollowUser", State.FollowUser ?? string.Empty);
+
+            if (!string.IsNullOrEmpty(State.PlaceId)) General.Set("SavedPlaceId", State.PlaceId);
+
             SaveSettings();
         }
 
@@ -564,6 +578,93 @@ namespace RBX_Alt_Manager
             }), Newtonsoft.Json.Formatting.Indented));
 
             return Accounts.Length;
+        }
+
+        /// <summary>
+        /// Reads back a JSON file written by <see cref="ExportAccounts"/>: an array of { Username, UserID, Alias, Description, Group, Cookie }.
+        /// An account already in the list (same user id, or same name when either has no user id) only gets what it is
+        /// missing: a cookie when it is not signed in, its user id, and an alias, description or group it does not have yet.
+        /// Nothing already here is overwritten. Other accounts are added, signed in when the file has their cookie.
+        /// Returns how many were added; Updated is how many already here got something. Throws <see cref="InvalidDataException"/>
+        /// when the file is not such an export (a cookies-only export is read with "From cookies..." instead).
+        /// </summary>
+        public static int ImportExportedAccounts(string FileName, out int Updated)
+        {
+            JArray Entries;
+
+            try { Entries = JArray.Parse(File.ReadAllText(FileName)); }
+            catch (JsonException) { throw new InvalidDataException("This is not an account export made by this app. A file with one cookie per line can be imported with \"From cookies...\"."); }
+
+            List<Account> New = new List<Account>();
+            Account[] Listed = AccountsSnapshot();
+
+            Updated = 0;
+
+            foreach (JObject Entry in Entries.OfType<JObject>())
+            {
+                string Text(string Name) => Entry[Name]?.Type == JTokenType.String ? (string)Entry[Name] : null; // a hand-edited file may hold anything
+
+                string Username = Text("Username")?.Trim();
+                long UserId = Entry["UserID"]?.Type == JTokenType.Integer ? Entry.Value<long>("UserID") : 0;
+                string Alias = Text("Alias") ?? string.Empty;
+                string Description = Text("Description") ?? string.Empty;
+                string Group = Text("Group");
+                string Cookie = Text("Cookie")?.Trim();
+
+                if (string.IsNullOrEmpty(Username) && UserId <= 0) continue;
+
+                bool Same(Account Other) => UserId > 0 && Other.UserID > 0
+                    ? Other.UserID == UserId
+                    : !string.IsNullOrEmpty(Username) && string.Equals(Other.Username, Username, StringComparison.OrdinalIgnoreCase);
+
+                if (Listed.FirstOrDefault(Same) is Account Existing)
+                {
+                    bool Changed = false;
+
+                    if (Existing.NeedsLogin && !string.IsNullOrEmpty(Cookie))
+                    {
+                        lock (Existing) Existing.SecurityToken = Cookie;
+                        Existing.Valid = true;
+                        Changed = true;
+                    }
+
+                    if (Existing.UserID <= 0 && UserId > 0) { Existing.UserID = UserId; Changed = true; }
+                    if (string.IsNullOrEmpty(Existing.Alias) && Alias.Length > 0) { Existing.Alias = Alias; Changed = true; }
+                    if (string.IsNullOrEmpty(Existing.Description) && Description.Length > 0) { Existing.Description = Description; Changed = true; }
+                    if ((string.IsNullOrEmpty(Existing.Group) || Existing.Group == "Default") && !string.IsNullOrEmpty(Group) && Group != "Default") { Existing.Group = Group; Changed = true; }
+
+                    if (Changed)
+                    {
+                        Existing.NotifyChanged();
+                        Updated++;
+                    }
+
+                    continue;
+                }
+
+                if (string.IsNullOrEmpty(Username) || New.Any(Same)) continue; // a name is needed to show it; a second copy in the file adds nothing
+
+                Account Created = new Account
+                {
+                    Valid = true,
+                    Username = Username,
+                    UserID = UserId,
+                    Group = string.IsNullOrEmpty(Group) ? "Default" : Group,
+                    SecurityToken = string.IsNullOrEmpty(Cookie) ? null : Cookie
+                };
+
+                Created.Alias = Alias;
+                Created.Description = Description;
+
+                New.Add(Created);
+            }
+
+            if (New.Count > 0) AddImported(New);
+            else if (Updated > 0) RaiseAccountsChanged();
+
+            if (Updated > 0) SaveAccounts(true);
+
+            return New.Count;
         }
 
         /// <summary>Writes a text file with everything known about each account into AccountDumps and opens it.</summary>
@@ -956,16 +1057,11 @@ namespace RBX_Alt_Manager
             {
                 await Task.Delay(600, Mine.Token);
 
-                RestRequest request = new RestRequest($"v2/assets/{PlaceId}/details", Method.Get);
-                request.AddHeader("Accept", "application/json");
-                RestResponse response = await AccountManager.EconClient.ExecuteAsync(request, Mine.Token);
+                string Found = await RobloxPlaces.GetName(PlaceId, Mine.Token);
 
                 if (Mine.IsCancellationRequested) return;
 
-                if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK && response.Content.StartsWith("{") && response.Content.EndsWith("}"))
-                    PlaceName = JsonConvert.DeserializeObject<ProductInfo>(response.Content)?.Name ?? string.Empty;
-                else
-                    PlaceName = string.Empty;
+                PlaceName = Found;
             }
             catch (OperationCanceledException) { }
             catch (Exception x) { Program.Logger.Error($"Failed to look up place {PlaceId}: {x.Message}"); }

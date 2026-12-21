@@ -56,13 +56,9 @@ namespace RBX_Alt_Manager.UI
             Summary.Text = $"You have version {Updater.Display(Updater.CurrentVersion)}" + (Updater.IsTestBuild ? $" (a test build of {Updater.BuildBranch})." : Updater.IsReleaseBuild ? "." : " (a local build).");
             Status.Text = Updater.StatusText;
 
-            bool Working = Updater.State == UpdateState.Checking || Updater.State == UpdateState.Downloading;
+            Check.IsEnabled = !Updater.IsWorking && !Loading;
 
-            Check.IsEnabled = !Working && !Loading;
-
-            if (Updater.State == UpdateState.Ready) Action.Content = "Restart now";
-            else if (Updater.State == UpdateState.Available && Updater.CanInstall) Action.Content = "Install update";
-            else Action.Content = null;
+            Action.Content = Updater.NextStepLabel;
 
             Action.Visibility = Action.Content == null ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -111,14 +107,9 @@ namespace RBX_Alt_Manager.UI
 
         private async void Action_Click(object sender, RoutedEventArgs e)
         {
-            if (Updater.State == UpdateState.Ready)
-            {
-                Close();
+            if (Updater.State == UpdateState.Ready) Close(); // the app restarts
 
-                Updater.RestartToInstall();
-            }
-            else
-                await Updater.CheckAsync(true);
+            await Updater.RunNextStepAsync();
         }
 
         #region Building an entry

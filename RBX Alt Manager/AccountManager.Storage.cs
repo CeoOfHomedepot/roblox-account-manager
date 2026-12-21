@@ -219,14 +219,20 @@ namespace RBX_Alt_Manager
         /// </summary>
         public static void SaveAccounts(bool BypassRateLimit = false, bool BypassCountCheck = false)
         {
-            if ((!BypassRateLimit && (DateTime.Now - startTime).TotalSeconds < 2) || (!BypassCountCheck && (AccountsList == null || AccountsList.Count == 0))) return;
+            if (!BypassCountCheck && (AccountsList == null || AccountsList.Count == 0)) return;
+
+            // A save asked for in the first 2 seconds, while start-up is still settling, waits until they have passed
+            // instead of being dropped (a change made then was otherwise lost unless something else saved later).
+            int Delay = SaveDelayMs;
+
+            if (!BypassRateLimit) Delay = Math.Max(Delay, (int)Math.Ceiling(2000 - (DateTime.Now - startTime).TotalMilliseconds));
 
             Interlocked.Exchange(ref SavePending, 1);
 
             lock (saveLock)
             {
                 SaveTimer ??= new System.Threading.Timer(_ => FlushAccounts(), null, Timeout.Infinite, Timeout.Infinite);
-                SaveTimer.Change(SaveDelayMs, Timeout.Infinite);
+                SaveTimer.Change(Delay, Timeout.Infinite);
             }
         }
 

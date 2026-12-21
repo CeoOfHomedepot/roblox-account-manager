@@ -177,6 +177,22 @@ public static class Utilities
     }
 
     /// <summary>
+    /// Forgets every "Don't show this again" answer given to <see cref="YesNoPrompt"/> (Settings), so each of those
+    /// questions is asked again next time. Returns how many answers were forgotten.
+    /// </summary>
+    public static int ResetPrompts()
+    {
+        IniProperty[] Saved = AccountManager.Prompts.Properties;
+
+        foreach (IniProperty Answer in Saved)
+            AccountManager.Prompts.RemoveProperty(Answer.Name);
+
+        if (Saved.Length > 0) AccountManager.SaveSettings();
+
+        return Saved.Length;
+    }
+
+    /// <summary>
     /// Opens a link, file or folder with whatever Windows has registered for it.
     /// (Modern .NET no longer goes through the shell by default, so a bare Process.Start on a URL throws.)
     /// </summary>

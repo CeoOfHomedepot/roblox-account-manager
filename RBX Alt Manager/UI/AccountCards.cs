@@ -256,7 +256,7 @@ namespace RBX_Alt_Manager.UI
                 case "Title":
                     if (!Hide) return DisplayName.Length > 0 ? DisplayName : Username;
 
-                    return Alias.Length > 0 ? Alias : (Username.Length > 2 ? Username.Substring(0, 2) : "") + "****";
+                    return AccountManager.MaskedName(Username, Alias);
 
                 case "Subtitle":
                     // With usernames hidden the alias is the title, so the line under it shows the description

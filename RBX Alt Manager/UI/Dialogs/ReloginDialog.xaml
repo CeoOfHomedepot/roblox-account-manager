@@ -41,7 +41,7 @@
         <DockPanel Grid.Row="4" Margin="0,18,0,0" LastChildFill="False">
             <Button x:Name="SkipButton" DockPanel.Dock="Left" Content="Skip this account" Click="Skip_Click" IsEnabled="False" />
             <Button DockPanel.Dock="Right" Content="Close" MinWidth="96" Margin="8,0,0,0" IsCancel="True" Click="Close_Click" />
-            <Button x:Name="StartButton" DockPanel.Dock="Right" Content="Start" MinWidth="96" Style="{StaticResource AccentButtonStyle}" Click="Start_Click" />
+            <Button x:Name="StartButton" DockPanel.Dock="Right" Content="Start" MinWidth="96" Style="{StaticResource AccentButton}" Click="Start_Click" />
         </DockPanel>
     </Grid>
 </Window>

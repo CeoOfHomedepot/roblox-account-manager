@@ -174,6 +174,22 @@ namespace RBX_Alt_Manager.Classes
 
         private static void SetReady() => Set(UpdateState.Ready, $"{Sentence(Describe(Staged))} is ready. It installs when you close the app.");
 
+        /// <summary>Whether a check or download is running, so the buttons that start one should be disabled.</summary>
+        public static bool IsWorking => State == UpdateState.Checking || State == UpdateState.Downloading;
+
+        /// <summary>
+        /// The label of the button for the next step ("Restart now" for a downloaded update, "Install update" for one that was
+        /// found and can be installed), or null when there is nothing to install. Every update button uses this and <see cref="RunNextStepAsync"/>.
+        /// </summary>
+        public static string NextStepLabel => State == UpdateState.Ready ? "Restart now" : State == UpdateState.Available && CanInstall ? "Install update" : null;
+
+        /// <summary>Does what <see cref="NextStepLabel"/> says: restarts into the downloaded update, or downloads the one that was found.</summary>
+        public static async Task RunNextStepAsync()
+        {
+            if (State == UpdateState.Ready) RestartToInstall();
+            else if (State == UpdateState.Available && CanInstall) await CheckAsync(true);
+        }
+
         #endregion
 
         #region Branch test builds
@@ -303,15 +319,19 @@ namespace RBX_Alt_Manager.Classes
                 else if (!CanInstall)
                     Set(UpdateState.Idle, IsReleaseBuild ? string.Empty : "This is a local build, so it does not replace itself.");
 
-                // After a failed install the next try waits for the next start or a manual check, so a PC where it cannot work is not asked every half hour.
-                if (Automatic && !InstallFailed) SetAutomatic(true);
+                // The background checks run with "Update automatically" off as well: they then only report a new version
+                // (the sidebar card offers it) and never download it. After a failed install the next try waits for the next
+                // start or a manual check, so a PC where it cannot work is not asked every half hour.
+                if (!InstallFailed) StartChecks();
             });
         }
 
-        /// <summary>Turns the background checks on or off (Settings).</summary>
-        public static void SetAutomatic(bool On)
+        /// <summary>"Update automatically" was turned on or off (Settings). The checks keep running either way; this starts the next one soon, so turning it on downloads what was found.</summary>
+        public static void SetAutomatic(bool On) { if (!InstallFailed) StartChecks(); }
+
+        private static void StartChecks()
         {
-            Timer Old = Interlocked.Exchange(ref CheckTimer, On ? new Timer(_ => { _ = CheckAsync(false); }, null, FirstCheckDelay, CheckInterval) : null);
+            Timer Old = Interlocked.Exchange(ref CheckTimer, new Timer(_ => { _ = CheckAsync(false, Background: true); }, null, FirstCheckDelay, CheckInterval));
 
             Old?.Dispose();
         }
@@ -320,7 +340,8 @@ namespace RBX_Alt_Manager.Classes
         /// Asks GitHub for the newest release. A newer one is downloaded straight away when updates are automatic or
         /// <paramref name="Install"/> is set; otherwise it is only reported. Never throws: the outcome is in <see cref="State"/>.
         /// </summary>
-        public static async Task CheckAsync(bool Install)
+        /// <param name="Background">A timed check, not one the user asked for: with "Update automatically" off it only reports, even a branch switch.</param>
+        public static async Task CheckAsync(bool Install, bool Background = false)
         {
             if (Interlocked.Exchange(ref Busy, 1) == 1)
             {
@@ -335,6 +356,8 @@ namespace RBX_Alt_Manager.Classes
                 Volatile.Write(ref InstallAgain, 0);
             }
 
+            bool Quiet = false;
+
             try
             {
                 string Wanted = WantedTag;
@@ -343,7 +366,10 @@ namespace RBX_Alt_Manager.Classes
                 // A download for the branch (or master) that is no longer the one picked must not be installed.
                 if (Staged != null && Staged.Tag != Wanted) DiscardStaged();
 
-                if (Staged == null) Set(UpdateState.Checking, Wanted.Length > 0 ? "Checking for a new test build..." : "Checking for updates...");
+                // A background check while an update is already on offer leaves the offer (and the sidebar card) as it is, instead of hiding it for the check.
+                Quiet = !Install && State == UpdateState.Available && Latest != null;
+
+                if (Staged == null && !Quiet) Set(UpdateState.Checking, Wanted.Length > 0 ? "Checking for a new test build..." : "Checking for updates...");
 
                 ReleaseInfo Newest = Wanted.Length > 0 ? await FetchTestAsync(Wanted).ConfigureAwait(false) : await FetchLatestAsync().ConfigureAwait(false);
 
@@ -375,8 +401,9 @@ namespace RBX_Alt_Manager.Classes
                     return;
                 }
 
-                // Picking a branch is the user asking for its build, so a switch does not wait for "Install update".
-                if (!Install && !Automatic && !Switching)
+                // Picking a branch is the user asking for its build, so a switch does not wait for "Install update"
+                // (but a timed check with automatic updates off never downloads anything on its own).
+                if (!Install && !Automatic && !(Switching && !Background))
                 {
                     Set(UpdateState.Available, $"{Sentence(Describe(Newest))} is available.");
                     return;
@@ -393,7 +420,7 @@ namespace RBX_Alt_Manager.Classes
                 Program.Logger.Error($"Updater: {x}");
 
                 if (Staged != null) SetReady();
-                else Set(UpdateState.Failed, x is UpdateException ? x.Message : $"The update could not be downloaded: {x.Message}");
+                else if (!Quiet) Set(UpdateState.Failed, x is UpdateException ? x.Message : $"The update could not be downloaded: {x.Message}"); // a background check that failed keeps the offer it had
             }
             finally
             {

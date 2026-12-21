@@ -180,9 +180,9 @@
                 <TextBlock Style="{StaticResource Glyph}" Text="&#xE70D;" FontSize="11" />
                 <Button.ContextMenu>
                     <ContextMenu>
-                        <MenuItem Header="Log in with the browser" Click="Add_Click" />
                         <MenuItem Header="From user:pass list..." Click="AddUserPass_Click" />
                         <MenuItem Header="From cookies..." Click="AddCookies_Click" />
+                        <MenuItem Header="From an export (JSON)..." Click="ImportExport_Click" ToolTip="Read back a .json file saved with Export, with each account's alias, description and group" />
                         <MenuItem Header="Custom (URL + JavaScript)..." Click="AddCustom_Click" ToolTip="Hold Shift to open several browsers at once" />
                     </ContextMenu>
                 </Button.ContextMenu>
@@ -233,7 +233,7 @@
         <!-- Shown while imported accounts are waiting for their owner to sign in -->
         <Border x:Name="SignInBanner" DockPanel.Dock="Top" Style="{StaticResource Card}" Padding="14,10,10,10" Margin="0,0,0,10" Visibility="Collapsed">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Content="Sign in to all" Style="{StaticResource AccentButtonStyle}" Margin="12,0,0,0" Click="SignInAll_Click"
+                <Button DockPanel.Dock="Right" Content="Sign in to all" Style="{StaticResource AccentButton}" Margin="12,0,0,0" Click="SignInAll_Click"
                         ToolTip="Opens a sign-in window for each of them in turn, with the username filled in" />
                 <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE72E;" Margin="0,0,12,0" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
                 <TextBlock x:Name="SignInBannerText" VerticalAlignment="Center" TextWrapping="Wrap" />
@@ -344,13 +344,8 @@
                                 <MenuItem x:Name="ExpandAllGroupsItem" Header="Expand All Groups" Click="ExpandAllGroups_Click" />
                                 <MenuItem Header="How groups work" Click="GroupsHelp_Click" />
                             </MenuItem>
-                            <MenuItem Header="Performance Mode">
-                                <MenuItem Header="Enable" Click="PerformanceEnable_Click" />
-                                <MenuItem Header="Disable" Click="PerformanceDisable_Click" />
-                                <Separator />
-                                <MenuItem Header="Advanced Settings..." Click="PerformanceAdvanced_Click" />
-                                <MenuItem Header="Open Performance Mode" Click="PerformanceOpen_Click" />
-                            </MenuItem>
+                            <!-- Turning it on or off and its settings are on the Performance page and the card beside this list -->
+                            <MenuItem Header="Open Performance Mode" Click="PerformanceOpen_Click" />
                             <MenuItem Header="Add to Account Control" Click="AddToControl_Click" />
                             <Separator />
                             <MenuItem Header="Account Utilities..." Click="Utilities_Click" />

@@ -30,7 +30,7 @@ namespace RBX_Alt_Manager.UI
 
             InitializeComponent();
 
-            Heading.Text = "Fields of " + Viewing.Username;
+            Heading.Text = "Fields of " + AccountManager.DisplayName(Viewing); // masked while usernames are hidden
 
             foreach (KeyValuePair<string, string> Field in Viewing.Fields)
                 Rows.Add(new FieldRow { Name = Field.Key, Value = Field.Value, SavedName = Field.Key, SavedValue = Field.Value });

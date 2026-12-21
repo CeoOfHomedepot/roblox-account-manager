@@ -75,6 +75,32 @@ namespace RBX_Alt_Manager
             _ = Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Username));
         }
 
+        private static readonly object JoinGapLock = new object();
+        private static DateTime LastRobloxStart = DateTime.MinValue; // UTC, under JoinGapLock
+
+        /// <summary>
+        /// Called by JoinServer just before it starts Roblox. A join from outside the queue waits until MinimumJoinGap has
+        /// passed since the last Roblox start, queued or not, so it can't land on top of a queued account (Roblox refuses
+        /// one of two that start together). The queue spaces its own accounts out, so they never wait here.
+        /// </summary>
+        internal static async Task WaitForJoinGap(bool Queued)
+        {
+            TimeSpan Wait;
+
+            lock (JoinGapLock)
+            {
+                DateTime Now = DateTime.UtcNow, Earliest = LastRobloxStart == DateTime.MinValue ? Now : LastRobloxStart + MinimumJoinGap;
+
+                // The queue spaces out its own accounts, so it only waits here for a slot a direct join has already booked ahead.
+                DateTime At = Earliest <= Now || (Queued && LastRobloxStart <= Now) ? Now : Earliest;
+
+                LastRobloxStart = At; // reserves the slot, so two direct joins at once are spaced out as well
+                Wait = At - Now;
+            }
+
+            if (Wait > TimeSpan.Zero) await Task.Delay(Wait);
+        }
+
         public void NextAccount() => LaunchNext = true;
 
         /// <summary>The turn JoinServer is called in; pass it back to NextAccount(int) once that account's Roblox has started.</summary>
@@ -86,7 +112,7 @@ namespace RBX_Alt_Manager
         /// </summary>
         public void NextAccount(int Turn)
         {
-            if (Turn == Volatile.Read(ref LaunchTurn)) LaunchNext = true;
+            if (Turn >= 0 && Turn == Volatile.Read(ref LaunchTurn)) LaunchNext = true; // -1: a join from outside the queue
         }
 
         public void CancelLaunching()
@@ -148,9 +174,7 @@ namespace RBX_Alt_Manager
         {
             if (Named == null) return string.Empty;
             if (!State.HideUsernames) return Named.Username;
-            if (!string.IsNullOrEmpty(Named.Alias)) return Named.Alias;
-
-            return (Named.Username != null && Named.Username.Length > 2 ? Named.Username.Substring(0, 2) : "") + "****";
+            return MaskedName(Named.Username, Named.Alias);
         }
 
         private async Task RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination)
@@ -227,7 +251,7 @@ namespace RBX_Alt_Manager
                     LaunchNext = false;
                     Interlocked.Increment(ref LaunchTurn);
 
-                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer) ?? string.Empty; }
+                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true) ?? string.Empty; }
                     catch (Exception x)
                     {
                         Program.Logger.Error($"Failed to launch {account.Username}: {x}");
@@ -447,20 +471,7 @@ namespace RBX_Alt_Manager
         }
 
         /// <summary>The name of a place, or an empty string when Roblox does not say.</summary>
-        public static async Task<string> GetPlaceName(long PlaceId, CancellationToken Cancel = default)
-        {
-            try
-            {
-                RestResponse Response = await EconClient.ExecuteAsync(new RestRequest($"v2/assets/{PlaceId}/details", Method.Get).AddHeader("Accept", "application/json"), Cancel);
-
-                if (Response.StatusCode == HttpStatusCode.OK && Response.Content != null && Response.Content.StartsWith("{"))
-                    return JsonConvert.DeserializeObject<ProductInfo>(Response.Content)?.Name ?? string.Empty;
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception x) { Program.Logger.Error($"Failed to look up place {PlaceId}: {x.Message}"); }
-
-            return string.Empty;
-        }
+        public static Task<string> GetPlaceName(long PlaceId, CancellationToken Cancel = default) => RobloxPlaces.GetName(PlaceId, Cancel);
     }
 
     /// <summary>

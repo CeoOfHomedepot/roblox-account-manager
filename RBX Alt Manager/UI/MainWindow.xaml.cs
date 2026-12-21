@@ -108,8 +108,29 @@ namespace RBX_Alt_Manager.UI
             finally { CheckingCache = false; }
         }
 
+        /// <summary>
+        /// Asks before the Roblox cache is cleared, from this card or from Settings (Roblox Watcher, Other), and warns when Roblox is open.
+        /// <paramref name="Offered"/> is for this card, which has already asked: then the question only comes up when Roblox is open.
+        /// </summary>
+        public static bool ConfirmClearCache(bool Offered)
+        {
+            const string Open = "Roblox is open: files it is using are skipped. Close Roblox first to clear everything.";
+            bool Running = RobloxCache.RobloxIsRunning();
+
+            if (Offered && !Running) return true;
+
+            string Question = Offered
+                ? Open + "\n\nClear the cache now anyway?"
+                : "Delete Roblox's cache (downloaded game assets, sounds and images)?\n\nRoblox downloads them again when needed, so the next game may load slower. " +
+                  "Settings, logins and installed versions are kept." + (Running ? "\n\n" + Open : string.Empty);
+
+            return MessageBox.Show(Question, "Clear Roblox cache", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == RBX_Alt_Manager.DialogResult.Yes; // qualified: a window has a DialogResult of its own
+        }
+
         private async void CacheNoticeClear_Click(object sender, RoutedEventArgs e)
         {
+            if (!ConfirmClearCache(true)) return;
+
             CacheNoticeClear.IsEnabled = false;
             CacheNoticeClear.Content = "Clearing...";
 
@@ -157,26 +178,23 @@ namespace RBX_Alt_Manager.UI
         /// <summary>The small card above the sidebar's bottom entries. It only appears when there is something to act on.</summary>
         private void ShowUpdateNotice()
         {
-            string Title = null, Text = null, Action = null;
+            string Title = null, Text = null, Action = Updater.NextStepLabel ?? "See what's new";
             string Version = Updater.Display(Updater.Latest?.Version);
 
             if (Updater.State == UpdateState.Ready)
             {
                 Title = "Update ready";
                 Text = "It installs when you close the app.";
-                Action = "Restart now";
             }
             else if (Updater.State == UpdateState.Available)
             {
                 Title = "Update available";
                 Text = $"Version {Version} has been released.";
-                Action = Updater.CanInstall ? "Install" : "See what's new";
             }
             else if (Updater.JustUpdated)
             {
                 Title = "Updated";
                 Text = $"You now have version {Updater.Display(Updater.CurrentVersion)}.";
-                Action = "See what's new";
             }
 
             UpdateNotice.Visibility = Title == null ? Visibility.Collapsed : Visibility.Visible;
@@ -212,8 +230,7 @@ namespace RBX_Alt_Manager.UI
 
         private async void UpdateNoticeAction_Click(object sender, RoutedEventArgs e)
         {
-            if (Updater.State == UpdateState.Ready) Updater.RestartToInstall();
-            else if (Updater.State == UpdateState.Available && Updater.CanInstall) await Updater.CheckAsync(true);
+            if (Updater.NextStepLabel != null) await Updater.RunNextStepAsync();
             else UpdateLogDialog.Open();
         }
 

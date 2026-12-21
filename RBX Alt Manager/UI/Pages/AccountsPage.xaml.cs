@@ -60,7 +60,7 @@ namespace RBX_Alt_Manager.UI
             DeveloperMenu.Visibility = AccountManager.Developer.Get<bool>("DevMode") ? Visibility.Visible : Visibility.Collapsed;
 
             PresenceTimer = new DispatcherTimer(DispatcherPriority.Background);
-            PresenceTimer.Tick += async (s, e) => await UpdatePresence();
+            PresenceTimer.Tick += async (s, e) => { ApplyPresenceUpdateRate(); await UpdatePresence(); };
 
             // Presence is only fetched for the rows on screen, a moment after scrolling stops.
             PresenceSettle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3.5) };
@@ -91,11 +91,23 @@ namespace RBX_Alt_Manager.UI
             ShowRecentGames();
             LaunchCardLoaded();
 
-            PresenceTimer.Interval = TimeSpan.FromMinutes(Math.Max(1, AccountManager.General.Get<int>("PresenceUpdateRate")));
+            ApplyPresenceUpdateRate();
             PresenceTimer.Start();
 
             PresenceSettle.Interval = TimeSpan.FromSeconds(1.5);
             PresenceSettle.Start();
+        }
+
+        /// <summary>
+        /// Takes up "Presence refresh (minutes)" from Settings. Read when the page is shown and at every refresh, so a change
+        /// applies without a restart; Settings may also call it straight after a change. Setting the same interval again
+        /// leaves the timer's countdown alone.
+        /// </summary>
+        public void ApplyPresenceUpdateRate()
+        {
+            TimeSpan Rate = TimeSpan.FromMinutes(Math.Max(1, AccountManager.General.Get<int>("PresenceUpdateRate")));
+
+            if (PresenceTimer.Interval != Rate) PresenceTimer.Interval = Rate; // a new interval starts the countdown again
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -202,6 +214,8 @@ namespace RBX_Alt_Manager.UI
 
         private void ApplyLayout()
         {
+            if (ShowCards) ClearColumnSort(); // the cards have no column headers to undo a sort with
+
             List<Account> Kept = AccountsView.SelectedItems.OfType<Account>().ToList();
 
             DeselectingUnseen = true; // the same accounts are selected afterwards, so nothing needs telling in between
@@ -436,7 +450,7 @@ namespace RBX_Alt_Manager.UI
         #endregion
 
         private static bool Matches(Account Row, string Search) =>
-            Contains(Row.Username, Search) || Contains(Row.Alias, Search) || Contains(Row.Description, Search) || Contains(Row.Group, Search);
+            Contains(Row.Username, Search) || Contains(Row.DisplayName, Search) || Contains(Row.Alias, Search) || Contains(Row.Description, Search) || Contains(Row.Group, Search);
 
         private static bool Contains(string Text, string Search) => Text != null && Text.IndexOf(Search, StringComparison.OrdinalIgnoreCase) >= 0;
 
@@ -483,15 +497,37 @@ namespace RBX_Alt_Manager.UI
             else if (!Order.Descending) Order.Descending = true;
             else Order.Column = null;
 
-            foreach (GridViewColumn Each in Columns.Columns)
+            ShowSortArrows();
+
+            View.Refresh();
+        }
+
+        // The arrow on the header of the column the list is sorted by. UsernameColumn is included while it is out of the table.
+        private void ShowSortArrows()
+        {
+            foreach (GridViewColumn Each in Columns.Columns.Concat(Columns.Columns.Contains(UsernameColumn) ? Enumerable.Empty<GridViewColumn>() : new[] { UsernameColumn }))
                 if (Each.Header is GridViewColumnHeader Other && Other.Tag is string Name)
                 {
                     string Title = ((string)Other.Content).TrimEnd(' ', '▲', '▼');
 
                     Other.Content = Name == Order.Column ? $"{Title} {(Order.Descending ? '▼' : '▲')}" : Title;
                 }
+        }
 
-            View.Refresh();
+        /// <summary>
+        /// Goes back to the saved order when the header that set a sort is no longer there to undo it:
+        /// on the cards, or when hiding usernames takes the Username column away.
+        /// </summary>
+        private void ClearColumnSort(string OnlyColumn = null)
+        {
+            if (Order.Column == null || (OnlyColumn != null && Order.Column != OnlyColumn)) return;
+
+            Order.Column = null;
+            Order.Descending = false;
+
+            ShowSortArrows();
+
+            View?.Refresh();
         }
 
         // The description column takes whatever width the other columns leave.
@@ -520,7 +556,11 @@ namespace RBX_Alt_Manager.UI
         {
             bool Hide = AccountManager.State.HideUsernames, Present = Columns.Columns.Contains(UsernameColumn);
 
-            if (Hide && Present) Columns.Columns.Remove(UsernameColumn);
+            if (Hide && Present)
+            {
+                Columns.Columns.Remove(UsernameColumn);
+                ClearColumnSort("Username"); // its header, the only way to undo the sort, has gone with it
+            }
             else if (!Hide && !Present) Columns.Columns.Insert(0, UsernameColumn);
 
             if (IsLoaded) FitColumns();
@@ -616,6 +656,9 @@ namespace RBX_Alt_Manager.UI
 
             ToggleGroupsItem.IsChecked = ShowGroups;
             CollapseAllGroupsItem.IsEnabled = ExpandAllGroupsItem.IsEnabled = ShowGroups;
+
+            // Read each time: the page is kept between visits, so Developer mode turned on in Settings shows without a restart.
+            DeveloperMenu.Visibility = AccountManager.Developer.Get<bool>("DevMode") ? Visibility.Visible : Visibility.Collapsed;
         }
 
         #endregion
@@ -1131,16 +1174,30 @@ namespace RBX_Alt_Manager.UI
 
             var Size = new System.Numerics.Vector2(455, 485);
 
+            if (ComboList.Length == 0) return;
+
+            if (!AccountBrowser.IsRuntimeAvailable(out _)) { await new AccountBrowser().LaunchBrowser(); return; } // says what is missing, once rather than per line
+
             AccountBrowser.CreateGrid(Size);
+
+            // Two browsers at a time: the next one opens only once one of them has signed in (it then closes itself) or was closed.
+            // Login alone returns as soon as the form is submitted, which let every window open at once.
+            async Task SignIn(int Index, string Combo)
+            {
+                try { await new AccountBrowser() { Index = Index, Size = Size }.LoginAndWait(Combo.Substring(0, Combo.IndexOf(':')), Combo.Substring(Combo.IndexOf(':') + 1)); }
+                catch (Exception x) { Program.Logger.Error($"[AddUserPass_Click] A login browser failed: {x.Message}"); } // never the combo: it holds the password
+            }
+
+            List<Task> Open = new List<Task>();
 
             for (int i = 0; i < ComboList.Length; i++)
             {
-                string Combo = ComboList[i];
+                if (Open.Count >= 2) Open.Remove(await Task.WhenAny(Open));
 
-                Task LoginTask = new AccountBrowser() { Index = i, Size = Size }.Login(Combo.Substring(0, Combo.IndexOf(':')), Combo.Substring(Combo.IndexOf(':') + 1));
-
-                if ((i + 1) % 2 == 0) await LoginTask; // two browsers at a time
+                Open.Add(SignIn(i, ComboList[i]));
             }
+
+            await Task.WhenAll(Open);
         }
 
         private async void AddCookies_Click(object sender, RoutedEventArgs e)
@@ -1154,6 +1211,36 @@ namespace RBX_Alt_Manager.UI
 
             MessageBox.Show(Added == Cookies.Length ? $"Added {Added} account{(Added == 1 ? "" : "s")}." : $"Added {Added} of {Cookies.Length}. The rest were rejected by Roblox: expired or incomplete cookies.",
                 "Import Cookies", MessageBoxButtons.OK, Added == Cookies.Length ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+
+        private void ImportExport_Click(object sender, RoutedEventArgs e)
+        {
+            const string Caption = "Import Accounts";
+
+            Microsoft.Win32.OpenFileDialog Dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = Caption,
+                DefaultExt = ".json",
+                Filter = "Accounts exported by this app (*.json)|*.json"
+            };
+
+            if (Dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+
+            try
+            {
+                int Added = AccountManager.ImportExportedAccounts(Dialog.FileName, out int Updated);
+
+                MessageBox.Show(Added == 0 && Updated == 0
+                        ? "Every account in the file is already here, with nothing missing."
+                        : $"Added {Added} account{(Added == 1 ? "" : "s")} and updated {Updated}.",
+                    Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception x) when (x is System.IO.InvalidDataException || x is System.IO.IOException || x is UnauthorizedAccessException)
+            {
+                Program.Logger.Error($"Could not import accounts: {x.Message}"); // never what was in the file
+
+                MessageBox.Show($"The file could not be imported.\n\n{x.Message}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void AddCustom_Click(object sender, RoutedEventArgs e)
@@ -1494,23 +1581,41 @@ namespace RBX_Alt_Manager.UI
 
         private async void QuickLogIn_Click(object sender, RoutedEventArgs e)
         {
-            Account Target = AccountManager.SelectedAccount;
+            // A code signs one device in to one account, so it is never guessed which of several selected accounts was meant.
+            if (Selected.Count != 1)
+            {
+                MessageBox.Show(Selected.Count == 0 ? "Select the account to log in with first." : "Quick Log In works with one account at a time. Select only the account the code is for.",
+                    "Quick Log In", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
-            if (Target == null) return;
+            Account Target = Selected[0];
 
             if (!Utilities.YesNoPrompt("Quick Log In", "Only enter codes that you requested\nNever enter another user's code", "Do you understand?", SaveIfNo: false))
                 return;
 
-            if (Ui.ClipboardText() is string ClipCode && ClipCode.Length == 6 && await Target.QuickLogIn(ClipCode))
-                return;
+            // The code is asked for once: a 6-character code on the clipboard is filled in, to check and accept.
+            string Copied = Ui.ClipboardText()?.Trim();
+            string Code = InputDialog.Ask($"The Quick Log In code for {DisplayName(Target)}", "Quick Log In", Copied != null && Copied.Length == 6 ? Copied : "")?.Trim();
 
-            string Code = InputDialog.Ask("Code", "Quick Log In");
+            if (string.IsNullOrEmpty(Code)) return;
 
-            if (Code == null) return;
+            if (Code.Length != 6) { MessageBox.Show("Quick Log In codes are 6 characters long.", "Quick Log In", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
-            if (Code.Length != 6) { MessageBox.Show("Quick Log In codes requires 6 characters", "Quick Log In", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            string Problem;
 
-            await Target.QuickLogIn(Code);
+            try { Problem = await Target.QuickLogIn(Code); }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Quick Log In failed: {x.Message}");
+
+                Problem = $"Quick Log In failed.\n\n{x.Message}";
+            }
+
+            if (Problem == null)
+                MessageBox.Show($"The device is now logged in as {DisplayName(Target)}.", "Quick Log In", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else if (Problem.Length > 0) // empty: the device was declined, which needs no message
+                MessageBox.Show(Problem, "Quick Log In", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         private void DumpDetails_Click(object sender, RoutedEventArgs e) => AccountManager.DumpDetails(Selected);
@@ -1532,20 +1637,13 @@ namespace RBX_Alt_Manager.UI
             if (Tickets.Count > 0) Ui.CopySecret(string.Join("\n", Tickets));
         }
 
-        private void PerformanceEnable_Click(object sender, RoutedEventArgs e) => PerformanceActions.SetEnabled(Selected.ToList(), true);
-        private void PerformanceDisable_Click(object sender, RoutedEventArgs e) => PerformanceActions.SetEnabled(Selected.ToList(), false);
-        private void PerformanceAdvanced_Click(object sender, RoutedEventArgs e) => PerformanceActions.EditAccounts(Selected.ToList(), Window.GetWindow(this));
         private void PerformanceOpen_Click(object sender, RoutedEventArgs e) => MainWindow.Instance.Navigate(AppPage.Performance);
 
         private void AddToControl_Click(object sender, RoutedEventArgs e)
         {
             if (!NeedSelection()) return;
 
-            NexusServer.Start();
-
-            if (!NexusServer.Running) return;
-
-            NexusServer.AddAccounts(Selected.ToList());
+            if (NexusServer.AddAndStart(Selected.ToList()) < 0) return;
 
             MainWindow.Instance.Navigate(AppPage.Control);
         }

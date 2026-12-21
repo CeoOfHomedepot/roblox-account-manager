@@ -19,7 +19,7 @@ namespace RBX_Alt_Manager.UI
 
             InitializeComponent();
 
-            Heading.Text = Target.Username;
+            Heading.Text = AccountManager.DisplayName(Target); // the alias or a masked name while usernames are hidden
         }
 
         /// <summary>Opens the tools for the account that is selected in the list.</summary>
@@ -134,7 +134,7 @@ namespace RBX_Alt_Manager.UI
             if (Name.Length == 0) return;
 
             if (await Run(() => { Target.SetDisplayName(Name); return true; })) // throws with Roblox's reason when it is refused
-                MessageBox.Show($"Successfully set {Target.Username}'s Display Name to {Name}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show($"Successfully set {AccountManager.DisplayName(Target)}'s Display Name to {Name}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 }

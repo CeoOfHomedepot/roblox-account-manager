@@ -302,10 +302,26 @@ namespace RBX_Alt_Manager
 
         public bool UnlockPin(string Pin)
         {
-            if (Pin.Length != 4) return false;
-            if (CheckPin(true)) return true;
+            if (Pin == null || Pin.Length != 4)
+            {
+                MessageBox.Show("The PIN is 4 digits.", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
-            if (!GetCSRFToken(out string Token)) return false;
+                return false;
+            }
+
+            if (CheckPin(true))
+            {
+                MessageBox.Show("The account's settings are already unlocked, or it has no PIN.", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                return true;
+            }
+
+            if (!GetCSRFToken(out string Token))
+            {
+                MessageBox.Show("Invalid Account Session!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+                return false;
+            }
 
             RestRequest request = MakeRequest("v1/account/pin/unlock", Method.Post)
                 .AddHeader("Referer", "https://www.roblox.com/")
@@ -329,6 +345,8 @@ namespace RBX_Alt_Manager
                     return true;
                 }
             }
+
+            MessageBox.Show(RobloxRefusal(response, "The PIN could not be unlocked. Check it and try again."), "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
             return false;
         }
@@ -399,7 +417,14 @@ namespace RBX_Alt_Manager
 
             RestResponse response = AccountManager.MainClient.Execute(request);
 
-            if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK) return true;
+            if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK)
+            {
+                MessageBox.Show("Saved who can follow you into games.", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                return true;
+            }
+
+            MessageBox.Show(RobloxRefusal(response, $"Roblox did not change who can follow you ({(int)response.StatusCode} {response.StatusDescription})."), "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
             return false;
         }
@@ -612,11 +637,15 @@ namespace RBX_Alt_Manager
             return false;
         }
 
-        public async Task<string> JoinServer(long PlaceID, string JobID = "", bool FollowUser = false, bool JoinVIP = false, bool Internal = false) // oh god i am not refactoring everything to be async im sorry
+        public async Task<string> JoinServer(long PlaceID, string JobID = "", bool FollowUser = false, bool JoinVIP = false, bool Internal = false, bool FromQueue = false) // oh god i am not refactoring everything to be async im sorry
         {
             if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}";
 
-            int Turn = AccountManager.Instance.CurrentLaunchTurn;
+            // Only a join started by the launch queue may tell the queue its account has started; a direct one (Servers page,
+            // Web API, Account Control, Performance Mode restart) used to cut a running multi-account launch's wait short.
+            // FromQueue is passed by the queue itself, never inferred: a click handled while a queued join's dialog is open must not count as queued.
+            bool Queued = FromQueue;
+            int Turn = Queued ? AccountManager.Instance.CurrentLaunchTurn : -1;
 
             DateTime Asked = DateTime.UtcNow; // Close all Roblox pressed after this means: do not start the game
 
@@ -752,6 +781,8 @@ namespace RBX_Alt_Manager
                     }
                 }
 
+                await AccountManager.WaitForJoinGap(Queued); // a direct join waits a moment if another account's Roblox has just started
+
                 double LaunchTime = Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
 
                 if (AccountManager.ClosedAllAt >= Asked) return "ERROR: Stopped by Close all Roblox";
@@ -797,8 +828,11 @@ namespace RBX_Alt_Manager
                     catch (Exception x)
                     {
                         Ui.Invoke(() => MessageBox.Show($"ERROR: Failed to launch Roblox! Try re-installing Roblox.\n\n{x.Message}{x.StackTrace}", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error));
-                        AccountManager.Instance.CancelLaunching();
-                        AccountManager.Instance.NextAccount();
+                        if (Queued) // a direct join that failed leaves a running launch alone
+                        {
+                            AccountManager.Instance.CancelLaunching();
+                            AccountManager.Instance.NextAccount();
+                        }
                     }
                 });
 
@@ -1014,19 +1048,43 @@ namespace RBX_Alt_Manager
             }
         }
 
-        public async Task<bool> QuickLogIn(string Code)
+        /// <summary>
+        /// Signs another device in with a Quick Log In code, after the user confirms that device.
+        /// Returns null when the device was signed in, an empty string when the user declined it, or what went wrong.
+        /// </summary>
+        public async Task<string> QuickLogIn(string Code)
         {
-            if (string.IsNullOrEmpty(Code) || Code.Length != 6) return false;
-            if (!GetCSRFToken(out string Token)) return false;
+            Code = Code?.Trim();
+
+            if (string.IsNullOrEmpty(Code) || Code.Length != 6) return "Quick Log In codes are 6 characters long.";
+            if (!GetCSRFToken(out string Token)) return "This account's session has expired. Sign in to it again, then try the code.";
 
             RestClient API = AccountManager.ApisClient;
-            var Response = await API.PostAsync(MakeRequest("auth-token-service/v1/login/enterCode").AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { code = Code }));
 
-            if (Response.IsSuccessful && Response.Content.TryParseJson(out dynamic Info))
-                if (Utilities.YesNoPrompt("Quick Log In", "Please confirm you are logging in with this device", $"Device: {Info?.deviceInfo ?? "Unknown"}\nLocation: {Info?.location ?? "Unknown"}"))
-                    return (await API.PostAsync(MakeRequest("auth-token-service/v1/login/validateCode").AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { code = Code }))).IsSuccessful;
+            // ExecuteAsync, not PostAsync: PostAsync throws on a refusal, and Roblox's own reason is what the user needs to see.
+            RestResponse Response = await API.ExecuteAsync(MakeRequest("auth-token-service/v1/login/enterCode", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { code = Code }));
 
-            return false;
+            if (!Response.IsSuccessful || !Response.Content.TryParseJson(out dynamic Info)) return RobloxRefusal(Response, "Roblox did not accept the code. It may have expired: get a new one and try again.");
+
+            if (!Utilities.YesNoPrompt("Quick Log In", "Please confirm you are logging in with this device", $"Device: {Info?.deviceInfo ?? "Unknown"}\nLocation: {Info?.location ?? "Unknown"}"))
+                return string.Empty;
+
+            RestResponse Validated = await API.ExecuteAsync(MakeRequest("auth-token-service/v1/login/validateCode", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { code = Code }));
+
+            return Validated.IsSuccessful ? null : RobloxRefusal(Validated, "Roblox did not sign the device in.");
+        }
+
+        /// <summary>The message Roblox gave with a refused request, or Fallback when it gave none.</summary>
+        private static string RobloxRefusal(RestResponse Response, string Fallback)
+        {
+            try
+            {
+                if (Response?.Content != null && Response.Content.TrimStart().StartsWith("{") && JObject.Parse(Response.Content)["errors"]?[0]?["message"]?.Value<string>() is string Message && !string.IsNullOrWhiteSpace(Message))
+                    return $"{Fallback}\n\nRoblox said: {Message.Trim()}";
+            }
+            catch (Exception) { } // not the usual error shape; the fallback says enough
+
+            return Response?.ErrorException != null && Response.StatusCode == 0 ? $"{Fallback}\n\n{Response.ErrorException.Message}" : Fallback;
         }
 
         public string GetField(string Name) => Fields.ContainsKey(Name) ? Fields[Name] : string.Empty;

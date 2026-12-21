@@ -1,6 +1,7 @@
 using RBX_Alt_Manager.Classes;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
 using System.Windows;
@@ -18,7 +19,7 @@ namespace RBX_Alt_Manager.UI
     {
         private static ReloginDialog Current;
 
-        private readonly List<Row> Rows;
+        private readonly ObservableCollection<Row> Rows; // more can be added while the dialog is open, see Open
 
         private AccountBrowser Browser;
         private bool Running, SkipRequested, StopRequested;
@@ -29,19 +30,22 @@ namespace RBX_Alt_Manager.UI
 
             Icon = Ui.AppIcon;
 
-            Rows = Accounts.Select(Account => new Row(Account)).ToList();
+            Rows = new ObservableCollection<Row>(Accounts.Distinct().Select(Account => new Row(Account)));
 
             RowsView.ItemsSource = Rows;
 
             UpdateSummary();
         }
 
-        /// <summary>Opens the dialog for these accounts (or brings it forward if a sign-in run is already open).</summary>
+        /// <summary>
+        /// Opens the dialog for these accounts. When it is already open, the ones it does not list yet are added to it
+        /// (they are signed in to after the others) and it is brought forward.
+        /// </summary>
         public static void Open(List<Account> Accounts)
         {
             Ui.Invoke(() =>
             {
-                if (Current != null) { Current.Activate(); return; }
+                if (Current != null) { Current.Add(Accounts); Current.Activate(); return; }
 
                 if (Accounts == null || Accounts.Count == 0)
                 {
@@ -60,6 +64,32 @@ namespace RBX_Alt_Manager.UI
             });
         }
 
+        /// <summary>Adds accounts to the open dialog. A running sign-in gets to them after the ones already listed.</summary>
+        private void Add(List<Account> Accounts)
+        {
+            bool Changed = false;
+
+            foreach (Account Account in Accounts ?? new List<Account>())
+            {
+                if (Account == null) continue;
+
+                Row Listed = Rows.FirstOrDefault(Each => ReferenceEquals(Each.Account, Account));
+
+                if (Listed == null) { Rows.Add(new Row(Account)); Changed = true; }
+                else if (Listed.Done) { Listed.Reset(); Changed = true; } // signed in earlier and asked for again: its session has gone since
+            }
+
+            if (!Changed) return;
+
+            UpdateSummary();
+
+            if (!Running && !StartButton.IsEnabled) // a finished run said "Done"; there is something to sign in to again
+            {
+                StartButton.Content = "Continue";
+                StartButton.IsEnabled = true;
+            }
+        }
+
         private async void Start_Click(object sender, RoutedEventArgs e)
         {
             if (Running) { Stop(); return; }
@@ -72,8 +102,11 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                foreach (Row Row in Rows)
+                // By index: accounts added while this runs are appended to Rows, and are reached too.
+                for (int Index = 0; Index < Rows.Count; Index++)
                 {
+                    Row Row = Rows[Index];
+
                     if (StopRequested) break;
                     if (Row.Done) continue;
 
@@ -93,7 +126,7 @@ namespace RBX_Alt_Manager.UI
                     if (ReferenceEquals(Added, Row.Account))
                         Row.Set("Signed in", RowState.Done);
                     else if (Added != null)
-                        Row.Set($"Signed in as {Added.Username} instead", RowState.Problem); // the other account was added or refreshed; this one still waits
+                        Row.Set($"Signed in as {AccountManager.DisplayName(Added)} instead", RowState.Problem); // the other account was added or refreshed; this one still waits
                     else if (SkipRequested)
                         Row.Set("Skipped", RowState.Waiting);
                     else
@@ -181,10 +214,14 @@ namespace RBX_Alt_Manager.UI
             {
                 this.Account = Account;
 
-                Name = string.IsNullOrWhiteSpace(Account.Alias) ? Account.Username : $"{Account.Username}  ({Account.Alias})";
+                // While usernames are hidden the row shows what the account list shows: the alias, or a masked name.
+                Name = AccountManager.State.HideUsernames ? AccountManager.DisplayName(Account)
+                    : string.IsNullOrWhiteSpace(Account.Alias) ? Account.Username : $"{Account.Username}  ({Account.Alias})";
 
-                Set(string.IsNullOrEmpty(Account.Password) ? "Waiting (no saved password)" : "Waiting", RowState.Waiting);
+                Reset();
             }
+
+            public void Reset() => Set(string.IsNullOrEmpty(Account.Password) ? "Waiting (no saved password)" : "Waiting", RowState.Waiting);
 
             public void Set(string Text, RowState State)
             {

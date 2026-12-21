@@ -17,12 +17,17 @@ namespace RBX_Alt_Manager.UI
         private readonly StackPanel Pane = new StackPanel();
         private readonly TextBlock Heading = new TextBlock(), About = new TextBlock(), Editing = new TextBlock();
 
-        /// <summary>Opens the editor, or brings it forward if it is already open.</summary>
-        public static void Open(Window Owner)
+        /// <summary>
+        /// Opens the editor, or brings it forward if it is already open. <paramref name="Part"/> is the key of the part
+        /// to show (see <see cref="ThemeComponent"/>), or null for the "Whole app" page; an open editor stays on its page unless one is given.
+        /// </summary>
+        public static void Open(Window Owner, string Part = null)
         {
             if (Current != null)
             {
                 if (Current.WindowState == WindowState.Minimized) Current.WindowState = WindowState.Normal;
+
+                if (Part != null) Current.Select(Part);
 
                 Current.Activate();
 
@@ -30,7 +35,18 @@ namespace RBX_Alt_Manager.UI
             }
 
             Current = new ThemeEditorWindow { Owner = Owner };
+            Current.Select(Part);
             Current.Show();
+        }
+
+        private void Select(string Part)
+        {
+            foreach (ListBoxItem Item in Parts.Items)
+                if ((Item.Tag as ThemeComponent)?.Key == Part)
+                {
+                    Parts.SelectedItem = Item;
+                    return;
+                }
         }
 
         private static Style Shared(string Key) => (Style)Application.Current.FindResource(Key);
@@ -143,22 +159,36 @@ namespace RBX_Alt_Manager.UI
             ShowName();
         }
 
-        // The default theme has nothing to remove, and "editing" it would only create a pointless copy.
-        private static bool NothingToReset => ThemeStore.Current.BuiltIn && ThemeStore.Current.Name == ThemeStore.DefaultName;
+        /// <summary>
+        /// A built-in theme is never changed (the first change makes a copy), so it is always as it came and has nothing to reset.
+        /// Resetting through <see cref="ThemeStore.Editable"/> would only make a pointless "(custom)" copy of it.
+        /// </summary>
+        private static bool NothingToReset()
+        {
+            if (!ThemeStore.Current.BuiltIn) return false;
+
+            MessageBox.Show($"{ThemeStore.Current.Name} is a built-in theme. It is always as it came, so there is nothing to reset.", "Customize theme", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            return true;
+        }
+
+        // The "Whole app" settings, mode (light/dark) included, back to the plain Windows look: the default theme's.
+        private static void ResetGeneral(ThemeDefinition Theme)
+        {
+            Theme.Base = AppTheme.SavedMode;
+            Theme.Accent = Theme.FontFamily = null;
+            Theme.CornerRadius = null;
+            Theme.Scale = 1;
+        }
 
         private void ResetPart()
         {
-            if (NothingToReset) return;
+            if (NothingToReset()) return;
 
             ThemeDefinition Theme = ThemeStore.Editable();
 
             if ((Parts.SelectedItem as ListBoxItem)?.Tag is ThemeComponent Part) Theme.Components.Remove(Part.Key);
-            else
-            {
-                Theme.Accent = Theme.FontFamily = null;
-                Theme.CornerRadius = null;
-                Theme.Scale = 1;
-            }
+            else ResetGeneral(Theme);
 
             ThemeStore.Touch();
 
@@ -167,16 +197,14 @@ namespace RBX_Alt_Manager.UI
 
         private void ResetEverything()
         {
-            if (NothingToReset) return;
+            if (NothingToReset()) return;
 
-            if (MessageBox.Show("Remove every customization from this theme?\n\nThis cannot be undone.", "Customize theme", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != RBX_Alt_Manager.DialogResult.Yes) return;
+            if (MessageBox.Show("Remove every customization from this theme, light/dark included?\n\nThis cannot be undone.", "Customize theme", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != RBX_Alt_Manager.DialogResult.Yes) return;
 
             ThemeDefinition Theme = ThemeStore.Editable();
 
             Theme.Components.Clear();
-            Theme.Accent = Theme.FontFamily = null;
-            Theme.CornerRadius = null;
-            Theme.Scale = 1;
+            ResetGeneral(Theme);
 
             ThemeStore.Touch();
 

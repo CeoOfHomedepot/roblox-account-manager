@@ -109,43 +109,46 @@ namespace RBX_Alt_Manager.UI
             Toggle(App, "Release memory while in the background", "Hands unused memory back to Windows shortly after you switch to another program.", General, "TrimMemoryWhenIdle",
                 On => { if (On) MemoryTrimmer.Start(); else MemoryTrimmer.Stop(); });
             Toggle(App, "Draw the interface with the graphics card", "Smoother scrolling and animation, but uses roughly 25 MB more memory. Takes effect the next time the app starts.", General, "HardwareRendering");
-            Toggle(App, "Low-memory browser windows", "Browser windows run without GPU acceleration, which uses roughly 20% less memory.", General, "BrowserLowMemory");
+            Button ResetPrompts = new Button { Content = "Reset" };
+            ResetPrompts.Click += (s, e) =>
+            {
+                int Forgotten = Utilities.ResetPrompts();
+
+                MessageBox.Show(Forgotten == 0 ? "There were no \"Don't show this again\" answers to forget." : $"Forgot {Forgotten} \"Don't show this again\" answer{(Forgotten == 1 ? "" : "s")}. Those questions are asked again next time.",
+                    "Reset answers", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+            Row(App, "Reset \"Don't show again\" answers", "Questions you answered with \"Don't show this again\" ticked, such as the Roblox Watcher licence, are asked again.", ResetPrompts);
+
+            Toggle(App, "Low-memory browser windows", "Browser windows run without GPU acceleration, which uses roughly 20% less memory. Takes effect the next time the app starts.", General, "BrowserLowMemory");
 
             BuildUpdates(Section(Body, "Updates"));
         }
 
         private void BuildUpdates(StackPanel Updates)
         {
-            Toggle(Updates, "Update automatically", "New versions are downloaded in the background. You are asked whether to restart into them now; otherwise they install when you close the app. Your accounts and settings are not touched.", General, "AutoUpdate",
+            Toggle(Updates, "Update automatically", "New versions are downloaded in the background. You are asked whether to restart into them now; otherwise they install when you close the app. Your accounts and settings are not touched. Turned off, the app still looks for new versions and offers them in the sidebar, but only installs one when you say so.", General, "AutoUpdate",
                 On => Updater.SetAutomatic(On));
 
-            StackPanel Buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            // The update log is opened from the sidebar's "Update log" entry, which is always on screen.
             Button Check = new Button();
-            Button Log = new Button { Content = "Update log", Margin = new Thickness(8, 0, 0, 0) };
-            Buttons.Children.Add(Check);
-            Buttons.Children.Add(Log);
 
-            TextBlock State = Row(Updates, $"Version {Updater.Display(Updater.CurrentVersion)}" + (Updater.IsTestBuild ? $" (test build of {Updater.BuildBranch})" : string.Empty), string.Empty, Buttons);
+            TextBlock State = Row(Updates, $"Version {Updater.Display(Updater.CurrentVersion)}" + (Updater.IsTestBuild ? $" (test build of {Updater.BuildBranch})" : string.Empty), string.Empty, Check);
 
-            // The first button is whatever the next step is: look for an update, install the one that was found, or restart into the one that is ready.
+            // The button is whatever the next step is: look for an update, install the one that was found, or restart into the one that is ready.
             void Show()
             {
-                bool Working = Updater.State == UpdateState.Checking || Updater.State == UpdateState.Downloading;
-
                 State.Text = Updater.StatusText;
                 State.Visibility = State.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-                Check.IsEnabled = !Working;
-                Check.Content = Updater.State == UpdateState.Ready ? "Restart now" : Updater.State == UpdateState.Available && Updater.CanInstall ? "Install update" : "Check for updates";
+                Check.IsEnabled = !Updater.IsWorking;
+                Check.Content = Updater.NextStepLabel ?? "Check for updates";
             }
 
             Check.Click += async (s, e) =>
             {
-                if (Updater.State == UpdateState.Ready) Updater.RestartToInstall();
-                else await Updater.CheckAsync(Updater.State == UpdateState.Available);
+                if (Updater.NextStepLabel != null) await Updater.RunNextStepAsync();
+                else await Updater.CheckAsync(false);
             };
-
-            Log.Click += (s, e) => UpdateLogDialog.Open();
 
             Updater.Changed += () => Ui.Post(Show); // the page is built once and kept, so this is subscribed once
 
@@ -254,23 +257,12 @@ namespace RBX_Alt_Manager.UI
                 Rename.IsEnabled = Delete.IsEnabled = !ThemeStore.Current.BuiltIn;
             }
 
-            StackPanel Adjust = Section(Body, "Adjust this theme");
-            StackPanel Backdrop = Section(Body, "Window background", "A colour, gradient or picture behind the whole window.");
-
-            Button Advanced = new Button { Style = Shared("AccentButton"), Margin = new Thickness(0, 16, 0, 0), ToolTip = "Colours, pictures, borders and fonts for the sidebar, cards, buttons, lists, text, menus, widgets and more",
-                Content = "Customize every part..." };
+            // Every adjustment (light/dark, accent, font, size, the window background and each part) is in the theme editor, so it is not repeated here.
+            Button Advanced = new Button { Style = Shared("AccentButton"), ToolTip = "Light or dark, accent colour, font and size, the window background, and colours, pictures, borders and fonts for the sidebar, cards, buttons, lists, text, menus, widgets and more",
+                Content = "Customize..." };
 
             Advanced.Click += (s, e) => ThemeEditorWindow.Open(Window.GetWindow(this));
-            Body.Children.Add(Advanced);
-
-            void ShowRows()
-            {
-                Adjust.Children.Clear();
-                Backdrop.Children.Clear();
-
-                ThemeForms.BuildGeneral(Adjust);
-                ThemeForms.BuildComponent(Backdrop, Array.Find(ThemeComponent.All, Part => Part.Key == ThemeComponent.Window));
-            }
+            Row(Section(Body, "Adjust this theme"), "Customize this theme", "Light or dark, colours, fonts, size, the window background and every part of the interface.", Advanced);
 
             StackPanel Board = Section(Body, "Dashboard");
 
@@ -281,11 +273,9 @@ namespace RBX_Alt_Manager.UI
             OpenBoard.Click += (s, e) => MainWindow.Instance.Navigate(AppPage.Dashboard);
             Row(Board, "Widgets", "Add, remove and arrange widgets with the Customize button on the Dashboard.", OpenBoard);
 
-            ThemeStore.ListChanged += ShowGallery; // this page lives as long as the app, so these never need removing
-            ThemeStore.Switched += ShowRows;
+            ThemeStore.ListChanged += ShowGallery; // this page lives as long as the app, so this never needs removing
 
             ShowGallery();
-            ShowRows();
         }
 
         private void BuildLaunching(StackPanel Body)
@@ -333,7 +323,7 @@ namespace RBX_Alt_Manager.UI
 
             StackPanel Client = Section(Body, "Roblox client");
 
-            CheckBox Unlock = Toggle(Client, "Unlock FPS", "Sets the frame rate limit below in Roblox's client settings when an account is launched.", General, "UnlockFPS");
+            CheckBox Unlock = Toggle(Client, "Unlock FPS", "Sets the frame rate limit below for every launch. Accounts whose Performance Mode limits the frame rate get their own cap instead.", General, "UnlockFPS");
             Number(Client, "Max FPS", null, General, "MaxFPSValue", 5, 9999, 120);
 
             StackPanel Buttons = new StackPanel { Orientation = Orientation.Horizontal };
@@ -496,7 +486,19 @@ namespace RBX_Alt_Manager.UI
             CheckBox Enabled = Switch(WatcherControl.Enabled);
             Enabled.Click += (s, e) =>
             {
-                try { Enabled.IsChecked = WatcherControl.SetEnabled(Enabled.IsChecked == true); }
+                try
+                {
+                    bool Wanted = Enabled.IsChecked == true;
+
+                    Enabled.IsChecked = WatcherControl.SetEnabled(Wanted);
+
+                    // Never switch back off without saying why: the licence prompt may not even have been shown, when "No" was remembered earlier.
+                    if (Wanted && Enabled.IsChecked != true)
+                        MessageBox.Show(File.Exists(RobloxWatcher.HandlePath) && !RobloxWatcher.IsHandleEulaAccepted()
+                            ? "The watcher is off because SysInternals Handle's licence was not accepted.\n\nIf you answered No with \"Don't show this again\" ticked, use Reset \"Don't show again\" answers (Settings, General) and turn the watcher on again."
+                            : "The watcher could not be turned on because SysInternals Handle could not be set up. The log has the details.",
+                            "Roblox Watcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
                 catch (Exception x)
                 {
                     Enabled.IsChecked = WatcherControl.Enabled;
@@ -540,7 +542,7 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(Other, "Ignore clients that were already open", "Clients that were running before the account manager started are left alone.", Watcher, "IgnoreExistingProcesses",
                 On => RobloxWatcher.IgnoreExistingProcesses = On);
-            Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time. Not used while a window layout is on (Settings, Launching).", Watcher, "SaveWindowPositions",
+            Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time. Needs the Roblox Watcher to be on. Minimized windows are not recorded. Not used while a window layout is on (Settings, Launching).", Watcher, "SaveWindowPositions",
                 On => RobloxWatcher.RememberWindowPositions = On);
 
             StackPanel LogButtons = new StackPanel { Orientation = Orientation.Horizontal };
@@ -557,16 +559,13 @@ namespace RBX_Alt_Manager.UI
                 else MessageBox.Show("Roblox has not written any logs on this PC yet.", "Roblox Watcher", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
             ClearLogs.Click += (s, e) => RunClear(ClearLogs, "Clear Roblox logs",
-                "Delete Roblox's log files?\n\nLogs of Roblox windows that are still open are kept.",
+                () => MessageBox.Show("Delete Roblox's log files?\n\nLogs of Roblox windows that are still open are kept.", "Clear Roblox logs", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes,
                 RobloxCache.ClearLogs, "log files");
             Row(Other, "Roblox logs", "The log files the watcher reads.", LogButtons);
 
+            // On demand here; the sidebar card offers the same clear by itself once the cache is large. Both ask the same question.
             Button ClearCache = new Button { Content = "Clear" };
-            ClearCache.Click += (s, e) => RunClear(ClearCache, "Clear Roblox cache",
-                "Delete Roblox's cache (downloaded game assets, sounds and images)?\n\nRoblox downloads them again when needed, so the next game may load slower. " +
-                "Settings, logins and installed versions are kept." +
-                (RobloxCache.RobloxIsRunning() ? "\n\nRoblox is open: files it is using are skipped. Close Roblox first to clear everything." : ""),
-                RobloxCache.ClearCache, "cache files");
+            ClearCache.Click += (s, e) => RunClear(ClearCache, "Clear Roblox cache", () => MainWindow.ConfirmClearCache(false), RobloxCache.ClearCache, "cache files");
             Row(Other, "Roblox cache", "Frees disk space, can fix games that load broken textures or sounds, and may improve performance slightly.", ClearCache);
 
             Toggle(Other, "Tell me when the cache is large", "Shows a card in the sidebar offering to clear the cache once it grows past the size below.", General, "CacheWarning", On =>
@@ -578,9 +577,9 @@ namespace RBX_Alt_Manager.UI
         }
 
         /// <summary>Asks, then runs a clear on a background thread and says what it freed.</summary>
-        private static async void RunClear(Button Source, string Title, string Question, Func<RobloxCache.Result> Clear, string What)
+        private static async void RunClear(Button Source, string Title, Func<bool> Confirm, Func<RobloxCache.Result> Clear, string What)
         {
-            if (MessageBox.Show(Question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (!Confirm()) return;
 
             object Content = Source.Content;
             Source.IsEnabled = false;
