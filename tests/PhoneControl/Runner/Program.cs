@@ -272,7 +272,7 @@ internal static class Runner
     private sealed class Answer
     {
         public int Status;
-        public string Text = string.Empty, Cookie, Encoding, Policy, Tag;
+        public string Text = string.Empty, Cookie, Cookies, Encoding, Policy, Tag;
         public JsonElement Json => JsonDocument.Parse(Text).RootElement;
     }
 
@@ -313,6 +313,7 @@ internal static class Runner
 
             Got.Text = Encoding.UTF8.GetString(Bytes);
             Got.Cookie = Response.Headers.TryGetValues("Set-Cookie", out IEnumerable<string> Cookies) ? Cookies.First() : null;
+            Got.Cookies = Cookies == null ? string.Empty : string.Join("\n", Cookies);
             Got.Policy = Response.Headers.TryGetValues("Content-Security-Policy", out IEnumerable<string> Policies) ? Policies.First() : null;
             Got.Tag = Response.Headers.ETag?.Tag;
 
@@ -746,6 +747,40 @@ internal static class Runner
             Pardon();
 
             Check("and its old key is gone", Ask("/api/s", Key: Old).Status == 401);
+
+            Pardon();
+
+            // The waiting key is kept as long as a phone's own: a phone opened again much later still finds it
+            Check("the waiting key is kept long enough for a phone that is opened later", Handed.Cookie.Contains("Max-Age=34560000"));
+
+            // A phone whose old key no longer opens anything hands in the right code: it is not counted against, and the old key goes
+            object Visitors = Server.GetType().GetField("Visitors", Any).GetValue(Server);
+            int Strikes() { lock (Visitors) return ((IDictionary)Visitors).Values.Cast<object>().Sum(Each => (int)Each.GetType().GetField("Strikes").GetValue(Each)); }
+
+            Pair(out Code);
+
+            Answer Stale = Ask("/api/pair", $"{{\"c\":\"{Code}\"}}", Key: Old);
+
+            Check("a phone with a dead key that hands in the right code is not counted against", Stale.Status == 200 && Strikes() == 0);
+            Check("and is told to drop the dead key", Stale.Cookies.Contains("__Host-ramw=") && Stale.Cookies.Contains("__Host-ram=; Max-Age=0"));
+
+            // It scans yet another code before its allowed key has moved: both keys are set, so the allowed one is not lost
+            string Second = KeyOf(Stale);
+
+            Control("Allow");
+            Pair(out Code);
+
+            Answer Twice = Ask("/api/pair", $"{{\"c\":\"{Code}\"}}", Waiting: Second);
+
+            Check("an allowed key is not lost when the phone scans again", Twice.Status == 200 && Twice.Cookies.Contains("__Host-ram=" + Second + ";") && Twice.Cookies.Contains("__Host-ramw=") && !Twice.Cookies.Contains("__Host-ramw=" + Second));
+
+            Control("Refuse");
+
+            Check("and still works when the new try is turned away", Ask("/api/s", Key: Second, Waiting: KeyOf(Twice)).Status == 200);
+
+            foreach (object Each in Phones.Cast<object>().ToList()) if ((string)Each.GetType().GetField("Name").GetValue(Each) != PhoneName(0)) Control("Remove", (string)Each.GetType().GetField("Id").GetValue(Each));
+
+            while (Phones.Count > 1) Control("Remove", PhoneId(1));
 
             Pardon();
 

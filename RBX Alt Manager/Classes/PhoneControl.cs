@@ -745,7 +745,11 @@ namespace RBX_Alt_Manager.Classes
         {
             DateTime Limit = DateTime.UtcNow - UnusedLife;
 
-            if (Now.Phones.RemoveAll(Each => Each.LastSeen < Limit) > 0) Save(Now);
+            if (Now.Phones.RemoveAll(Each => Each.LastSeen < Limit) == 0) return;
+
+            Save(Now);
+
+            _ = System.Threading.Tasks.Task.Run(() => Changed?.Invoke()); // not under the lock; whoever shows the list reads it again
         }
 
         /// <summary>Everything Settings shows, read once.</summary>

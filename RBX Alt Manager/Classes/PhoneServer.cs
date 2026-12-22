@@ -240,6 +240,7 @@ namespace RBX_Alt_Manager.Classes
         public byte[] Type;   // the body's kind, or null without a body
         public byte[] Extra;  // more header lines, each with its line end
         public string Cookie; // a Set-Cookie value, or null
+        public string Cookie2; // a second one, or null
         public bool Brotli, Close, Strike;
 
         public static PhoneReply Empty(int Status, bool Close = false) => new PhoneReply { Status = Status, Close = Close };
@@ -566,7 +567,7 @@ namespace RBX_Alt_Manager.Classes
                         Filled += Read;
                     }
 
-                    Reply = PhoneApi.Handle(Buffer, in Head, HeadEnd, Port, Address, out Wait);
+                    Reply = PhoneApi.Handle(Buffer, in Head, HeadEnd, Port, Address, Ending.Token, out Wait);
                     Close = Head.Close;
                 }
                 finally { ArrayPool<byte>.Shared.Return(Buffer, true); } // wiped: it held the phone's key
@@ -601,7 +602,7 @@ namespace RBX_Alt_Manager.Classes
         {
             Limit.CancelAfter(WriteTime);
 
-            int Extra = (Reply.Extra?.Length ?? 0) + (Reply.Cookie?.Length ?? 0);
+            int Extra = (Reply.Extra?.Length ?? 0) + (Reply.Cookie?.Length ?? 0) + (Reply.Cookie2?.Length ?? 0) + 16;
             bool Together = Reply.Body.Length <= 4096; // small answers leave as one piece
             byte[] Buffer = ArrayPool<byte>.Shared.Rent(256 + Extra + (Together ? Reply.Body.Length : 0));
 
@@ -640,6 +641,15 @@ namespace RBX_Alt_Manager.Classes
                     Put(Buffer, ref At, "\r\n"u8);
                 }
 
+                if (Reply.Cookie2 != null)
+                {
+                    Put(Buffer, ref At, "Set-Cookie: "u8);
+
+                    At += Encoding.ASCII.GetBytes(Reply.Cookie2, Buffer.AsSpan(At));
+
+                    Put(Buffer, ref At, "\r\n"u8);
+                }
+
                 if (Reply.Close) Put(Buffer, ref At, "Connection: close\r\n"u8);
 
                 Put(Buffer, ref At, "\r\n"u8);
@@ -654,7 +664,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (!Together) await Secure.WriteAsync(Reply.Body, Limit.Token);
             }
-            finally { ArrayPool<byte>.Shared.Return(Buffer, Reply.Cookie != null); } // wiped when it held a new key
+            finally { ArrayPool<byte>.Shared.Return(Buffer, Reply.Cookie != null || Reply.Cookie2 != null); } // wiped when it held a new key
         }
 
         private static void Put(byte[] Buffer, ref int At, ReadOnlySpan<byte> Text)

@@ -14,7 +14,7 @@ namespace RBX_Alt_Manager.UI
     public partial class PhonePairDialog : Window
     {
         private readonly DispatcherTimer Clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        private DateTime Until;
+        private long Until; // Environment.TickCount64, as the server counts: the PC's clock being set makes no difference
         private string Added;
         private bool Asking; // a phone waits to be allowed
 
@@ -57,7 +57,7 @@ namespace RBX_Alt_Manager.UI
             Who.Text = $"{Name}, using {Browser}\nFrom {From}";
             Number.Text = Shown;
             Request.Visibility = Permit.Visibility = Deny.Visibility = Visibility.Visible;
-            Until = DateTime.UtcNow.AddMinutes(2);
+            Until = Environment.TickCount64 + 120000;
 
             Clock.Start();
             Tick();
@@ -128,7 +128,7 @@ namespace RBX_Alt_Manager.UI
             Code.Fill = Draw(Squares, Size);
             RenderOptions.SetEdgeMode(Code, EdgeMode.Aliased);
 
-            Until = DateTime.UtcNow.AddMinutes(2);
+            Until = Environment.TickCount64 + 120000;
             Again.Visibility = Visibility.Collapsed;
 
             Clock.Start();
@@ -167,11 +167,12 @@ namespace RBX_Alt_Manager.UI
 
         private void Tick()
         {
-            TimeSpan Left = Until - DateTime.UtcNow;
+            TimeSpan Left = TimeSpan.FromMilliseconds(Math.Max(0, Until - Environment.TickCount64));
 
+            // Whether the code or the waiting phone still counts is the server's to say; the time here is only shown
             if (Asking)
             {
-                if (Left > TimeSpan.Zero && PhoneControl.Waiting(out _, out _, out _, out _)) State.Text = $"The phone waits for {(int)Left.TotalMinutes}:{Left.Seconds:00} more.";
+                if (PhoneControl.Waiting(out _, out _, out _, out _)) State.Text = $"The phone waits for {(int)Left.TotalMinutes}:{Left.Seconds:00} more.";
                 else
                 {
                     Asking = false;
@@ -181,7 +182,7 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            if (Left > TimeSpan.Zero && PhoneControl.Pairing)
+            if (PhoneControl.Pairing)
             {
                 State.Text = $"This code works once and ends in {(int)Left.TotalMinutes}:{Left.Seconds:00}.";
                 return;
@@ -194,7 +195,7 @@ namespace RBX_Alt_Manager.UI
 
             Code.Fill = null;
             Frame.Visibility = Visibility.Collapsed;
-            State.Text = Left > TimeSpan.Zero ? "That code no longer works: it was tried with a wrong code too often, or phone control was turned off." : "The code has run out.";
+            State.Text = Left > TimeSpan.Zero ? "That code no longer works: phone control was turned off." : "The code has run out.";
             Again.Visibility = Visibility.Visible;
         }
 

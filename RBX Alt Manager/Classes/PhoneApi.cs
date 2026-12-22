@@ -117,7 +117,7 @@ namespace RBX_Alt_Manager.Classes
 
         #region Requests
 
-        internal static PhoneReply Handle(byte[] Buffer, in PhoneHead Head, int HeadEnd, int OnPort, uint From, out PhoneWait Wait)
+        internal static PhoneReply Handle(byte[] Buffer, in PhoneHead Head, int HeadEnd, int OnPort, uint From, CancellationToken Stopping, out PhoneWait Wait)
         {
             Wait = default;
 
@@ -139,20 +139,31 @@ namespace RBX_Alt_Manager.Classes
                 {
                     Number = PhoneControl.WaitingNumber(Key);
 
+                    // Allowed in the instant between the two lookups: the entry found by the old key is the one that was just replaced
+                    if (Number == null && Phone != null && !PhoneControl.StillPaired(Phone)) Phone = null;
+
                     if (Number == null && Phone == null && (Phone = PhoneControl.Find(Key)) != null)
                         Moved = PhoneHead.CookieName + "=" + Base64Url.EncodeToString(Key) + "; Max-Age=34560000" + CookieRules; // not readable by the page, never sent to another site
                 }
 
+                // The server this request came in on was stopped while the key was looked up (turned off, or its reach was changed):
+                // nothing is done for an answer that can no longer be sent
+                if (Stopping.IsCancellationRequested) return PhoneReply.Empty(404, true);
+
                 PhoneReply Reply = Route(Buffer, in Head, HeadEnd, Phone, Given.Length > 0, Number, From, out Wait);
+
+                bool NewlyHandedIn = Reply.Status == 200 && Reply.Cookie != null && Reply.Cookie.StartsWith(PhoneHead.WaitingCookieName + "=", StringComparison.Ordinal);
 
                 if (Moved != null && Wait.Needed) Wait.Cookie = Moved; // the answer is made after the wait
                 else if (Moved != null && Reply.Cookie == null) Reply.Cookie = Moved;
+                else if (Moved != null) Reply.Cookie2 = Moved; // it scanned a new code before its allowed key had moved: both are set, so the allowed one is not lost
+                else if (NewlyHandedIn && Phone == null && Given.Length > 0) Reply.Cookie2 = PhoneHead.CookieName + "=; Max-Age=0" + CookieRules; // an old key that opens nothing any more goes
 
                 // Only a paired phone keeps its connection: anyone else has to connect again for each request, so the places can't be held by doing nothing
                 if (Phone == null) Reply.Close = true;
 
                 // A key that is not known counts against the address wherever it was sent, so the page's address can't be used to try keys for free
-                if (Phone == null && Given.Length > 0 && Number == null) Reply.Strike = true;
+                if (Phone == null && Given.Length > 0 && Number == null && !NewlyHandedIn) Reply.Strike = true; // not a phone whose key ran out and that just handed in the right code
 
                 return Reply;
             }
@@ -310,7 +321,7 @@ namespace RBX_Alt_Manager.Classes
 
                 PhoneReply Done = Message(200, "n", Number); // the phone shows this number until it is allowed at the PC, which shows it too
 
-                Done.Cookie = PhoneHead.WaitingCookieName + "=" + Base64Url.EncodeToString(Key) + "; Max-Age=600" + CookieRules; // kept apart from a key the phone already has, until it is allowed
+                Done.Cookie = PhoneHead.WaitingCookieName + "=" + Base64Url.EncodeToString(Key) + "; Max-Age=34560000" + CookieRules; // kept apart from a key the phone already has, until it is allowed; kept as long, since the phone may next be opened much later
 
                 return Done;
             }
