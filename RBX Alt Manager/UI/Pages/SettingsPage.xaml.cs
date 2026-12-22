@@ -735,7 +735,7 @@ namespace RBX_Alt_Manager.UI
             Toggle(Close, "Verify the closing signal", "Games can print anything to Roblox's logs, including the text used to detect the home menu. This checks that the signal is real.", Watcher, "VerifyDataModel",
                 On => RobloxWatcher.VerifyDataModel = On);
 
-            Toggle(Close, "There is no connection to the server", "Closes a client that has stayed disconnected for longer than the time below.", Watcher, "ExitIfNoConnection", On =>
+            Toggle(Close, "There is no connection to the server", "Closes a client that was kicked, lost its connection or never got into a game, once that has lasted longer than the time below.", Watcher, "ExitIfNoConnection", On =>
             {
                 if (On && !Watcher.Exists("NoConnectionTimeout")) // the timeout only counts once it has been saved
                 {
@@ -743,7 +743,7 @@ namespace RBX_Alt_Manager.UI
                     AccountManager.SaveSettings();
                 }
             });
-            Number(Close, "Disconnected for (seconds)", null, Watcher, "NoConnectionTimeout", 10, 3600, 60);
+            Number(Close, "Disconnected for (seconds)", "A client that was in a game always gets at least 30 seconds, so a teleport is never mistaken for a lost connection.", Watcher, "NoConnectionTimeout", 10, 3600, 60);
 
             Toggle(Close, "Its memory is too low", "A client using very little memory has usually crashed or frozen.", Watcher, "CloseRbxMemory", On => RobloxWatcher.CloseIfMemoryLow = On);
             Number(Close, "Less than (MB)", null, Watcher, "MemoryLowValue", 20, 1000, 200, Value => RobloxWatcher.MemoryLowValue = (int)Value);
