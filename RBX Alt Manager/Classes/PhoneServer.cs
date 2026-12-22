@@ -192,9 +192,14 @@ namespace RBX_Alt_Manager.Classes
             return default;
         }
 
-        /// <summary>True when Text is "a.b.c.d" or "a.b.c.d:port" with this port: a name is never accepted, so a web page can't reach the server through a name that it points at this PC.</summary>
-        public static bool IsOwnAddress(ReadOnlySpan<byte> Text, int Port)
+        /// <summary>
+        /// True when Text is "a.b.c.d:port" with this port and the very address the connection arrived at. A name is never
+        /// accepted, so a web page can't reach the server through a name that it points at this PC.
+        /// </summary>
+        public static bool IsOwnAddress(ReadOnlySpan<byte> Text, int Port, uint Reached)
         {
+            uint Named = 0;
+
             int Colon = Text.IndexOf((byte)':');
             ReadOnlySpan<byte> Address = Colon < 0 ? Text : Text.Slice(0, Colon);
 
@@ -221,6 +226,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Number > 255) return false;
 
+                Named = Named << 8 | (uint)Number;
                 Parts++;
 
                 if (Dot < 0) break;
@@ -228,7 +234,7 @@ namespace RBX_Alt_Manager.Classes
                 Address = Address.Slice(Dot + 1);
             }
 
-            return Parts == 4;
+            return Parts == 4 && Named == Reached;
         }
     }
 
@@ -239,8 +245,8 @@ namespace RBX_Alt_Manager.Classes
         public ReadOnlyMemory<byte> Body;
         public byte[] Type;   // the body's kind, or null without a body
         public byte[] Extra;  // more header lines, each with its line end
-        public string Cookie; // a Set-Cookie value, or null
-        public string Cookie2; // a second one, or null
+        public byte[] Cookie;  // a Set-Cookie value, or null. Made for this answer alone and wiped once it is sent: it may hold a phone's key.
+        public byte[] Cookie2; // a second one, or null
         public bool Brotli, Close, Strike;
 
         public static PhoneReply Empty(int Status, bool Close = false) => new PhoneReply { Status = Status, Close = Close };
@@ -252,7 +258,7 @@ namespace RBX_Alt_Manager.Classes
         public bool Needed, Hold, Brotli;
         public ulong Lists, Choices, Live;
         public PairedPhone Phone;
-        public string Cookie; // a Set-Cookie value the answer has to carry, or null
+        public byte[] Cookie; // a Set-Cookie value the answer has to carry, or null
     }
 
     /// <summary>
@@ -298,7 +304,7 @@ namespace RBX_Alt_Manager.Classes
             Tls = new SslServerAuthenticationOptions
             {
                 ServerCertificateContext = SslStreamCertificateContext.Create(Certificate, null, true),
-                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                EnabledSslProtocols = SslProtocols.Tls13, // the newest only; see PhoneControl.Open for Windows versions that lack it
                 ClientCertificateRequired = false,
                 AllowRenegotiation = false,
                 ApplicationProtocols = new List<SslApplicationProtocol> { SslApplicationProtocol.Http11 }
@@ -355,7 +361,7 @@ namespace RBX_Alt_Manager.Classes
                             continue;
                         }
 
-                        _ = Serve(Client, Address);
+                        _ = Serve(Client, Address, Reached);
                     }
                     catch (Exception x) when (x is SocketException || x is ObjectDisposedException) // one connection going wrong never ends the listening
                     {
@@ -465,7 +471,7 @@ namespace RBX_Alt_Manager.Classes
             Program.Logger.Warn($"Phone control: {new IPAddress(new[] { (byte)(Address >> 24), (byte)(Address >> 16), (byte)(Address >> 8), (byte)Address })} sent too many wrong keys or codes and is shut out for 10 minutes");
         }
 
-        private async Task Serve(Socket Client, uint Address)
+        private async Task Serve(Socket Client, uint Address, uint Reached)
         {
             SslStream Secure = null;
             CancellationTokenSource Limit = null;
@@ -480,7 +486,7 @@ namespace RBX_Alt_Manager.Classes
                 Limit.CancelAfter(HandshakeTime);
 
                 await Secure.AuthenticateAsServerAsync(Tls, Limit.Token);
-                await Talk(Secure, Address, Limit);
+                await Talk(Secure, Address, Reached, Limit);
             }
             catch (Exception x) when (x is IOException || x is AuthenticationException || x is OperationCanceledException || x is SocketException || x is ObjectDisposedException || x is System.ComponentModel.Win32Exception) { } // gone, too slow, or not speaking TLS
             catch (Exception x) { Program.Logger.Error($"Phone control: a connection failed: {x}"); }
@@ -495,7 +501,7 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        private async Task Talk(SslStream Secure, uint Address, CancellationTokenSource Limit)
+        private async Task Talk(SslStream Secure, uint Address, uint Reached, CancellationTokenSource Limit)
         {
             Task<int> Next = null; // the wait for the phone's next bytes, when it was already begun while a question was held
 
@@ -510,7 +516,7 @@ namespace RBX_Alt_Manager.Classes
 
                     Next = null;
 
-                    if (!await Answer(Secure, Address, Limit, Began => Next = Began)) return;
+                    if (!await Answer(Secure, Address, Reached, Limit, Began => Next = Began)) return;
                 }
             }
             finally
@@ -520,7 +526,7 @@ namespace RBX_Alt_Manager.Classes
         }
 
         // One request and its answer; false when the connection is done
-        private async Task<bool> Answer(SslStream Secure, uint Address, CancellationTokenSource Limit, Action<Task<int>> Watching)
+        private async Task<bool> Answer(SslStream Secure, uint Address, uint Reached, CancellationTokenSource Limit, Action<Task<int>> Watching)
         {
             {
 
@@ -567,7 +573,7 @@ namespace RBX_Alt_Manager.Classes
                         Filled += Read;
                     }
 
-                    Reply = PhoneApi.Handle(Buffer, in Head, HeadEnd, Port, Address, Ending.Token, out Wait);
+                    Reply = PhoneApi.Handle(Buffer, in Head, HeadEnd, Port, Address, Reached, Ending.Token, out Wait);
                     Close = Head.Close;
                 }
                 finally { ArrayPool<byte>.Shared.Return(Buffer, true); } // wiped: it held the phone's key
@@ -581,11 +587,20 @@ namespace RBX_Alt_Manager.Classes
 
                     Watching(Gone);
 
-                    Reply = await PhoneApi.WaitForNews(Wait, Gone, Limit.Token);
+                    try { Reply = await PhoneApi.WaitForNews(Wait, Gone, Limit.Token); }
+                    catch
+                    {
+                        if (Wait.Cookie != null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(Wait.Cookie); // never left behind with a key in it
 
-                    if (Gone.IsCompleted && Reply.Status == 204 && Reply.Close) return false;
+                        throw;
+                    }
 
-                    if (Wait.Cookie != null && Reply.Cookie == null && Reply.Status != 401) Reply.Cookie = Wait.Cookie;
+                    bool Hung = Gone.IsCompleted && Reply.Status == 204 && Reply.Close;
+
+                    if (Wait.Cookie != null && !Hung && Reply.Cookie == null && Reply.Status != 401) Reply.Cookie = Wait.Cookie;
+                    else if (Wait.Cookie != null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(Wait.Cookie); // not sent this time; the next request moves it
+
+                    if (Hung) return false;
                 }
 
                 if (Close) Reply.Close = true; // asked for by the request; set here so the answer after a wait keeps it
@@ -636,7 +651,7 @@ namespace RBX_Alt_Manager.Classes
                 {
                     Put(Buffer, ref At, "Set-Cookie: "u8);
 
-                    At += Encoding.ASCII.GetBytes(Reply.Cookie, Buffer.AsSpan(At));
+                    Put(Buffer, ref At, Reply.Cookie);
 
                     Put(Buffer, ref At, "\r\n"u8);
                 }
@@ -645,7 +660,7 @@ namespace RBX_Alt_Manager.Classes
                 {
                     Put(Buffer, ref At, "Set-Cookie: "u8);
 
-                    At += Encoding.ASCII.GetBytes(Reply.Cookie2, Buffer.AsSpan(At));
+                    Put(Buffer, ref At, Reply.Cookie2);
 
                     Put(Buffer, ref At, "\r\n"u8);
                 }
@@ -664,7 +679,13 @@ namespace RBX_Alt_Manager.Classes
 
                 if (!Together) await Secure.WriteAsync(Reply.Body, Limit.Token);
             }
-            finally { ArrayPool<byte>.Shared.Return(Buffer, Reply.Cookie != null || Reply.Cookie2 != null); } // wiped when it held a new key
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(Buffer, Reply.Cookie != null || Reply.Cookie2 != null); // wiped when it held a new key
+
+                if (Reply.Cookie != null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(Reply.Cookie);
+                if (Reply.Cookie2 != null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(Reply.Cookie2);
+            }
         }
 
         private static void Put(byte[] Buffer, ref int At, ReadOnlySpan<byte> Text)

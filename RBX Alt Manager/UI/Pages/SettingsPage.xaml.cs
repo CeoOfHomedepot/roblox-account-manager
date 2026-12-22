@@ -864,6 +864,47 @@ namespace RBX_Alt_Manager.UI
 
             Row(Rows, "Reach it from", "Anywhere needs the free Tailscale app on this PC and on your phone, signed in to the same account on both. It is a private link between your own devices: no port is opened on your router.", Reach);
 
+            Button Wall = new Button { Content = "Set up...", IsEnabled = false };
+            TextBlock WallHint = Row(Rows, "Windows Firewall", "Checking...", Wall);
+            string WallChecked = null; // the rule that was last asked about
+
+            // Asked off the interface's thread: Windows takes a moment to answer
+            void CheckWall(bool Again = false)
+            {
+                int Port = PhoneControl.Port;
+                bool Far = PhoneControl.Anywhere;
+                string Name = PhoneFirewall.RuleName(Port, Far);
+
+                if (!Again && Name == WallChecked) return;
+
+                WallChecked = Name;
+
+                Task.Run(() => PhoneFirewall.Exists(Port, Far)).ContinueWith(Found => Ui.Post(() =>
+                {
+                    if (Name != WallChecked) return; // asked about another one since
+
+                    bool There = Found.Status == TaskStatus.RanToCompletion && Found.Result;
+
+                    Wall.IsEnabled = !There && PhoneControl.Supported;
+                    WallHint.Text = !PhoneControl.Supported ? "Not needed: phone control can't run on this version of Windows." : There
+                        ? $"A rule for port {Port} is in place: phones reach this app on that port only, and only from {(Far ? "Tailscale" : "your home network, where Windows has it marked as a private network")}."
+                        : "No rule for this port yet. Set it up here (Windows asks for an administrator), so only this one port is opened. Otherwise Windows asks by itself, and its Allow covers the whole app.";
+                }));
+            }
+
+            Wall.Click += async (s, e) =>
+            {
+                int Port = PhoneControl.Port;
+                bool Far = PhoneControl.Anywhere;
+
+                Wall.IsEnabled = false; // one at a time; Windows' own prompt is up meanwhile
+
+                if (!await Task.Run(() => PhoneFirewall.Add(Port, Far)))
+                    MessageBox.Show("The rule was not added. Windows asks for an administrator to change the firewall; choose Yes there.", Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+                CheckWall(true);
+            };
+
             Button Add = new Button { Content = "Add a phone..." };
             TextBlock AddHint = Row(Rows, "Phones", string.Empty, Add);
 
@@ -913,20 +954,35 @@ namespace RBX_Alt_Manager.UI
                 }
 
                 Showing = false;
+
+                CheckWall(); // the port or the reach may have changed
             }
 
-            On.Click += (s, e) =>
+            On.Click += async (s, e) =>
             {
                 bool Wanted = On.IsChecked == true;
 
-                if (Wanted && !MessageBox.Ask("Windows Firewall may ask whether to let the app through: choose Allow, for private networks.\n\nOnly phones you pair with the QR code and then allow here get in, each with its own key, over an encrypted connection. A paired phone can launch and close accounts, so pair only phones you trust and remove one here if it is lost.", Title, "Turn on phone control?", "Turn on", "Cancel", MessageBoxIcon.Information))
+                if (Wanted && !MessageBox.Ask("Windows will ask for an administrator once, to open one port in its firewall for this app. If you say no there, Windows asks in its own way later, and its Allow covers the whole app.\n\nOnly phones you pair with the QR code and then allow here get in, each with its own key, over an encrypted connection. A paired phone can launch and close accounts, so pair only phones you trust and remove one here if it is lost.", Title, "Turn on phone control?", "Turn on", "Cancel", MessageBoxIcon.Information))
                 {
                     On.IsChecked = false;
                     return;
                 }
 
+                // Before it listens, so Windows has no reason to ask in its own, wider way
+                if (Wanted && PhoneControl.Supported)
+                {
+                    int Port = PhoneControl.Port;
+                    bool Far = PhoneControl.Anywhere;
+
+                    On.IsEnabled = Wall.IsEnabled = false; // off the interface's thread: Windows' prompt may stay up for a while
+
+                    try { await Task.Run(() => { if (!PhoneFirewall.Exists(Port, Far)) PhoneFirewall.Add(Port, Far); }); }
+                    finally { On.IsEnabled = true; }
+                }
+
                 PhoneControl.SetOn(Wanted);
                 Show();
+                CheckWall(true);
             };
 
             Reach.SelectionChanged += (s, e) =>

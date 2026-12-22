@@ -173,6 +173,7 @@ internal static class Runner
             Commands();
             Limits();
             Restart();
+            Firewall();
             Backup();
         }
         finally
@@ -404,8 +405,8 @@ internal static class Runner
             return (bool)Arrived.Invoke(null, new object[] { (uint)(B[0] << 24 | B[1] << 16 | B[2] << 8 | B[3]), (uint)(R[0] << 24 | R[1] << 16 | R[2] << 8 | R[3]), Anywhere });
         }
 
-        Check("a connection has to arrive through the right adapter", From("192.168.1.20", "192.168.1.5", false) && From("100.64.0.9", "100.101.102.103", true) && From("127.0.0.1", "127.0.0.1", false)
-            && !From("100.64.0.9", "192.168.1.5", true) && !From("192.168.1.20", "100.101.102.103", true) && !From("100.64.0.9", "100.101.102.103", false) && !From("192.168.1.20", "8.8.4.4", true) && !From("8.8.8.8", "192.168.1.5", true));
+        Check("a connection has to arrive through the right adapter", From("192.168.1.20", "192.168.1.5", false) && From("127.0.0.1", "127.0.0.1", false)
+            && !From("100.64.0.9", "100.127.250.250", true) && !From("100.64.0.9", "192.168.1.5", true) && !From("192.168.1.20", "100.101.102.103", true) && !From("100.64.0.9", "100.101.102.103", false) && !From("100.64.0.9", "100.101.102.103", true) && !From("192.168.1.20", "8.8.4.4", true) && !From("8.8.8.8", "192.168.1.5", true));
 
         MethodInfo Own = T("PhoneHead").GetMethod("IsOwnAddress", Any);
 
@@ -913,8 +914,32 @@ internal static class Runner
             }
 
             Check("a paired phone's connection carries several requests", Both);
-            Check("the encryption is TLS 1.2 or newer", Secure.SslProtocol == System.Security.Authentication.SslProtocols.Tls13 || Secure.SslProtocol == System.Security.Authentication.SslProtocols.Tls12);
+            Check("the encryption is TLS 1.3", Secure.SslProtocol == System.Security.Authentication.SslProtocols.Tls13);
         }
+
+        // Older encryption is not accepted
+        bool Refused = false;
+
+        try
+        {
+            using TcpClient Old = new TcpClient();
+
+            Old.Connect(IPAddress.Loopback, Port);
+
+            using SslStream Secure = new SslStream(Old.GetStream(), false, (a, b, c, d) => true);
+
+            Secure.AuthenticateAsClient(new SslClientAuthenticationOptions { TargetHost = "127.0.0.1", EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12 });
+        }
+        catch (Exception x) when (x is IOException || x is System.Security.Authentication.AuthenticationException || x is SocketException || x is System.ComponentModel.Win32Exception) { Refused = true; }
+
+        Check("a connection with older encryption (TLS 1.2) is refused", Refused);
+
+        Pardon();
+
+        // The address in the request has to be the one the connection arrived at
+        Check("a request that names another address of the PC is refused", Raw($"GET / HTTP/1.1\r\nHost: 127.0.0.2:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400") && Raw($"GET / HTTP/1.1\r\nHost: 192.168.1.5:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400") && Raw($"GET / HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\n\r\n").StartsWith("HTTP/1.1 200"));
+
+        Pardon();
 
         // A slow sender is hung up on
         Stopwatch Slow = Stopwatch.StartNew();
@@ -1350,6 +1375,19 @@ internal static class Runner
         Root = $"https://127.0.0.1:{Port}";
 
         Check("and it can be turned on again, with the old key refused", (bool)Value("PhoneControl", "Running") && Ask("/api/s", Key: Key).Status == 401);
+    }
+
+    private static void Firewall()
+    {
+        MethodInfo Arguments = T("PhoneFirewall").GetMethod("AddArguments", Any);
+        string For(int OnPort, bool Anywhere, string Program) => (string)Arguments.Invoke(null, new object[] { OnPort, Anywhere, Program });
+
+        string Home = For(47823, false, @"C:\Program Files\Account Manager\Roblox Account Manager.exe"), Far = For(47900, true, @"C:\Apps\Manager.exe");
+
+        Check("the firewall rule opens one port for this app, from the home network only", Home != null && System.Text.RegularExpressions.Regex.Replace(Home, "-home-[0-9A-F]{8} ", "-home ") == "advfirewall firewall add rule name=FlamsAccountManagerPhone-47823-home dir=in action=allow program=\"C:\\Program Files\\Account Manager\\Roblox Account Manager.exe\" protocol=TCP localport=47823 profile=private remoteip=LocalSubnet");
+        Check("or from Tailscale's addresses only", Far != null && Far.Contains("name=FlamsAccountManagerPhone-47900-tailscale-") && Far.EndsWith("localport=47900 profile=any remoteip=100.64.0.0/10") && !Far.Contains("LocalSubnet"));
+        Check("a copy of the app in another folder needs its own rule", For(47823, false, @"C:\One\a.exe").Split(' ')[4] != For(47823, false, @"C:\Two\a.exe").Split(' ')[4]);
+        Check("nothing can be slipped into the rule through the app's path or the port", For(47823, false, "C:\\a\" dir=out \"b.exe") == null && For(47823, false, @"C:\%TEMP%\a.exe") == null && For(47823, false, "relative.exe") == null && For(47823, false, null) == null && For(80, false, @"C:\a.exe") == null && For(70000, false, @"C:\a.exe") == null);
     }
 
     private static void Backup()

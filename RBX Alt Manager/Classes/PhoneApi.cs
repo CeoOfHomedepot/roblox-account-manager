@@ -40,7 +40,40 @@ namespace RBX_Alt_Manager.Classes
         private const int HoldMs = 25000, ScanEveryMs = 3000, ListsEveryMs = 5000, BuildEveryMs = 1000;
         private const int MostNames = 48, MostGames = 24, CompressFrom = 256;
         private const int MostAtOnce = 140; // accounts in one launch: what fits in a request's body (PhoneServer's BodyLimit, 14 bytes each). The page knows the same number.
-        private const string CookieRules = "; Path=/; Secure; HttpOnly; SameSite=Strict";
+        // A cookie the page can't read and the browser sends to this server only, never to another site
+        private static ReadOnlySpan<byte> CookieRules => "; Path=/; Secure; HttpOnly; SameSite=Strict"u8;
+
+        /// <summary>A Set-Cookie value that gives the phone a key, written as bytes so the key is never held as text; the server wipes it once sent.</summary>
+        private static byte[] KeyCookie(string Name, ReadOnlySpan<byte> Key)
+        {
+            ReadOnlySpan<byte> Life = "; Max-Age=34560000"u8;
+            byte[] Made = new byte[Name.Length + 1 + 43 + Life.Length + CookieRules.Length];
+            int At = Encoding.ASCII.GetBytes(Name, Made);
+
+            Made[At++] = (byte)'=';
+
+            Base64Url.EncodeToUtf8(Key, Made.AsSpan(At), out _, out int Written);
+
+            At += Written;
+
+            Life.CopyTo(Made.AsSpan(At));
+            CookieRules.CopyTo(Made.AsSpan(At + Life.Length));
+
+            return Made;
+        }
+
+        /// <summary>A Set-Cookie value that makes the phone drop a key.</summary>
+        private static byte[] NoCookie(string Name)
+        {
+            ReadOnlySpan<byte> Gone = "=; Max-Age=0"u8;
+            byte[] Made = new byte[Name.Length + Gone.Length + CookieRules.Length];
+            int At = Encoding.ASCII.GetBytes(Name, Made);
+
+            Gone.CopyTo(Made.AsSpan(At));
+            CookieRules.CopyTo(Made.AsSpan(At + Gone.Length));
+
+            return Made;
+        }
 
         private static readonly byte[] JsonType = "application/json"u8.ToArray(), PageType = "text/html; charset=utf-8"u8.ToArray();
 
@@ -117,11 +150,11 @@ namespace RBX_Alt_Manager.Classes
 
         #region Requests
 
-        internal static PhoneReply Handle(byte[] Buffer, in PhoneHead Head, int HeadEnd, int OnPort, uint From, CancellationToken Stopping, out PhoneWait Wait)
+        internal static PhoneReply Handle(byte[] Buffer, in PhoneHead Head, int HeadEnd, int OnPort, uint From, uint Reached, CancellationToken Stopping, out PhoneWait Wait)
         {
             Wait = default;
 
-            if (!PhoneHead.IsOwnAddress(Head.Host.In(Buffer), OnPort)) return PhoneReply.Empty(400, true);
+            if (!PhoneHead.IsOwnAddress(Head.Host.In(Buffer), OnPort, Reached)) return PhoneReply.Empty(400, true);
 
             Span<byte> Key = stackalloc byte[PhoneControl.KeyBytes];
 
@@ -133,7 +166,8 @@ namespace RBX_Alt_Manager.Classes
                 // A phone that handed in the code holds its new key apart from one it may have had before. Until it is allowed at the PC
                 // that key opens nothing; once it is, it takes the place of the old one.
                 ReadOnlySpan<byte> Fresh = Head.WaitingKey.In(Buffer);
-                string Number = null, Moved = null;
+                string Number = null;
+                byte[] Moved = null;
 
                 if (Fresh.Length == 43 && Base64Url.DecodeFromUtf8(Fresh, Key, out _, out Decoded) == OperationStatus.Done && Decoded == PhoneControl.KeyBytes)
                 {
@@ -143,21 +177,35 @@ namespace RBX_Alt_Manager.Classes
                     if (Number == null && Phone != null && !PhoneControl.StillPaired(Phone)) Phone = null;
 
                     if (Number == null && Phone == null && (Phone = PhoneControl.Find(Key)) != null)
-                        Moved = PhoneHead.CookieName + "=" + Base64Url.EncodeToString(Key) + "; Max-Age=34560000" + CookieRules; // not readable by the page, never sent to another site
+                        Moved = KeyCookie(PhoneHead.CookieName, Key);
                 }
 
                 // The server this request came in on was stopped while the key was looked up (turned off, or its reach was changed):
                 // nothing is done for an answer that can no longer be sent
-                if (Stopping.IsCancellationRequested) return PhoneReply.Empty(404, true);
+                if (Stopping.IsCancellationRequested)
+                {
+                    if (Moved != null) CryptographicOperations.ZeroMemory(Moved);
 
-                PhoneReply Reply = Route(Buffer, in Head, HeadEnd, Phone, Given.Length > 0, Number, From, out Wait);
+                    return PhoneReply.Empty(404, true);
+                }
 
-                bool NewlyHandedIn = Reply.Status == 200 && Reply.Cookie != null && Reply.Cookie.StartsWith(PhoneHead.WaitingCookieName + "=", StringComparison.Ordinal);
+                PhoneReply Reply;
+
+                try { Reply = Route(Buffer, in Head, HeadEnd, Phone, Given.Length > 0, Number, From, out Wait); }
+                catch
+                {
+                    if (Moved != null) CryptographicOperations.ZeroMemory(Moved); // never left behind with a key in it
+
+                    throw;
+                }
+
+                bool NewlyHandedIn = Reply.Status == 200 && Reply.Cookie != null && Reply.Cookie.AsSpan().StartsWith("__Host-ramw="u8);
 
                 if (Moved != null && Wait.Needed) Wait.Cookie = Moved; // the answer is made after the wait
                 else if (Moved != null && Reply.Cookie == null) Reply.Cookie = Moved;
-                else if (Moved != null) Reply.Cookie2 = Moved; // it scanned a new code before its allowed key had moved: both are set, so the allowed one is not lost
-                else if (NewlyHandedIn && Phone == null && Given.Length > 0) Reply.Cookie2 = PhoneHead.CookieName + "=; Max-Age=0" + CookieRules; // an old key that opens nothing any more goes
+                else if (Moved != null && Reply.Cookie2 == null) Reply.Cookie2 = Moved; // it scanned a new code before its allowed key had moved: both are set, so the allowed one is not lost
+                else if (Moved != null) CryptographicOperations.ZeroMemory(Moved); // not sent this time; the next request moves it
+                else if (NewlyHandedIn && Phone == null && Given.Length > 0) Reply.Cookie2 = NoCookie(PhoneHead.CookieName); // an old key that opens nothing any more goes
 
                 // Only a paired phone keeps its connection: anyone else has to connect again for each request, so the places can't be held by doing nothing
                 if (Phone == null) Reply.Close = true;
@@ -204,7 +252,7 @@ namespace RBX_Alt_Manager.Classes
                     Refused.Close = true;
 
                     // Only a phone that sent a key is told to drop it: an answer to a request without one could arrive after a pairing's and take the new key away
-                    if (SentKey) Refused.Cookie = PhoneHead.CookieName + "=; Max-Age=0" + CookieRules;
+                    if (SentKey) Refused.Cookie = NoCookie(PhoneHead.CookieName);
 
                     return Refused;
                 }
@@ -230,7 +278,7 @@ namespace RBX_Alt_Manager.Classes
 
                     PhoneReply Gone = Message(200, "m", "This phone is no longer paired.");
 
-                    Gone.Cookie = PhoneHead.CookieName + "=; Max-Age=0" + CookieRules;
+                    Gone.Cookie = NoCookie(PhoneHead.CookieName);
 
                     return Gone;
                 }
@@ -321,7 +369,7 @@ namespace RBX_Alt_Manager.Classes
 
                 PhoneReply Done = Message(200, "n", Number); // the phone shows this number until it is allowed at the PC, which shows it too
 
-                Done.Cookie = PhoneHead.WaitingCookieName + "=" + Base64Url.EncodeToString(Key) + "; Max-Age=34560000" + CookieRules; // kept apart from a key the phone already has, until it is allowed; kept as long, since the phone may next be opened much later
+                Done.Cookie = KeyCookie(PhoneHead.WaitingCookieName, Key); // kept apart from a key the phone already has, until it is allowed; kept as long, since the phone may next be opened much later
 
                 return Done;
             }

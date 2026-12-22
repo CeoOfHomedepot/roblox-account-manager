@@ -59,7 +59,7 @@ namespace RBX_Alt_Manager.Classes
         {
             public bool On, Anywhere;
             public int Port;
-            public byte[] Certificate; // PKCS#12 with its key; the file around it is encrypted
+            [JsonIgnore] public byte[] Certificate; // PKCS#12 with its key. Kept beside the settings in the file, not in their text, so it is never held as a string.
             public List<PairedPhone> Phones = new List<PairedPhone>();
         }
 
@@ -498,6 +498,16 @@ namespace RBX_Alt_Manager.Classes
 
             Problem = null;
 
+            // Only the newest encryption (TLS 1.3) is offered, which Windows has had since Windows 11
+            if (!Supported)
+            {
+                Problem = "Phone control needs Windows 11: older versions of Windows lack the encryption it uses (TLS 1.3).";
+
+                Program.Logger.Warn("Phone control was not started: this Windows has no TLS 1.3");
+
+                return;
+            }
+
             X509Certificate2 Certificate = null;
 
             try
@@ -626,7 +636,8 @@ namespace RBX_Alt_Manager.Classes
         /// numbers as Tailscale for its customers is not let in that way.
         /// </summary>
         internal static bool IsAllowed(uint Address, uint Reached, bool Anywhere) =>
-            Address != 0 && Reached != 0 && IsAllowed(Address, Anywhere) && IsAllowed(Reached, Anywhere) && IsTailscale(Address) == IsTailscale(Reached);
+            Address != 0 && Reached != 0 && IsAllowed(Address, Anywhere) && IsAllowed(Reached, Anywhere) && IsTailscale(Address) == IsTailscale(Reached) &&
+            (!IsTailscale(Reached) || ReachedThroughTailscale(Reached));
 
         private static bool IsTailscale(uint Address) => Address >> 22 == (100u << 2 | 1); // 100.64.0.0/10
 
@@ -752,6 +763,57 @@ namespace RBX_Alt_Manager.Classes
             _ = System.Threading.Tasks.Task.Run(() => Changed?.Invoke()); // not under the lock; whoever shows the list reads it again
         }
 
+        /// <summary>False on a Windows without TLS 1.3 (before Windows 11), where it can't be started.</summary>
+        public static bool Supported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348);
+
+        // Whether a connection that reached this address of the PC came in through Tailscale's own adapter. Some internet providers
+        // give their customers addresses from the same range, and a PC plugged straight into one must not take those for Tailscale.
+        private static uint AdapterAsked;
+        private static bool AdapterIsTailscale;
+        private static long AdapterAskedAt;
+
+        internal static bool ReachedThroughTailscale(uint Reached)
+        {
+            lock (Entropy) // any private object: only these three fields
+            {
+                long Now = Environment.TickCount64;
+
+                if (Reached == AdapterAsked && Now - AdapterAskedAt < 60000) return AdapterIsTailscale;
+
+                bool Found = false;
+
+                try
+                {
+                    foreach (NetworkInterface Each in NetworkInterface.GetAllNetworkInterfaces())
+                        if (Each.GetIPProperties().UnicastAddresses.Any(Own => ToNumber(Own.Address) == Reached))
+                            Found = Each.Name.Contains("Tailscale", StringComparison.OrdinalIgnoreCase) || Each.Description.Contains("Tailscale", StringComparison.OrdinalIgnoreCase);
+                }
+                catch (NetworkInformationException) { }
+
+                AdapterAsked = Reached;
+                AdapterIsTailscale = Found;
+                AdapterAskedAt = Now;
+
+                return Found;
+            }
+        }
+
+        /// <summary>The port it listens on, or will: the one in use, else the one it used last, else the usual one.</summary>
+        public static int Port
+        {
+            get
+            {
+                lock (Sync)
+                {
+                    if (Server != null) return Server.Port;
+
+                    int Kept = (Data ?? Load())?.Port ?? 0;
+
+                    return Kept is > 1024 and < 65536 ? Kept : DefaultPort;
+                }
+            }
+        }
+
         /// <summary>Everything Settings shows, read once.</summary>
         public static List<PairedPhone> Look(out bool IsOn, out bool IsRunning, out bool IsAnywhere, out string At, out string Why)
         {
@@ -785,9 +847,18 @@ namespace RBX_Alt_Manager.Classes
 
                 try
                 {
-                    Saved Found = JsonConvert.DeserializeObject<Saved>(Encoding.UTF8.GetString(Plain));
+                    // The length of the settings' text, the text, then the certificate as it is
+                    if (Plain.Length < 4) return null;
+
+                    int Length = BitConverter.ToInt32(Plain, 0);
+
+                    if (Length < 2 || Length > Plain.Length - 4) return null;
+
+                    Saved Found = JsonConvert.DeserializeObject<Saved>(Encoding.UTF8.GetString(Plain, 4, Length));
 
                     if (Found == null) return null;
+
+                    Found.Certificate = Plain.AsSpan(4 + Length).ToArray();
 
                     Found.Phones = (Found.Phones ?? new List<PairedPhone>()).Where(Each => Each != null && Each.KeyHash?.Length == SHA256.HashSizeInBytes && !string.IsNullOrEmpty(Each.Id)).Take(MaxPhones).ToList();
 
@@ -813,7 +884,12 @@ namespace RBX_Alt_Manager.Classes
             Unsaved = false;
             SavedAt = Environment.TickCount64;
 
-            byte[] Plain = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Now));
+            byte[] Text = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Now)), Certificate = Now.Certificate ?? Array.Empty<byte>();
+            byte[] Plain = new byte[4 + Text.Length + Certificate.Length];
+
+            BitConverter.TryWriteBytes(Plain, Text.Length);
+            Text.CopyTo(Plain, 4);
+            Certificate.CopyTo(Plain, 4 + Text.Length);
 
             try
             {
