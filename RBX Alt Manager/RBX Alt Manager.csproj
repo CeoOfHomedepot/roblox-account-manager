@@ -123,6 +123,8 @@
     <EmbeddedResource Include="Nexus\Nexus.lua" LogicalName="Nexus.lua" />
     <EmbeddedResource Include="Nexus\NexusDocs.md" LogicalName="NexusDocs.md" />
     <EmbeddedResource Include="log4.config" LogicalName="log4.config" />
+    <!-- The page a paired phone opens (Classes/PhoneApi.cs). -->
+    <EmbeddedResource Include="Resources\Phone.html" LogicalName="Phone.html" />
   </ItemGroup>
 
 </Project>

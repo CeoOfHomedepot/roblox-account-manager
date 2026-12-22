@@ -1,0 +1,1032 @@
+using log4net;
+using log4net.Appender;
+using log4net.Config;
+using RBX_Alt_Manager;
+using RBX_Alt_Manager.Classes;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+/// <summary>Checks for phone control. See run-tests.ps1.</summary>
+internal static class Runner
+{
+    private const BindingFlags Any = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
+
+    private static int Passed, Failed;
+    private static Assembly App;
+    private static string Work, Root;
+    private static HttpClient Http;
+
+    private static readonly List<string> Launched = new List<string>(), Closed = new List<string>();
+    private static readonly HashSet<string> Open = new HashSet<string>();
+    private static string Refuse;
+    private static int Panics, ClosedAll;
+
+    private static int Main(string[] Args)
+    {
+        string AppDir = Path.GetFullPath(Args[0]);
+
+        HttpClient.DefaultProxy = new WebProxy("http://127.0.0.1:9") { BypassProxyOnLocal = false };
+
+        AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
+        {
+            string File = Path.Combine(AppDir, new AssemblyName(e.Name).Name + ".dll");
+            return System.IO.File.Exists(File) ? Assembly.LoadFrom(File) : null;
+        };
+
+        if (Args.Length > 1 && Args[1] == "qr") return Qr(Args[2]);
+        if (Args.Length > 1 && Args[1] == "qrpng") return QrPicture(Args[2], Args[3]);
+
+        return Run(Args.Length > 1 && Args[1] == "serve");
+    }
+
+    // For checking a code with a real QR reader: prints it as rows of 0 and 1
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int Qr(string Text)
+    {
+        bool[,] Code = (bool[,])typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager.Classes.QrCode", true).GetMethod("Encode", Any).Invoke(null, new object[] { Text });
+
+        for (int Y = 0; Y < Code.GetLength(0); Y++)
+        {
+            StringBuilder Row = new StringBuilder();
+
+            for (int X = 0; X < Code.GetLength(1); X++) Row.Append(Code[Y, X] ? '1' : '0');
+
+            Console.WriteLine(Row);
+        }
+
+        return 0;
+    }
+
+    // The code as the pairing window draws it, saved as a picture: for checking with a real QR reader
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int QrPicture(string Text, string SaveAs)
+    {
+        int Result = 1;
+
+        Thread Drawing = new Thread(() =>
+        {
+            Assembly From = typeof(AccountManager).Assembly;
+            bool[,] Code = (bool[,])From.GetType("RBX_Alt_Manager.Classes.QrCode", true).GetMethod("Encode", Any).Invoke(null, new object[] { Text });
+            int Size = Code.GetLength(0), Scale = Math.Max(3, 270 / (Size + 8)), Whole = (Size + 8) * Scale;
+            System.Windows.Media.Brush Picture = (System.Windows.Media.Brush)From.GetType("RBX_Alt_Manager.UI.PhonePairDialog", true).GetMethod("Draw", Any).Invoke(null, new object[] { Code, Size });
+            System.Windows.Media.DrawingVisual Visual = new System.Windows.Media.DrawingVisual();
+
+            using (System.Windows.Media.DrawingContext Pen = Visual.RenderOpen())
+            {
+                Pen.DrawRectangle(System.Windows.Media.Brushes.White, null, new System.Windows.Rect(0, 0, Whole, Whole));
+                Pen.DrawRectangle(Picture, null, new System.Windows.Rect(4 * Scale, 4 * Scale, Size * Scale, Size * Scale));
+            }
+
+            System.Windows.Media.Imaging.RenderTargetBitmap Bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(Whole, Whole, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+
+            Bitmap.Render(Visual);
+
+            System.Windows.Media.Imaging.PngBitmapEncoder Encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+
+            Encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(Bitmap));
+
+            using (FileStream To = File.Create(SaveAs)) Encoder.Save(To);
+
+            Result = 0;
+        });
+
+        Drawing.SetApartmentState(ApartmentState.STA);
+        Drawing.Start();
+        Drawing.Join();
+
+        return Result;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int Run(bool Serve)
+    {
+        Work = Path.Combine(Path.GetTempPath(), "RAMPhoneTest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Work);
+        Environment.CurrentDirectory = Work;
+
+        App = typeof(AccountManager).Assembly;
+        BasicConfigurator.Configure(LogManager.GetRepository(App), new MemoryAppender());
+
+        Http = new HttpClient(new SocketsHttpHandler
+        {
+            UseProxy = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            PooledConnectionLifetime = TimeSpan.Zero, // a connection for each request, so a closed one is never reused
+            SslOptions = new SslClientAuthenticationOptions { RemoteCertificateValidationCallback = (a, b, c, d) => true }
+        }) { Timeout = TimeSpan.FromSeconds(40) };
+
+        try
+        {
+            AccountManager.LoadSettings();
+            AccountManager.AccountsList = new List<Account>
+            {
+                new Account { Username = "Alpha", UserID = 1, SecurityToken = "COOKIE-SECRET-ONE", BrowserTrackerID = "111", Password = "PASSWORD-SECRET" },
+                new Account { Username = "Bravo", UserID = 2, SecurityToken = "COOKIE-SECRET-TWO", BrowserTrackerID = "222" },
+                new Account { Username = "Charlie", UserID = 3, SecurityToken = "COOKIE-SECRET-THREE", BrowserTrackerID = "333" }
+            };
+
+            LaunchPresets.Add(new LaunchPreset { Name = "Farm", PlaceId = 1234, PlaceName = "Farm Game", JobId = "VIP:PRIVATE-LINK-SECRET", Accounts = { new PresetAccount { UserId = 1, Username = "Alpha" }, new PresetAccount { UserId = 2, Username = "Bravo" } } });
+            LaunchPresets.Add(new LaunchPreset { Name = "Solo", PlaceId = 5678, PlaceName = "Other Game", Accounts = { new PresetAccount { UserId = 3, Username = "Charlie" } } });
+
+            Hook("StartLaunch", new Func<List<Account>, long, string, string, string>((Accounts, Place, Job, Name) =>
+            {
+                if (Refuse != null) return Refuse;
+
+                lock (Launched) Launched.Add($"{string.Join(",", Accounts.Select(Each => Each.Username))}>{Place}>{Job}>{Name}");
+
+                return null;
+            }));
+            Hook("CloseOne", new Action<Account>(Who => { lock (Closed) Closed.Add(Who.Username); }));
+            Hook("CloseAll", new Action(() => Interlocked.Increment(ref ClosedAll)));
+            Hook("Panic", new Action(() => Interlocked.Increment(ref Panics)));
+            Hook("OpenGames", new Func<HashSet<string>>(() => { lock (Open) return new HashSet<string>(Open); }));
+
+            if (Serve) return ServeForAPerson();
+
+            Addresses();
+            Codes();
+            OffByDefault();
+            Pairing();
+            Requests();
+            Shown();
+            Commands();
+            Limits();
+            Restart();
+            Backup();
+        }
+        finally
+        {
+            try { Control("Stop"); } catch { }
+
+            Environment.CurrentDirectory = Path.GetTempPath();
+
+            try { Directory.Delete(Work, true); } catch (IOException) { }
+        }
+
+        Console.WriteLine($"{Passed} passed, {Failed} failed");
+
+        return Failed == 0 ? 0 : 1;
+    }
+
+    // Keeps the server up with made-up accounts so the page can be looked at in a browser: Runner.exe <app folder> serve
+    private static int ServeForAPerson()
+    {
+        lock (Open) Open.Add("222");
+
+        Control("SetOn", true);
+
+        Pair(out string Code);
+
+        Console.WriteLine($"https://127.0.0.1:{Port}/#{Code}");
+        Console.WriteLine("Press Enter to stop.");
+        Console.Out.Flush();
+
+        if (Console.ReadLine() == null) Thread.Sleep(Timeout.Infinite); // started without a keyboard: runs until it is ended
+
+
+        return 0;
+    }
+
+    private static void Check(string What, bool Ok)
+    {
+        if (Ok) Passed++;
+        else { Failed++; Console.WriteLine("FAILED: " + What); }
+    }
+
+    #region Reaching into the app
+
+    private static Type T(string Name) => App.GetType("RBX_Alt_Manager.Classes." + Name, true);
+    private static object Control(string Method, params object[] Args) => T("PhoneControl").GetMethods(Any).First(Each => Each.Name == Method && Each.GetParameters().Length == Args.Length).Invoke(null, Args);
+    private static object Value(string Type, string Name) => T(Type).GetField(Name, Any) is FieldInfo Field ? Field.GetValue(null) : T(Type).GetProperty(Name, Any).GetValue(null);
+    private static void Put(string Type, string Name, object To) => T(Type).GetField(Name, Any).SetValue(null, To);
+    private static void Hook(string Name, Delegate To) => Put("PhoneApi", Name, To);
+    private static object Server => Value("PhoneControl", "Server");
+    private static int Port => (int)Server.GetType().GetProperty("Port").GetValue(Server);
+
+    /// <summary>The server forgets who connected: every check starts with a clean slate for 127.0.0.1.</summary>
+    private static void Pardon()
+    {
+        object Visitors = Server.GetType().GetField("Visitors", Any).GetValue(Server);
+
+        lock (Visitors)
+            foreach (object Each in ((IDictionary)Visitors).Values)
+                foreach (string Field in new[] { "Connects", "Strikes" }) Each.GetType().GetField(Field).SetValue(Each, 0);
+
+        lock (Visitors)
+            foreach (object Each in ((IDictionary)Visitors).Values) Each.GetType().GetField("BlockedUntil").SetValue(Each, 0L);
+    }
+
+    /// <summary>The phones' count of commands in the last minute starts again.</summary>
+    private static void Rested()
+    {
+        object Data = Value("PhoneControl", "Data");
+
+        foreach (object Each in (IList)Data.GetType().GetField("Phones").GetValue(Data)) Each.GetType().GetField("Commands").SetValue(Each, 0);
+    }
+
+    private static IList Phones => (IList)Control("Phones");
+    private static string PhoneId(int Index) => (string)Phones[Index].GetType().GetField("Id").GetValue(Phones[Index]);
+    private static string PhoneName(int Index) => (string)Phones[Index].GetType().GetField("Name").GetValue(Phones[Index]);
+
+    /// <summary>A new pairing address, and the code in it.</summary>
+    private static string Pair(out string Code)
+    {
+        object[] Args = { null };
+        string Address = (string)T("PhoneControl").GetMethod("BeginPairing", Any).Invoke(null, Args);
+
+        Code = Address?.Substring(Address.IndexOf('#') + 1);
+
+        // The tests reach it at 127.0.0.1 whatever this PC's network is
+        return Address;
+    }
+
+    #endregion
+
+    #region Talking to the server
+
+    private sealed class Answer
+    {
+        public int Status;
+        public string Text = string.Empty, Cookie, Encoding, Policy, Tag;
+        public JsonElement Json => JsonDocument.Parse(Text).RootElement;
+    }
+
+    private static Answer Ask(string Path, string Body = null, string Key = null, bool Mark = true, string Origin = "", string Host = null, bool Brotli = false, string Site = null, string Match = null, string Type = "application/json", string Agent = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)")
+    {
+        using HttpRequestMessage Request = new HttpRequestMessage(Body == null ? HttpMethod.Get : HttpMethod.Post, Root + Path);
+
+        if (Body != null) Request.Content = new StringContent(Body, Encoding.UTF8, Type);
+        if (Mark) Request.Headers.TryAddWithoutValidation("X-Phone", "1");
+        if (Key != null) Request.Headers.TryAddWithoutValidation("Cookie", "other=1; __Host-ram=" + Key);
+        if (Origin == "" && Body != null) Origin = Root;
+        if (!string.IsNullOrEmpty(Origin)) Request.Headers.TryAddWithoutValidation("Origin", Origin);
+        if (Host != null) Request.Headers.Host = Host;
+        if (Brotli) Request.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip, deflate, br");
+        if (Site != null) Request.Headers.TryAddWithoutValidation("Sec-Fetch-Site", Site);
+        if (Match != null) Request.Headers.TryAddWithoutValidation("If-None-Match", Match);
+
+        Request.Headers.TryAddWithoutValidation("User-Agent", Agent);
+
+        try
+        {
+            using HttpResponseMessage Response = Http.Send(Request);
+
+            Answer Got = new Answer { Status = (int)Response.StatusCode };
+
+            byte[] Bytes = Response.Content.ReadAsByteArrayAsync().Result;
+
+            Got.Encoding = Response.Content.Headers.ContentEncoding.FirstOrDefault();
+
+            if (Got.Encoding == "br")
+            {
+                using BrotliStream Small = new BrotliStream(new MemoryStream(Bytes), CompressionMode.Decompress);
+                using MemoryStream Plain = new MemoryStream();
+
+                Small.CopyTo(Plain);
+                Bytes = Plain.ToArray();
+            }
+
+            Got.Text = Encoding.UTF8.GetString(Bytes);
+            Got.Cookie = Response.Headers.TryGetValues("Set-Cookie", out IEnumerable<string> Cookies) ? Cookies.First() : null;
+            Got.Policy = Response.Headers.TryGetValues("Content-Security-Policy", out IEnumerable<string> Policies) ? Policies.First() : null;
+            Got.Tag = Response.Headers.ETag?.Tag;
+
+            return Got;
+        }
+        catch (Exception x) when (x is HttpRequestException || x is IOException || x is AggregateException) { return new Answer { Status = 0, Text = x.GetBaseException().Message }; }
+    }
+
+    private static string KeyOf(Answer Paired) => Paired.Cookie?.Split(';')[0].Split('=')[1];
+
+    /// <summary>Pairs a phone and returns its key.</summary>
+    private static string NewPhone()
+    {
+        Pair(out string Code);
+
+        return KeyOf(Ask("/api/pair", $"{{\"c\":\"{Code}\"}}"));
+    }
+
+    /// <summary>Sends bytes as they are over an encrypted connection and returns what comes back (empty when the server hangs up).</summary>
+    private static string Raw(string Request, bool Encrypted = true, int WaitMs = 4000)
+    {
+        try
+        {
+            using TcpClient Client = new TcpClient();
+
+            Client.Connect(IPAddress.Loopback, Port);
+            Client.ReceiveTimeout = WaitMs;
+
+            Stream Line = Client.GetStream();
+
+            if (Encrypted)
+            {
+                SslStream Secure = new SslStream(Line, false, (a, b, c, d) => true);
+
+                Secure.AuthenticateAsClient("127.0.0.1");
+                Line = Secure;
+            }
+
+            byte[] Bytes = Encoding.Latin1.GetBytes(Request);
+
+            Line.Write(Bytes, 0, Bytes.Length);
+            Line.Flush();
+
+            using MemoryStream Got = new MemoryStream();
+            byte[] Buffer = new byte[4096];
+
+            while (true)
+            {
+                int Read = Line.Read(Buffer, 0, Buffer.Length);
+
+                if (Read <= 0) break;
+
+                Got.Write(Buffer, 0, Read);
+
+                if (Encoding.Latin1.GetString(Got.ToArray()).Contains("\r\n\r\n")) break;
+            }
+
+            return Encoding.Latin1.GetString(Got.ToArray());
+        }
+        catch (Exception x) when (x is IOException || x is SocketException || x is System.Security.Authentication.AuthenticationException) { return string.Empty; }
+    }
+
+    private static string Head(string Path = "/", string More = "") => $"GET {Path} HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\n{More}\r\n";
+
+    #endregion
+
+    private static void Addresses()
+    {
+        MethodInfo Allowed = T("PhoneControl").GetMethod("IsAllowed", Any);
+
+        bool Is(string Address, bool Anywhere)
+        {
+            byte[] B = IPAddress.Parse(Address).GetAddressBytes();
+
+            return (bool)Allowed.Invoke(null, new object[] { (uint)(B[0] << 24 | B[1] << 16 | B[2] << 8 | B[3]), Anywhere });
+        }
+
+        Check("the home network is let in", Is("192.168.1.20", false) && Is("10.0.0.5", false) && Is("172.16.0.1", false) && Is("172.31.255.255", false) && Is("127.0.0.1", false));
+        Check("the internet is not let in", !Is("8.8.8.8", true) && !Is("172.32.0.1", true) && !Is("172.15.0.1", true) && !Is("192.169.0.1", true) && !Is("11.0.0.1", true) && !Is("100.128.0.1", true) && !Is("100.63.255.255", true) && !Is("0.0.0.0", true));
+        Check("Tailscale is let in only with Anywhere", Is("100.64.0.1", true) && Is("100.127.255.254", true) && !Is("100.64.0.1", false) && !Is("100.100.100.100", false));
+
+        MethodInfo Own = T("PhoneHead").GetMethod("IsOwnAddress", Any);
+
+        // Spans can't be passed through reflection: the same rule is checked through real requests in Requests()
+        Check("the address rule is there", Own != null);
+    }
+
+    private static void Codes()
+    {
+        MethodInfo Encode = T("QrCode").GetMethod("Encode", Any);
+        bool[,] Make(string Text) => (bool[,])Encode.Invoke(null, new object[] { Text });
+
+        const string Address = "https://100.101.102.103:47823/#AAAAAAAAAAAAAAAAAAAAAA";
+        bool[,] Code = Make(Address);
+
+        Check("a pairing address fits a QR code", Code != null && Code.GetLength(0) == Code.GetLength(1) && Code.GetLength(0) == 33);
+        Check("a text that is too long gives no code", Make(new string('x', 107)) == null && Make(new string('x', 106)) != null);
+        Check("the smallest code is 21 squares", Make("hi").GetLength(0) == 21);
+
+        bool Corner(bool[,] Of, int X, int Y)
+        {
+            for (int Row = 0; Row < 7; Row++)
+                for (int Column = 0; Column < 7; Column++)
+                {
+                    int Ring = Math.Max(Math.Abs(Row - 3), Math.Abs(Column - 3));
+
+                    if (Of[Y + Row, X + Column] != (Ring != 2)) return false;
+                }
+
+            return true;
+        }
+
+        Check("the three corner squares are drawn", Corner(Code, 0, 0) && Corner(Code, 26, 0) && Corner(Code, 0, 26));
+
+        StringBuilder Text = new StringBuilder();
+
+        foreach (bool Each in Code) Text.Append(Each ? '1' : '0');
+
+        // This exact pattern was read back with a QR reader (zxing) when the code was written; a change here means the encoder changed
+        Check("the code is the one that was read back with a real QR reader", Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Text.ToString()))) == KnownCode);
+    }
+
+    private const string KnownCode = "43D78A4CDBDD85D2F01B1CA74D7E468FD3C67BF747BD5823E41998769DA59532";
+
+    private static void OffByDefault()
+    {
+        Control("Start");
+
+        Check("it is off until it is turned on", !(bool)Value("PhoneControl", "On") && !(bool)Value("PhoneControl", "Running") && Server == null);
+        Check("nothing is written while it is off", !File.Exists(Path.Combine(Work, "PhoneControl.dat")));
+        Check("nothing is kept in memory while it is off", Value("PhoneControl", "Data") == null && Value("PhoneApi", "Secret") == null && Value("PhoneApi", "Page") == null);
+        Check("no code can be made while it is off", Pair(out _) == null);
+
+        Control("SetOn", true);
+
+        Check("turning it on starts the server", (bool)Value("PhoneControl", "On") && (bool)Value("PhoneControl", "Running") && Server != null && Value("PhoneControl", "Problem") == null);
+
+        Root = $"https://127.0.0.1:{Port}";
+
+        byte[] Saved = File.ReadAllBytes(Path.Combine(Work, "PhoneControl.dat"));
+        string AsText = Encoding.UTF8.GetString(Saved);
+
+        Check("its file is encrypted", !AsText.Contains("Phones") && !AsText.Contains("Certificate") && !AsText.Contains("\"On\""));
+
+        Control("SetOn", false);
+
+        Check("turning it off stops the server and lets go of everything", !(bool)Value("PhoneControl", "Running") && Value("PhoneControl", "Data") == null && Value("PhoneApi", "Secret") == null && Value("PhoneApi", "Page") == null && Value("PhoneApi", "Lists") == null);
+        Check("nothing listens while it is off", !CanConnect(int.Parse(Root.Split(':')[2])));
+
+        Control("SetOn", true);
+
+        Root = $"https://127.0.0.1:{Port}";
+    }
+
+    private static bool CanConnect(int OnPort)
+    {
+        try
+        {
+            using TcpClient Client = new TcpClient();
+
+            return Client.ConnectAsync(IPAddress.Loopback, OnPort).Wait(1500) && Client.Connected;
+        }
+        catch (Exception x) when (x is SocketException || x is AggregateException) { return false; }
+    }
+
+    private static void Pairing()
+    {
+        Check("a phone without a key is refused", Ask("/api/s").Status == 401);
+        Check("no code is out: pairing is refused", Ask("/api/pair", "{\"c\":\"AAAAAAAAAAAAAAAAAAAAAA\"}").Status == 403);
+
+        string Address = Pair(out string Code);
+
+        Check("the pairing address ends in a 22-letter code after #", Address != null && Address.StartsWith("https://") && Code.Length == 22 && Address.IndexOf('#') == Address.Length - 23);
+        Check("the code is not sent as part of the address", !Address.Contains("?"));
+
+        Pardon();
+
+        Check("a wrong code is refused", Ask("/api/pair", "{\"c\":\"AAAAAAAAAAAAAAAAAAAAAA\"}").Status == 403);
+        Check("a code of the wrong length is refused", Ask("/api/pair", "{\"c\":\"short\"}").Status == 403 && Ask("/api/pair", "{\"c\":\"" + new string('A', 60) + "\"}").Status == 403);
+        Check("a request without a code is refused", Ask("/api/pair", "{}").Status == 400 && Ask("/api/pair", "{\"c\":5}").Status == 400 && Ask("/api/pair", "nonsense").Status == 400);
+
+        Answer Paired = Ask("/api/pair", $"{{\"c\":\"{Code}\"}}");
+
+        Check("the right code pairs the phone, even after wrong tries", Paired.Status == 200 && Paired.Cookie != null && Phones.Count == 1);
+        Check("the phone is named after what it is", PhoneName(0) == "iPhone");
+        Check("its key is kept from the page and from other sites", Paired.Cookie.StartsWith("__Host-ram=") && Paired.Cookie.Contains("HttpOnly") && Paired.Cookie.Contains("Secure") && Paired.Cookie.Contains("SameSite=Strict") && Paired.Cookie.Contains("Path=/") && !Paired.Cookie.Contains("Domain"));
+
+        string Key = KeyOf(Paired);
+
+        Check("the key is 32 random bytes", Key.Length == 43);
+        Check("the key is not in the answer's text", !Paired.Text.Contains(Key));
+        Check("a code works once", Ask("/api/pair", $"{{\"c\":\"{Code}\"}}").Status == 403 && Phones.Count == 1);
+        Check("the paired phone is let in", Ask("/api/s", Key: Key).Status == 200);
+        Check("a made-up key is refused", Ask("/api/s", Key: new string('A', 43)).Status == 401 && Ask("/api/s", Key: "x").Status == 401 && Ask("/api/s", Key: Key.Substring(0, 42) + (Key[42] == 'A' ? 'E' : 'A')).Status == 401);
+
+        Pardon();
+
+        // The file holds a fingerprint of the key, never the key
+        object Data = Value("PhoneControl", "Data");
+        IList Kept = (IList)Data.GetType().GetField("Phones").GetValue(Data);
+        byte[] KeyBytes = System.Buffers.Text.Base64Url.DecodeFromChars(Key);
+        byte[] Hash = (byte[])Kept[0].GetType().GetField("KeyHash").GetValue(Kept[0]);
+
+        Check("the app keeps a fingerprint of the key, not the key", Hash.SequenceEqual(SHA256.HashData(KeyBytes)) && !Kept[0].GetType().GetFields(Any).Any(Each => Each.GetValue(Kept[0]) is byte[] Held && Held.SequenceEqual(KeyBytes)));
+
+        // Run out
+        Pair(out Code);
+        Put("PhoneControl", "CodeUntil", Environment.TickCount64 - 1);
+
+        Check("a code that has run out is refused", Ask("/api/pair", $"{{\"c\":\"{Code}\"}}").Status == 403 && Phones.Count == 1 && !(bool)Value("PhoneControl", "Pairing"));
+
+        // Too many wrong tries end the code
+        Pardon();
+        Pair(out Code);
+
+        for (int Try = 0; Try < 5; Try++) Ask("/api/pair", "{\"c\":\"AAAAAAAAAAAAAAAAAAAAAA\"}");
+
+        Check("five wrong tries end the code", Ask("/api/pair", $"{{\"c\":\"{Code}\"}}").Status == 403 && Phones.Count == 1);
+
+        // A new code ends the one before
+        Pardon();
+        Pair(out string Old);
+        Pair(out Code);
+
+        Check("a new code ends the one before", Ask("/api/pair", $"{{\"c\":\"{Old}\"}}").Status == 403);
+
+        Answer Second = Ask("/api/pair", $"{{\"c\":\"{Code}\"}}", Agent: "Mozilla/5.0 (Linux; Android 16; Pixel 10)");
+
+        Check("a second phone can be paired", Second.Status == 200 && Phones.Count == 2 && PhoneName(1) == "Android phone" && KeyOf(Second) != Key);
+
+        // The same phone again: its old key goes
+        Pair(out Code);
+
+        Answer Again = Ask("/api/pair", $"{{\"c\":\"{Code}\"}}", Key: Key);
+
+        Check("pairing a phone again replaces its old key", Again.Status == 200 && Phones.Count == 2 && Ask("/api/s", Key: Key).Status == 401 && Ask("/api/s", Key: KeyOf(Again)).Status == 200);
+
+        Pardon();
+
+        // Removed in Settings
+        string Gone = KeyOf(Second);
+
+        Control("Remove", PhoneId(0));
+
+        Check("a removed phone is refused at once", Phones.Count == 1 && Ask("/api/s", Key: Gone).Status == 401 && Ask("/api/close", "{\"all\":true}", Key: Gone).Status == 401 && ClosedAll == 0);
+        Check("the other phone still works", Ask("/api/s", Key: KeyOf(Again)).Status == 200);
+
+        Answer Refused = Ask("/api/s", Key: Gone);
+
+        Check("a refused phone is told to drop its key", Refused.Cookie != null && Refused.Cookie.StartsWith("__Host-ram=;") && Refused.Cookie.Contains("Max-Age=0"));
+
+        // A phone that is waiting for news when it is removed
+        string Waiting = KeyOf(Again);
+        JsonElement Now = Ask("/api/s", Key: Waiting).Json;
+        Task<Answer> Held = Task.Run(() => Ask($"/api/s?a={Now.GetProperty("a").GetString()}&l={Now.GetProperty("l").GetString()}&w=1", Key: Waiting));
+
+        Thread.Sleep(500);
+        Control("Remove", PhoneId(0));
+
+        Check("a phone removed while it waits is refused within moments", Held.Wait(4000) && Held.Result.Status == 401 && Phones.Count == 0);
+
+        // Eight at most
+        Pardon();
+
+        for (int Index = 0; Index < 8; Index++) { NewPhone(); Pardon(); }
+
+        Check("eight phones can be paired", Phones.Count == 8);
+        Check("a ninth gets no code", Pair(out _) == null);
+
+        while (Phones.Count > 0) Control("Remove", PhoneId(0));
+
+        // Too many wrong keys shut the address out
+        Pardon();
+
+        for (int Try = 0; Try < 10; Try++) Ask("/api/s", Key: new string('B', 43));
+
+        string Key2Code;
+
+        Pair(out Key2Code);
+
+        Check("ten wrong keys shut the address out", Ask("/api/pair", $"{{\"c\":\"{Key2Code}\"}}").Status == 0 && Ask("/").Status == 0 && Phones.Count == 0);
+
+        Pardon();
+
+        Check("and it is let in again afterwards", Ask("/").Status == 200);
+
+        Control("EndPairing");
+    }
+
+    private static void Requests()
+    {
+        Pardon();
+
+        string Key = NewPhone();
+
+        Answer Page = Ask("/");
+
+        Check("the page is served", Page.Status == 200 && Page.Text.StartsWith("<!doctype html>") && Page.Text.Contains("Panic stop"));
+        Check("the page has no line ends a browser would change", !Page.Text.Contains("\r"));
+
+        string Script = Page.Text.Substring(Page.Text.IndexOf("<script>") + 8, Page.Text.IndexOf("</script>") - Page.Text.IndexOf("<script>") - 8);
+        string Style = Page.Text.Substring(Page.Text.IndexOf("<style>") + 7, Page.Text.IndexOf("</style>") - Page.Text.IndexOf("<style>") - 7);
+        string Hash(string Of) => "'sha256-" + Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(Of))) + "'";
+
+        Check("the page may only run its own script and style", Page.Policy != null && Page.Policy.Contains("default-src 'none'") && Page.Policy.Contains("script-src " + Hash(Script)) && Page.Policy.Contains("style-src " + Hash(Style)) && Page.Policy.Contains("frame-ancestors 'none'") && !Page.Policy.Contains("unsafe"));
+        Check("the page loads nothing from elsewhere", !Page.Text.Contains("http://") && !Page.Text.Contains("https://") && !Page.Text.Contains("src=") && !Page.Text.Contains("innerHTML") && !Page.Text.Contains("eval("));
+        Check("an unchanged page is not sent again", Page.Tag != null && Ask("/", Match: Page.Tag).Status == 304 && Ask("/", Match: Page.Tag).Text.Length == 0);
+
+        Answer Small = Ask("/", Brotli: true);
+
+        Check("the page is sent compressed", Small.Encoding == "br" && Small.Text == Page.Text);
+        Check("an unknown address is not found", Ask("/other").Status == 404 && Ask("/api/other", Key: Key).Status == 404 && Ask("/api/other", "{}", Key: Key).Status == 404 && Ask("/favicon.ico").Status == 404);
+        Check("the page is only read, never posted to", Ask("/", "{}").Status == 405);
+
+        Pardon();
+
+        // Only the page's own requests are accepted
+        Check("a request without the page's mark is refused", Ask("/api/s", Key: Key, Mark: false).Status == 403 && Ask("/api/panic", "{}", Key: Key, Mark: false).Status == 403);
+        Check("a request from another site is refused", Ask("/api/panic", "{}", Key: Key, Origin: "https://evil.example").Status == 403 && Ask("/api/panic", "{}", Key: Key, Origin: null).Status == 403 && Ask("/api/s", Key: Key, Origin: "https://evil.example").Status == 403 && Ask("/api/panic", "{}", Key: Key, Site: "cross-site").Status == 403 && Ask("/api/s", Key: Key, Site: "same-site").Status == 403);
+        Check("a request that names the PC instead of its address is refused", Ask("/", Host: "evil.example").Status == 400 && Ask("/api/s", Key: Key, Host: "localhost:" + Port).Status == 400 && Ask("/", Host: "127.0.0.1:1").Status == 400 && Ask("/", Host: "127.0.0.1").Status == 400);
+        Check("a command that is not JSON is refused", Ask("/api/panic", "{}", Key: Key, Type: "text/plain").Status == 403 && Ask("/api/panic", "{}", Key: Key, Type: "application/x-www-form-urlencoded").Status == 403);
+        Check("none of those pressed the panic stop", Panics == 0);
+        Check("a command can't be sent as a link", Ask("/api/panic", Key: Key).Status == 405 && Ask("/api/launch", Key: Key).Status == 405 && Ask("/api/close", Key: Key).Status == 405 && Ask("/api/bye", Key: Key).Status == 405 && Ask("/api/pair", Key: Key).Status == 405);
+        Check("the same site and a typed address are accepted", Ask("/api/s", Key: Key, Site: "same-origin").Status == 200 && Ask("/", Site: "none").Status == 200);
+
+        Pardon();
+
+        // Broken or oversized requests
+        Check("a plain, unencrypted request gets nothing", Raw(Head(), false, 1500) == string.Empty);
+        Check("a well-formed request by hand works", Raw(Head()).StartsWith("HTTP/1.1 200 OK\r\n"));
+        Check("an unknown method is refused", Raw($"DELETE / HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400") && Raw($"OPTIONS /api/s HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400"));
+        Check("an unknown version is refused", Raw($"GET / HTTP/2.0\r\nHost: 127.0.0.1:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400") && Raw("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n").StartsWith("HTTP/1.1 400"));
+        Check("a request without a host is refused", Raw("GET / HTTP/1.1\r\n\r\n").StartsWith("HTTP/1.1 400"));
+        Check("two hosts are refused", Raw(Head("/", "Host: evil.example\r\n")).StartsWith("HTTP/1.1 400"));
+        Check("a body in pieces is refused", Raw($"POST /api/panic HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n").StartsWith("HTTP/1.1 400"));
+        Check("two lengths are refused", Raw($"POST /api/panic HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{{}}").StartsWith("HTTP/1.1 400"));
+        Check("a length that is not a number is refused", Raw($"POST /api/panic HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\nContent-Length: -1\r\n\r\n").StartsWith("HTTP/1.1 400") && Raw($"POST /api/panic HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\nContent-Length: 0x10\r\n\r\n").StartsWith("HTTP/1.1 400"));
+        Check("a body that is too large is refused", Raw($"POST /api/panic HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\nContent-Length: 2049\r\n\r\n").StartsWith("HTTP/1.1 413") && Raw($"POST /api/panic HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\nContent-Length: 99999\r\n\r\n").StartsWith("HTTP/1.1 413"));
+        Check("a GET with a body is refused", Raw($"GET / HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\nContent-Length: 2\r\n\r\n{{}}").StartsWith("HTTP/1.1 400"));
+        Check("headers that are too long are refused", Raw(Head("/", "X-Long: " + new string('a', 9000) + "\r\n")).StartsWith("HTTP/1.1 431"));
+        Check("a header carried over a line is refused", Raw(Head("/", "X-A: b\r\n c\r\n")).StartsWith("HTTP/1.1 400"));
+        Check("a bare line feed is refused", Raw($"GET / HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\nX-A: b\nX-B: c\r\n\r\n").StartsWith("HTTP/1.1 400"));
+        Check("an address with odd characters is refused", Raw($"GET /\x01 HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400") && Raw($"GET /a b HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400") && Raw($"GET {new string('/', 300)} HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400"));
+        Check("two requests sent at once are refused", Raw(Head() + Head()).StartsWith("HTTP/1.1 400"));
+        Check("two cookies headers are refused", Raw(Head("/", "Cookie: a=b\r\nCookie: c=d\r\n")).StartsWith("HTTP/1.1 400"));
+        Check("an old browser's request is answered and closed", Raw($"GET / HTTP/1.0\r\nHost: 127.0.0.1:{Port}\r\n\r\n").Contains("Connection: close"));
+
+        Pardon();
+
+        // Keeping a connection open
+        using (TcpClient Client = new TcpClient())
+        {
+            Client.Connect(IPAddress.Loopback, Port);
+            Client.ReceiveTimeout = 5000;
+
+            using SslStream Secure = new SslStream(Client.GetStream(), false, (a, b, c, d) => true);
+
+            Secure.AuthenticateAsClient("127.0.0.1");
+
+            bool Both = true;
+
+            for (int Turn = 0; Turn < 3; Turn++)
+            {
+                byte[] Bytes = Encoding.ASCII.GetBytes(Head("/missing"));
+
+                Secure.Write(Bytes, 0, Bytes.Length);
+
+                byte[] Buffer = new byte[2048];
+                int Read = Secure.Read(Buffer, 0, Buffer.Length);
+
+                Both &= Encoding.ASCII.GetString(Buffer, 0, Read).StartsWith("HTTP/1.1 404 Not Found\r\n");
+            }
+
+            Check("one connection carries several requests", Both);
+            Check("the encryption is TLS 1.2 or newer", Secure.SslProtocol == System.Security.Authentication.SslProtocols.Tls13 || Secure.SslProtocol == System.Security.Authentication.SslProtocols.Tls12);
+        }
+
+        // A slow sender is hung up on
+        Stopwatch Slow = Stopwatch.StartNew();
+
+        Check("a request that never finishes is hung up on", Raw("GET / HTTP/1.1\r\nHost: 127.0", true, 20000) == string.Empty && Slow.Elapsed < TimeSpan.FromSeconds(15) && Slow.Elapsed > TimeSpan.FromSeconds(5));
+
+        Pardon();
+
+        Control("Remove", PhoneId(0));
+    }
+
+    private static void Shown()
+    {
+        Pardon();
+
+        string Key = NewPhone();
+
+        lock (Open) { Open.Clear(); Open.Add("222"); }
+
+        Answer First = Ask("/api/s", Key: Key);
+        JsonElement All = First.Json, Lists = All.GetProperty("f"), Live = All.GetProperty("v");
+
+        Check("the accounts are listed by name", Lists.GetProperty("n").GetArrayLength() == 3 && Lists.GetProperty("n")[0].GetString() == "Alpha" && Lists.GetProperty("n")[2].GetString() == "Charlie" && Lists.GetProperty("i").GetArrayLength() == 3);
+        Check("the presets are listed", Lists.GetProperty("p").GetArrayLength() == 2 && Lists.GetProperty("p")[0][1].GetString() == "Farm" && Lists.GetProperty("p")[0][2].GetString() == "Farm Game" && Lists.GetProperty("p")[0][3].GetInt32() == 2 && Lists.GetProperty("p")[0][4].GetString() == "Private server");
+        Check("the games to choose from are the presets' and the recent ones", Lists.GetProperty("g").GetArrayLength() == 2 && Lists.GetProperty("g")[0][1].GetString() == "Farm Game");
+        Check("who is in a game is shown", Live.GetProperty("o").GetArrayLength() == 1 && Live.GetProperty("o")[0].GetInt32() == 1 && !Live.GetProperty("h").GetBoolean());
+
+        foreach (string Secret in new[] { "COOKIE-SECRET", "PASSWORD-SECRET", "PRIVATE-LINK-SECRET", "VIP:", "111", "222", "333", "1234", "5678", "SecurityToken", "Password" })
+            Check($"nothing private is in what the phone gets ({Secret})", !First.Text.Contains(Secret));
+
+        Check("ids say nothing about what they name", Lists.GetProperty("i")[0].GetString().Length == 11 && Lists.GetProperty("i")[0].GetString() != Lists.GetProperty("i")[1].GetString());
+
+        string A = All.GetProperty("a").GetString(), L = All.GetProperty("l").GetString();
+
+        Check("a phone that holds everything gets nothing more", Ask($"/api/s?a={A}&l={L}", Key: Key).Status == 204 && Ask($"/api/s?a={A}&l={L}", Key: Key).Text.Length == 0);
+
+        // Only what changed is sent
+        lock (Open) Open.Add("333");
+
+        Thread.Sleep(3200); // the open games are looked at every 3 seconds at most
+
+        Answer Next = Ask($"/api/s?a={A}&l={L}", Key: Key);
+
+        Check("when a game opens, only the live part is sent", Next.Status == 200 && !Next.Json.TryGetProperty("f", out _) && Next.Json.GetProperty("v").GetProperty("o").GetArrayLength() == 2 && Next.Json.GetProperty("a").GetString() == A && Next.Json.GetProperty("l").GetString() != L);
+        Check("that answer is small", Next.Text.Length < 120);
+
+        L = Next.Json.GetProperty("l").GetString();
+
+        // Kept waiting until there is news
+        Stopwatch Waited = Stopwatch.StartNew();
+        Task<Answer> Held = Task.Run(() => Ask($"/api/s?a={A}&l={L}&w=1", Key: Key));
+
+        Thread.Sleep(1500);
+
+        Check("a phone that asks to wait is kept waiting", !Held.IsCompleted);
+
+        lock (Open) Open.Clear();
+
+        Check("and is answered when something changes", Held.Wait(6000) && Held.Result.Status == 200 && Held.Result.Json.GetProperty("v").GetProperty("o").GetArrayLength() == 0 && Waited.Elapsed < TimeSpan.FromSeconds(7));
+
+        // A long list is sent compressed
+        List<Account> Many = Enumerable.Range(10, 300).Select(Index => new Account { Username = "Account" + Index, UserID = Index, SecurityToken = "COOKIE-SECRET", BrowserTrackerID = "9" + Index }).ToList();
+        List<Account> Before = AccountManager.AccountsList;
+
+        AccountManager.AccountsList = Many;
+
+        Thread.Sleep(5200); // the lists are read every 5 seconds at most
+
+        Answer Plain = Ask("/api/s", Key: Key), Small = Ask("/api/s", Key: Key, Brotli: true);
+
+        Check("a long account list is sent", Plain.Status == 200 && Plain.Json.GetProperty("f").GetProperty("n").GetArrayLength() == 300 && Plain.Encoding == null);
+        Check("and compressed for a browser that can read that", Small.Encoding == "br" && Small.Text == Plain.Text);
+        Check("still with nothing private in it", !Plain.Text.Contains("COOKIE-SECRET"));
+
+        AccountManager.AccountsList = Before;
+
+        Thread.Sleep(5200);
+
+        // Hidden usernames stay hidden
+        AccountManager.General.Set("HideUsernames", "true");
+
+        Thread.Sleep(5200);
+
+        Answer Hidden = Ask("/api/s", Key: Key);
+
+        Check("hidden usernames are hidden on the phone too", Hidden.Status == 200 && !Hidden.Text.Contains("Alpha") && !Hidden.Text.Contains("Bravo"));
+
+        AccountManager.General.Set("HideUsernames", "false");
+
+        Thread.Sleep(5200);
+
+        Check("the server lets go of what it built once no phone is connected", WaitFor(() => Value("PhoneApi", "Lists") == null && Value("PhoneApi", "News") == null && Value("PhoneApi", "Json") == null, 3000));
+
+        Control("Remove", PhoneId(0));
+    }
+
+    private static bool WaitFor(Func<bool> What, int Ms)
+    {
+        Stopwatch Waited = Stopwatch.StartNew();
+
+        while (Waited.ElapsedMilliseconds < Ms)
+        {
+            if (What()) return true;
+
+            Thread.Sleep(50);
+        }
+
+        return What();
+    }
+
+    private static void Commands()
+    {
+        Pardon();
+
+        string Key = NewPhone();
+        JsonElement Lists = Ask("/api/s", Key: Key).Json.GetProperty("f");
+        string Id(int Index) => Lists.GetProperty("i")[Index].GetString();
+        string Preset(int Index) => Lists.GetProperty("p")[Index][0].GetString();
+        string Game(int Index) => Lists.GetProperty("g")[Index][0].GetString();
+
+        Answer Done = Ask("/api/launch", $"{{\"p\":\"{Preset(0)}\"}}", Key: Key);
+
+        Check("a preset is launched with its own accounts, game and server", Done.Status == 200 && Launched.Count == 1 && Launched[0] == "Alpha,Bravo>1234>VIP:PRIVATE-LINK-SECRET>Farm Game");
+        Check("the answer does not carry the preset's server", !Done.Text.Contains("PRIVATE"));
+
+        Done = Ask("/api/launch", $"{{\"g\":\"{Game(1)}\",\"a\":[\"{Id(2)}\",\"{Id(0)}\"]}}", Key: Key);
+
+        Check("chosen accounts are launched into a listed game, without a server", Done.Status == 200 && Launched.Count == 2 && Launched[1] == "Alpha,Charlie>5678>>Other Game");
+
+        Done = Ask("/api/launch", $"{{\"g\":\"{Game(1)}\",\"a\":\"{Id(1)}\"}}", Key: Key);
+
+        Check("one chosen account can be launched", Done.Status == 200 && Launched.Count == 3 && Launched[2] == "Bravo>5678>>Other Game");
+
+        int Before = Launched.Count;
+
+        Check("an unknown preset is not launched", Ask("/api/launch", "{\"p\":\"AAAAAAAAAAE\"}", Key: Key).Status == 409);
+        Check("an unknown game is not launched", Ask("/api/launch", $"{{\"g\":\"AAAAAAAAAAE\",\"a\":[\"{Id(0)}\"]}}", Key: Key).Status == 409);
+        Check("a game can't be named by its number", Ask("/api/launch", $"{{\"g\":\"1234\",\"a\":[\"{Id(0)}\"]}}", Key: Key).Status == 400 && Ask("/api/launch", $"{{\"g\":1234,\"a\":[\"{Id(0)}\"]}}", Key: Key).Status == 400);
+        Check("an unknown account is not launched, nor the others with it", Ask("/api/launch", $"{{\"g\":\"{Game(0)}\",\"a\":[\"{Id(0)}\",\"AAAAAAAAAAE\"]}}", Key: Key).Status == 409);
+        Check("an account's id is not a game's or a preset's", Ask("/api/launch", $"{{\"p\":\"{Id(0)}\"}}", Key: Key).Status == 409 && Ask("/api/launch", $"{{\"g\":\"{Id(0)}\",\"a\":[\"{Id(0)}\"]}}", Key: Key).Status == 409);
+        Check("a launch that names nothing, or too much, is refused", Ask("/api/launch", "{}", Key: Key).Status == 400 && Ask("/api/launch", $"{{\"g\":\"{Game(0)}\"}}", Key: Key).Status == 400 && Ask("/api/launch", $"{{\"g\":\"{Game(0)}\",\"a\":[]}}", Key: Key).Status == 400 && Ask("/api/launch", $"{{\"p\":\"{Preset(0)}\",\"g\":\"{Game(0)}\",\"a\":[\"{Id(0)}\"]}}", Key: Key).Status == 400 && Ask("/api/launch", $"{{\"p\":\"{Preset(0)}\",\"all\":true}}", Key: Key).Status == 400);
+        Check("extra fields are refused", Ask("/api/launch", $"{{\"p\":\"{Preset(0)}\",\"job\":\"x\"}}", Key: Key).Status == 400 && Ask("/api/launch", $"{{\"p\":\"{Preset(0)}\",\"place\":99}}", Key: Key).Status == 400 && Ask("/api/launch", $"{{\"p\":\"{Preset(0)}\",\"p\":\"{Preset(1)}\"}}", Key: Key).Status == 400);
+        Check("text that is not a command is refused", Ask("/api/launch", "[]", Key: Key).Status == 400 && Ask("/api/launch", "{\"p\":{\"a\":{\"b\":{\"c\":1}}}}", Key: Key).Status == 400 && Ask("/api/launch", "{\"p\":\"" + Preset(0) + "\"} extra", Key: Key).Status == 400 && Ask("/api/launch", "", Key: Key).Status == 400);
+        Check("none of those launched anything", Launched.Count == Before);
+
+        Rested();
+
+        Refuse = "The panic stop is on. Launch an account at the PC to allow launches again.";
+
+        Done = Ask("/api/launch", $"{{\"p\":\"{Preset(0)}\"}}", Key: Key);
+
+        Check("a launch the app refuses is passed on with the reason", Done.Status == 409 && Done.Json.GetProperty("e").GetString().StartsWith("The panic stop is on") && Launched.Count == Before);
+
+        Refuse = null;
+
+        // A preset that changed since the phone saw it
+        LaunchPreset Farm = LaunchPresets.Snapshot()[0];
+
+        Farm.PlaceId = 4321;
+        LaunchPresets.Save();
+
+        Check("a preset that changed since the phone saw it is not launched", Ask("/api/launch", $"{{\"p\":\"{Preset(0)}\"}}", Key: Key).Status == 409 && Launched.Count == Before);
+
+        Farm.PlaceId = 1234;
+        LaunchPresets.Save();
+
+        // Closing
+        Rested();
+
+        Done = Ask("/api/close", $"{{\"a\":\"{Id(1)}\"}}", Key: Key);
+
+        Check("one account's game is closed", Done.Status == 200 && WaitFor(() => Closed.Count == 1, 2000) && Closed[0] == "Bravo" && ClosedAll == 0);
+        Check("closing names one account or all, nothing else", Ask("/api/close", "{}", Key: Key).Status == 400 && Ask("/api/close", $"{{\"a\":[\"{Id(0)}\",\"{Id(1)}\"]}}", Key: Key).Status == 400 && Ask("/api/close", $"{{\"a\":\"{Id(0)}\",\"all\":true}}", Key: Key).Status == 400 && Ask("/api/close", "{\"all\":false}", Key: Key).Status == 400 && Ask("/api/close", "{\"a\":\"AAAAAAAAAAE\"}", Key: Key).Status == 409);
+
+        Thread.Sleep(300);
+
+        Check("none of those closed anything", Closed.Count == 1 && ClosedAll == 0);
+
+        Done = Ask("/api/close", "{\"all\":true}", Key: Key);
+
+        Check("every Roblox is closed", Done.Status == 200 && WaitFor(() => ClosedAll == 1, 2000) && Closed.Count == 1);
+
+        Done = Ask("/api/panic", "{}", Key: Key);
+
+        Check("the panic stop is pressed", Done.Status == 200 && WaitFor(() => Panics == 1, 2000));
+
+        // Too many commands
+        Pardon();
+        Rested();
+
+        int Refused = 0, Accepted = 0;
+
+        for (int Index = 0; Index < 40; Index++)
+        {
+            int Status = Ask("/api/close", "{\"a\":\"AAAAAAAAAAE\"}", Key: Key).Status;
+
+            if (Status == 429) Refused++;
+            else if (Status == 409) Accepted++;
+
+            if (Index % 20 == 19) Pardon();
+        }
+
+        Check("a phone that sends too many commands in a minute is slowed down", Refused > 0 && Accepted > 0 && Accepted + Refused == 40 && Accepted <= 30);
+        Check("looking is still allowed then", Ask("/api/s", Key: Key).Status == 200);
+
+        Pardon();
+
+        // Unpairing from the phone
+        Answer Bye = Ask("/api/bye", "{}", Key: Key);
+
+        Check("a phone can unpair itself", Bye.Status == 200 && Bye.Cookie != null && Bye.Cookie.Contains("Max-Age=0") && Phones.Count == 0 && Ask("/api/s", Key: Key).Status == 401);
+
+        Pardon();
+    }
+
+    private static void Limits()
+    {
+        Pardon();
+
+        // Eight connections from one address, and the ninth is dropped
+        List<TcpClient> Held = new List<TcpClient>();
+        List<SslStream> Lines = new List<SslStream>();
+
+        try
+        {
+            for (int Index = 0; Index < 8; Index++)
+            {
+                TcpClient Client = new TcpClient();
+
+                Client.Connect(IPAddress.Loopback, Port);
+
+                SslStream Secure = new SslStream(Client.GetStream(), false, (a, b, c, d) => true);
+
+                Secure.AuthenticateAsClient("127.0.0.1");
+
+                Held.Add(Client);
+                Lines.Add(Secure);
+            }
+
+            Check("a ninth connection from one address is dropped", Raw(Head(), true, 1500) == string.Empty);
+        }
+        finally
+        {
+            foreach (SslStream Each in Lines) Each.Dispose();
+            foreach (TcpClient Each in Held) Each.Dispose();
+        }
+
+        Check("and room is made again when they close", WaitFor(() => Raw(Head()).StartsWith("HTTP/1.1 200"), 3000));
+
+        Pardon();
+
+        // Connecting too fast
+        int Dropped = 0;
+
+        for (int Index = 0; Index < 70; Index++)
+        {
+            try
+            {
+                using TcpClient Client = new TcpClient();
+
+                Client.Connect(IPAddress.Loopback, Port);
+                Client.ReceiveTimeout = 1000;
+
+                using SslStream Secure = new SslStream(Client.GetStream(), false, (a, b, c, d) => true);
+
+                Secure.AuthenticateAsClient("127.0.0.1");
+            }
+            catch (Exception x) when (x is IOException || x is SocketException || x is System.Security.Authentication.AuthenticationException) { Dropped++; }
+        }
+
+        Check("an address that connects too fast is dropped for a moment", Dropped >= 5 && Dropped <= 15);
+
+        Pardon();
+
+        Check("idle connections hold no buffers and end by themselves", WaitFor(() => (int)Server.GetType().GetField("Open", Any).GetValue(Server) == 0, 5000));
+    }
+
+    private static void Restart()
+    {
+        Pardon();
+
+        string Key = NewPhone();
+        int Before = Port;
+        string Certificate = Convert.ToHexString((byte[])Value("PhoneControl", "Data").GetType().GetField("Certificate").GetValue(Value("PhoneControl", "Data")));
+
+        Control("Stop");
+
+        Check("closing the app stops the server", Server == null && !CanConnect(Before));
+
+        // The app starts again
+        Put("PhoneControl", "Started", false);
+        Put("PhoneControl", "Stopped", false);
+
+        Control("Start");
+
+        Check("it is on again after a restart, on the same port", (bool)Value("PhoneControl", "Running") && Port == Before);
+        Check("with the same certificate, so the phone does not warn again", Convert.ToHexString((byte[])Value("PhoneControl", "Data").GetType().GetField("Certificate").GetValue(Value("PhoneControl", "Data"))) == Certificate);
+        Check("and the phone is still paired", Phones.Count == 1 && Ask("/api/s", Key: Key).Status == 200);
+
+        Answer First = Ask("/api/s", Key: Key);
+        string Old = First.Json.GetProperty("f").GetProperty("p")[0][0].GetString();
+
+        Control("SetOn", false);
+        Control("SetOn", true);
+
+        Root = $"https://127.0.0.1:{Port}";
+
+        Check("turned off and on, the phone is still paired", Ask("/api/s", Key: Key).Status == 200);
+        Check("ids are new each time the server starts", Ask("/api/s", Key: Key).Json.GetProperty("f").GetProperty("p")[0][0].GetString() != Old && Ask("/api/launch", $"{{\"p\":\"{Old}\"}}", Key: Key).Status == 409);
+
+        // Reaching it from anywhere is a setting of its own
+        Control("SetAnywhere", true);
+
+        Check("the Anywhere setting is kept", (bool)Value("PhoneControl", "Anywhere") && (bool)Value("PhoneControl", "Running") && Ask("/api/s", Key: Key).Status == 200);
+
+        Control("SetAnywhere", false);
+
+        // A file from another PC, or a damaged one
+        Control("Stop");
+
+        File.WriteAllBytes(Path.Combine(Work, "PhoneControl.dat"), RandomNumberGenerator.GetBytes(600));
+
+        Put("PhoneControl", "Started", false);
+        Put("PhoneControl", "Stopped", false);
+
+        Control("Start");
+
+        Check("a file from another PC leaves it off with no phones", !(bool)Value("PhoneControl", "On") && !(bool)Value("PhoneControl", "Running") && Phones.Count == 0);
+
+        Control("SetOn", true);
+
+        Root = $"https://127.0.0.1:{Port}";
+
+        Check("and it can be turned on again, with the old key refused", (bool)Value("PhoneControl", "Running") && Ask("/api/s", Key: Key).Status == 401);
+    }
+
+    private static void Backup()
+    {
+        Type Backups = T("Backups");
+        string[] Single = (string[])Backups.GetField("SingleFiles", Any).GetValue(null);
+
+        Check("its file is not part of a backup", !Single.Any(Each => Each.Contains("Phone", StringComparison.OrdinalIgnoreCase)));
+
+        MethodInfo Allowed = Backups.GetMethods(Any).FirstOrDefault(Each => Each.ReturnType == typeof(bool) && Each.GetParameters().Length == 1 && Each.GetParameters()[0].ParameterType == typeof(string) && Each.Name.Contains("Allow", StringComparison.OrdinalIgnoreCase));
+
+        if (Allowed != null) Check("and a backup can't bring one in", !(bool)Allowed.Invoke(null, new object[] { "PhoneControl.dat" }));
+
+        Check("its switch is not in the settings file", !File.Exists(Path.Combine(Work, "RAMSettings.ini")) || !File.ReadAllText(Path.Combine(Work, "RAMSettings.ini")).Contains("Phone", StringComparison.OrdinalIgnoreCase));
+    }
+}

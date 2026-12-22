@@ -1,0 +1,900 @@
+using System;
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Buffers.Text;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace RBX_Alt_Manager.Classes
+{
+    /// <summary>
+    /// What a phone may ask of the app, and nothing else:
+    ///
+    ///   GET  /             the remote page
+    ///   POST /api/pair     hand in the code from the QR code, get a key
+    ///   GET  /api/s        the account names with who is in a game, the presets, the games to choose from, the running launch
+    ///   POST /api/launch   start a preset, or chosen accounts into one of the listed games
+    ///   POST /api/close    close one account's game, or every Roblox
+    ///   POST /api/panic    the panic stop
+    ///   POST /api/bye      unpair this phone
+    ///
+    /// Cookies, passwords, account editing, scripts, settings and private server links are not in any answer and no request
+    /// reaches them. Accounts, presets and games are named by ids made up for this run of the server, so a request can only
+    /// name something the phone was shown. A phone can launch only into games the PC already knows.
+    ///
+    /// Answers are kept small: the lists and the live part each have a mark, a phone says which marks it holds and gets only
+    /// what differs (nothing at all when nothing does, after being kept waiting up to 25 seconds for news), and larger
+    /// answers are compressed. Looking at the open games happens at most every 3 seconds, and only while a phone is asking.
+    /// </summary>
+    internal static class PhoneApi
+    {
+        private const int HoldMs = 25000, ScanEveryMs = 3000, ListsEveryMs = 5000, BuildEveryMs = 1000;
+        private const int MostNames = 48, MostGames = 24, MostAtOnce = 200, CompressFrom = 256;
+        private const string CookieRules = "; Path=/; Secure; HttpOnly; SameSite=Strict";
+
+        private static readonly byte[] JsonType = "application/json"u8.ToArray(), PageType = "text/html; charset=utf-8"u8.ToArray();
+
+        #region What the app does for it (replaced by the tests)
+
+        /// <summary>Starts a launch and returns null, or says why not.</summary>
+        internal static Func<List<Account>, long, string, string, string> StartLaunch = (Accounts, PlaceId, JobText, Name) =>
+            AccountManager.Instance is AccountManager Manager ? Manager.LaunchFromPhone(Accounts, PlaceId, JobText, Name) : "The app is still starting.";
+
+        internal static Action<Account> CloseOne = CloseGame;
+        internal static Action CloseAll = () => AccountManager.Instance?.CloseAllRoblox();
+        internal static Action Panic = () => AccountManager.Instance?.PanicStop();
+
+        /// <summary>The launch ids of the accounts with a game open.</summary>
+        internal static Func<HashSet<string>> OpenGames = ScanOpenGames;
+
+        #endregion
+
+        private static readonly object Sync = new object();
+        private static byte[] Secret; // makes this run's ids; null while the server is off
+        private static int Port;
+
+        // The page, kept while the server runs
+        private static byte[] Page, PageBr, PageHeaders, PageTag;
+
+        // What phones are shown, kept while one is connected. All under Sync.
+        private static ArrayBufferWriter<byte> ListsDraft, LiveDraft;
+        private static Utf8JsonWriter Json;
+        private static Account[] Listed = Array.Empty<Account>();
+        private static HashSet<string> OpenNow;
+        private static RobloxClients.CommandLineCache CommandLines;
+        private static byte[] Lists, News, NewsBr, Everything, EverythingBr;
+        private static ulong ListsMark, LiveMark;
+        private static long BuiltAt, ListsAt, ScannedAt;
+        private static bool Stale;
+
+        internal static void Begin(int OnPort)
+        {
+            lock (Sync)
+            {
+                Port = OnPort;
+                Secret = RandomNumberGenerator.GetBytes(32);
+            }
+        }
+
+        internal static void End()
+        {
+            lock (Sync)
+            {
+                Secret = null;
+                Page = PageBr = PageHeaders = PageTag = null;
+
+                Forget();
+            }
+        }
+
+        /// <summary>No phone is connected any more.</summary>
+        internal static void Rest() { lock (Sync) Forget(); }
+
+        private static void Forget() // under Sync
+        {
+            Json?.Dispose();
+            Json = null;
+            ListsDraft = LiveDraft = null;
+            Listed = Array.Empty<Account>();
+            OpenNow = null;
+            CommandLines = null;
+            Lists = News = NewsBr = Everything = EverythingBr = null;
+            ListsMark = LiveMark = 0;
+            BuiltAt = ListsAt = ScannedAt = 0;
+        }
+
+        #region Requests
+
+        internal static PhoneReply Handle(byte[] Buffer, in PhoneHead Head, int HeadEnd, int OnPort, out PhoneWait Wait)
+        {
+            Wait = default;
+
+            ReadOnlySpan<byte> Path = Head.Path.In(Buffer), Host = Head.Host.In(Buffer);
+
+            if (!PhoneHead.IsOwnAddress(Host, OnPort)) return PhoneReply.Empty(400, true);
+
+            if (Path.SequenceEqual("/"u8)) return Head.Post ? PhoneReply.Empty(405) : PageReply(Head.Match.In(Buffer), Head.Brotli);
+
+            if (!Path.StartsWith("/api/"u8)) return PhoneReply.Empty(404);
+
+            // Only the page itself sends these: another site can neither add the mark nor come from this address
+            if (!Head.Marked || Head.CrossSite) return PhoneReply.Empty(403, true);
+
+            ReadOnlySpan<byte> Origin = Head.Origin.In(Buffer);
+
+            if (Head.HasOrigin && (!Origin.StartsWith("https://"u8) || !Origin.Slice(8).SequenceEqual(Host))) return PhoneReply.Empty(403, true);
+            if (Head.Post && (!Head.Json || !Head.HasOrigin)) return PhoneReply.Empty(403, true);
+
+            Span<byte> Key = stackalloc byte[PhoneControl.KeyBytes];
+
+            try
+            {
+                ReadOnlySpan<byte> Given = Head.Key.In(Buffer);
+                bool HasKey = Given.Length == 43 && Base64Url.DecodeFromUtf8(Given, Key, out _, out int Decoded) == OperationStatus.Done && Decoded == PhoneControl.KeyBytes;
+                PairedPhone Phone = HasKey ? PhoneControl.Find(Key) : null;
+                ReadOnlySpan<byte> Body = Buffer.AsSpan(HeadEnd, Head.ContentLength);
+
+                if (Path.SequenceEqual("/api/pair"u8)) return Head.Post ? Pair(Body, Head.Agent.In(Buffer), Phone) : PhoneReply.Empty(405);
+
+                if (Phone == null)
+                {
+                    PhoneReply Refused = Message(401, "e", "This phone is not paired. Scan the QR code in the app's settings.");
+
+                    Refused.Strike = Given.Length > 0; // a key that is not known (a removed phone is told once, then holds none)
+                    Refused.Cookie = PhoneHead.CookieName + "=; Max-Age=0" + CookieRules;
+                    Refused.Close = true;
+
+                    return Refused;
+                }
+
+                if (Path.SequenceEqual("/api/s"u8))
+                {
+                    if (Head.Post) return PhoneReply.Empty(405);
+
+                    ReadMarks(Head.Query.In(Buffer), out Wait.Lists, out Wait.Live, out Wait.Hold);
+
+                    Wait.Needed = true;
+                    Wait.Brotli = Head.Brotli;
+                    Wait.Phone = Phone;
+
+                    return default;
+                }
+
+                if (!Head.Post) return PhoneReply.Empty(Path.SequenceEqual("/api/launch"u8) || Path.SequenceEqual("/api/close"u8) || Path.SequenceEqual("/api/panic"u8) || Path.SequenceEqual("/api/bye"u8) ? 405 : 404);
+
+                if (Path.SequenceEqual("/api/bye"u8))
+                {
+                    PhoneControl.Forget(Phone);
+
+                    PhoneReply Gone = Message(200, "m", "This phone is no longer paired.");
+
+                    Gone.Cookie = PhoneHead.CookieName + "=; Max-Age=0" + CookieRules;
+
+                    return Gone;
+                }
+
+                bool Launching = Path.SequenceEqual("/api/launch"u8), Closing = Path.SequenceEqual("/api/close"u8);
+
+                if (!Launching && !Closing && !Path.SequenceEqual("/api/panic"u8)) return PhoneReply.Empty(404);
+
+                if (!PhoneControl.MayCommand(Phone)) return Message(429, "e", "Too many commands in a minute. Wait a moment.");
+
+                PhoneReply Done;
+
+                if (Launching) Done = ReadCommand(Body, out Command Asked) ? Launch(Asked, Phone) : PhoneReply.Empty(400);
+                else if (Closing) Done = ReadCommand(Body, out Command Asked) ? Close(Asked, Phone) : PhoneReply.Empty(400);
+                else
+                {
+                    Program.Logger.Info($"Phone control: \"{Phone.Name}\" pressed the panic stop");
+
+                    // Not on a pool thread, which the stop may have to wait for
+                    new Thread(() =>
+                    {
+                        try { Panic(); }
+                        catch (Exception x) { Program.Logger.Error($"The panic stop from a phone failed: {x}"); }
+                    }) { IsBackground = true, Name = "Panic stop" }.Start();
+
+                    Done = Message(200, "m", "Panic stop: every Roblox is being closed.");
+                }
+
+                lock (Sync) Stale = true; // phones that are waiting are told soon
+
+                return Done;
+            }
+            finally { CryptographicOperations.ZeroMemory(Key); }
+        }
+
+        private static void ReadMarks(ReadOnlySpan<byte> Query, out ulong ListsHeld, out ulong LiveHeld, out bool Hold)
+        {
+            ListsHeld = LiveHeld = 0;
+            Hold = false;
+
+            while (Query.Length > 0)
+            {
+                int And = Query.IndexOf((byte)'&');
+                ReadOnlySpan<byte> Each = And < 0 ? Query : Query.Slice(0, And);
+
+                if (Each.Length > 2 && Each[1] == '=')
+                {
+                    ReadOnlySpan<byte> Value = Each.Slice(2);
+
+                    if (Each[0] == 'w') Hold = Value.SequenceEqual("1"u8);
+                    else if (Value.Length == 16 && Utf8Parser.TryParse(Value, out ulong Mark, out int Used, 'x') && Used == 16)
+                    {
+                        if (Each[0] == 'a') ListsHeld = Mark;
+                        else if (Each[0] == 'l') LiveHeld = Mark;
+                    }
+                }
+
+                if (And < 0) break;
+
+                Query = Query.Slice(And + 1);
+            }
+        }
+
+        private static PhoneReply Pair(ReadOnlySpan<byte> Body, ReadOnlySpan<byte> Agent, PairedPhone Before)
+        {
+            const string Refusal = "That code is wrong or has run out. Show a new QR code in the app and scan it.";
+
+            if (!ReadCommand(Body, out Command Asked) || Asked.Code == null) return PhoneReply.Empty(400);
+
+            Span<byte> Code = stackalloc byte[PhoneControl.CodeBytes], Key = stackalloc byte[PhoneControl.KeyBytes];
+
+            try
+            {
+                bool Whole = Asked.Code.Length == 22 && Base64Url.TryDecodeFromChars(Asked.Code, Code, out int Decoded) && Decoded == PhoneControl.CodeBytes;
+                PhoneControl.PairResult Result = Whole ? PhoneControl.TryPair(Code, DeviceName(Agent), Key) : PhoneControl.PairResult.Wrong;
+
+                if (Result == PhoneControl.PairResult.Full) return Message(403, "e", "Too many phones are paired. Remove one in the app's settings first.");
+
+                if (Result != PhoneControl.PairResult.Paired)
+                {
+                    PhoneReply Refused = Message(403, "e", Refusal);
+
+                    Refused.Strike = true;
+                    Refused.Close = true;
+
+                    return Refused;
+                }
+
+                if (Before != null) PhoneControl.Forget(Before); // the same phone, paired again: its old key goes
+
+                PhoneReply Done = Message(200, "m", "Paired");
+
+                Done.Cookie = PhoneHead.CookieName + "=" + Base64Url.EncodeToString(Key) + "; Max-Age=34560000" + CookieRules; // not readable by the page, never sent to another site
+
+                return Done;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(Code);
+                CryptographicOperations.ZeroMemory(Key);
+            }
+        }
+
+        private static string DeviceName(ReadOnlySpan<byte> Agent) =>
+            Agent.IndexOf("iPhone"u8) >= 0 ? "iPhone" : Agent.IndexOf("iPad"u8) >= 0 ? "iPad" : Agent.IndexOf("Android"u8) >= 0 ? "Android phone" :
+            Agent.IndexOf("Windows"u8) >= 0 ? "Windows PC" : Agent.IndexOf("Macintosh"u8) >= 0 ? "Mac" : "Phone";
+
+        private struct Command
+        {
+            public string Code;
+            public ulong Preset, Game;
+            public List<ulong> Accounts;
+            public bool All;
+        }
+
+        // {"c":"code"}, {"p":"preset"}, {"g":"game","a":["account",...]}, {"a":"account"} or {"all":true}; anything else is refused
+        private static bool ReadCommand(ReadOnlySpan<byte> Body, out Command Asked)
+        {
+            Asked = default;
+
+            try
+            {
+                Utf8JsonReader Reader = new Utf8JsonReader(Body, new JsonReaderOptions { MaxDepth = 3 });
+
+                if (!Reader.Read() || Reader.TokenType != JsonTokenType.StartObject) return false;
+
+                while (Reader.Read() && Reader.TokenType == JsonTokenType.PropertyName)
+                {
+                    bool Code = Reader.ValueTextEquals("c"u8), Preset = Reader.ValueTextEquals("p"u8), Game = Reader.ValueTextEquals("g"u8), Accounts = Reader.ValueTextEquals("a"u8), All = Reader.ValueTextEquals("all"u8);
+
+                    if (!Reader.Read()) return false;
+
+                    if (Code && Reader.TokenType == JsonTokenType.String && Asked.Code == null)
+                    {
+                        if (Reader.HasValueSequence || Reader.ValueSpan.Length > 64) return false;
+
+                        Asked.Code = Reader.GetString();
+                    }
+                    else if (Preset && Asked.Preset == 0 && ReadId(ref Reader, out Asked.Preset)) { }
+                    else if (Game && Asked.Game == 0 && ReadId(ref Reader, out Asked.Game)) { }
+                    else if (All && Reader.TokenType == JsonTokenType.True) Asked.All = true;
+                    else if (Accounts && Asked.Accounts == null)
+                    {
+                        Asked.Accounts = new List<ulong>();
+
+                        if (ReadId(ref Reader, out ulong One)) Asked.Accounts.Add(One);
+                        else if (Reader.TokenType == JsonTokenType.StartArray)
+                        {
+                            while (Reader.Read() && Reader.TokenType != JsonTokenType.EndArray)
+                            {
+                                if (!ReadId(ref Reader, out One) || Asked.Accounts.Count >= MostAtOnce) return false;
+
+                                if (!Asked.Accounts.Contains(One)) Asked.Accounts.Add(One);
+                            }
+
+                            if (Reader.TokenType != JsonTokenType.EndArray) return false;
+                        }
+                        else return false;
+                    }
+                    else return false;
+                }
+
+                return Reader.TokenType == JsonTokenType.EndObject && !Reader.Read();
+            }
+            catch (JsonException) { return false; }
+        }
+
+        private static bool ReadId(ref Utf8JsonReader Reader, out ulong Id)
+        {
+            Id = 0;
+
+            if (Reader.TokenType != JsonTokenType.String || Reader.HasValueSequence || Reader.ValueIsEscaped || Reader.ValueSpan.Length != 11) return false;
+
+            Span<byte> Bytes = stackalloc byte[8];
+
+            if (Base64Url.DecodeFromUtf8(Reader.ValueSpan, Bytes, out _, out int Written) != OperationStatus.Done || Written != 8) return false;
+
+            Id = BinaryPrimitives.ReadUInt64BigEndian(Bytes);
+
+            return Id != 0;
+        }
+
+        #endregion
+
+        #region Commands
+
+        private static PhoneReply Launch(Command Asked, PairedPhone Phone)
+        {
+            List<Account> Accounts;
+            long PlaceId;
+            string JobText = string.Empty, Where;
+
+            if (Asked.Preset != 0 && Asked.Game == 0 && Asked.Accounts == null && !Asked.All)
+            {
+                List<LaunchPreset> Presets = LaunchPresets.Snapshot();
+                LaunchPreset Wanted = null;
+
+                for (int Index = 0; Index < Presets.Count && Wanted == null; Index++)
+                    if (PresetId(Presets[Index], Index) == Asked.Preset) Wanted = Presets[Index];
+
+                if (Wanted == null) return Message(409, "e", "That preset has changed. Pull down to refresh.");
+
+                Accounts = LaunchPresets.AccountsOf(Wanted, out _);
+                PlaceId = Wanted.PlaceId;
+                JobText = Wanted.JobId; // the preset's own server; the phone never sees it
+                Where = string.IsNullOrEmpty(Wanted.PlaceName) ? null : Wanted.PlaceName;
+
+                if (Accounts.Count == 0) return Message(409, "e", "None of that preset's accounts are in the app any more.");
+            }
+            else if (Asked.Game != 0 && Asked.Accounts?.Count > 0 && Asked.Preset == 0 && !Asked.All)
+            {
+                (long PlaceId, string Name) Chosen = Games().FirstOrDefault(Each => GameId(Each.PlaceId) == Asked.Game);
+
+                if (Chosen.PlaceId <= 0) return Message(409, "e", "That game is no longer in the list. Pull down to refresh.");
+
+                Account[] All = AccountManager.AccountsSnapshot();
+
+                Accounts = new List<Account>();
+
+                foreach (Account Each in All)
+                    if (Each != null && Asked.Accounts.Contains(AccountId(Each)) && !Accounts.Contains(Each)) Accounts.Add(Each);
+
+                if (Accounts.Count != Asked.Accounts.Count) return Message(409, "e", "The account list has changed. Pull down to refresh.");
+
+                PlaceId = Chosen.PlaceId;
+                Where = Chosen.Name;
+            }
+            else return PhoneReply.Empty(400);
+
+            string Problem = StartLaunch(Accounts, PlaceId, JobText, Where);
+
+            if (Problem != null) return Message(409, "e", Problem);
+
+            Program.Logger.Info($"Phone control: \"{Phone.Name}\" launched {Accounts.Count} account(s) into place {PlaceId}");
+
+            return Message(200, "m", Accounts.Count == 1 ? "Launching 1 account" : $"Launching {Accounts.Count} accounts");
+        }
+
+        private static PhoneReply Close(Command Asked, PairedPhone Phone)
+        {
+            if (Asked.All && Asked.Accounts == null && Asked.Preset == 0 && Asked.Game == 0)
+            {
+                Program.Logger.Info($"Phone control: \"{Phone.Name}\" closed every Roblox");
+
+                Work(CloseAll);
+
+                return Message(200, "m", "Closing every Roblox");
+            }
+
+            if (Asked.All || Asked.Accounts?.Count != 1 || Asked.Preset != 0 || Asked.Game != 0) return PhoneReply.Empty(400);
+
+            Account Wanted = AccountManager.AccountsSnapshot().FirstOrDefault(Each => Each != null && AccountId(Each) == Asked.Accounts[0]);
+
+            if (Wanted == null) return Message(409, "e", "The account list has changed. Pull down to refresh.");
+
+            Program.Logger.Info($"Phone control: \"{Phone.Name}\" closed {Wanted.Username}'s game");
+
+            Work(() => CloseOne(Wanted));
+
+            return Message(200, "m", "Closing " + AccountManager.DisplayName(Wanted));
+        }
+
+        private static void Work(Action What) => Task.Run(() =>
+        {
+            try { What(); }
+            catch (Exception x) { Program.Logger.Error($"A command from a phone failed: {x}"); }
+            finally { lock (Sync) Stale = true; }
+        });
+
+        /// <summary>Closes the account's game the way a schedule does: asked first, so Roblox leaves its server properly.</summary>
+        private static void CloseGame(Account Owner)
+        {
+            string Tracker = Owner.BrowserTrackerID;
+
+            if (string.IsNullOrEmpty(Tracker)) return;
+
+            List<Process> Found = new List<Process>();
+
+            foreach (Process Each in RobloxClients.Shared())
+                if (RobloxBackground.TrackerOf(Each.Id, RobloxClients.CommandLineOf(Each)) == Tracker) Found.Add(Each);
+                else Each.Dispose();
+
+            try
+            {
+                if (Found.Count == 0) return;
+
+                Owner.ClosedBySchedule = true; // closed on purpose: Account Control's auto relaunch leaves it closed
+
+                foreach (Process Game in Found)
+                    try { Game.CloseMainWindow(); } catch (InvalidOperationException) { }
+
+                Thread.Sleep(1000);
+
+                foreach (Process Game in Found)
+                    try { if (!Game.HasExited) RobloxBackground.CloseClient(Game); }
+                    catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
+            }
+            finally { foreach (Process Game in Found) Game.Dispose(); }
+        }
+
+        #endregion
+
+        #region What phones are shown
+
+        internal static async Task<PhoneReply> WaitForNews(PhoneWait Wait, CancellationToken Cancel)
+        {
+            long Until = Environment.TickCount64 + HoldMs;
+
+            while (true)
+            {
+                if (!PhoneControl.StillPaired(Wait.Phone)) // removed while it waited
+                {
+                    PhoneReply Refused = Message(401, "e", "This phone is not paired. Scan the QR code in the app's settings.");
+
+                    Refused.Cookie = PhoneHead.CookieName + "=; Max-Age=0" + CookieRules;
+                    Refused.Close = true;
+
+                    return Refused;
+                }
+
+                if (Answer(Wait, out PhoneReply Reply)) return Reply;
+
+                if (!Wait.Hold || Environment.TickCount64 >= Until) return PhoneReply.Empty(204);
+
+                await Task.Delay(BuildEveryMs, Cancel);
+            }
+        }
+
+        // The answer for a phone that holds these marks; false when it holds everything already
+        private static bool Answer(PhoneWait Wait, out PhoneReply Reply)
+        {
+            Reply = default;
+
+            lock (Sync)
+            {
+                if (Secret == null) { Reply = PhoneReply.Empty(404, true); return true; }
+
+                long Now = Environment.TickCount64;
+
+                if (News == null || Stale || Now - BuiltAt >= BuildEveryMs) Build(Now);
+
+                if (Wait.Lists == ListsMark && Wait.Live == LiveMark) return false;
+
+                bool Whole = Wait.Lists != ListsMark;
+
+                if (Whole && Everything == null)
+                {
+                    Everything = Compose(true);
+                    EverythingBr = Compress(Everything);
+                }
+
+                byte[] Plain = Whole ? Everything : News, Small = Whole ? EverythingBr : NewsBr;
+                bool Brotli = Wait.Brotli && Small != null;
+
+                Reply = new PhoneReply { Status = 200, Type = JsonType, Body = Brotli ? Small : Plain, Brotli = Brotli };
+
+                return true;
+            }
+        }
+
+        private static void Build(long Now) // under Sync
+        {
+            ListsDraft ??= new ArrayBufferWriter<byte>(1024);
+            LiveDraft ??= new ArrayBufferWriter<byte>(256);
+            Json ??= new Utf8JsonWriter(ListsDraft);
+
+            bool Asked = Stale;
+
+            Stale = false;
+            BuiltAt = Now;
+
+            ulong ListsBefore = ListsMark, LiveBefore = LiveMark;
+
+            if (Lists == null || Asked || Now - ListsAt >= ListsEveryMs)
+            {
+                ListsAt = Now;
+                Listed = AccountManager.AccountsSnapshot();
+
+                ListsDraft.ResetWrittenCount();
+                Json.Reset(ListsDraft);
+
+                WriteLists(Json, Listed);
+
+                Json.Flush();
+
+                ListsMark = MarkOf(ListsDraft.WrittenSpan);
+
+                if (Lists == null || ListsMark != ListsBefore) Lists = ListsDraft.WrittenSpan.ToArray();
+            }
+
+            if (OpenNow == null || Asked || Now - ScannedAt >= ScanEveryMs)
+            {
+                ScannedAt = Now;
+
+                try { OpenNow = OpenGames(); }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Phone control: looking at the open games failed: {x.Message}");
+
+                    OpenNow ??= new HashSet<string>();
+                }
+            }
+
+            LiveDraft.ResetWrittenCount();
+            Json.Reset(LiveDraft);
+
+            WriteLive(Json, Listed, OpenNow);
+
+            Json.Flush();
+
+            LiveMark = MarkOf(LiveDraft.WrittenSpan);
+
+            if (News != null && ListsMark == ListsBefore && LiveMark == LiveBefore) return;
+
+            Everything = EverythingBr = null; // made again when a phone needs all of it
+
+            News = Compose(false);
+            NewsBr = Compress(News);
+        }
+
+        private static ulong MarkOf(ReadOnlySpan<byte> Text)
+        {
+            Span<byte> Hash = stackalloc byte[SHA256.HashSizeInBytes];
+
+            SHA256.HashData(Text, Hash);
+
+            ulong Mark = BinaryPrimitives.ReadUInt64BigEndian(Hash);
+
+            return Mark == 0 ? 1 : Mark; // 0 is a phone that holds nothing
+        }
+
+        // {"a":"<lists mark>","l":"<live mark>","f":<lists>,"v":<live>}, without "f" for a phone that holds the lists
+        private static byte[] Compose(bool WithLists) // under Sync
+        {
+            ReadOnlySpan<byte> Live = LiveDraft.WrittenSpan;
+            byte[] Whole = new byte[46 + (WithLists ? 5 + Lists.Length : 0) + 5 + Live.Length + 1];
+            int At = 0;
+
+            void Put(ReadOnlySpan<byte> Text, byte[] Into) { Text.CopyTo(Into.AsSpan(At)); At += Text.Length; }
+            void PutMark(ulong Mark, byte[] Into) { Utf8Formatter.TryFormat(Mark, Into.AsSpan(At), out _, new StandardFormat('x', 16)); At += 16; }
+
+            Put("{\"a\":\""u8, Whole);
+            PutMark(ListsMark, Whole);
+            Put("\",\"l\":\""u8, Whole);
+            PutMark(LiveMark, Whole);
+            Put("\""u8, Whole);
+
+            if (WithLists)
+            {
+                Put(",\"f\":"u8, Whole);
+                Put(Lists, Whole);
+            }
+
+            Put(",\"v\":"u8, Whole);
+            Put(Live, Whole);
+            Put("}"u8, Whole);
+
+            return Whole;
+        }
+
+        /// <summary>The text compressed, or null when it is short or would not get smaller.</summary>
+        private static byte[] Compress(byte[] Text)
+        {
+            if (Text.Length < CompressFrom) return null;
+
+            byte[] Buffer = ArrayPool<byte>.Shared.Rent(BrotliEncoder.GetMaxCompressedLength(Text.Length));
+
+            try
+            {
+                return BrotliEncoder.TryCompress(Text, Buffer, out int Written, 5, 18) && Written < Text.Length ? Buffer.AsSpan(0, Written).ToArray() : null;
+            }
+            finally { ArrayPool<byte>.Shared.Return(Buffer); }
+        }
+
+        // {"i":[account ids],"n":[account names],"p":[[id,name,game,accounts,server note]],"g":[[id,name]]}
+        private static void WriteLists(Utf8JsonWriter Json, Account[] Accounts)
+        {
+            Json.WriteStartObject();
+
+            Json.WriteStartArray("i"u8);
+            foreach (Account Each in Accounts) WriteId(Json, AccountId(Each));
+            Json.WriteEndArray();
+
+            Json.WriteStartArray("n"u8);
+            foreach (Account Each in Accounts) Json.WriteStringValue(Short(AccountManager.DisplayName(Each)));
+            Json.WriteEndArray();
+
+            Json.WriteStartArray("p"u8);
+
+            List<LaunchPreset> Presets = LaunchPresets.Snapshot();
+
+            for (int Index = 0; Index < Presets.Count; Index++)
+            {
+                LaunchPreset Each = Presets[Index];
+
+                Json.WriteStartArray();
+                WriteId(Json, PresetId(Each, Index));
+                Json.WriteStringValue(Short(string.IsNullOrWhiteSpace(Each.Name) ? "Preset" : Each.Name));
+                Json.WriteStringValue(Short(string.IsNullOrWhiteSpace(Each.PlaceName) ? "Place " + Each.PlaceId : Each.PlaceName));
+                Json.WriteNumberValue(Each.Accounts.Count);
+                Json.WriteStringValue(LaunchPresets.ServerNote(Each.JobId));
+                Json.WriteEndArray();
+            }
+
+            Json.WriteEndArray();
+
+            Json.WriteStartArray("g"u8);
+
+            foreach ((long PlaceId, string Name) in Games())
+            {
+                Json.WriteStartArray();
+                WriteId(Json, GameId(PlaceId));
+                Json.WriteStringValue(Short(Name));
+                Json.WriteEndArray();
+            }
+
+            Json.WriteEndArray();
+            Json.WriteEndObject();
+        }
+
+        // {"o":[which of the listed accounts are in a game],"h":panic stop on,"p":[running,title,status,done,of,problems]}
+        private static void WriteLive(Utf8JsonWriter Json, Account[] Accounts, HashSet<string> Open)
+        {
+            Json.WriteStartObject();
+            Json.WriteStartArray("o"u8);
+
+            if (Open.Count > 0)
+                for (int Index = 0; Index < Accounts.Length; Index++)
+                    if (Accounts[Index]?.BrowserTrackerID is string Tracker && Tracker.Length > 0 && Open.Contains(Tracker)) Json.WriteNumberValue(Index);
+
+            Json.WriteEndArray();
+            Json.WriteBoolean("h"u8, AccountManager.Halted);
+
+            LaunchProgress Progress = AccountManager.Progress;
+
+            if (Progress.Visible)
+            {
+                Json.WriteStartArray("p"u8);
+                Json.WriteBooleanValue(Progress.Active);
+                Json.WriteStringValue(Short(Progress.Title, 120));
+                Json.WriteStringValue(Short(Progress.Status, 160));
+                Json.WriteNumberValue((int)Math.Floor(Progress.Value));
+                Json.WriteNumberValue(Progress.Total);
+                Json.WriteStringValue(Short(Progress.Problems, 600)); // the first line of each failure, as on the PC's launch card
+                Json.WriteEndArray();
+            }
+
+            Json.WriteEndObject();
+        }
+
+        private static string Short(string Text, int Most = MostNames) => string.IsNullOrEmpty(Text) ? string.Empty : Text.Length <= Most ? Text : Text.Substring(0, Most - 1) + "…";
+
+        /// <summary>The games a phone may launch chosen accounts into: the recent ones and the presets'.</summary>
+        private static List<(long PlaceId, string Name)> Games()
+        {
+            List<(long, string)> Found = new List<(long, string)>();
+            HashSet<long> Seen = new HashSet<long>();
+
+            foreach (Game Each in AccountManager.RecentGamesNewestFirst())
+                if (Found.Count < MostGames && Seen.Add(Each.Details.placeId)) Found.Add((Each.Details.placeId, AccountManager.RecentGameLabel(Each)));
+
+            foreach (LaunchPreset Each in LaunchPresets.Snapshot())
+                if (Found.Count < MostGames && Seen.Add(Each.PlaceId)) Found.Add((Each.PlaceId, string.IsNullOrWhiteSpace(Each.PlaceName) ? "Place " + Each.PlaceId : Each.PlaceName));
+
+            return Found;
+        }
+
+        private static HashSet<string> ScanOpenGames() // under Sync
+        {
+            HashSet<string> Open = new HashSet<string>();
+            HashSet<int> Ids = new HashSet<int>();
+
+            CommandLines ??= new RobloxClients.CommandLineCache(TimeSpan.FromSeconds(30));
+
+            foreach (Process Each in RobloxClients.OpenShared()) // each is disposed once the loop ends
+            {
+                int Pid = Each.Id;
+
+                Ids.Add(Pid);
+
+                string CommandLine;
+
+                try { CommandLine = CommandLines.Get(Each); }
+                catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception || x is NotSupportedException) { continue; } // closed, or not ours to read
+
+                if (RobloxBackground.IsGameClient(Pid, CommandLine) && RobloxBackground.TrackerOf(Pid, CommandLine) is string Tracker) Open.Add(Tracker);
+            }
+
+            CommandLines.KeepOnly(Ids);
+
+            return Open;
+        }
+
+        #endregion
+
+        #region Ids
+
+        // 8 bytes of a keyed hash: the same thing gets the same id for as long as the server runs, and an id says nothing about what it names
+        private static ulong Id(ReadOnlySpan<byte> What)
+        {
+            byte[] Key = Secret;
+
+            if (Key == null) return 0;
+
+            Span<byte> Hash = stackalloc byte[HMACSHA256.HashSizeInBytes];
+
+            HMACSHA256.HashData(Key, What, Hash);
+
+            ulong Made = BinaryPrimitives.ReadUInt64BigEndian(Hash);
+
+            return Made == 0 ? 1 : Made;
+        }
+
+        private static ulong NumberId(byte Kind, long Number)
+        {
+            Span<byte> What = stackalloc byte[9];
+
+            What[0] = Kind;
+            BinaryPrimitives.WriteInt64BigEndian(What.Slice(1), Number);
+
+            return Id(What);
+        }
+
+        private static ulong AccountId(Account Of) => Of == null ? 0 : NumberId((byte)'a', Of.UserID);
+
+        private static ulong GameId(long PlaceId) => NumberId((byte)'g', PlaceId);
+
+        // Its place in the list too: two presets may be alike. A preset that was changed or moved gets a new id, so an old tap can't start something else.
+        private static ulong PresetId(LaunchPreset Of, int Index) => Id(Encoding.UTF8.GetBytes($"p{Index}\n{Of.PlaceId}\n{Of.Accounts.Count}\n{Of.Name}\n{Of.JobId}"));
+
+        private static void WriteId(Utf8JsonWriter Json, ulong Id)
+        {
+            Span<byte> Bytes = stackalloc byte[8], Text = stackalloc byte[11];
+
+            BinaryPrimitives.WriteUInt64BigEndian(Bytes, Id);
+            Base64Url.EncodeToUtf8(Bytes, Text, out _, out _);
+
+            Json.WriteStringValue(Text);
+        }
+
+        #endregion
+
+        #region The page and short answers
+
+        private static PhoneReply Message(int Status, string Key, string Text)
+        {
+            ArrayBufferWriter<byte> Into = new ArrayBufferWriter<byte>(64 + Text.Length * 2);
+
+            using (Utf8JsonWriter Writer = new Utf8JsonWriter(Into))
+            {
+                Writer.WriteStartObject();
+                Writer.WriteString(Key, Text);
+                Writer.WriteEndObject();
+            }
+
+            return new PhoneReply { Status = Status, Type = JsonType, Body = Into.WrittenMemory };
+        }
+
+        private static PhoneReply PageReply(ReadOnlySpan<byte> Held, bool Brotli)
+        {
+            lock (Sync)
+            {
+                if (Secret == null) return PhoneReply.Empty(404, true);
+
+                if (Page == null) LoadPage();
+
+                if (Held.SequenceEqual(PageTag)) return new PhoneReply { Status = 304, Extra = PageHeaders };
+
+                bool Small = Brotli && PageBr != null;
+
+                return new PhoneReply { Status = 200, Type = PageType, Body = Small ? PageBr : Page, Brotli = Small, Extra = PageHeaders };
+            }
+        }
+
+        /// <summary>
+        /// Reads the page out of the app and works out its rules: the browser may run the one script and use the one style
+        /// sheet that are in it (named by their fingerprints), talk to this server, and nothing else. No other site can put
+        /// it in a frame, and it tells no site where a link came from.
+        /// </summary>
+        private static void LoadPage() // under Sync
+        {
+            using (Stream Source = Assembly.GetExecutingAssembly().GetManifestResourceStream("Phone.html"))
+            {
+                byte[] Raw = new byte[Source.Length];
+                int Kept = 0;
+
+                Source.ReadExactly(Raw);
+
+                // Browsers read "\r\n" as "\n" before they take the fingerprints below, so the page is sent that way
+                foreach (byte Each in Raw) if (Each != (byte)'\r') Raw[Kept++] = Each;
+
+                Page = Raw.AsSpan(0, Kept).ToArray();
+            }
+
+            PageBr = Compress(Page);
+
+            string Tag = "\"" + Convert.ToHexString(SHA256.HashData(Page), 0, 8) + "\"";
+
+            PageTag = Encoding.ASCII.GetBytes(Tag);
+            PageHeaders = Encoding.ASCII.GetBytes(
+                "Cache-Control: no-cache\r\n" +
+                $"ETag: {Tag}\r\n" +
+                $"Content-Security-Policy: default-src 'none'; script-src 'sha256-{Fingerprint("<script>", "</script>")}'; style-src 'sha256-{Fingerprint("<style>", "</style>")}'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n" +
+                "Referrer-Policy: no-referrer\r\n" +
+                "X-Frame-Options: DENY\r\n" +
+                "Cross-Origin-Opener-Policy: same-origin\r\n" +
+                "Cross-Origin-Resource-Policy: same-origin\r\n");
+        }
+
+        private static string Fingerprint(string Opens, string Closes)
+        {
+            ReadOnlySpan<byte> All = Page;
+            int From = All.IndexOf(Encoding.ASCII.GetBytes(Opens)) + Opens.Length, To = All.IndexOf(Encoding.ASCII.GetBytes(Closes));
+
+            return Convert.ToBase64String(SHA256.HashData(All.Slice(From, To - From)));
+        }
+
+        #endregion
+    }
+}

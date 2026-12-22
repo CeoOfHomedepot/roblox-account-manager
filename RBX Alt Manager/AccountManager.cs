@@ -368,6 +368,7 @@ namespace RBX_Alt_Manager
 
             Backups.LoadSetting();
             _ = Task.Run(Schedules.Start); // reads the launch presets
+            _ = Task.Run(PhoneControl.Start); // off the interface's thread: it reads and decrypts a file; nothing more happens while it is off
 
             if (AccountControl.Get<bool>("StartOnLaunch"))
                 NexusServer.Start();
@@ -391,6 +392,7 @@ namespace RBX_Alt_Manager
             Hotkeys.Stop();
             ClientMonitor.Stop();
             Schedules.Stop();
+            PhoneControl.Stop();
             Backups.Stop();
             ClientAlerts.Stop();
             AntiAfk.Stop(); // first, so a window in the middle of a key press is put back

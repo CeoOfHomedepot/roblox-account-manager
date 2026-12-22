@@ -83,6 +83,34 @@ namespace RBX_Alt_Manager
             return await RunLaunch(Accounts, PlaceId, JobId, false, VIPServer, false, Destination, Asked, Started) ? Started : null;
         }
 
+        /// <summary>
+        /// A launch asked for from a paired phone (Classes/PhoneApi.cs). It counts as the user's, so a schedule leaves these
+        /// games open. Unlike a launch at the PC it never ends a panic stop, never cuts a running launch short and shows no
+        /// message box: nobody may be at the PC. Returns why it was not started, or null.
+        /// </summary>
+        internal string LaunchFromPhone(List<Account> Accounts, long PlaceId, string JobText, string Destination)
+        {
+            List<Account> Targets = Accounts?.Where(Each => Each != null).Distinct().ToList() ?? new List<Account>();
+
+            if (Targets.Count == 0 || PlaceId <= 0) return "There is nothing to launch.";
+
+            DateTime Asked = DateTime.UtcNow;
+
+            if (Panicked(Asked)) return "The panic stop is on. Launch an account at the PC to allow launches again.";
+
+            lock (LaunchLock)
+                if (LauncherToken != null && !LauncherToken.IsCancellationRequested) return "Another launch is still running.";
+
+            string JobId = ReadJobText(JobText, out bool VIPServer);
+
+            foreach (Account Each in Targets) Each.LaunchedByUserAt = Asked;
+
+            _ = Task.Run(() => AddRecentGame(new Game(PlaceId)));
+            _ = Task.Run(() => RunLaunch(Targets, PlaceId, JobId, false, VIPServer, false, Destination, Asked, Remote: true));
+
+            return null;
+        }
+
         /// <summary>Waits out the launch delay after the last Roblox that was started, by anything.</summary>
         internal static async Task WaitForLaunchDelay()
         {
@@ -327,8 +355,9 @@ namespace RBX_Alt_Manager
             return MaskedName(Named.Username, Named.Alias);
         }
 
-        // Scheduled: only for a scheduled launch, which adds the accounts it started to it. Returns false when that gave way to a running launch.
-        private async Task<bool> RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked, List<Account> Scheduled = null)
+        // Scheduled: only for a scheduled launch, which adds the accounts it started to it. Remote: asked for from a phone.
+        // Returns false when either of those gave way to a running launch.
+        private async Task<bool> RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked, List<Account> Scheduled = null, bool Remote = false)
         {
             bool Quiet = Scheduled != null;
             CancellationTokenSource Token = new CancellationTokenSource(), Previous;
@@ -337,7 +366,7 @@ namespace RBX_Alt_Manager
             {
                 Previous = LauncherToken;
 
-                if (Quiet && Previous != null && !Previous.IsCancellationRequested) return false; // cancelled as soon as a launch is over
+                if ((Quiet || Remote) && Previous != null && !Previous.IsCancellationRequested) return false; // cancelled as soon as a launch is over
 
                 LauncherToken = Token;
             }
@@ -412,7 +441,7 @@ namespace RBX_Alt_Manager
 
                     if (Quiet) account.LaunchedByScheduleAt = DateTime.UtcNow; // from here on: another schedule's closing may fall due while Roblox starts
 
-                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true, Quiet: Quiet) ?? string.Empty; }
+                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true, Quiet: Quiet || Remote) ?? string.Empty; }
                     catch (Exception x)
                     {
                         Program.Logger.Error($"Failed to launch {account.Username}: {x}");
@@ -485,7 +514,7 @@ namespace RBX_Alt_Manager
             }
 
             // One account failing is worth a message of its own, as it always was; several are listed on the progress card.
-            if (Count == 1 && FailedInFull.Count == 1 && !Quiet)
+            if (Count == 1 && FailedInFull.Count == 1 && !Quiet && !Remote)
                 MessageBox.Show(FailedInFull[0].Substring(FailedInFull[0].IndexOf('\n') + 1), "Could not start " + Who, MessageBoxButtons.OK, MessageBoxIcon.Error);
 
             return true;

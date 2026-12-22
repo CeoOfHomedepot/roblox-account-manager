@@ -88,7 +88,7 @@ namespace RBX_Alt_Manager.UI
                 case "General": BuildGeneral(Body); break;
                 case "Appearance": BuildAppearance(Body); break;
                 case "Launching": BuildLaunching(Body); break;
-                case "Alerts": BuildHotkeys(Body); BuildAlerts(Body); break;
+                case "Alerts": BuildHotkeys(Body); BuildAlerts(Body); BuildPhone(Body); break;
                 case "Watcher": BuildWatcher(Body); break;
                 case "Developer": BuildDeveloper(Body); break;
             }
@@ -846,6 +846,112 @@ namespace RBX_Alt_Manager.UI
             Add(HotkeyAction.ShowWindow, "Show or hide this window", null);
 
             ShowAll();
+        }
+
+        private void BuildPhone(StackPanel Body)
+        {
+            const string Title = "Phone control";
+
+            StackPanel Rows = Section(Body, Title, "A small remote page for your phone's browser: see which accounts are in a game, launch presets or accounts, close games and press the panic stop. Nothing is installed on the phone, and it never gets cookies, passwords or scripts.");
+
+            CheckBox On = Switch(false);
+            TextBlock State = Row(Rows, "Let paired phones control the app", string.Empty, On);
+
+            ComboBox Reach = new ComboBox { Width = 230 };
+
+            Reach.Items.Add("Home Wi-Fi only");
+            Reach.Items.Add("Anywhere, with Tailscale");
+
+            Row(Rows, "Reach it from", "Anywhere needs the free Tailscale app on this PC and on your phone, signed in to the same account on both. It is a private link between your own devices: no port is opened on your router.", Reach);
+
+            Button Add = new Button { Content = "Add a phone..." };
+            TextBlock AddHint = Row(Rows, "Phones", string.Empty, Add);
+
+            StackPanel List = new StackPanel();
+
+            Rows.Children.Add(List);
+
+            bool Showing = false;
+
+            void Show()
+            {
+                Showing = true;
+
+                bool Wanted = PhoneControl.On, Running = PhoneControl.Running, Anywhere = PhoneControl.Anywhere;
+                string Address = Running ? PhoneControl.Address : null;
+
+                On.IsChecked = Wanted;
+                Reach.SelectedIndex = Anywhere ? 1 : 0;
+
+                State.Text = !Wanted ? "Off. Nothing is listening and it uses no memory." :
+                    PhoneControl.Problem is string Problem ? Problem :
+                    !Running ? "Starting..." :
+                    Address != null ? $"On. Paired phones open {Address}" :
+                    Anywhere ? "On, but Tailscale was not found on this PC. Install it from tailscale.com and sign in." : "On, but this PC is not connected to a home network.";
+                State.Visibility = Visibility.Visible;
+
+                System.Collections.Generic.List<PairedPhone> Phones = PhoneControl.Phones();
+
+                Add.IsEnabled = Running && Address != null && Phones.Count < PhoneControl.MaxPhones;
+                AddHint.Text = Phones.Count == 0 ? "No phone is paired yet." : Phones.Count >= PhoneControl.MaxPhones ? $"{PhoneControl.MaxPhones} phones are paired, which is the most. Remove one to add another." : "Each phone has its own key. Remove a phone here and it is locked out at once.";
+                AddHint.Visibility = Visibility.Visible;
+
+                List.Children.Clear();
+
+                foreach (PairedPhone Each in Phones)
+                {
+                    Button Remove = new Button { Content = "Remove" };
+                    string Id = Each.Id, Name = Each.Name;
+
+                    Remove.Click += (s, e) =>
+                    {
+                        if (MessageBox.Ask($"{Name} will no longer be able to open the remote page until it is paired again.", Title, $"Remove {Name}?", "Remove", "Cancel", MessageBoxIcon.Warning)) PhoneControl.Remove(Id);
+                    };
+
+                    bool First = List.Children.Count == 0;
+
+                    Row(List, Name, $"Paired {Each.Added.ToLocalTime():d}  ·  last used {Each.LastSeen.ToLocalTime():g}", Remove);
+
+                    if (First) List.Children.Insert(0, new Border { Style = Shared("Divider"), Margin = new Thickness(0) }); // Row draws the line above every row but a panel's first
+                }
+
+                Showing = false;
+            }
+
+            On.Click += (s, e) =>
+            {
+                bool Wanted = On.IsChecked == true;
+
+                if (Wanted && !MessageBox.Ask("Windows Firewall may ask whether to let the app through: choose Allow, for private networks.\n\nOnly phones you pair with the QR code get in, each with its own key, over an encrypted connection. A paired phone can launch and close accounts, so pair only phones you trust and remove one here if it is lost.", Title, "Turn on phone control?", "Turn on", "Cancel", MessageBoxIcon.Information))
+                {
+                    On.IsChecked = false;
+                    return;
+                }
+
+                PhoneControl.SetOn(Wanted);
+                Show();
+            };
+
+            Reach.SelectionChanged += (s, e) =>
+            {
+                if (Showing) return;
+
+                PhoneControl.SetAnywhere(Reach.SelectedIndex == 1);
+
+                if (PhoneControl.Phones().Count > 0)
+                    MessageBox.Show("Phones are paired with the address they scanned. Pair your phone again with a new QR code so it uses the new address.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+
+            Add.Click += (s, e) =>
+            {
+                string Added = PhonePairDialog.Ask(Window.GetWindow(this));
+
+                if (Added != null) MessageBox.Show($"{Added} can now open the remote page. Add it to the phone's home screen or bookmarks to find it again.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+
+            PhoneControl.Changed += () => Ui.Post(Show); // the page is built once and kept, so this is subscribed once
+
+            Show();
         }
 
         private void BuildAlerts(StackPanel Body)

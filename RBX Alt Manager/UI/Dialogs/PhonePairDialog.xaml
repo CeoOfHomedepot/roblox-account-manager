@@ -1,0 +1,25 @@
+<Window x:Class="RBX_Alt_Manager.UI.PhonePairDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Add a phone"
+        Width="420" SizeToContent="Height"
+        ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="24,20,24,20">
+        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Scan this with your phone's camera" />
+        <TextBlock x:Name="About" Style="{StaticResource Hint}" Margin="0,2,0,16" TextWrapping="Wrap" />
+
+        <!-- Always black on white with an empty edge, whatever the theme: that is what cameras read -->
+        <Border x:Name="Frame" Background="White" HorizontalAlignment="Center" UseLayoutRounding="True">
+            <Rectangle x:Name="Code" SnapsToDevicePixels="True" AutomationProperties.Name="QR code for pairing a phone" />
+        </Border>
+
+        <TextBlock x:Name="State" AutomationProperties.LiveSetting="Polite" Margin="0,14,0,0" TextWrapping="Wrap" TextAlignment="Center" />
+        <TextBlock Style="{StaticResource Hint}" Margin="0,12,0,0" TextWrapping="Wrap"
+                   Text="Your phone will warn that the connection is not private. That is expected: the app uses its own certificate. Choose Advanced (or Show details), then continue to the page." />
+
+        <DockPanel Margin="0,20,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Right" Content="Close" MinWidth="96" Margin="8,0,0,0" IsCancel="True" />
+            <Button x:Name="Again" DockPanel.Dock="Right" Content="New code" MinWidth="96" Click="Again_Click" Visibility="Collapsed" />
+        </DockPanel>
+    </StackPanel>
+</Window>
