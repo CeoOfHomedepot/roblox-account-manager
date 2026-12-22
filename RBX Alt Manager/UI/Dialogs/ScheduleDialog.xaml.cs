@@ -48,6 +48,7 @@ namespace RBX_Alt_Manager.UI
             return new PresetSchedule
             {
                 On = true,
+                Since = DateTime.Now,
                 Minute = Minute,
                 Days = Days.Children.OfType<ToggleButton>().Where(Each => Each.IsChecked == true).Select(Each => (DayOfWeek)Each.Tag).ToList(),
                 Date = DateTime.SpecifyKind(DateTime.Today.AddMinutes(Minute) > DateTime.Now ? DateTime.Today : DateTime.Today.AddDays(1), DateTimeKind.Unspecified), // a day, not a moment: the same in every time zone
@@ -87,6 +88,7 @@ namespace RBX_Alt_Manager.UI
             if (Dialog.ShowDialog() != true) return;
 
             Preset.Schedule = Dialog.Made;
+            Schedules.Forget(Preset);
             LaunchPresets.Save();
         }
     }

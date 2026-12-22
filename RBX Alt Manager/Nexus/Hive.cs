@@ -1118,6 +1118,8 @@ namespace RBX_Alt_Manager.Nexus
             DateTime Begun = DateTime.UtcNow;
             bool Counted = true;
 
+            Target.LinkedAccount.LaunchedByUserAt = Begun;
+
             while (true)
             {
                 long Place;

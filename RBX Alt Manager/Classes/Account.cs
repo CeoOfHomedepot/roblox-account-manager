@@ -50,6 +50,8 @@ namespace RBX_Alt_Manager
         [JsonIgnore] public DateTime TokenSet;
         /// <summary>When the user last launched this account themself (UTC): a schedule does not close that game.</summary>
         [JsonIgnore] public DateTime LaunchedByUserAt;
+        /// <summary>A schedule closed its game, so Account Control's auto relaunch leaves it closed until something launches it again.</summary>
+        [JsonIgnore] public bool ClosedBySchedule;
         [JsonIgnore] public string CSRFToken;
         /// <summary>The cookie <see cref="CSRFToken"/> was fetched with: a token from before a cookie renewal is not reused.</summary>
         [JsonIgnore] private string TokenCookie;
@@ -705,7 +707,7 @@ namespace RBX_Alt_Manager
             return false;
         }
 
-        public async Task<string> JoinServer(long PlaceID, string JobID = "", bool FollowUser = false, bool JoinVIP = false, bool Internal = false, bool FromQueue = false) // oh god i am not refactoring everything to be async im sorry
+        public async Task<string> JoinServer(long PlaceID, string JobID = "", bool FollowUser = false, bool JoinVIP = false, bool Internal = false, bool FromQueue = false, bool Quiet = false) // oh god i am not refactoring everything to be async im sorry
         {
             if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}";
 
@@ -713,6 +715,7 @@ namespace RBX_Alt_Manager
             // Web API, Account Control, Performance Mode restart) used to cut a running multi-account launch's wait short.
             // FromQueue is passed by the queue itself, never inferred: a click handled while a queued join's dialog is open must not count as queued.
             bool Queued = FromQueue;
+            ClosedBySchedule = false;
             int Turn = Queued ? AccountManager.Instance.CurrentLaunchTurn : -1;
 
             DateTime Asked = DateTime.UtcNow; // Close all Roblox pressed after this means: do not start the game
@@ -852,7 +855,8 @@ namespace RBX_Alt_Manager
 
                     if (Current != null && Current != "AllUsers")
                     {
-                        Ui.Invoke(() =>
+                        if (Quiet) Program.Logger.Warn($"{Username}'s privacy settings may not let it join private servers; nobody is asked during a scheduled launch");
+                        else Ui.Invoke(() =>
                         {
                             if (Utilities.YesNoPrompt("Flam's Account Manager", "Account Manager has detected your account's privacy settings do not allow you to join private servers.", "Would you like to change this setting to Everyone now?"))
                             {
@@ -895,7 +899,7 @@ namespace RBX_Alt_Manager
 
                 if (Channel.Length > 0) Program.Logger.Info($"{Username}: launching on Roblox's \"{Channel}\" channel, the one its installed version came from");
 
-                string StoppedLate = null;
+                string StoppedLate = null, QuietProblem = null;
 
                 await Task.Run(() => // prevents roblox launcher hanging our main process
                 {
@@ -933,6 +937,8 @@ namespace RBX_Alt_Manager
                     }
                     catch (Exception x)
                     {
+                        if (Quiet) { QuietProblem = $"ERROR: {x.Message}"; return; } // nobody may be there to close a message
+
                         Ui.Invoke(() => MessageBox.Show($"ERROR: Failed to launch Roblox! Try re-installing Roblox.\n\n{x.Message}{x.StackTrace}", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error));
                         if (Queued) // a direct join that failed leaves a running launch alone
                         {
@@ -948,7 +954,7 @@ namespace RBX_Alt_Manager
                     return StoppedLate;
                 }
 
-                return "Success";
+                return QuietProblem ?? "Success";
             }
             else
             {

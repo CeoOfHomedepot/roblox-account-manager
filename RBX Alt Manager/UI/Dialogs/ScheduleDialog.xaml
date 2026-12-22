@@ -8,7 +8,7 @@
     <StackPanel Margin="24,20,24,20">
         <TextBlock x:Name="Heading" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
         <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,16"
-                   Text="Launches this preset by itself. The app has to be open and the PC awake at that time." />
+                   Text="Launches this preset by itself. The app has to be open and the PC awake, also to close them again." />
 
         <DockPanel>
             <TextBox x:Name="Time" DockPanel.Dock="Right" Width="110" HorizontalContentAlignment="Right" AutomationProperties.Name="Start at" TextChanged="Changed" />
@@ -19,13 +19,13 @@
         <UniformGrid x:Name="Days" Rows="1" Margin="-2,0" />
 
         <DockPanel Margin="0,16,0,0">
-            <ui:NumberBox x:Name="CloseAfter" DockPanel.Dock="Right" Width="110" Minimum="0" Maximum="1440" Increment="5" AutomationProperties.Name="Close after (minutes)" />
+            <ui:NumberBox x:Name="CloseAfter" DockPanel.Dock="Right" Width="110" Minimum="0" Maximum="1380" Increment="5" AutomationProperties.Name="Close after (minutes)" />
             <TextBlock Text="Close them after (minutes, 0: leave open)" VerticalAlignment="Center" />
         </DockPanel>
 
         <CheckBox x:Name="Restart" Margin="0,14,0,0" Content="Also restart accounts that are already in a game" />
 
-        <TextBlock x:Name="Summary" Style="{StaticResource Hint}" Margin="0,16,0,0" />
+        <TextBlock x:Name="Summary" AutomationProperties.LiveSetting="Polite" Style="{StaticResource Hint}" Margin="0,16,0,0" />
 
         <DockPanel Margin="0,20,0,0" LastChildFill="False">
             <Button x:Name="Off" DockPanel.Dock="Left" Content="Turn off" MinWidth="96" Click="Off_Click" />

@@ -1,3 +1,4 @@
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -25,6 +26,9 @@ namespace RBX_Alt_Manager.Classes
 
         /// <summary>Also starts accounts that are in a game already. Otherwise they are left alone.</summary>
         public bool Restart;
+
+        /// <summary>When it was set up (the PC's clock). A time before that is not one it missed.</summary>
+        [JsonIgnore] public DateTime Since = DateTime.MinValue;
     }
 
     /// <summary>
@@ -36,9 +40,9 @@ namespace RBX_Alt_Manager.Classes
     /// </summary>
     internal static class Schedules
     {
-        public const int MaxCloseAfter = 24 * 60;
+        public const int MaxCloseAfter = 23 * 60; // less than a day: a daily schedule must have closed its games before it starts them again
 
-        private static readonly TimeSpan Grace = TimeSpan.FromMinutes(5), LongestLook = TimeSpan.FromMinutes(1), LongestWait = TimeSpan.FromMinutes(30);
+        private static readonly TimeSpan Grace = TimeSpan.FromMinutes(5), LongestLook = TimeSpan.FromMinutes(1), LongestWait = TimeSpan.FromMinutes(30), JustLaunched = TimeSpan.FromMinutes(2);
 
         private static readonly object Sync = new object(); // the fields below
         private static Timer Ticker;
@@ -52,11 +56,11 @@ namespace RBX_Alt_Manager.Classes
         {
             public DateTime At, StartedAt; // UTC
             public List<Account> Accounts;
-            public string Name;
+            public LaunchPreset Preset;
         }
 
         // Replaced by the tests, so nothing is launched or closed there
-        internal static Func<LaunchPreset, PresetSchedule, List<Account>, Task> StartNow = Launch;
+        internal static Func<LaunchPreset, List<Account>, DateTime, Task<List<Account>>> StartNow = Launch; // gives the accounts it started, or null when another launch was running
         internal static Action<List<Account>, DateTime> CloseNow = Close;
 
         /// <summary>The main window is open. Reads the presets, so not on the interface thread.</summary>
@@ -86,7 +90,11 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        private static void Look() => Look(DateTime.Now, DateTime.UtcNow);
+        private static void Look()
+        {
+            TimeZoneInfo.ClearCachedData(); // the PC may be in another time zone than when the app was started
+            Look(DateTime.Now, DateTime.UtcNow);
+        }
 
         /// <summary>Starts and closes what is due, and sets the timer for the next look. Any thread.</summary>
         internal static void Look(DateTime Now, DateTime Utc)
@@ -116,7 +124,7 @@ namespace RBX_Alt_Manager.Classes
 
                         if (When?.On != true) continue;
 
-                        if (LatestAt(When, Now) is DateTime At && At > LookedAt && (!Ran.TryGetValue(Preset, out DateTime Last) || Last < At || Last > Now.AddDays(1)))
+                        if (LatestAt(When, Now) is DateTime At && At > LookedAt && At > When.Since && (!Ran.TryGetValue(Preset, out DateTime Last) || Last < At || Last > Now.AddDays(1)))
                         {
                             Ran[Preset] = At;
 
@@ -125,14 +133,17 @@ namespace RBX_Alt_Manager.Classes
                         }
 
                         // A one-time schedule is over once its time has passed, also when the app was closed at the time
-                        if (When.Days.Count == 0 && When.Date.Date.AddMinutes(When.Minute) <= Now)
+                        if (When.Days.Count == 0 && On(When.Date, When) <= Now)
                         {
-                            Preset.Schedule = new PresetSchedule { Minute = When.Minute, Date = When.Date, CloseAfter = When.CloseAfter, Restart = When.Restart };
-                            Finished = true;
+                            PresetSchedule Over = new PresetSchedule { Minute = When.Minute, Date = When.Date, CloseAfter = When.CloseAfter, Restart = When.Restart };
+
+                            Finished |= Interlocked.CompareExchange(ref Preset.Schedule, Over, When) == When; // unless the user just set another
                         }
                     }
 
                     foreach (LaunchPreset Gone in Ran.Keys.Except(All).ToList()) Ran.Remove(Gone);
+
+                    ToClose.RemoveAll(Each => !All.Contains(Each.Preset)); // the preset was removed
 
                     LookedAt = Now;
                     Close = ToClose.Where(Each => Each.At <= Utc).ToList();
@@ -152,17 +163,22 @@ namespace RBX_Alt_Manager.Classes
                 }
             }
 
-            foreach ((LaunchPreset Preset, PresetSchedule When) in Due) _ = Task.Run(() => Run(Preset, When));
+            if (Due.Count > 0 || Close?.Count > 0) _ = Task.Run(() => CloseThenStart(Close, Due));
+        }
 
+        // Closing first: a start leaves accounts alone that are still in a game
+        private static void CloseThenStart(List<Closing> Close, List<(LaunchPreset, PresetSchedule)> Due)
+        {
             if (Close != null)
                 foreach (Closing Each in Close)
-                    _ = Task.Run(() =>
-                    {
-                        Program.Logger.Info($"Schedule: closing the accounts of \"{Each.Name}\"");
+                {
+                    Program.Logger.Info($"Schedule: closing the accounts of \"{Each.Preset.Name}\"");
 
-                        try { CloseNow(Each.Accounts, Each.StartedAt); }
-                        catch (Exception x) { Program.Logger.Error($"Schedule: closing \"{Each.Name}\" failed: {x}"); }
-                    });
+                    try { CloseNow(Each.Accounts, Each.StartedAt); }
+                    catch (Exception x) { Program.Logger.Error($"Schedule: closing \"{Each.Preset.Name}\" failed: {x}"); }
+                }
+
+            foreach ((LaunchPreset Preset, PresetSchedule When) in Due) _ = Run(Preset, When);
         }
 
         private static void SetTimer(DateTime Now, DateTime Utc) // under Sync
@@ -256,6 +272,20 @@ namespace RBX_Alt_Manager.Classes
 
         #region Running one
 
+        /// <summary>The user turned a schedule off or changed it: what its last start was going to close stays open.</summary>
+        public static void Forget(LaunchPreset Preset)
+        {
+            lock (Sync) ToClose.RemoveAll(Each => Each.Preset == Preset);
+        }
+
+        // Not removed, turned off or changed since it was due. A one-time schedule is turned off here as it starts, which is not the user's doing.
+        private static bool StillWanted(LaunchPreset Preset, PresetSchedule When)
+        {
+            PresetSchedule Now = Preset.Schedule;
+
+            return LaunchPresets.Snapshot().Contains(Preset) && (Now == When || (When.Days.Count == 0 && Now != null && !Now.On && Now.Date == When.Date && Now.Minute == When.Minute));
+        }
+
         private static async Task Run(LaunchPreset Preset, PresetSchedule When)
         {
             DateTime Asked = DateTime.UtcNow;
@@ -264,54 +294,72 @@ namespace RBX_Alt_Manager.Classes
 
             try
             {
-                // Nor does it end one the user started
-                while (AccountManager.Progress.Active && !Program.Closed && DateTime.UtcNow - Asked < LongestWait) await Task.Delay(1000);
+                List<Account> Started = null, Accounts;
 
-                string Problem = Program.Closed || Stopped ? "the app is closing" : AccountManager.Progress.Active ? "another launch was still running" : AccountManager.WhyStopped(Asked) != null ? "every Roblox was closed or the panic stop is still on" : null;
-
-                List<Account> Accounts = LaunchPresets.AccountsOf(Preset, out int Missing);
-
-                if (Problem == null && Accounts.Count == 0) Problem = "none of its accounts are in the list any more";
-
-                if (Problem != null)
+                while (true)
                 {
-                    Program.Logger.Warn($"Schedule: \"{Preset.Name}\" was not started: {Problem}");
-                    return;
-                }
+                    // Nor does it end one the user started, and one that ended just now gets the usual gap
+                    while (AccountManager.Progress.Active && !Program.Closed && DateTime.UtcNow - Asked < LongestWait) await Task.Delay(1000);
 
-                if (!When.Restart)
-                {
-                    HashSet<string> Open = OpenTrackers();
+                    await AccountManager.WaitForLaunchDelay();
 
-                    Accounts.RemoveAll(Each => !string.IsNullOrEmpty(Each.BrowserTrackerID) && Open.Contains(Each.BrowserTrackerID));
+                    string Problem = Program.Closed || Stopped ? "the app is closing" : AccountManager.WhyStopped(Asked) != null ? "every Roblox was closed or the panic stop is still on" :
+                        DateTime.UtcNow - Asked >= LongestWait ? "another launch was still running" : !StillWanted(Preset, When) ? "it was turned off or changed" : null;
 
-                    if (Accounts.Count == 0)
+                    Accounts = LaunchPresets.AccountsOf(Preset, out int Missing);
+
+                    if (Problem == null && Accounts.Count == 0) Problem = "none of its accounts are in the list any more";
+
+                    if (Problem != null)
                     {
-                        Program.Logger.Info($"Schedule: every account of \"{Preset.Name}\" is in a game already");
+                        Program.Logger.Warn($"Schedule: \"{Preset.Name}\" was not started: {Problem}");
                         return;
                     }
-                }
 
-                Program.Logger.Info($"Schedule: starting \"{Preset.Name}\" with {Accounts.Count} account(s)" + (Missing > 0 ? $"; {Missing} of its accounts are no longer in the list" : string.Empty));
+                    if (!When.Restart)
+                    {
+                        HashSet<string> Open = OpenTrackers();
 
-                DateTime Begun = DateTime.UtcNow;
+                        // One the user launched a moment ago may not have its game open yet
+                        Accounts.RemoveAll(Each => (!string.IsNullOrEmpty(Each.BrowserTrackerID) && Open.Contains(Each.BrowserTrackerID)) || DateTime.UtcNow - Each.LaunchedByUserAt < JustLaunched);
 
-                await StartNow(Preset, When, Accounts);
-
-                if (When.CloseAfter > 0)
-                    lock (Sync)
-                        if (!Stopped)
+                        if (Accounts.Count == 0)
                         {
-                            ToClose.Add(new Closing { At = DateTime.UtcNow.AddMinutes(When.CloseAfter), StartedAt = Begun, Accounts = Accounts, Name = Preset.Name });
+                            Program.Logger.Info($"Schedule: every account of \"{Preset.Name}\" is in a game already");
+                            return;
+                        }
+                    }
+
+                    Program.Logger.Info($"Schedule: starting \"{Preset.Name}\" with {Accounts.Count} account(s)" + (Missing > 0 ? $"; {Missing} of its accounts are no longer in the list" : string.Empty));
+
+                    DateTime Begun = DateTime.UtcNow;
+
+                    Started = await StartNow(Preset, Accounts, Asked);
+
+                    if (Started == null) { await Task.Delay(1000); continue; } // a launch of the user's got in first
+
+                    lock (Sync)
+                    {
+                        // These games are this start's now: an earlier one does not close them
+                        foreach (Closing Each in ToClose) Each.Accounts.RemoveAll(Started.Contains);
+                        ToClose.RemoveAll(Each => Each.Accounts.Count == 0);
+
+                        if (When.CloseAfter > 0 && Started.Count > 0 && !Stopped && StillWanted(Preset, When))
+                        {
+                            ToClose.Add(new Closing { At = DateTime.UtcNow.AddMinutes(When.CloseAfter), StartedAt = Begun, Accounts = Started, Preset = Preset });
                             SetTimer(DateTime.Now, DateTime.UtcNow);
                         }
+                    }
+
+                    return;
+                }
             }
             catch (Exception x) { Program.Logger.Error($"Schedule: \"{Preset.Name}\" failed: {x}"); }
             finally { OneAtATime.Release(); }
         }
 
-        private static Task Launch(LaunchPreset Preset, PresetSchedule When, List<Account> Accounts) =>
-            AccountManager.Instance.LaunchScheduled(Accounts, Preset.PlaceId, Preset.JobId, string.IsNullOrEmpty(Preset.PlaceName) ? null : Preset.PlaceName);
+        private static Task<List<Account>> Launch(LaunchPreset Preset, List<Account> Accounts, DateTime Asked) =>
+            AccountManager.Instance.LaunchScheduled(Accounts, Preset.PlaceId, Preset.JobId, string.IsNullOrEmpty(Preset.PlaceName) ? null : Preset.PlaceName, Asked);
 
         private static HashSet<string> OpenTrackers()
         {
@@ -329,26 +377,34 @@ namespace RBX_Alt_Manager.Classes
             Dictionary<string, Account> Wanted = new Dictionary<string, Account>();
 
             foreach (Account Each in Accounts)
-                if (!string.IsNullOrEmpty(Each.BrowserTrackerID) && Each.LaunchedByUserAt < StartedAt) Wanted[Each.BrowserTrackerID] = Each;
+                if (!string.IsNullOrEmpty(Each.BrowserTrackerID) && Each.LaunchedByUserAt < StartedAt)
+                {
+                    Each.ClosedBySchedule = true;
+                    Wanted[Each.BrowserTrackerID] = Each;
+                }
 
-            List<Process> Found = new List<Process>();
+            List<(Process Game, Account Owner)> Found = new List<(Process, Account)>();
 
             foreach (Process Each in RobloxClients.Shared())
-                if (RobloxBackground.TrackerOf(Each.Id, RobloxClients.CommandLineOf(Each)) is string Tracker && Wanted.ContainsKey(Tracker)) Found.Add(Each);
+                if (RobloxBackground.TrackerOf(Each.Id, RobloxClients.CommandLineOf(Each)) is string Tracker && Wanted.TryGetValue(Tracker, out Account Owner)) Found.Add((Each, Owner));
                 else Each.Dispose();
 
             try
             {
-                foreach (Process Each in Found) // asked first, so Roblox leaves its server properly
-                    try { Each.CloseMainWindow(); } catch (InvalidOperationException) { }
+                foreach ((Process Game, Account Owner) in Found) // asked first, so Roblox leaves its server properly
+                {
+                    ClientAlerts.ClosedByManager(Owner, "is being closed: its schedule has ended");
+
+                    try { Game.CloseMainWindow(); } catch (InvalidOperationException) { }
+                }
 
                 if (Found.Count > 0) Thread.Sleep(1000);
 
-                foreach (Process Each in Found)
-                    try { if (!Each.HasExited) RobloxBackground.CloseClient(Each); }
+                foreach ((Process Game, _) in Found)
+                    try { if (!Game.HasExited) RobloxBackground.CloseClient(Game); }
                     catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
             }
-            finally { foreach (Process Each in Found) Each.Dispose(); }
+            finally { foreach ((Process Game, _) in Found) Game.Dispose(); }
         }
 
         #endregion

@@ -622,7 +622,7 @@ namespace RBX_Alt_Manager.Nexus
                 foreach (ControlledAccount account in Snapshot)
                 {
                     if (!Running) break;
-                    if (!account.AutoRelaunch) continue;
+                    if (!account.AutoRelaunch || account.LinkedAccount.ClosedBySchedule) continue;
 
                     // An account another account holds is that account's to launch, and a shared one is launched when it is
                     // asked for: relaunching either here would fight its owner, or undo closing it when it was freed.

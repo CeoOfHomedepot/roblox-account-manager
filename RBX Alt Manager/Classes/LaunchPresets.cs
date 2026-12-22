@@ -112,7 +112,10 @@ namespace RBX_Alt_Manager.Classes
                     }
 
                     if (Current.Count > 0 || File.Exists(FileName))
-                        File.WriteAllText(FileName, JsonConvert.SerializeObject(Current, Formatting.Indented));
+                    {
+                        File.WriteAllText(FileName + ".tmp", JsonConvert.SerializeObject(Current, Formatting.Indented));
+                        File.Move(FileName + ".tmp", FileName, true); // never a half-written list
+                    }
                 }
             }
             catch (Exception x) { Program.Logger.Error($"Failed to save the launch presets: {x.Message}"); }
@@ -136,7 +139,7 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public static List<Account> AccountsOf(LaunchPreset Preset, out int Missing)
         {
-            Account[] All = AccountManager.AccountsList.ToArray();
+            Account[] All = AccountManager.AccountsSnapshot(); // also asked from the schedules' thread
             List<Account> Found = new List<Account>();
 
             Missing = 0;
