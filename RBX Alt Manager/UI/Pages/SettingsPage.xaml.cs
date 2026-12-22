@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -131,6 +132,8 @@ namespace RBX_Alt_Manager.UI
             Import.Click += async (s, e) => await LegacyImport.Run();
             Row(Accounts, "Transfer from the original Roblox Account Manager", "Copies every account with its cookie, so they are signed in straight away, along with aliases, descriptions, groups and saved passwords.", Import);
 
+            BuildBackups(Section(Body, "Backup", "One file with your accounts, settings, themes and scripts that only opens with a password you choose, on this PC or another."));
+
             StackPanel App = Section(Body, "This app");
 
             CheckBox Startup = Switch(StartsWithWindows());
@@ -166,6 +169,146 @@ namespace RBX_Alt_Manager.UI
             Toggle(App, "Low-memory browser windows", "Browser windows run without GPU acceleration, which uses roughly 20% less memory. Takes effect the next time the app starts.", General, "BrowserLowMemory");
 
             BuildUpdates(Section(Body, "Updates"));
+        }
+
+        private void BuildBackups(StackPanel Rows)
+        {
+            const string Caption = "Backup", Filter = "Backup (*.fambackup)|*.fambackup";
+            Button Save = new Button { Content = "Back up..." }, Load = new Button { Content = "Restore..." };
+
+            // Twice, because there is no way back from a mistyped one
+            string NewPassword()
+            {
+                while (true)
+                {
+                    string First = InputDialog.Ask($"Choose a password for the backup, at least {Backups.MinPassword} characters.\n\nWithout it nobody can open the backup, not even you. The file holds your accounts' sign-ins, so use one that is hard to guess.", Caption, Kind: InputKind.Password, AcceptLabel: "Next");
+
+                    if (First == null) return null;
+
+                    if (First.Length < Backups.MinPassword) { MessageBox.Show($"Use at least {Backups.MinPassword} characters.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); continue; }
+
+                    string Second = InputDialog.Ask("Type the password again.", Caption, Kind: InputKind.Password);
+
+                    if (Second == null) return null;
+                    if (Second == First) return First;
+
+                    MessageBox.Show("The two passwords are not the same.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+
+            Save.Click += async (s, e) =>
+            {
+                string Password = NewPassword();
+
+                if (Password == null) return;
+
+                SaveFileDialog Picker = new SaveFileDialog { Title = "Save the backup", Filter = Filter, FileName = $"Account backup {DateTime.Now:yyyy-MM-dd}{Backups.Extension}" };
+
+                if (Picker.ShowDialog(Window.GetWindow(this)) != true) return;
+
+                Save.IsEnabled = Load.IsEnabled = false;
+
+                try
+                {
+                    ThemeStore.Flush();
+
+                    var (Accounts, LeftOut) = await Task.Run(() => Backups.Create(Picker.FileName, Password));
+
+                    MessageBox.Show($"Backed up {Accounts} account{(Accounts == 1 ? "" : "s")} and your settings." + (LeftOut > 0 ? $"\n\n{LeftOut} file{(LeftOut == 1 ? " was" : "s were")} left out (too large or in use), for example a theme's picture." : "") +
+                        "\n\nRoblox renews sign-ins now and then, so accounts from an old backup may have to sign in again. Keep a copy somewhere other than this PC.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception x) { Failed("The backup could not be saved.", x); }
+                finally { Save.IsEnabled = Load.IsEnabled = true; }
+            };
+
+            Load.Click += async (s, e) =>
+            {
+                OpenFileDialog Picker = new OpenFileDialog { Title = "Choose a backup", Filter = Filter + "|All files (*.*)|*.*" };
+
+                if (Picker.ShowDialog(Window.GetWindow(this)) != true) return;
+
+                Save.IsEnabled = Load.IsEnabled = false;
+
+                try
+                {
+                    Backups.Opened Found = null;
+
+                    while (Found == null)
+                    {
+                        string Password = InputDialog.Ask("The password of this backup:", Caption, Kind: InputKind.Password, AcceptLabel: "Open");
+
+                        if (Password == null) return;
+
+                        try { Found = await Task.Run(() => Backups.Open(Picker.FileName, Password)); }
+                        catch (System.Security.Cryptography.CryptographicException) { MessageBox.Show("That password does not open this backup. If you are sure it is right, the file is damaged.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                    }
+
+                    using (Found)
+                    {
+                        int Count = Found.Accounts.Count;
+
+                        if (!MessageBox.Ask("Missing accounts are added, and accounts that are signed out here are signed in again. Nothing you have is replaced.\n\nOnly restore a backup you made yourself.", Caption, $"This backup has {Count} account{(Count == 1 ? "" : "s")}", "Restore", "Cancel")) return;
+
+                        bool Files = Found.Files.Count > 0 && MessageBox.Ask("They replace the ones you have now, the next time the app starts. Settings of the local web server stay as they are.", Caption, "Also bring back the settings, themes and scripts?", "Bring them back", "Accounts only") && await Task.Run(() => Backups.RestoreFilesNextStart(Found)) > 0;
+                        var (Added, SignedIn) = Backups.RestoreAccounts(Found);
+
+                        MessageBox.Show($"Added {Added} account{(Added == 1 ? "" : "s")}" + (SignedIn > 0 ? $" and signed in {SignedIn} you already had" : "") + "." + (Files ? "\n\nClose the app and open it again to get your settings, themes and scripts back." : ""), Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                }
+                catch (Exception x) { Failed("The backup could not be restored.", x); }
+                finally { Save.IsEnabled = Load.IsEnabled = true; }
+            };
+
+            void Failed(string What, Exception x)
+            {
+                Program.Logger.Error($"{What} {x}");
+                MessageBox.Show($"{What}\n\n{x.Message}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+            StackPanel Both = new StackPanel { Orientation = Orientation.Horizontal };
+
+            Load.Margin = new Thickness(8, 0, 0, 0);
+            Both.Children.Add(Save);
+            Both.Children.Add(Load);
+            Row(Rows, "Back up or restore", "Restoring adds missing accounts and never replaces one that is signed in.", Both);
+
+            ComboBox Every = new ComboBox { Width = 130, ItemsSource = new[] { "Off", "Every day", "Every week" }, SelectedIndex = (int)Backups.Every };
+            TextBlock State = Row(Rows, "Automatic backups", Backups.Status, Every);
+            bool Setting = false;
+
+            void Show()
+            {
+                Setting = true;
+                Every.SelectedIndex = (int)Backups.Every;
+                State.Text = Backups.Status;
+                Setting = false;
+            }
+
+            Every.SelectionChanged += async (s, e) =>
+            {
+                if (Setting) return;
+
+                Backups.Pace Pace = (Backups.Pace)Math.Max(0, Every.SelectedIndex);
+
+                if (Pace == Backups.Pace.Off || Backups.IsSetUp) { Backups.SetPace(Pace); return; }
+
+                Every.IsEnabled = false;
+
+                try
+                {
+                    string Password = NewPassword();
+
+                    if (Password == null) return;
+
+                    OpenFolderDialog Picker = new OpenFolderDialog { Title = "Where to keep the automatic backups (another drive is safest)" };
+
+                    if (Picker.ShowDialog(Window.GetWindow(this)) == true) await Task.Run(() => Backups.TurnOn(Pace, Picker.FolderName, Password));
+                }
+                catch (Exception x) { Failed("Automatic backups could not be turned on.", x); }
+                finally { Every.IsEnabled = true; Show(); }
+            };
+
+            Backups.Changed += () => Ui.Post(Show); // the page is built once and kept
         }
 
         private void BuildUpdates(StackPanel Updates)

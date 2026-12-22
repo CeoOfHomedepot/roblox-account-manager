@@ -366,6 +366,8 @@ namespace RBX_Alt_Manager
             ClientMonitor.Start();
             _ = Task.Run(ClientAlerts.LoadSetting); // off the interface's thread: it decrypts the webhook
 
+            Backups.LoadSetting();
+
             if (AccountControl.Get<bool>("StartOnLaunch"))
                 NexusServer.Start();
 
@@ -387,6 +389,7 @@ namespace RBX_Alt_Manager
 
             Hotkeys.Stop();
             ClientMonitor.Stop();
+            Backups.Stop();
             ClientAlerts.Stop();
             AntiAfk.Stop(); // first, so a window in the middle of a key press is put back
             PerformanceManager.Shutdown();

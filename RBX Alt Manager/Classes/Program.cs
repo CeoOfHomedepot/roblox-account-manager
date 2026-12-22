@@ -78,6 +78,8 @@ namespace RBX_Alt_Manager
 
             try { RunningFromTemp = BaseDirectory.StartsWith(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase); } catch { }
 
+            string Restored = Backups.ApplyPending(); // before anything reads the files it replaces
+
             AccountManager.LoadSettings();
 
             // Drawing on the CPU instead of the graphics card saves roughly 25 MB, and this interface is mostly still.
@@ -109,7 +111,7 @@ namespace RBX_Alt_Manager
 
             LiveLog.Attach(); // the Logs page
 
-            try { Logger.Info($"Flam's Account Manager {Updater.CurrentVersion} started"); } catch { }
+            try { Logger.Info($"Flam's Account Manager {Updater.CurrentVersion} started"); if (Restored != null) Logger.Info(Restored); } catch { }
 
 #if !DEBUG
             bool OnlyInstance;

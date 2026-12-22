@@ -63,18 +63,8 @@ namespace RBX_Alt_Manager.Classes
             if (Saved == null) return;
 
             string Stored = Saved.Get(WebhookKey);
-            Uri Address = null;
+            Uri Address = ReadStored(Stored);
             string Trouble = null;
-
-            if (!string.IsNullOrEmpty(Stored))
-                try
-                {
-                    byte[] Plain = ProtectedData.Unprotect(Convert.FromHexString(Stored), Entropy, DataProtectionScope.CurrentUser);
-
-                    Address = ParseWebhook(Encoding.UTF8.GetString(Plain));
-                    CryptographicOperations.ZeroMemory(Plain);
-                }
-                catch (Exception x) when (x is CryptographicException || x is FormatException) { }
 
             if (!string.IsNullOrEmpty(Stored) && Address == null) Trouble = "The saved webhook can't be read on this PC or Windows account. Set it again.";
 
@@ -99,6 +89,24 @@ namespace RBX_Alt_Manager.Classes
             RaiseStatus();
         }
 
+        /// <summary>The webhook in a saved setting, or null when there is none or it can't be read on this PC or Windows account.</summary>
+        internal static Uri ReadStored(string Stored)
+        {
+            if (string.IsNullOrEmpty(Stored)) return null;
+
+            try
+            {
+                byte[] Plain = ProtectedData.Unprotect(Convert.FromHexString(Stored), Entropy, DataProtectionScope.CurrentUser);
+
+                try { return ParseWebhook(Encoding.UTF8.GetString(Plain)); }
+                finally { CryptographicOperations.ZeroMemory(Plain); }
+            }
+            catch (Exception x) when (x is CryptographicException || x is FormatException) { return null; }
+        }
+
+        /// <summary>How a webhook is saved. Hex: "=" and "#" mean something in an ini file.</summary>
+        internal static string Protect(Uri Address) => Convert.ToHexString(ProtectedData.Protect(Encoding.UTF8.GetBytes(Address.AbsoluteUri), Entropy, DataProtectionScope.CurrentUser));
+
         /// <summary>Saves a webhook, or removes it when the text is empty. False (and nothing changed) when it is not a Discord webhook address.</summary>
         public static bool SetWebhook(string Text)
         {
@@ -110,7 +118,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Address == null) return false;
 
-                Stored = Convert.ToHexString(ProtectedData.Protect(Encoding.UTF8.GetBytes(Address.AbsoluteUri), Entropy, DataProtectionScope.CurrentUser)); // hex: "=" and "#" mean something in an ini file
+                Stored = Protect(Address);
             }
 
             lock (Sync) Problem = null;
