@@ -50,6 +50,8 @@ namespace RBX_Alt_Manager
         [JsonIgnore] public DateTime TokenSet;
         /// <summary>When the user last launched this account themself (UTC): a schedule does not close that game.</summary>
         [JsonIgnore] public DateTime LaunchedByUserAt;
+        /// <summary>When a schedule last launched it (UTC): an earlier schedule does not close that game.</summary>
+        [JsonIgnore] public DateTime LaunchedByScheduleAt;
         /// <summary>A schedule closed its game, so Account Control's auto relaunch leaves it closed until something launches it again.</summary>
         [JsonIgnore] public bool ClosedBySchedule;
         [JsonIgnore] public string CSRFToken;

@@ -536,7 +536,7 @@ namespace RBX_Alt_Manager.Classes
 
         #region The update log
 
-        private static readonly string LogCachePath = Path.Combine(Program.DataFolder, "UpdateLog.json");
+        private static string LogCachePath => Path.Combine(Program.DataFolder, "UpdateLog.json");
         private static readonly SemaphoreSlim LogLock = new SemaphoreSlim(1, 1);
 
         private static List<ReleaseInfo> LogReleases;

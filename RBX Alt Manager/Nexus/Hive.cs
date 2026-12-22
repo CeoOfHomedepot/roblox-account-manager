@@ -504,7 +504,7 @@ namespace RBX_Alt_Manager.Nexus
 
             try
             {
-                int Pause = AccountManager.General.Exists("AccountJoinDelay") ? Math.Max(0, Math.Min(30, AccountManager.General.Get<int>("AccountJoinDelay"))) : 8;
+                int Pause = Math.Max(0, Math.Min(30, AccountManager.General.Get("AccountJoinDelay", 8)));
                 TimeSpan Wait = LastLaunch.AddSeconds(Pause) - DateTime.Now;
 
                 if (Wait > TimeSpan.Zero && Wait.TotalSeconds <= 30) await Task.Delay(Wait);

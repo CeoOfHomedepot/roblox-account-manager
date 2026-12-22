@@ -97,6 +97,16 @@ namespace RBX_Alt_Manager
             return default(T);
         }
 
+        /// <summary>A value, or the fallback when it is not there or can't be read as one.</summary>
+        public T Get<T>(string name, T fallback) where T : struct
+        {
+            if (_properties.ContainsKey(name))
+                try { return (T)Convert.ChangeType(_properties[name].Value, typeof(T), CultureInfo.InvariantCulture); }
+                catch (Exception x) when (x is FormatException || x is OverflowException || x is InvalidCastException) { }
+
+            return fallback;
+        }
+
         /// <summary>
         /// Set a property value.
         /// </summary>

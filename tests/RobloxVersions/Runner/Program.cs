@@ -94,7 +94,7 @@ internal static class Runner
         Junction(Path.Combine(Root, Linked)); Junction(Path.Combine(OldFolder, "inside"));
         Check("the junctions are there", File.Exists(Path.Combine(Root, Linked, "keep.txt")) && File.Exists(Path.Combine(OldFolder, "inside", "keep.txt")));
         SetCommand("roblox-player", $"\"{Path.Combine(NewFolder, "RobloxPlayerBeta.exe")}\" %1");
-        SetCommand("roblox", $"\"{Path.Combine(Root, "version-gone", "RobloxPlayerBeta.exe")}\" %1");
+        SetCommand("roblox", $"\"{Path.Combine(Root, "version-00000000000000ff", "RobloxPlayerBeta.exe")}\" %1");
 
         List<object> Found = Listed();
         Check("only the player's own folders: " + string.Join(",", Found.Select(Each => Of<string>(Each, "Name"))), Found.Count == 2);
@@ -121,9 +121,19 @@ internal static class Runner
         Check("another launcher keeps its link", Refused(() => Call("Use", Old))?.StartsWith("Bloxstrap") == true && Command("roblox-player").Contains("Bloxstrap") && Of<string>(Call("Look"), "OtherLauncher") == "Bloxstrap");
         SetCommand("roblox-player", $"\"{Path.Combine(NewFolder, "RobloxPlayerBeta.exe")}\" %1");
 
+        // The older kind of link still opens it
+        SetCommand("roblox", $"\"{Path.Combine(OldFolder, "RobloxPlayerBeta.exe")}\" %1");
+        SetCommand("roblox-player", "\"C:\\x\\Bloxstrap.exe\" -player \"%1\"");
+        Check("kept while a link opens it and there is no other version to point it at", Refused(() => Call("Delete", Old)) != null && Directory.Exists(OldFolder));
+        SetCommand("roblox-player", $"\"{Path.Combine(OldFolder, "RobloxPlayerLauncher.exe")}\" %1");
+        Check("used through Roblox's older launcher counts as used", Refused(() => Call("Delete", Old)) != null && Of<string>(Call("Look"), "OtherLauncher") == null && Of<bool>(Listed().Single(Each => Of<string>(Each, "Name") == Old), "Used"));
+        SetCommand("roblox-player", $"\"{Path.Combine(NewFolder, "RobloxPlayerBeta.exe")}\" %1");
+
+        Directory.CreateDirectory(Path.Combine(Root, ".deleting-" + Old)); // a deletion that was cut off before
         new FileInfo(Path.Combine(OldFolder, "content", "x.bin")).IsReadOnly = true;
         Call("Delete", Old);
-        Check("deleted, also with a read-only file", !Directory.Exists(OldFolder) && Listed().Count == 1 && Directory.GetDirectories(Root).Length == 3);
+        Check("deleted, also with a read-only file", !Directory.Exists(OldFolder) && Listed().Count == 1 && Directory.GetDirectories(Root).Length == 4);
+        Check("the older link moved to the version in use", Command("roblox") == Command("roblox-player"));
         Check("a link inside it is not followed", File.ReadAllText(Path.Combine(Outside, "keep.txt")) == "keep");
 
         string Unfinished = Path.Combine(Root, ".install-version-c5aecda2245e4fae-cdf4700a-e575-4c90-82f3-fe474cc587c2"), Cut = Path.Combine(Root, ".deleting-" + Old), Busy = Path.Combine(Root, ".install-version-c5aecda2245e4fae-cdf4700a-e575-4c90-82f3-fe474cc587c3");
@@ -134,6 +144,7 @@ internal static class Runner
         Check("only those are deleted", !Directory.Exists(Unfinished) && !Directory.Exists(Cut) && Directory.Exists(Busy) && Directory.Exists(NewFolder) && Directory.Exists(StudioFolder));
 
         Check("the newest version is read", (Version)Call("ReadLatest", "{\"version\":\"0.751.0.7511602\",\"clientVersionUpload\":\"version-c1f9d027352b4852\"}") == new Version(0, 751, 0, 7511602));
+        Check("a test channel's own number is left out", (Version)Call("ReadLatest", "{\"version\":\"0.751.234.7511602\"}") == new Version(0, 751, 0, 7511602));
         foreach (string Bad in new[] { "", "[]", "{}", "<html>", "{\"version\":{}}", "{\"version\":\"x\"}" }) Check("a strange answer: " + Bad, Call("ReadLatest", Bad) == null);
 
         // What launches do is only read here

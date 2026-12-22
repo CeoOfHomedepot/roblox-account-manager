@@ -60,7 +60,7 @@ namespace RBX_Alt_Manager.Classes
             string CustomFN = AccountManager.General.Exists("CustomClientSettings") ? AccountManager.General.Get<string>("CustomClientSettings") : string.Empty;
             bool UsesCustomFile = !string.IsNullOrEmpty(CustomFN) && File.Exists(CustomFN);
 
-            int? Unlock = !UsesCustomFile && AccountManager.General.Get<bool>("UnlockFPS") ? (AccountManager.General.Exists("MaxFPSValue") ? AccountManager.General.Get<int>("MaxFPSValue") : 240) : (int?)null;
+            int? Unlock = !UsesCustomFile && AccountManager.General.Get<bool>("UnlockFPS") ? Math.Max(5, AccountManager.General.Get("MaxFPSValue", 240)) : (int?)null;
             int? Wanted = PerformanceCap ?? Unlock;
             bool Written = Store?.FpsFlagWritten == true || AccountManager.General.Get<bool>(UnlockWrittenKey);
 
@@ -121,6 +121,45 @@ namespace RBX_Alt_Manager.Classes
                 SetUnlockWritten(false); // the store keeps track from now on
             }
             else SetUnlockWritten(Wanted != null); // no store to keep the player's value in: at least remember the flag is ours
+        }
+
+        /// <summary>
+        /// Puts the player's own values back in the version launches use now, before another version is chosen: what the app
+        /// wrote is only recorded once, not for each version.
+        /// </summary>
+        public static void TakeOutOwnFlags(PerformanceStore Store)
+        {
+            string CustomFN = AccountManager.General?.Get("CustomClientSettings");
+
+            if (AccountManager.General == null || (!string.IsNullOrEmpty(CustomFN) && File.Exists(CustomFN))) return; // copied in anew for every launch
+
+            string SettingsFN = FindVersionFolder() is DirectoryInfo Folder ? Path.Combine(Folder.FullName, "ClientSettings", "ClientAppSettings.json") : null;
+
+            if (SettingsFN == null || !File.Exists(SettingsFN) || !File.ReadAllText(SettingsFN).TryParseJson(out JObject Settings)) return;
+
+            lock ((object)Store ?? NoStore)
+            {
+                bool Fps = Store?.FpsFlagWritten == true || AccountManager.General.Get<bool>(UnlockWrittenKey);
+
+                if (!Fps && !(Store?.FlagsWritten.Count > 0)) return;
+
+                if (Fps)
+                {
+                    if (Store != null && Store.PlayerFlags.TryGetValue(FpsFlag, out JToken Own)) Settings[FpsFlag] = Own.DeepClone();
+                    else Settings.Remove(FpsFlag);
+
+                    Store?.PlayerFlags.Remove(FpsFlag);
+                }
+
+                if (Store?.FlagsWritten.Count > 0) Merge(Settings, new Dictionary<string, string>(), Store, false);
+
+                File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None));
+
+                if (Store != null) Store.FpsFlagWritten = false;
+            }
+
+            Store?.Save();
+            UI.Ui.Invoke(() => SetUnlockWritten(false));
         }
 
         /// <summary>

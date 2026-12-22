@@ -86,7 +86,7 @@ namespace RBX_Alt_Manager
         /// <summary>Waits out the launch delay after the last Roblox that was started, by anything.</summary>
         internal static async Task WaitForLaunchDelay()
         {
-            int Delay = General.Exists("AccountJoinDelay") ? Math.Max(0, Math.Min(60, General.Get<int>("AccountJoinDelay"))) : 8;
+            int Delay = Math.Max(0, Math.Min(60, General.Get("AccountJoinDelay", 8)));
             TimeSpan Wait;
 
             lock (JoinGapLock) Wait = LastRobloxStart == DateTime.MinValue ? TimeSpan.Zero : LastRobloxStart.AddSeconds(Delay) - DateTime.UtcNow;
@@ -348,7 +348,7 @@ namespace RBX_Alt_Manager
             if (WhyStopped(Asked) != null) Token.Cancel(); // closed or panicked after the click, before there was a token to cancel
 
             int Count = Accounts.Count, Started = 0;
-            int Delay = General.Exists("AccountJoinDelay") ? Math.Max(0, General.Get<int>("AccountJoinDelay")) : 8;
+            int Delay = Math.Max(0, General.Get("AccountJoinDelay", 8));
             bool AsyncJoin = General.Get<bool>("AsyncJoin");
 
             // Batches: start BatchSize accounts, then let them load for BatchPause before the next ones start.
@@ -408,6 +408,10 @@ namespace RBX_Alt_Manager
                     LaunchNext = false;
                     Interlocked.Increment(ref LaunchTurn);
 
+                    DateTime StartedBefore = account.LaunchedByScheduleAt;
+
+                    if (Quiet) account.LaunchedByScheduleAt = DateTime.UtcNow; // from here on: another schedule's closing may fall due while Roblox starts
+
                     try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true, Quiet: Quiet) ?? string.Empty; }
                     catch (Exception x)
                     {
@@ -417,6 +421,8 @@ namespace RBX_Alt_Manager
                     }
 
                     bool Succeeded = Result.Contains("Success");
+
+                    if (Quiet && !Succeeded) account.LaunchedByScheduleAt = StartedBefore;
 
                     if (Succeeded) { Started++; StartedInBatch++; Scheduled?.Add(account); }
                     else

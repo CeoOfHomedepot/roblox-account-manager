@@ -342,8 +342,8 @@ namespace RBX_Alt_Manager
 
                 WriteRestricted(TempPath, Output);
 
-                KeepBackupOnce = false;
                 File.Move(TempPath, SaveFilePath, true); // the moved file keeps the temporary file's owner-only permissions
+                KeepBackupOnce = false;
 
                 LastWrittenHash = Hash;
                 LastWrittenEncrypted = Encrypt;

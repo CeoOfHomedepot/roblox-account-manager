@@ -44,7 +44,7 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>When Auto Relaunch last launched this account; presence is not trusted until the launch has had time to load.</summary>
         [JsonIgnore] public DateTime LastRelaunch = DateTime.MinValue;
 
-        public bool AutoRelaunch { get => _AutoRelaunch; set { _AutoRelaunch = value; Changed(nameof(AutoRelaunch)); } }
+        public bool AutoRelaunch { get => _AutoRelaunch; set { _AutoRelaunch = value; if (value && LinkedAccount != null) LinkedAccount.ClosedBySchedule = false; Changed(nameof(AutoRelaunch)); } }
 
         /// <summary>Ticked in the list: commands and scripts are sent to ticked accounts.</summary>
         public bool IsChecked { get => _IsChecked; set { _IsChecked = value; Changed(nameof(IsChecked)); } }
@@ -95,6 +95,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 Status = AccountStatus.Online;
                 LastPing = DateTime.Now;
+                if (LinkedAccount != null) LinkedAccount.ClosedBySchedule = false; // in a game again, however it got there
                 ClientCanReceive = false;
                 ScriptAntiAfkState = AntiAfkUnknown; // a new script: it is told again
                 AntiAfkAsked = DateTime.MinValue;

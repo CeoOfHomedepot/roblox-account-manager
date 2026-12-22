@@ -54,14 +54,14 @@ namespace RBX_Alt_Manager.Classes
 
         private sealed class Closing
         {
-            public DateTime At, StartedAt; // UTC
+            public DateTime At, StartedAt, DoneAt; // UTC: when to close, and when its launch began and ended
             public List<Account> Accounts;
             public LaunchPreset Preset;
         }
 
         // Replaced by the tests, so nothing is launched or closed there
         internal static Func<LaunchPreset, List<Account>, DateTime, Task<List<Account>>> StartNow = Launch; // gives the accounts it started, or null when another launch was running
-        internal static Action<List<Account>, DateTime> CloseNow = Close;
+        internal static Action<List<Account>, DateTime, DateTime> CloseNow = Close;
 
         /// <summary>The main window is open. Reads the presets, so not on the interface thread.</summary>
         public static void Start()
@@ -174,7 +174,7 @@ namespace RBX_Alt_Manager.Classes
                 {
                     Program.Logger.Info($"Schedule: closing the accounts of \"{Each.Preset.Name}\"");
 
-                    try { CloseNow(Each.Accounts, Each.StartedAt); }
+                    try { CloseNow(Each.Accounts, Each.StartedAt, Each.DoneAt); }
                     catch (Exception x) { Program.Logger.Error($"Schedule: closing \"{Each.Preset.Name}\" failed: {x}"); }
                 }
 
@@ -346,7 +346,7 @@ namespace RBX_Alt_Manager.Classes
 
                         if (When.CloseAfter > 0 && Started.Count > 0 && !Stopped && StillWanted(Preset, When))
                         {
-                            ToClose.Add(new Closing { At = DateTime.UtcNow.AddMinutes(When.CloseAfter), StartedAt = Begun, Accounts = Started, Preset = Preset });
+                            ToClose.Add(new Closing { At = DateTime.UtcNow.AddMinutes(When.CloseAfter), StartedAt = Begun, DoneAt = DateTime.UtcNow, Accounts = Started, Preset = Preset });
                             SetTimer(DateTime.Now, DateTime.UtcNow);
                         }
                     }
@@ -372,16 +372,12 @@ namespace RBX_Alt_Manager.Classes
         }
 
         /// <summary>Closes the accounts' Roblox, except for accounts the user has launched themself since.</summary>
-        private static void Close(List<Account> Accounts, DateTime StartedAt)
+        private static void Close(List<Account> Accounts, DateTime StartedAt, DateTime DoneAt)
         {
             Dictionary<string, Account> Wanted = new Dictionary<string, Account>();
 
             foreach (Account Each in Accounts)
-                if (!string.IsNullOrEmpty(Each.BrowserTrackerID) && Each.LaunchedByUserAt < StartedAt)
-                {
-                    Each.ClosedBySchedule = true;
-                    Wanted[Each.BrowserTrackerID] = Each;
-                }
+                if (!string.IsNullOrEmpty(Each.BrowserTrackerID) && Each.LaunchedByUserAt < StartedAt && Each.LaunchedByScheduleAt <= DoneAt) Wanted[Each.BrowserTrackerID] = Each;
 
             List<(Process Game, Account Owner)> Found = new List<(Process, Account)>();
 
@@ -393,6 +389,7 @@ namespace RBX_Alt_Manager.Classes
             {
                 foreach ((Process Game, Account Owner) in Found) // asked first, so Roblox leaves its server properly
                 {
+                    Owner.ClosedBySchedule = true;
                     ClientAlerts.ClosedByManager(Owner, "is being closed: its schedule has ended");
 
                     try { Game.CloseMainWindow(); } catch (InvalidOperationException) { }

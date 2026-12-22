@@ -47,23 +47,20 @@ namespace RBX_Alt_Manager.Classes
         private static string CommandKey(string Link) => $@"{Classes}\{Link}\shell\open\command";
 
         /// <summary>The program Roblox links open, or null.</summary>
-        private static string LinkTarget()
+        private static string LinkTarget(string Link = "roblox-player")
         {
-            using RegistryKey Key = Registry.CurrentUser.OpenSubKey(CommandKey("roblox-player"));
+            using RegistryKey Key = Registry.CurrentUser.OpenSubKey(CommandKey(Link));
 
             return ClientSettingsPatcher.ExePathFromCommand(Key?.GetValue("") as string);
         }
 
         private static string UsedName(string Target)
         {
-            if (string.IsNullOrEmpty(Target) || !IsPlayer(Target)) return null;
+            // By name alone: whichever program in the folder it is, and however the path is written, that version is in use
+            string Name = string.IsNullOrEmpty(Target) ? null : Path.GetFileName(Path.GetDirectoryName(Target));
 
-            string Folder = Path.GetDirectoryName(Target);
-
-            return string.Equals(Path.GetDirectoryName(Folder), Root, StringComparison.OrdinalIgnoreCase) ? Path.GetFileName(Folder) : null;
+            return Name != null && VersionName.IsMatch(Name) ? Name : null;
         }
-
-        private static bool IsPlayer(string Target) => string.Equals(Path.GetFileName(Target), Player, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>Looks through the version folders. Reads thousands of file sizes: not on the interface thread.</summary>
         public static Found Look()
@@ -71,7 +68,7 @@ namespace RBX_Alt_Manager.Classes
             Found Result = new Found();
             string Target = LinkTarget(), Used = UsedName(Target);
 
-            if (!string.IsNullOrEmpty(Target) && !IsPlayer(Target)) Result.OtherLauncher = Path.GetFileNameWithoutExtension(Target);
+            if (!string.IsNullOrEmpty(Target) && Used == null) Result.OtherLauncher = Path.GetFileNameWithoutExtension(Target);
 
             DirectoryInfo All = new DirectoryInfo(Root);
 
@@ -106,13 +103,18 @@ namespace RBX_Alt_Manager.Classes
         {
             FileVersionInfo Info = FileVersionInfo.GetVersionInfo(Program); // its text is "0, 751, 0, 7511594"
 
-            return Version.TryParse((Info.FileVersion ?? string.Empty).Replace(", ", "."), out Version Number) ? Number : null;
+            return ReadNumber((Info.FileVersion ?? string.Empty).Replace(", ", "."));
         }
+
+        // Roblox's answer has a test channel's own number in the third place (0.751.234.7511602) where the program itself says 0;
+        // the last one is the build. Left in, a version from such a channel would never count as up to date.
+        private static Version ReadNumber(string Text) =>
+            Version.TryParse(Text, out Version Number) && Number.Revision >= 0 ? new Version(Number.Major, Number.Minor, 0, Number.Revision) : null;
 
         /// <summary>The version in Roblox's answer to "which one is current", or null.</summary>
         internal static Version ReadLatest(string Json)
         {
-            try { return Version.TryParse((string)JObject.Parse(Json)["version"], out Version Number) ? Number : null; }
+            try { return ReadNumber((string)JObject.Parse(Json)["version"]); }
             catch (Exception x) when (x is Newtonsoft.Json.JsonException || x is ArgumentException || x is InvalidCastException) { return null; }
         }
 
@@ -122,14 +124,17 @@ namespace RBX_Alt_Manager.Classes
             DirectoryInfo Folder = Check(Name);
             string Target = LinkTarget();
 
-            if (!string.IsNullOrEmpty(Target) && !IsPlayer(Target)) throw new InvalidOperationException($"{Path.GetFileNameWithoutExtension(Target)} opens Roblox on this PC. Choose the version there.");
+            if (!string.IsNullOrEmpty(Target) && UsedName(Target) == null) throw new InvalidOperationException($"{Path.GetFileNameWithoutExtension(Target)} opens Roblox on this PC. Choose the version there.");
 
             string Command = $"\"{Path.Combine(Folder.FullName, Player)}\" %1";
 
+            try { ClientSettingsPatcher.TakeOutOwnFlags(PerformanceManager.Store); } // or the version left behind would keep them for good
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Warn($"The app's FastFlags stay in the version that was used until now: {x.Message}"); }
+
             using (RegistryKey Key = Registry.CurrentUser.CreateSubKey(CommandKey("roblox-player"))) Key.SetValue("", Command);
 
-            using (RegistryKey Key = Registry.CurrentUser.OpenSubKey(CommandKey("roblox"), true)) // the older link, where there is one
-                if (Key != null && ClientSettingsPatcher.ExePathFromCommand(Key.GetValue("") as string) is string Old && IsPlayer(Old)) Key.SetValue("", Command);
+            if (UsedName(LinkTarget("roblox")) != null) // the older link, where there is one
+                using (RegistryKey Key = Registry.CurrentUser.CreateSubKey(CommandKey("roblox"))) Key.SetValue("", Command);
 
             Program.Logger.Info($"Roblox launches now use {Name}");
         }
@@ -149,7 +154,17 @@ namespace RBX_Alt_Manager.Classes
         {
             DirectoryInfo Folder = Check(Name);
 
-            if (string.Equals(UsedName(LinkTarget()), Name, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Launches use this version, so it stays.");
+            string Target = LinkTarget(), Used = UsedName(Target);
+
+            if (string.Equals(Used, Name, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Launches use this version, so it stays.");
+
+            if (string.Equals(UsedName(LinkTarget("roblox")), Name, StringComparison.OrdinalIgnoreCase)) // Roblox's older kind of link was left on it
+            {
+                if (Used == null || !File.Exists(Target)) throw new InvalidOperationException("Some Roblox links still open this version, so it stays.");
+
+                using RegistryKey Key = Registry.CurrentUser.CreateSubKey(CommandKey("roblox"));
+                Key.SetValue("", $"\"{Target}\" %1");
+            }
 
             Remove(Folder);
         }
@@ -179,7 +194,7 @@ namespace RBX_Alt_Manager.Classes
                         using (Each.Open(FileMode.Open, FileAccess.Write, FileShare.None)) { } // refused for a running program; changes nothing
                     }
 
-                    Folder.MoveTo(Path.Combine(Root, Deleting + Name));
+                    Folder.MoveTo(Path.Combine(Root, $"{Deleting}{Name}-{Guid.NewGuid():N}"));
                 }
                 catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { throw new InvalidOperationException("A Roblox that is open uses this version. Close it and try again.", x); }
 

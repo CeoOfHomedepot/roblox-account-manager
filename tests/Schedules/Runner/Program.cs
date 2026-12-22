@@ -114,7 +114,7 @@ internal static class Runner
     private static void Running()
     {
         Set("StartNow", (Func<LaunchPreset, List<Account>, DateTime, Task<List<Account>>>)(async (Preset, Accounts, Asked) => { if (Refuse-- > 0) return null; lock (Launched) Launched.Add(Preset.Name); if (Hold != null) await Hold.Task; return Accounts.Where(Each => Each.Username != Fails).ToList(); }));
-        Set("CloseNow", (Action<List<Account>, DateTime>)((Accounts, Since) => { lock (Closed) Closed.Add(string.Join("+", Accounts.Select(Each => Each.Username))); }));
+        Set("CloseNow", (Action<List<Account>, DateTime, DateTime>)((Accounts, Since, Until) => { lock (Closed) Closed.Add(string.Join("+", Accounts.Select(Each => Each.Username))); }));
         Set("Started", true);
         Set("LookedAt", Now);
 
