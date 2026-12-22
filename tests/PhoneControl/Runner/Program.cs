@@ -50,6 +50,7 @@ internal static class Runner
         };
 
         if (Args.Length > 1 && Args[1] == "qr") return Qr(Args[2]);
+        if (Args.Length > 2 && Args[1] == "shots") ShotsInto = Args[2];
         if (Args.Length > 1 && Args[1] == "qrpng") return QrPicture(Args[2], Args[3]);
 
         return Run(Args.Length > 1 && Args[1] == "serve", Args.Length > 1 && int.TryParse(Args[1], out int Part) ? Part : 0);
@@ -162,6 +163,7 @@ internal static class Runner
             T("PhoneControl").GetEvent("Asked", Any).AddEventHandler(null, new Action(() => { if (AllowAll) Control("Allow"); }));
 
             if (Serve) return ServeForAPerson();
+            if (ShotsInto != null) return Shots(ShotsInto);
 
             // In three parts that don't depend on each other, each with a port of its own, so they can run side by side. 0: all of them.
             if (Part <= 1) { Addresses(); Codes(); OffByDefault(); Pairing(); Allowing(); Limits(); }
@@ -559,6 +561,16 @@ internal static class Runner
         return (Subject, Encoding.ASCII.GetString(Buffer, 0, Read));
     }
 
+    // .NET keeps the signers in this Windows account's list of certificates: only those made here are taken out again
+    private static void ForgetSigners()
+    {
+        using System.Security.Cryptography.X509Certificates.X509Store Kept = new(System.Security.Cryptography.X509Certificates.StoreName.CertificateAuthority, System.Security.Cryptography.X509Certificates.StoreLocation.CurrentUser);
+
+        Kept.Open(System.Security.Cryptography.X509Certificates.OpenFlags.ReadWrite);
+
+        foreach (System.Security.Cryptography.X509Certificates.X509Certificate2 Each in Kept.Certificates.Where(Each => MadeSigners.Contains(Each.Thumbprint)).ToList()) Kept.Remove(Each);
+    }
+
     private static object[] LookTrusted()
     {
         object[] Seen = { false, null, null, false };
@@ -717,13 +729,7 @@ internal static class Runner
             Control("SetAnywhere", false);
             Hook.SetValue(null, Real);
 
-            // .NET keeps the signers in this Windows account's list of certificates: only those made here are taken out again
-            using (System.Security.Cryptography.X509Certificates.X509Store Kept = new(System.Security.Cryptography.X509Certificates.StoreName.CertificateAuthority, System.Security.Cryptography.X509Certificates.StoreLocation.CurrentUser))
-            {
-                Kept.Open(System.Security.Cryptography.X509Certificates.OpenFlags.ReadWrite);
-
-                foreach (System.Security.Cryptography.X509Certificates.X509Certificate2 Each in Kept.Certificates.Where(Each => MadeSigners.Contains(Each.Thumbprint)).ToList()) Kept.Remove(Each);
-            }
+            ForgetSigners();
 
             while (Phones.Count > 0) Control("Remove", PhoneId(0));
         }
@@ -737,6 +743,217 @@ internal static class Runner
         const string Body = "{\"a\":\"AAAAAAAAAAE\"}";
 
         return Raw($"POST /api/close HTTP/1.1\r\nHost: {TrustedName}:{Port}\r\nOrigin: {Origin}\r\nX-Phone: 1\r\nContent-Type: application/json\r\nContent-Length: {Body.Length}\r\nCookie: __Host-ramw={Key}\r\n\r\n{Body}");
+    }
+
+    #endregion
+
+    #region Pictures of the windows, for looking at them without starting the app: Runner.exe <app folder> shots <folder>
+
+    private static string ShotsInto;
+
+    private static void Pump(int Ms = 150)
+    {
+        Stopwatch Waited = Stopwatch.StartNew();
+
+        while (Waited.ElapsedMilliseconds < Ms)
+        {
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Thread.Sleep(15);
+        }
+    }
+
+    private static void Shot(System.Windows.Window Shown, string Name, bool AsItIs = false)
+    {
+        if (!AsItIs) Pump();
+
+        Shown.UpdateLayout();
+
+        System.Windows.FrameworkElement Root = (System.Windows.FrameworkElement)Shown.Content;
+
+        Save(Root, (int)Math.Ceiling(Root.ActualWidth + Root.Margin.Left + Root.Margin.Right), (int)Math.Ceiling(Root.ActualHeight + Root.Margin.Top + Root.Margin.Bottom), Name);
+    }
+
+    private static void Save(System.Windows.Media.Visual Root, int Width, int Height, string Name)
+    {
+        System.Windows.Media.DrawingVisual Behind = new System.Windows.Media.DrawingVisual();
+
+        using (System.Windows.Media.DrawingContext Pen = Behind.RenderOpen())
+            Pen.DrawRectangle(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(32, 32, 32)), null, new System.Windows.Rect(0, 0, Width, Height));
+
+        System.Windows.Media.Imaging.RenderTargetBitmap Bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(Width, Height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+
+        Bitmap.Render(Behind);
+        Bitmap.Render(Root); // where it lies in its window, margin included
+
+        System.Windows.Media.Imaging.PngBitmapEncoder Encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+
+        Encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(Bitmap));
+
+        using FileStream To = File.Create(Path.Combine(ShotsInto, Name + ".png"));
+
+        Encoder.Save(To);
+        Console.WriteLine($"{Name}: {Width}x{Height}");
+    }
+
+    private static System.Windows.Window OpenWindow(string Type)
+    {
+        System.Windows.Window Made = (System.Windows.Window)Activator.CreateInstance(App.GetType("RBX_Alt_Manager.UI." + Type, true), true);
+
+        Made.WindowStartupLocation = System.Windows.WindowStartupLocation.Manual;
+        Made.Left = -20000;
+        Made.ShowActivated = false;
+        Made.Show();
+
+        return Made;
+    }
+
+    private static int Shots(string Into)
+    {
+        int Result = 1;
+
+        Thread Drawing = new Thread(() =>
+        {
+            Directory.CreateDirectory(Into);
+
+            // As in the app: what is awaited on this thread comes back to it
+            SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+
+            System.Windows.Application Ours = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+
+            App.GetType("RBX_Alt_Manager.UI.AppTheme", true).GetMethod("Apply", Any).Invoke(null, new object[] { Ours });
+
+            System.Reflection.FieldInfo Hook = T("PhoneTailscale").GetField("Ask", Any);
+            object Real = Hook.GetValue(null);
+
+            Hook.SetValue(null, typeof(Runner).GetMethod("FakeAsk", Any).MakeGenericMethod(AnswerType).CreateDelegate(Hook.FieldType));
+            TrustedPem = MakePem(TrustedName, DateTimeOffset.UtcNow.AddDays(80));
+            TrustedProblem = "One step left";
+            TrustedSwitch = true;
+
+            try
+            {
+                Type Setup = App.GetType("RBX_Alt_Manager.UI.PhoneSetupDialog", true), Pages = Setup.GetNestedType("Page", Any);
+                void Set(object On, string Field, object To) => On.GetType().GetField(Field, Any).SetValue(On, To);
+                void Go(object On, string To) { Setup.GetMethod("Go", Any).Invoke(On, new object[] { Enum.Parse(Pages, To) }); }
+                void Draw(object On) => Setup.GetMethod("Draw", Any).Invoke(On, null);
+                void Pick(object On, string Radio) => ((System.Windows.Controls.RadioButton)Setup.GetField(Radio, Any).GetValue(On)).IsChecked = true;
+
+                // Before anything is set up
+                System.Windows.Window First = OpenWindow("PhoneSetupDialog");
+
+                Shot(First, "1-where-nothing-chosen");
+                Pick(First, "Far"); Pump(1500); Set(First, "TailscaleAsked", true); Set(First, "TailscaleReady", false); Draw(First);
+                Shot(First, "2-where-tailscale-missing", true);
+                Set(First, "TailscaleReady", true); Set(First, "TailscaleName", TrustedName); Draw(First);
+                Shot(First, "3-where-anywhere-ready");
+                Go(First, "TurnOn");
+                Shot(First, "4-turn-on");
+                Set(First, "Working", true); Draw(First);
+                Shot(First, "5-turning-on");
+                First.Close();
+
+                TurnOn(48500);
+                Control("SetAnywhere", true);
+
+                System.Windows.Window Second = OpenWindow("PhoneSetupDialog");
+
+                Set(Second, "TailscaleAsked", true); Set(Second, "TailscaleReady", true); Set(Second, "TailscaleName", TrustedName);
+                Go(Second, "Trusted");
+                Shot(Second, "6-trusted-offer");
+                Set(Second, "TrustedBegun", true);
+                Control("SetTrusted", true);
+                WaitFor(() => { Pump(50); return (bool)LookTrusted()[3]; }, 3000);
+                Draw(Second);
+                Shot(Second, "7-trusted-needs-tailscale-switch");
+                Go(Second, "Phone");
+                Shot(Second, "8-add-phone");
+                Set(Second, "Added", "Galaxy phone"); Go(Second, "Done");
+                Shot(Second, "9-done");
+                Second.Close();
+
+                // The pairing window: the code, then a phone asking
+                AllowAll = false;
+
+                System.Windows.Window Pairing = OpenWindow("PhonePairDialog");
+
+                Shot(Pairing, "10-pair-code");
+
+                string Code = null;
+
+                // The code is in the window's hands only; a new one for the made-up phone
+                Pairing.Close();
+                Pair(out Code);
+
+                System.Windows.Window Asking = OpenWindow("PhonePairDialog");
+
+                Asking.GetType().GetMethod("NewCode", Any); // it made its own code on opening; hand that one in
+                Pump();
+
+                Task<Answer> Sent = Task.Run(() => { Pair(out string Mine); return Ask("/api/pair", $"{{\"c\":\"{Mine}\"}}", Agent: "Mozilla/5.0 (Linux; Android 16; SM-G998B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36"); });
+
+                WaitFor(() => { Pump(50); return Sent.IsCompleted; }, 5000);
+                Asking.GetType().GetMethod("OnAsked", Any).Invoke(Asking, null);
+                Pump(300);
+                Shot(Asking, "11-pair-allow");
+                Asking.Close();
+                Control("Allow");
+
+                // The section in Settings, once set up and before
+                void Section(string Name)
+                {
+                    System.Windows.Controls.UserControl Settings = (System.Windows.Controls.UserControl)Activator.CreateInstance(App.GetType("RBX_Alt_Manager.UI.SettingsPage", true));
+                    System.Windows.Window Holder = new System.Windows.Window { Content = Settings, Width = 860, Height = 1400, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual, Left = -20000, ShowActivated = false };
+
+                    Holder.Show();
+                    Pump();
+
+                    System.Windows.Controls.TabControl Tabs = (System.Windows.Controls.TabControl)Settings.GetType().GetField("Tabs", Any).GetValue(Settings);
+
+                    Tabs.SelectedItem = Tabs.Items.Cast<System.Windows.Controls.TabItem>().First(Each => (string)Each.Tag == "Alerts");
+                    Pump(1500);
+
+                    System.Windows.Controls.ScrollViewer Scroll = (System.Windows.Controls.ScrollViewer)((System.Windows.Controls.TabItem)Tabs.SelectedItem).Content;
+                    System.Windows.Controls.StackPanel Body = (System.Windows.Controls.StackPanel)((System.Windows.Controls.Grid)Scroll.Content).Children[0];
+                    System.Windows.FrameworkElement Card = (System.Windows.FrameworkElement)Body.Children[Body.Children.Count - 1], Title = (System.Windows.FrameworkElement)Body.Children[Body.Children.Count - 3];
+
+                    Scroll.ScrollToBottom();
+                    Pump(300);
+
+                    System.Windows.Point At = Title.TranslatePoint(new System.Windows.Point(0, 0), Holder);
+                    System.Windows.Media.DrawingVisual Part = new System.Windows.Media.DrawingVisual();
+                    int Width = (int)Card.ActualWidth + 40, Height = (int)(Card.TranslatePoint(new System.Windows.Point(0, Card.ActualHeight), Holder).Y - At.Y) + 30;
+
+                    using (System.Windows.Media.DrawingContext Pen = Part.RenderOpen())
+                        Pen.DrawRectangle(new System.Windows.Media.VisualBrush((System.Windows.Media.Visual)Holder.Content) { Viewbox = new System.Windows.Rect(At.X - 20, At.Y - 15, Width, Height), ViewboxUnits = System.Windows.Media.BrushMappingMode.Absolute, Stretch = System.Windows.Media.Stretch.None }, null, new System.Windows.Rect(0, 0, Width, Height));
+
+                    Save(Part, Width, Height, Name);
+                    Holder.Close();
+                }
+
+                TrustedProblem = null; TrustedSwitch = false;
+                Control("SetTrusted", true);
+                WaitFor(() => { Pump(50); return LookTrusted()[1] != null; }, 4000);
+                Section("12-settings-set-up");
+
+                Control("SetOn", false);
+                File.Delete(Path.Combine(Work, "PhoneControl.dat"));
+                Section("13-settings-first-time");
+
+                Result = 0;
+            }
+            catch (Exception x) { Console.WriteLine(x.InnerException ?? x); }
+            finally
+            {
+                Hook.SetValue(null, Real);
+                ForgetSigners();
+            }
+        });
+
+        Drawing.SetApartmentState(ApartmentState.STA);
+        Drawing.Start();
+        Drawing.Join();
+
+        return Result;
     }
 
     #endregion
@@ -1084,6 +1301,8 @@ internal static class Runner
 
     private static void Requests()
     {
+        int PanicsBefore = Panics;
+
         Pardon();
 
         string Key = NewPhone();
@@ -1116,7 +1335,7 @@ internal static class Runner
         Check("a request from another site is refused", Ask("/api/panic", "{}", Key: Key, Origin: "https://evil.example").Status == 403 && Ask("/api/panic", "{}", Key: Key, Origin: null).Status == 403 && Ask("/api/s", Key: Key, Origin: "https://evil.example").Status == 403 && Ask("/api/panic", "{}", Key: Key, Site: "cross-site").Status == 403 && Ask("/api/s", Key: Key, Site: "same-site").Status == 403);
         Check("a request that names the PC instead of its address is refused", Ask("/", Host: "evil.example").Status == 400 && Ask("/api/s", Key: Key, Host: "localhost:" + Port).Status == 400 && Ask("/", Host: "127.0.0.1:1").Status == 400 && Ask("/", Host: "127.0.0.1").Status == 400);
         Check("a command that is not JSON is refused", Ask("/api/panic", "{}", Key: Key, Type: "text/plain").Status == 403 && Ask("/api/panic", "{}", Key: Key, Type: "application/x-www-form-urlencoded").Status == 403);
-        Check("none of those pressed the panic stop", Panics == 0);
+        Check("none of those pressed the panic stop", Panics == PanicsBefore);
         Check("a command can't be sent as a link", Ask("/api/panic", Key: Key).Status == 405 && Ask("/api/launch", Key: Key).Status == 405 && Ask("/api/close", Key: Key).Status == 405 && Ask("/api/bye", Key: Key).Status == 405 && Ask("/api/pair", Key: Key).Status == 405);
         Check("the same site and a typed address are accepted", Ask("/api/s", Key: Key, Site: "same-origin").Status == 200 && Ask("/", Site: "none").Status == 200);
 

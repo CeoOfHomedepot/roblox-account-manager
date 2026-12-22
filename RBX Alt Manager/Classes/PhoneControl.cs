@@ -164,17 +164,30 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        private static void EndNaming() // under Sync
+        /// <summary>
+        /// Asks Tailscale again now instead of at the next turn, for a window that waits for the user to turn certificates on.
+        /// What is shown stays as it is until the answer is there.
+        /// </summary>
+        public static void LookAgainForName()
+        {
+            lock (Sync)
+                if (Naming != null && NameNeedsSwitch) BeginNaming(true);
+        }
+
+        private static void EndNaming(bool KeepShown = false) // under Sync
         {
             Naming?.Cancel();
             Naming = null;
+
+            if (KeepShown) return;
+
             NameProblem = null;
             NameNeedsSwitch = false;
         }
 
-        private static void BeginNaming() // under Sync; also to look again at once
+        private static void BeginNaming(bool KeepShown = false) // under Sync; also to look again at once
         {
-            EndNaming();
+            EndNaming(KeepShown);
 
             if (Server == null || !Data.Anywhere || !Data.Trusted) return;
 
@@ -913,6 +926,9 @@ namespace RBX_Alt_Manager.Classes
 
             _ = System.Threading.Tasks.Task.Run(() => Changed?.Invoke()); // not under the lock; whoever shows the list reads it again
         }
+
+        /// <summary>True once it has been set up at some time: its file is there.</summary>
+        public static bool HasSetup { get { lock (Sync) return Data != null || File.Exists(FileName); } }
 
         /// <summary>False on a Windows without TLS 1.3 (before Windows 11), where it can't be started.</summary>
         public static bool Supported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348);
