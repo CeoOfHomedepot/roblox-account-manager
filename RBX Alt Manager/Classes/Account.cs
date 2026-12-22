@@ -48,6 +48,8 @@ namespace RBX_Alt_Manager
         public DateTime LastAttemptedRefresh;
         [JsonIgnore] public DateTime PinUnlocked;
         [JsonIgnore] public DateTime TokenSet;
+        /// <summary>When the user last launched this account themself (UTC): a schedule does not close that game.</summary>
+        [JsonIgnore] public DateTime LaunchedByUserAt;
         [JsonIgnore] public string CSRFToken;
         /// <summary>The cookie <see cref="CSRFToken"/> was fetched with: a token from before a cookie renewal is not reused.</summary>
         [JsonIgnore] private string TokenCookie;

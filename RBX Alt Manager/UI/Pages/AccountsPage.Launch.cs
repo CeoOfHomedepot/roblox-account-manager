@@ -436,7 +436,9 @@ namespace RBX_Alt_Manager.UI
                 string Server = LaunchPresets.ServerNote(Preset.JobId);
 
                 Row.Name = string.IsNullOrWhiteSpace(Preset.Name) ? "Preset" : Preset.Name;
-                Row.Detail = Plural(Preset.Accounts.Count, "account") + "  ·  " + (string.IsNullOrEmpty(Preset.PlaceName) ? $"Place {Preset.PlaceId}" : Preset.PlaceName) + (Server.Length == 0 ? "" : "  ·  " + Server);
+                string When = Schedules.Describe(Preset.Schedule);
+
+                Row.Detail = (When.Length == 0 ? "" : When + "  ·  ") + Plural(Preset.Accounts.Count, "account") + "  ·  " + (string.IsNullOrEmpty(Preset.PlaceName) ? $"Place {Preset.PlaceId}" : Preset.PlaceName) + (Server.Length == 0 ? "" : "  ·  " + Server);
 
                 PresetRows.Add(Row);
             }
@@ -444,7 +446,7 @@ namespace RBX_Alt_Manager.UI
             PresetsList.Visibility = PresetRows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             PresetsNote.Text = PresetRows.Count == 0
                 ? "No presets yet. Select the accounts, set the game and server on the Launch tab, then save them together with the button below."
-                : "The play button launches a preset's accounts into its game, whatever is selected.";
+                : "The play button launches a preset's accounts into its game, whatever is selected. Right-click a preset to launch it by itself at a set time.";
 
             _ = TileImages.Load(PresetRows.ToList(), TileImages.PlaceIcons, IconPixels, Restart(ref PresetRowsWork).Token);
         }
@@ -530,6 +532,11 @@ namespace RBX_Alt_Manager.UI
             AccountManager.State.JobId = Preset.JobId ?? string.Empty;
 
             LaunchTab.IsChecked = true;
+        }
+
+        private void PresetSchedule_Click(object sender, RoutedEventArgs e)
+        {
+            if (MenuPreset is LaunchPreset Preset) ScheduleDialog.ShowFor(Preset, Window.GetWindow(this));
         }
 
         private void PresetRename_Click(object sender, RoutedEventArgs e)

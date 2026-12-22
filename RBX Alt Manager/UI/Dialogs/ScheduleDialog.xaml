@@ -1,0 +1,36 @@
+<Window x:Class="RBX_Alt_Manager.UI.ScheduleDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:RBX_Alt_Manager.UI"
+        Title="Schedule"
+        Width="480" SizeToContent="Height"
+        ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="24,20,24,20">
+        <TextBlock x:Name="Heading" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,16"
+                   Text="Launches this preset by itself. The app has to be open and the PC awake at that time." />
+
+        <DockPanel>
+            <TextBox x:Name="Time" DockPanel.Dock="Right" Width="110" HorizontalContentAlignment="Right" AutomationProperties.Name="Start at" TextChanged="Changed" />
+            <TextBlock Text="Start at" VerticalAlignment="Center" />
+        </DockPanel>
+
+        <TextBlock Text="On these days (none: once)" Margin="0,14,0,6" />
+        <UniformGrid x:Name="Days" Rows="1" Margin="-2,0" />
+
+        <DockPanel Margin="0,16,0,0">
+            <ui:NumberBox x:Name="CloseAfter" DockPanel.Dock="Right" Width="110" Minimum="0" Maximum="1440" Increment="5" AutomationProperties.Name="Close after (minutes)" />
+            <TextBlock Text="Close them after (minutes, 0: leave open)" VerticalAlignment="Center" />
+        </DockPanel>
+
+        <CheckBox x:Name="Restart" Margin="0,14,0,0" Content="Also restart accounts that are already in a game" />
+
+        <TextBlock x:Name="Summary" Style="{StaticResource Hint}" Margin="0,16,0,0" />
+
+        <DockPanel Margin="0,20,0,0" LastChildFill="False">
+            <Button x:Name="Off" DockPanel.Dock="Left" Content="Turn off" MinWidth="96" Click="Off_Click" />
+            <Button DockPanel.Dock="Right" Content="Cancel" MinWidth="96" Margin="8,0,0,0" IsCancel="True" />
+            <Button x:Name="Accept" DockPanel.Dock="Right" Content="Save" MinWidth="96" Style="{StaticResource AccentButton}" IsDefault="True" Click="Accept_Click" />
+        </DockPanel>
+    </StackPanel>
+</Window>

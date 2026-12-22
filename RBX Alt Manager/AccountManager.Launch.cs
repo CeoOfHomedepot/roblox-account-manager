@@ -56,15 +56,29 @@ namespace RBX_Alt_Manager
 
             if (Targets.Count == 0 || PlaceId <= 0) return;
 
-            JobText = (JobText ?? string.Empty).Trim();
-
-            bool VIPServer = LaunchLink.IsVipText(JobText);
-            string JobId = VIPServer ? JobText.Substring(4) : JobText;
-
+            string JobId = ReadJobText(JobText, out bool VIPServer);
             DateTime Asked = Resume(); // only the user launches through here
+
+            foreach (Account Each in Targets) Each.LaunchedByUserAt = Asked;
 
             _ = Task.Run(() => AddRecentGame(new Game(PlaceId)));
             _ = Task.Run(() => RunLaunch(Targets, PlaceId, JobId, false, VIPServer, UseSaved, Destination, Asked));
+        }
+
+        private static string ReadJobText(string JobText, out bool VIPServer)
+        {
+            JobText = (JobText ?? string.Empty).Trim();
+            VIPServer = LaunchLink.IsVipText(JobText);
+
+            return VIPServer ? JobText.Substring(4) : JobText;
+        }
+
+        /// <summary>Launches for a schedule and ends when every account has been started. Unlike the user's own launches it does not end a panic stop, and shows no message when it fails.</summary>
+        internal Task LaunchScheduled(List<Account> Accounts, long PlaceId, string JobText, string Destination)
+        {
+            string JobId = ReadJobText(JobText, out bool VIPServer);
+
+            return RunLaunch(Accounts, PlaceId, JobId, false, VIPServer, false, Destination, DateTime.UtcNow, true);
         }
 
         /// <summary>Sends accounts after a user, into whatever game that user is in.</summary>
@@ -75,6 +89,8 @@ namespace RBX_Alt_Manager
             if (Targets.Count == 0 || UserId <= 0) return;
 
             DateTime Asked = Resume();
+
+            foreach (Account Each in Targets) Each.LaunchedByUserAt = Asked;
 
             _ = Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Username, Asked));
         }
@@ -298,7 +314,7 @@ namespace RBX_Alt_Manager
             return MaskedName(Named.Username, Named.Alias);
         }
 
-        private async Task RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked)
+        private async Task RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked, bool Quiet = false)
         {
             CancellationTokenSource Token = new CancellationTokenSource(), Previous;
 
@@ -445,7 +461,7 @@ namespace RBX_Alt_Manager
             }
 
             // One account failing is worth a message of its own, as it always was; several are listed on the progress card.
-            if (Count == 1 && FailedInFull.Count == 1)
+            if (Count == 1 && FailedInFull.Count == 1 && !Quiet)
                 MessageBox.Show(FailedInFull[0].Substring(FailedInFull[0].IndexOf('\n') + 1), "Could not start " + Who, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
