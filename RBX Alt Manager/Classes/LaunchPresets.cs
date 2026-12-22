@@ -34,7 +34,7 @@ namespace RBX_Alt_Manager.Classes
     /// <summary>The launch presets, kept in LaunchPresets.json next to the app.</summary>
     public static class LaunchPresets
     {
-        private static readonly string FileName = Path.Combine(Environment.CurrentDirectory, "LaunchPresets.json");
+        private static readonly string FileName = Path.Combine(Program.DataFolder, "LaunchPresets.json");
         private static readonly object Lock = new object();
 
         private static List<LaunchPreset> Items;

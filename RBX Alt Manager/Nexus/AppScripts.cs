@@ -24,7 +24,7 @@ namespace RBX_Alt_Manager.Nexus
         public const string Extension = ".lua";
         private const int MaxOutputLines = 2000, MaxWaitingLines = 400, MaxScriptBytes = 1024 * 1024;
 
-        public static string Folder => Path.Combine(Environment.CurrentDirectory, "Scripts");
+        public static string Folder => Path.Combine(Program.DataFolder, "Scripts");
 
         /// <summary>What the scripts printed, newest last. Only changed on the interface thread.</summary>
         public static readonly ObservableCollection<string> Output = new ObservableCollection<string>();

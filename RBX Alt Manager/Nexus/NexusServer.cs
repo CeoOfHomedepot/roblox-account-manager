@@ -30,7 +30,7 @@ namespace RBX_Alt_Manager.Nexus
         private const int MaxOutputLines = 500; // older lines are dropped so a chatty script cannot grow memory without limit
         private const int MaxOutputLineLength = 4000; // shown lines only, the same as script output: a client can send a line of up to 256 KB
 
-        private static readonly string ACFile = Path.Combine(Environment.CurrentDirectory, "AccountControlData.json");
+        private static readonly string ACFile = Path.Combine(Program.DataFolder, "AccountControlData.json");
         private static readonly object SaveLock = new object();
 
         private static NexusListener Server;
@@ -439,9 +439,9 @@ namespace RBX_Alt_Manager.Nexus
                     {
                         if (OutputWriter == null)
                         {
-                            Directory.CreateDirectory("Output");
+                            string Folder = Directory.CreateDirectory(Path.Combine(Program.DataFolder, "Output")).FullName;
 
-                            OutputWriter = File.AppendText("Output/Output_" + DateTime.Now.ToString("MM dd.hh mm") + ".txt");
+                            OutputWriter = File.AppendText(Path.Combine(Folder, "Output_" + DateTime.Now.ToString("MM dd.hh mm") + ".txt"));
                             OutputWriter.AutoFlush = true;
                         }
 

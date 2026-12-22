@@ -948,7 +948,7 @@ namespace RBX_Alt_Manager.UI
 
         private void NexusDownload_Click(object sender, RoutedEventArgs e)
         {
-            string Target = System.IO.Path.Combine(Environment.CurrentDirectory, "Nexus.lua");
+            string Target = System.IO.Path.Combine(Program.DataFolder, "Nexus.lua");
 
             if (!NexusServer.HasPassword)
             {
@@ -986,7 +986,7 @@ namespace RBX_Alt_Manager.UI
         // The guide that ships inside this version, as a page in the browser. It is written next to the app each time, so it is never out of date.
         private void NexusDocs_Click(object sender, RoutedEventArgs e)
         {
-            string Target = System.IO.Path.Combine(Environment.CurrentDirectory, "NexusDocs.html");
+            string Target = System.IO.Path.Combine(Program.DataFolder, "NexusDocs.html");
 
             try
             {

@@ -234,7 +234,7 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public bool FpsCapLeftToFlag;
 
-        private static readonly string FilePath = Path.Combine(Environment.CurrentDirectory, "PerformanceSettings.json");
+        private static readonly string FilePath = Path.Combine(Program.DataFolder, "PerformanceSettings.json");
         private static readonly object FileLock = new object();
 
         public static PerformanceStore Load()

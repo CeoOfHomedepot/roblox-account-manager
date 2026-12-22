@@ -249,7 +249,7 @@ namespace RBX_Alt_Manager.UI
 
                         if (!MessageBox.Ask("Missing accounts are added, and accounts that are signed out here are signed in again. Nothing you have is replaced.\n\nOnly restore a backup you made yourself.", Caption, $"This backup has {Count} account{(Count == 1 ? "" : "s")}", "Restore", "Cancel")) return;
 
-                        bool Files = Found.Files.Count > 0 && MessageBox.Ask("They replace the ones you have now, the next time the app starts. Settings of the local web server stay as they are.", Caption, "Also bring back the settings, themes and scripts?", "Bring them back", "Accounts only") && await Task.Run(() => Backups.RestoreFilesNextStart(Found)) > 0;
+                        bool Files = Found.Files.Count > 0 && MessageBox.Ask("They replace the ones you have now, the next time the app starts. That includes scheduled launches, your Discord alerts, and Account Control scripts that run by themselves. Settings of the local web server stay as they are.", Caption, "Also bring back the settings, themes and scripts?", "Bring them back", "Accounts only") && await Task.Run(() => Backups.RestoreFilesNextStart(Found)) > 0;
                         var (Added, SignedIn) = Backups.RestoreAccounts(Found);
 
                         MessageBox.Show($"Added {Added} account{(Added == 1 ? "" : "s")}" + (SignedIn > 0 ? $" and signed in {SignedIn} you already had" : "") + "." + (Files ? "\n\nClose the app and open it again to get your settings, themes and scripts back." : ""), Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -545,7 +545,7 @@ namespace RBX_Alt_Manager.UI
                         return;
                     }
 
-                    string Copy = Path.Combine(Environment.CurrentDirectory, "CustomClientAppSettings.json");
+                    string Copy = Path.Combine(Program.DataFolder, "CustomClientAppSettings.json");
 
                     if (!string.Equals(Path.GetFullPath(Picker.FileName), Copy, StringComparison.OrdinalIgnoreCase))
                         File.Copy(Picker.FileName, Copy, true);

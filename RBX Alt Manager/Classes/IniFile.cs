@@ -91,7 +91,8 @@ namespace RBX_Alt_Manager
         public T Get<T>(string name)
         {
             if (_properties.ContainsKey(name))
-                return (T)Convert.ChangeType(_properties[name].Value, typeof(T), CultureInfo.InvariantCulture);
+                try { return (T)Convert.ChangeType(_properties[name].Value, typeof(T), CultureInfo.InvariantCulture); }
+                catch (Exception x) when (x is FormatException || x is OverflowException || x is InvalidCastException) { } // edited by hand or restored: one bad value must not stop the app
 
             return default(T);
         }
@@ -184,7 +185,7 @@ namespace RBX_Alt_Manager
 
         private void Load(string path)
         {
-            using (var file = new StreamReader(Path.Combine(Environment.CurrentDirectory, path)))
+            using (var file = new StreamReader(Path.Combine(Program.DataFolder, path)))
                 Load(file);
         }
 
@@ -261,7 +262,7 @@ namespace RBX_Alt_Manager
         /// <param name="path">Path to the INI file to create.</param>
         public void Save(string path)
         {
-            if (string.IsNullOrEmpty(Environment.CurrentDirectory))
+            if (string.IsNullOrEmpty(Program.DataFolder))
             {
                 Program.Logger.Error($"Can not save {path}, CurrentDirectory does not exist");
 
@@ -270,7 +271,7 @@ namespace RBX_Alt_Manager
 
             lock (SaveObject)
             {
-                using (var file = new StreamWriter(Path.Combine(Environment.CurrentDirectory, path)))
+                using (var file = new StreamWriter(Path.Combine(Program.DataFolder, path)))
                     Save(file);
             }
         }

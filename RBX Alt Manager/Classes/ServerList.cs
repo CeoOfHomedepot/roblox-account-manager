@@ -31,7 +31,7 @@ namespace RBX_Alt_Manager
         /// <summary>The favourites list changed. May be raised on any thread.</summary>
         public static event Action FavoritesChanged;
 
-        private static readonly string FavGamesFN = Path.Combine(Environment.CurrentDirectory, "FavoriteGames.json");
+        private static readonly string FavGamesFN = Path.Combine(Program.DataFolder, "FavoriteGames.json");
         private static readonly object SaveLock = new object();
 
         public static void Start()

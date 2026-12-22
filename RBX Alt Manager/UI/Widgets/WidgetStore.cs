@@ -55,7 +55,7 @@ namespace RBX_Alt_Manager.UI.Widgets
     /// <summary>Where the widgets are and how they are set up. Kept in Widgets.json next to the app.</summary>
     public static class WidgetStore
     {
-        private static readonly string FilePath = Path.Combine(Environment.CurrentDirectory, "Widgets.json");
+        private static readonly string FilePath = Path.Combine(Program.DataFolder, "Widgets.json");
 
         private static WidgetLayout Loaded;
         private static DispatcherTimer SaveTimer;

@@ -16,11 +16,11 @@ namespace RBX_Alt_Manager
     // Reading and writing AccountData.json.
     public sealed partial class AccountManager
     {
-        private readonly static string SaveFilePath = Path.Combine(Environment.CurrentDirectory, "AccountData.json");
+        private readonly static string SaveFilePath = Path.Combine(Program.DataFolder, "AccountData.json");
         private readonly static object saveLock = new object();
 
         /// <summary>Saving everything unencrypted, for people who asked for it by creating this file next to the app.</summary>
-        private static string NoEncryptionMarker => Path.Combine(Environment.CurrentDirectory, "NoEncryption.IUnderstandTheRisks.iautamor");
+        private static string NoEncryptionMarker => Path.Combine(Program.DataFolder, "NoEncryption.IUnderstandTheRisks.iautamor");
 
         /// <summary>
         /// The account file exists but could not be read (for example it belongs to another Windows user). Nothing is saved
@@ -283,7 +283,13 @@ namespace RBX_Alt_Manager
         internal static bool SavingIsBlocked => SavingBlocked;
 
         /// <summary>Accounts came from a backup, so the file that could not be read (kept as .bak) may be replaced.</summary>
-        internal static void AllowSaving() => SavingBlocked = false;
+        internal static void AllowSaving()
+        {
+            KeepBackupOnce |= SavingBlocked;
+            SavingBlocked = false;
+        }
+
+        private static bool KeepBackupOnce; // the next save must not copy the file that could not be read over a good .backup
 
         private static void WriteAccounts()
         {
@@ -325,7 +331,7 @@ namespace RBX_Alt_Manager
                     if (AccountsList.Count == 0) { if (Backup.Exists) Backup.Delete(); }
                     else WriteRestricted(Backup.FullName, Output);
                 }
-                else if (Current.Exists && Current.Length > 0 && (!Backup.Exists || (DateTime.Now - Backup.LastWriteTime).TotalHours > 8) && !(Encrypt && IsPlainJson(Current.FullName)))
+                else if (!KeepBackupOnce && Current.Exists && Current.Length > 0 && (!Backup.Exists || (DateTime.Now - Backup.LastWriteTime).TotalHours > 8) && !(Encrypt && IsPlainJson(Current.FullName)))
                 {
                     File.Copy(Current.FullName, Backup.FullName, true);
                     RestrictToCurrentUser(Backup.FullName);
@@ -336,6 +342,7 @@ namespace RBX_Alt_Manager
 
                 WriteRestricted(TempPath, Output);
 
+                KeepBackupOnce = false;
                 File.Move(TempPath, SaveFilePath, true); // the moved file keeps the temporary file's owner-only permissions
 
                 LastWrittenHash = Hash;

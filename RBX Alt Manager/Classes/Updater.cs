@@ -536,7 +536,7 @@ namespace RBX_Alt_Manager.Classes
 
         #region The update log
 
-        private static readonly string LogCachePath = Path.Combine(Environment.CurrentDirectory, "UpdateLog.json");
+        private static readonly string LogCachePath = Path.Combine(Program.DataFolder, "UpdateLog.json");
         private static readonly SemaphoreSlim LogLock = new SemaphoreSlim(1, 1);
 
         private static List<ReleaseInfo> LogReleases;
@@ -953,7 +953,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (!File.Exists(MainExe)) return false;
 
-                ProcessStartInfo Info = new ProcessStartInfo(MainExe) { UseShellExecute = false, WorkingDirectory = Environment.CurrentDirectory };
+                ProcessStartInfo Info = new ProcessStartInfo(MainExe) { UseShellExecute = false, WorkingDirectory = Program.DataFolder };
 
                 foreach (string Argument in Arguments) Info.ArgumentList.Add(Argument);
 
@@ -1028,7 +1028,7 @@ namespace RBX_Alt_Manager.Classes
             ProcessStartInfo Info = new ProcessStartInfo(StagedPath(Environment.ProcessPath))
             {
                 UseShellExecute = false,
-                WorkingDirectory = Environment.CurrentDirectory // the data files live in the working directory, and the new version must find them
+                WorkingDirectory = Program.DataFolder // the data files live in the working directory, and the new version must find them
             };
 
             Info.ArgumentList.Add(InstallFlag);
@@ -1087,7 +1087,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Relaunch >= 0 && File.Exists(Target))
                 {
-                    ProcessStartInfo Info = new ProcessStartInfo(Target) { UseShellExecute = false, WorkingDirectory = Environment.CurrentDirectory };
+                    ProcessStartInfo Info = new ProcessStartInfo(Target) { UseShellExecute = false, WorkingDirectory = Program.DataFolder };
 
                     if (!Installed) Info.ArgumentList.Add(FailedFlag); // tells the old version not to try the same download again straight away
 

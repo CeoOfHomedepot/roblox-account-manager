@@ -406,7 +406,7 @@ namespace RBX_Alt_Manager.Nexus
         /// </summary>
         private static readonly object HiveLock = new object();
 
-        private static readonly string LocksFile = Path.Combine(Environment.CurrentDirectory, "AccountControlLocks.json");
+        private static readonly string LocksFile = Path.Combine(Program.DataFolder, "AccountControlLocks.json");
 
         private static System.Timers.Timer LockTimer;
         private static DateTime LastSweep = DateTime.MaxValue; // guarded by HiveLock

@@ -19,7 +19,7 @@ namespace RBX_Alt_Manager.UI.Theming
 
         private const string PackageFormat = "RAMTheme";
 
-        public static string Folder => Path.Combine(Environment.CurrentDirectory, "Themes");
+        public static string Folder => Path.Combine(Program.DataFolder, "Themes");
         public static string ImagesFolder => Path.Combine(Folder, "Images");
 
         private static readonly JsonSerializerSettings Json = new JsonSerializerSettings { Formatting = Formatting.Indented, NullValueHandling = NullValueHandling.Ignore };
@@ -261,6 +261,7 @@ namespace RBX_Alt_Manager.UI.Theming
         public static string ResolveImage(string Image)
         {
             if (string.IsNullOrWhiteSpace(Image)) return null;
+            if (Image[0] == '\\' || Image[0] == '/') return null; // a network path from someone else's file would sign Windows in to their server
 
             try
             {
