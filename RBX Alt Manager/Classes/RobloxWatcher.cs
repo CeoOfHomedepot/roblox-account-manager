@@ -104,7 +104,18 @@ namespace RBX_Alt_Manager.Classes
                 {
                     if (process.MainWindowHandle == Focused) continue; // Entirely ignore focused windows
 
-                    void Kill(string Reason) { Program.Logger.Info($"Attempting to kill process {process.Id}, reason: {Reason}"); try { RobloxBackground.CloseClient(process); } catch { } }
+                    void Kill(string Reason)
+                    {
+                        Program.Logger.Info($"Attempting to kill process {process.Id}, reason: {Reason}");
+
+                        try
+                        {
+                            Action Tell = ClientAlerts.PrepareClosed(process.Id, $"was closed by the Watcher ({ClientAlerts.Plain(Reason)})");
+
+                            if (RobloxBackground.CloseClient(process)) Tell?.Invoke();
+                        }
+                        catch { }
+                    }
 
                     string CommandLine = process.GetCommandLine();
 

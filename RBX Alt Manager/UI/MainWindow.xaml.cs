@@ -288,6 +288,21 @@ namespace RBX_Alt_Manager.UI
             if (Was != Shown) AccountControlShownChanged?.Invoke(Shown);
         }
 
+        /// <summary>Puts the window in front, restored if it was minimized.</summary>
+        public void BringUp()
+        {
+            if (WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(this); // back to maximized if it was
+
+            Activate();
+        }
+
+        /// <summary>The show or hide hotkey: minimizes the window when it is in front, otherwise puts it there.</summary>
+        public void ShowOrMinimize()
+        {
+            if (IsActive && WindowState != WindowState.Minimized) WindowState = WindowState.Minimized;
+            else BringUp();
+        }
+
         private void Nav_Checked(object sender, RoutedEventArgs e)
         {
             foreach (KeyValuePair<AppPage, RadioButton> Item in NavItems)

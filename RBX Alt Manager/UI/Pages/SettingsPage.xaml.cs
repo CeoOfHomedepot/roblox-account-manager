@@ -87,6 +87,7 @@ namespace RBX_Alt_Manager.UI
                 case "General": BuildGeneral(Body); break;
                 case "Appearance": BuildAppearance(Body); break;
                 case "Launching": BuildLaunching(Body); break;
+                case "Alerts": BuildHotkeys(Body); BuildAlerts(Body); break;
                 case "Watcher": BuildWatcher(Body); break;
                 case "Developer": BuildDeveloper(Body); break;
             }
@@ -135,6 +136,8 @@ namespace RBX_Alt_Manager.UI
             CheckBox Startup = Switch(StartsWithWindows());
             Startup.Click += (s, e) => Startup.IsChecked = SetStartsWithWindows(Startup.IsChecked == true);
             Row(App, "Run when Windows starts", null, Startup);
+
+            Toggle(App, "Keep the PC awake while Roblox is open", "Stops Windows from going to sleep by itself while an account is in a game. The screen can still turn off, and closing a laptop's lid or choosing Sleep still works.", General, ClientMonitor.KeepAwakeKey, On => ClientMonitor.LoadSetting());
 
             BuildRobloxFiles(Section(Body, "Roblox files"));
 
@@ -518,6 +521,175 @@ namespace RBX_Alt_Manager.UI
             };
 
             ShowState();
+        }
+
+        private void BuildHotkeys(StackPanel Body)
+        {
+            StackPanel Rows = Section(Body, "Hotkeys", "Keys that work in any program, also while you are in a game. Click a box and press the keys; Backspace clears it.");
+            Action ShowAll = null;
+
+            void Add(HotkeyAction Action, string Title, string About)
+            {
+                string Key = Hotkeys.KeyOf(Action);
+                TextBox Box = new TextBox { Width = 170, IsReadOnly = true, IsReadOnlyCaretVisible = false, ContextMenu = null, AllowDrop = false, TextAlignment = TextAlignment.Center };
+
+                System.Windows.Automation.AutomationProperties.SetName(Box, Title);
+                InputMethod.SetIsInputMethodEnabled(Box, false);
+
+                TextBlock Hint = Row(Rows, Title, About, Box);
+
+                void Show()
+                {
+                    string Saved = General.Get(Key);
+
+                    Box.Text = Hotkeys.TryParse(Saved, out ModifierKeys Modifiers, out Key Pressed) ? Hotkeys.Format(Modifiers, Pressed) : "Not set";
+                    Hint.Text = Hotkeys.IsRefused(Action) ? "Not working: another program, or another hotkey here, already uses these keys. Pick others." : About;
+                    Hint.Visibility = Hint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                }
+
+                bool Choosing = false;         // between a click (or Enter) on the box and the new keys being let go
+                Key Chosen = System.Windows.Input.Key.None;
+
+                // Not simply while the box has the focus: it can get that back by itself when the window is opened again, and the hotkeys would be off without anyone knowing
+                void Begin()
+                {
+                    if (Choosing) return;
+
+                    Choosing = true;
+                    Chosen = System.Windows.Input.Key.None;
+                    Hotkeys.Pause(); // so the keys pressed here don't set off a hotkey
+                    Box.Text = "Press keys...";
+                }
+
+                void End()
+                {
+                    if (!Choosing) return;
+
+                    Choosing = false;
+                    Hotkeys.Apply();
+                    ShowAll();
+                }
+
+                void Save(string Value)
+                {
+                    General.Set(Key, Value); // null removes it
+                    AccountManager.SaveSettings();
+                }
+
+                Box.PreviewMouseLeftButtonUp += (s, e) => { if (Box.IsKeyboardFocused) Begin(); };
+                Box.LostKeyboardFocus += (s, e) => End();
+
+                Box.PreviewKeyDown += (s, e) =>
+                {
+                    Key Pressed = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+                    ModifierKeys Modifiers = Keyboard.Modifiers;
+
+                    if (Pressed == System.Windows.Input.Key.Tab && (Modifiers & ~ModifierKeys.Shift) == ModifierKeys.None) return; // moves on, as in any box
+                    if (Pressed == System.Windows.Input.Key.F4 && Modifiers == ModifierKeys.Alt) return;
+
+                    if (!Choosing)
+                    {
+                        if (Modifiers == ModifierKeys.None && (Pressed == System.Windows.Input.Key.Enter || Pressed == System.Windows.Input.Key.Space)) { e.Handled = true; Begin(); }
+                        return;
+                    }
+
+                    e.Handled = true;
+
+                    if (Chosen != System.Windows.Input.Key.None || e.IsRepeat) return; // already chosen: waiting for the keys to be let go
+                    if (Pressed == System.Windows.Input.Key.Escape) { End(); return; }
+                    if (Modifiers == ModifierKeys.None && (Pressed == System.Windows.Input.Key.Back || Pressed == System.Windows.Input.Key.Delete)) { Save(null); End(); return; }
+
+                    string Problem = Hotkeys.WhyNot(Modifiers, Pressed) ?? (Hotkeys.TypesText(Modifiers, Pressed) ? "Those keys type a character" : null);
+                    string Text = Hotkeys.Format(Modifiers, Pressed);
+
+                    if (Problem == null && Array.Exists(Hotkeys.Actions, Other => Other != Action && General.Get(Hotkeys.KeyOf(Other)) == Text)) Problem = "Already used above or below";
+
+                    if (Problem != null) { Box.Text = Problem == "Press a key" ? "Press keys..." : Problem; return; }
+
+                    Save(Text);
+                    Box.Text = Text;
+                    Chosen = Pressed;
+                };
+
+                // Set only once the key is up: held down, it could count as the first press of the new hotkey (a panic stop closes every game)
+                Box.PreviewKeyUp += (s, e) => { if (Choosing && Chosen != System.Windows.Input.Key.None && Keyboard.IsKeyUp(Chosen)) End(); };
+
+                ShowAll += Show;
+            }
+
+            Add(HotkeyAction.PanicStop, "Panic stop", "Closes every Roblox at once, without asking. Also stops accounts still launching, running scripts and Account Control. Nothing is launched again until you launch something yourself.");
+            Add(HotkeyAction.LaunchSelected, "Launch selected accounts", "The same as Join on the Accounts page.");
+            Add(HotkeyAction.ShowWindow, "Show or hide this window", null);
+
+            ShowAll();
+        }
+
+        private void BuildAlerts(StackPanel Body)
+        {
+            StackPanel Rows = Section(Body, "Discord alerts", "Sends a message to your own Discord channel when something happens to an account. In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.");
+
+            StackPanel Buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            Button Set = new Button { Content = "Set webhook..." };
+            Button Test = new Button { Content = "Send test", Margin = new Thickness(8, 0, 0, 0) };
+            Button Remove = new Button { Content = "Remove", Margin = new Thickness(8, 0, 0, 0) };
+            Buttons.Children.Add(Set);
+            Buttons.Children.Add(Test);
+            Buttons.Children.Add(Remove);
+
+            TextBlock State = Row(Rows, "Discord webhook", string.Empty, Buttons);
+            bool Testing = false;
+
+            CheckBox[] Kinds =
+            {
+                Toggle(Rows, "An account crashes", null, AccountManager.Alerts, ClientAlerts.CrashKey, On => ClientAlerts.LoadSetting()),
+                Toggle(Rows, "An account is disconnected", "Kicked, connection lost, idle too long or the server closed. Told about 30 seconds later, and only while the Roblox Watcher is on (Watcher tab; turn on \"Show advanced settings\" on the General tab to see it).", AccountManager.Alerts, ClientAlerts.DisconnectKey, On => ClientAlerts.LoadSetting()),
+                Toggle(Rows, "The manager closes or restarts an account", "By the Watcher, or by Performance Mode when it uses too much memory.", AccountManager.Alerts, ClientAlerts.ClosedKey, On => ClientAlerts.LoadSetting()),
+                Toggle(Rows, "An account is signed out", "Roblox no longer accepts its cookie, so it needs to sign in again.", AccountManager.Alerts, ClientAlerts.SignedOutKey, On => ClientAlerts.LoadSetting())
+            };
+
+            void Show()
+            {
+                bool Has = ClientAlerts.HasWebhook;
+
+                State.Text = Testing ? "Sending..." : ClientAlerts.Status;
+                State.Visibility = Visibility.Visible;
+                Set.IsEnabled = !Testing;
+                Test.IsEnabled = Has && !Testing;
+                Remove.IsEnabled = !Testing && AccountManager.Alerts.Exists(ClientAlerts.WebhookKey);
+
+                foreach (CheckBox Kind in Kinds) Kind.IsEnabled = Has;
+            }
+
+            Set.Click += (s, e) =>
+            {
+                string Given = InputDialog.Ask("Paste the webhook URL. Anyone who has it can post to your channel, so it is saved encrypted and never shown again.", "Discord webhook", "", InputKind.Password, "Save");
+
+                if (string.IsNullOrWhiteSpace(Given)) return;
+
+                if (!ClientAlerts.SetWebhook(Given))
+                    MessageBox.Show("That is not a Discord webhook URL. It starts with https://discord.com/api/webhooks/", "Discord webhook", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            };
+            Test.Click += async (s, e) =>
+            {
+                Testing = true;
+                Show();
+
+                string Failed = "The test could not be sent.";
+
+                try { Failed = await ClientAlerts.Test(); }
+                catch (Exception x) { Program.Logger.Error($"The Discord test failed: {x.GetType().Name}"); }
+
+                Testing = false;
+                Show();
+
+                if (Failed == null) State.Text = "Sent. Check your Discord channel.";
+                else State.Text = Failed;
+            };
+            Remove.Click += (s, e) => ClientAlerts.SetWebhook(null);
+
+            ClientAlerts.StatusChanged += () => Ui.Post(Show); // the page is built once and kept, so this is subscribed once
+
+            Show();
         }
 
         private void BuildWatcher(StackPanel Body)

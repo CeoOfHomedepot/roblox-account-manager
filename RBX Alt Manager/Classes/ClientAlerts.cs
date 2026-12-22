@@ -1,0 +1,427 @@
+using Newtonsoft.Json;
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace RBX_Alt_Manager.Classes
+{
+    /// <summary>
+    /// Discord alerts: tells the user's own Discord channel, through a webhook they made there, when an account crashes,
+    /// loses its game, is closed by the manager or is signed out.
+    ///
+    /// Whoever has a webhook's address can post to that channel, so it is a secret: it is kept encrypted for this Windows
+    /// user (DPAPI), is never logged or shown again, and only a real https Discord webhook address is ever accepted.
+    ///
+    /// Alerts that come together are sent as one message. The sender only exists while there is something to send, at most
+    /// <see cref="MaxWaiting"/> alerts wait at a time, and Discord's rate limit is respected.
+    /// </summary>
+    internal static class ClientAlerts
+    {
+        public const string WebhookKey = "Webhook", CrashKey = "OnCrash", DisconnectKey = "OnDisconnect", ClosedKey = "OnClosed", SignedOutKey = "OnSignedOut";
+
+        private const int MaxWaiting = 50, MaxMessage = 1900; // Discord takes 2000 characters
+
+        private static TimeSpan Gather = TimeSpan.FromSeconds(2), Between = TimeSpan.FromSeconds(5);
+
+        private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Discord webhook"); // so another saved secret can't be put in its place
+
+        private static readonly object Sync = new object();
+        private static readonly Queue<string> Waiting = new Queue<string>();
+        private static int Dropped;
+        private static bool Sending;
+        private static Uri Target;       // null while no webhook is set
+        private static string Problem;   // why alerts are not arriving, for Settings
+        private static readonly CancellationTokenSource Stopping = new CancellationTokenSource(); // lives as long as the app
+
+        private static volatile bool OnCrash, OnDisconnect, OnClosed, OnSignedOut; // false while no webhook is set
+
+        /// <summary>Raised from any thread when <see cref="Status"/> may have changed.</summary>
+        public static event Action StatusChanged;
+
+        public static bool HasWebhook { get { lock (Sync) return Target != null; } }
+        public static bool WantsCrashes => OnCrash;
+
+        public static string Status
+        {
+            get { lock (Sync) return Problem ?? (Target != null ? "Connected. Alerts go to the channel this webhook was made for." : "Not connected."); }
+        }
+
+        #region Settings
+
+        /// <summary>Reads the settings again. Called at start-up and when one is changed.</summary>
+        public static void LoadSetting()
+        {
+            IniSection Saved = AccountManager.Alerts;
+
+            if (Saved == null) return;
+
+            string Stored = Saved.Get(WebhookKey);
+            Uri Address = null;
+            string Trouble = null;
+
+            if (!string.IsNullOrEmpty(Stored))
+                try
+                {
+                    byte[] Plain = ProtectedData.Unprotect(Convert.FromHexString(Stored), Entropy, DataProtectionScope.CurrentUser);
+
+                    Address = ParseWebhook(Encoding.UTF8.GetString(Plain));
+                    CryptographicOperations.ZeroMemory(Plain);
+                }
+                catch (Exception x) when (x is CryptographicException || x is FormatException) { }
+
+            if (!string.IsNullOrEmpty(Stored) && Address == null) Trouble = "The saved webhook can't be read on this PC or Windows account. Set it again.";
+
+            lock (Sync)
+            {
+                if (Address != Target || Address == null) Problem = Trouble;
+
+                Target = Address;
+
+                if (Address == null) { Waiting.Clear(); Dropped = 0; }
+
+                bool On(string Key) => Address != null && string.Equals(Saved.Get(Key), "true", StringComparison.OrdinalIgnoreCase);
+
+                OnCrash = On(CrashKey);
+                OnDisconnect = On(DisconnectKey);
+                OnClosed = On(ClosedKey);
+                OnSignedOut = On(SignedOutKey);
+            }
+
+            ClientMonitor.LoadSetting(); // it looks for crashes
+
+            RaiseStatus();
+        }
+
+        /// <summary>Saves a webhook, or removes it when the text is empty. False (and nothing changed) when it is not a Discord webhook address.</summary>
+        public static bool SetWebhook(string Text)
+        {
+            string Stored = null;
+
+            if (!string.IsNullOrWhiteSpace(Text))
+            {
+                Uri Address = ParseWebhook(Text);
+
+                if (Address == null) return false;
+
+                Stored = Convert.ToHexString(ProtectedData.Protect(Encoding.UTF8.GetBytes(Address.AbsoluteUri), Entropy, DataProtectionScope.CurrentUser)); // hex: "=" and "#" mean something in an ini file
+            }
+
+            lock (Sync) Problem = null;
+
+            AccountManager.Alerts.Set(WebhookKey, Stored);
+            AccountManager.SaveSettings();
+
+            LoadSetting();
+
+            return true;
+        }
+
+        private static readonly HashSet<string> Hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com" };
+
+        /// <summary>The webhook's address made anew from its id and token, or null when the text is not a Discord webhook address.</summary>
+        internal static Uri ParseWebhook(string Text)
+        {
+            if (!Uri.TryCreate(Text?.Trim(), UriKind.Absolute, out Uri Given)) return null;
+            if (Given.Scheme != Uri.UriSchemeHttps || !Given.IsDefaultPort || Given.UserInfo.Length > 0 || !Hosts.Contains(Given.Host)) return null;
+
+            Match Parts = Regex.Match(Given.AbsolutePath, @"\A/api(?:/v[0-9]{1,2})?/webhooks/([0-9]{5,25})/([A-Za-z0-9_-]{20,200})/?\z");
+
+            return Parts.Success ? new Uri($"https://discord.com/api/webhooks/{Parts.Groups[1].Value}/{Parts.Groups[2].Value}") : null;
+        }
+
+        #endregion
+
+        #region What is told
+
+        public static void Crashed(Account Owner, uint ExitCode)
+        {
+            if (OnCrash) Add($"💥 **{NameOf(Owner)}** crashed (0x{ExitCode:X8})");
+        }
+
+        /// <summary>The account's client is still open but is no longer in a game: kicked, connection lost, or the server closed.</summary>
+        public static void LostGame(int Pid)
+        {
+            if (OnDisconnect) Add($"🔌 **{NameOf(OwnerOf(Pid))}** was disconnected from its game");
+        }
+
+        /// <summary>The manager closed (or restarted) a client by itself.</summary>
+        public static void ClosedByManager(Account Owner, string What)
+        {
+            if (OnClosed) Add($"🛑 **{NameOf(Owner)}** {What}");
+        }
+
+        /// <summary>For the Watcher: call before the client is closed, while it can still be told whose it is. Null when this alert is off.</summary>
+        public static Action PrepareClosed(int Pid, string What)
+        {
+            if (!OnClosed) return null;
+
+            Account Owner = OwnerOf(Pid);
+
+            return () => ClosedByManager(Owner, What);
+        }
+
+        private static readonly ConcurrentDictionary<long, DateTime> SignedOutTold = new ConcurrentDictionary<long, DateTime>(); // one entry per account at most
+
+        /// <summary>Roblox no longer accepts the account's cookie. Told at most once a day for each account.</summary>
+        public static void SignedOut(Account Owner)
+        {
+            if (!OnSignedOut || Owner == null) return;
+
+            DateTime Now = DateTime.UtcNow;
+
+            if (SignedOutTold.TryGetValue(Owner.UserID, out DateTime Told) && Now - Told < TimeSpan.FromDays(1)) return;
+
+            SignedOutTold[Owner.UserID] = Now;
+
+            Add($"🔑 **{NameOf(Owner)}** was signed out by Roblox and needs to sign in again");
+        }
+
+        private static Account OwnerOf(int Pid) => ClientMonitor.OwnerOf(RobloxBackground.TrackerOf(Pid, Utilities.ReadCommandLine(Pid)));
+
+        // As names are shown in the app: masked while usernames are hidden
+        private static string NameOf(Account Owner) => Owner == null ? "An account that was not launched from the manager" : Plain(AccountManager.DisplayName(Owner));
+
+        /// <summary>Text as Discord should show it: none of its characters count as formatting, a mention or a link.</summary>
+        internal static string Plain(string Text)
+        {
+            StringBuilder Safe = new StringBuilder();
+
+            foreach (Rune Each in (Text ?? string.Empty).EnumerateRunes())
+            {
+                if (Safe.Length >= 60) { Safe.Append('…'); break; }
+
+                if (Rune.IsControl(Each)) { Safe.Append(' '); continue; }
+                if (Each.IsAscii && !Rune.IsLetterOrDigit(Each) && Each.Value != ' ') Safe.Append('\\');
+
+                Safe.Append(Each.ToString());
+            }
+
+            return Safe.Length == 0 ? "Unnamed account" : Safe.ToString();
+        }
+
+        #endregion
+
+        #region Sending
+
+        private static void Add(string Line)
+        {
+            Line = $"<t:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:T> {Line}"; // Discord shows it in each reader's own time
+
+            lock (Sync)
+            {
+                if (Target == null || Stopping.IsCancellationRequested) return;
+                if (Waiting.Count >= MaxWaiting) { Dropped++; return; }
+
+                Waiting.Enqueue(Line);
+
+                if (Sending) return;
+
+                Sending = true;
+            }
+
+            _ = Task.Run(SendWaiting);
+        }
+
+        private static async Task SendWaiting()
+        {
+            try
+            {
+                await Task.Delay(Gather, Stopping.Token); // alerts that come together go in one message
+
+                while (true)
+                {
+                    Uri To;
+                    string Message;
+
+                    lock (Sync)
+                    {
+                        if (Waiting.Count == 0 || Target == null) { Waiting.Clear(); Dropped = 0; Sending = false; return; }
+
+                        To = Target;
+                        Message = TakeMessage();
+                    }
+
+                    string Failed = await Post(To, Message, 4);
+
+                    lock (Sync)
+                        if (Target == To) Problem = Failed;
+
+                    RaiseStatus();
+
+                    await Task.Delay(Between, Stopping.Token);
+                }
+            }
+            catch (OperationCanceledException) { } // the app is closing
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Sending Discord alerts failed: {x.GetType().Name}");
+
+                lock (Sync) { Waiting.Clear(); Dropped = 0; Sending = false; }
+            }
+        }
+
+        /// <summary>As many waiting alerts as fit in one message. Under Sync, with at least one waiting.</summary>
+        private static string TakeMessage()
+        {
+            StringBuilder Message = new StringBuilder();
+
+            while (Waiting.Count > 0 && (Message.Length == 0 || Message.Length + Waiting.Peek().Length < MaxMessage))
+                Message.Append(Waiting.Dequeue()).Append('\n');
+
+            if (Waiting.Count == 0 && Dropped > 0) { Message.Append($"…and {Dropped} more"); Dropped = 0; }
+
+            return Message.ToString();
+        }
+
+        /// <summary>Sends a test message now. Returns null when Discord took it, or what went wrong.</summary>
+        public static async Task<string> Test()
+        {
+            Uri To;
+
+            lock (Sync) To = Target;
+
+            if (To == null) return "Set a webhook first.";
+
+            string Failed;
+
+            try { Failed = await Post(To, "✅ Flam's Account Manager is connected. Alerts will be sent here.", 1); }
+            catch (OperationCanceledException) { return "The app is closing."; }
+
+            lock (Sync)
+                if (Target == To) Problem = Failed;
+
+            RaiseStatus();
+
+            return Failed;
+        }
+
+        internal static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Send = // the tests answer in Discord's place
+            (Request, Token) => Http.Client.SendAsync(Request, HttpCompletionOption.ResponseHeadersRead, Token);
+
+        /// <summary>Null when Discord took the message, otherwise why not. Never puts the webhook's address in what it returns or logs.</summary>
+        private static async Task<string> Post(Uri To, string Message, int Tries)
+        {
+            string Body = JsonConvert.SerializeObject(new { content = Message, allowed_mentions = new { parse = Array.Empty<string>() }, flags = 4 }); // nobody is pinged; 4: no link previews
+            string Failed = null;
+
+            for (int Attempt = 1; Attempt <= Tries; Attempt++)
+            {
+                TimeSpan Wait = TimeSpan.FromSeconds(10 * Attempt);
+
+                using (HttpRequestMessage Request = new HttpRequestMessage(HttpMethod.Post, To) { Content = new StringContent(Body, Encoding.UTF8, "application/json") })
+                using (CancellationTokenSource Limit = CancellationTokenSource.CreateLinkedTokenSource(Stopping.Token))
+                {
+                    Limit.CancelAfter(TimeSpan.FromSeconds(20));
+
+                    try
+                    {
+                        using HttpResponseMessage Reply = await Send(Request, Limit.Token);
+
+                        if (Reply.IsSuccessStatusCode) return null;
+
+                        int Code = (int)Reply.StatusCode;
+
+                        if (Reply.StatusCode == HttpStatusCode.NotFound || Reply.StatusCode == HttpStatusCode.Unauthorized)
+                        {
+                            Forget(To);
+
+                            return "Discord says this webhook no longer exists. Make a new one and set it again.";
+                        }
+
+                        if (Reply.StatusCode == HttpStatusCode.TooManyRequests)
+                        {
+                            TimeSpan Asked = Reply.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(5);
+
+                            Wait = Asked < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : Asked > TimeSpan.FromMinutes(5) ? TimeSpan.FromMinutes(5) : Asked;
+                        }
+                        else if (Code < 500) Tries = 0; // it will not take this message however often it is sent
+
+                        Failed = Code == 429 ? "Discord asked for fewer messages; some alerts were not sent." : $"Discord did not take the last alert (error {Code}).";
+                    }
+                    catch (OperationCanceledException) when (!Stopping.IsCancellationRequested) { Failed = "Discord did not answer in time."; }
+                    catch (HttpRequestException) { Failed = "Discord could not be reached."; }
+                }
+
+                if (Attempt < Tries) await Task.Delay(Wait, Stopping.Token);
+            }
+
+            Program.Logger.Warn($"Discord alert: {Failed}");
+
+            return Failed;
+        }
+
+        // The address stays saved (Settings says what is wrong), but nothing more is collected for it until it is set again
+        private static void Forget(Uri Gone)
+        {
+            lock (Sync)
+            {
+                if (Target != Gone) return;
+
+                Waiting.Clear();
+                Dropped = 0;
+                OnCrash = OnDisconnect = OnClosed = OnSignedOut = false;
+            }
+
+            ClientMonitor.LoadSetting();
+        }
+
+        /// <summary>The manager is closing: what has not been sent is dropped.</summary>
+        public static void Stop() => Stopping.Cancel();
+
+        private static void RaiseStatus()
+        {
+            try { StatusChanged?.Invoke(); } catch (Exception x) { Program.Logger.Error($"Alert status handler failed: {x.Message}"); }
+        }
+
+        #endregion
+    }
+
+    /// <summary>
+    /// Tells from a client's log whether it lost its game: it was kicked, lost its connection, was idle too long or its
+    /// server closed. Roblox no longer writes a reason, so this goes by order: a disconnect that is followed neither by a
+    /// new join (a teleport: at most 2 seconds in 50 seen) nor by Roblox leaving or closing on purpose.
+    /// Used by one reader at a time.
+    /// </summary>
+    internal sealed class LostGameDetector
+    {
+        private static readonly TimeSpan RejoinWithin = TimeSpan.FromSeconds(30);
+
+        private DateTime? LostAt; // UTC
+        private bool InGame, Leaving, DataClosed;
+
+        public void Read(string Line, DateTime Now)
+        {
+            // Only Roblox's own lines: what a game prints comes after another tag ([FLog::Output])
+            int Tag = Line.IndexOf('[');
+
+            if (Tag < 0) return;
+
+            ReadOnlySpan<char> Text = Line.AsSpan(Tag);
+
+            if (Text.StartsWith("[FLog::Output] ! Joining game")) { InGame = true; Leaving = DataClosed = false; LostAt = null; }
+            else if (Text.StartsWith("[FLog::SingleSurfaceApp] leaveUGCGame") || Text.StartsWith("[FLog::SingleSurfaceApp] shutDown") || Text.StartsWith("[FLog::SingleSurfaceApp] returnToLuaApp")) { Leaving = true; LostAt = null; }
+            else if (!InGame || Leaving) return;
+            else if (Text.StartsWith("[DFLog::NetworkClient] Client:Disconnect") || Text.StartsWith("[FLog::Network] Sending disconnect with reason")) LostAt ??= Now;
+            else if (Text.StartsWith("[FLog::Network] Time to disconnect replication data")) { LostAt ??= Now; DataClosed = true; }
+            else if (Text.StartsWith("[FLog::Network] NetworkClient:Remove") && !DataClosed) LostAt = null; // the end of a teleport: the old server's connection, closed after the new one was joined
+        }
+
+        /// <summary>True once, when the client has been without a game for longer than any teleport takes.</summary>
+        public bool TakeLost(DateTime Now)
+        {
+            if (!(LostAt is DateTime Since) || Now - Since < RejoinWithin) return false;
+
+            LostAt = null;
+            InGame = false; // told once; the next join starts over
+
+            return true;
+        }
+    }
+}
