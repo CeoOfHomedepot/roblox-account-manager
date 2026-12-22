@@ -72,7 +72,8 @@ label.row{cursor:pointer}
 "use strict";
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var lists = null, live = null, marks = { a: "", l: "" }, picked = new Set(), turn = 0, stopper = null, timer = 0, wait = 0, saidTimer = 0, ended = false;
+  var lists = null, choices = null, live = null, marks = { a: "", c: "", l: "" }, picked = new Set(), turn = 0, stopper = null, timer = 0, wait = 0, saidTimer = 0, ended = false, pairing = false;
+  var unpaired = ["This phone is not paired", "Open the app's settings on the PC, choose Phone control, and scan the QR code."], refused = unpaired;
 
   function make(tag, cls, text) {
     var e = document.createElement(tag);
@@ -106,7 +107,7 @@ label.row{cursor:pointer}
     return fetch(path, { method: "POST", headers: { "X-Phone": "1", "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", credentials: "same-origin" })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) {
-          if (r.status === 401) { gate("This phone is not paired", "Open the app's settings on the PC, choose Phone control, and scan the QR code."); return false; }
+          if (r.status === 401) { gate(refused[0], refused[1]); return false; }
           if (!r.ok) { say(j.e || "That did not work. Try again.", true); return false; }
           if (j.m) say(j.m);
           return true;
@@ -135,11 +136,11 @@ label.row{cursor:pointer}
     });
   }
 
-  function drawLists() {
-    var presets = $("presets"), accounts = $("accounts"), game = $("game"), kept = game.value;
+  function drawChoices() {
+    var presets = $("presets"), game = $("game"), kept = game.value;
 
     presets.textContent = "";
-    lists.p.forEach(function (p) {
+    choices.p.forEach(function (p) {
       var row = make("div", "row"), text = make("div", "grow"), go = make("button", "go", "Launch");
       text.appendChild(make("div", "name", p[1]));
       text.appendChild(make("div", "sub", p[2] + "  ·  " + p[3] + (p[3] === 1 ? " account" : " accounts") + (p[4] ? "  ·  " + p[4] : "")));
@@ -148,7 +149,22 @@ label.row{cursor:pointer}
       row.appendChild(go);
       presets.appendChild(row);
     });
-    $("presetsTitle").hidden = presets.hidden = lists.p.length === 0;
+    $("presetsTitle").hidden = presets.hidden = choices.p.length === 0;
+
+    game.textContent = "";
+    choices.g.forEach(function (g) {
+      var o = make("option", null, g[1]);
+      o.value = g[0];
+      game.appendChild(o);
+    });
+    if (kept) game.value = kept;
+    if (game.selectedIndex < 0 && game.options.length) game.selectedIndex = 0;
+
+    drawPick();
+  }
+
+  function drawAccounts() {
+    var accounts = $("accounts");
 
     accounts.textContent = "";
     if (lists.i.length === 0) accounts.appendChild(make("div", "none", "No accounts in the app yet."));
@@ -167,17 +183,9 @@ label.row{cursor:pointer}
       accounts.appendChild(row);
     });
     $("find").hidden = lists.i.length < 9;
+    if ($("find").hidden) $("find").value = ""; // a search nobody can see or clear must not keep hiding accounts
 
     picked.forEach(function (id) { if (lists.i.indexOf(id) < 0) picked.delete(id); });
-
-    game.textContent = "";
-    lists.g.forEach(function (g) {
-      var o = make("option", null, g[1]);
-      o.value = g[0];
-      game.appendChild(o);
-    });
-    if (kept) game.value = kept;
-    if (game.selectedIndex < 0 && game.options.length) game.selectedIndex = 0;
 
     filter();
     drawPick();
@@ -205,7 +213,7 @@ label.row{cursor:pointer}
   }
 
   function drawPick() {
-    var count = picked.size, none = lists.g.length === 0;
+    var count = picked.size, none = !choices || choices.g.length === 0;
     $("pick").hidden = count === 0;
     $("launch").textContent = none ? "No games yet" : "Launch " + count;
     $("launch").disabled = none;
@@ -221,26 +229,30 @@ label.row{cursor:pointer}
     var mine = ++turn;
     clearTimeout(timer);
     if (stopper) stopper.abort();
-    if (ended || document.hidden) return;
+    if (ended || pairing || document.hidden) return; // not while pairing: the key is not here yet, and asking without it would be refused
     stopper = new AbortController();
-    fetch("/api/s?a=" + marks.a + "&l=" + marks.l + (lists && !now ? "&w=1" : ""), { headers: { "X-Phone": "1" }, signal: stopper.signal, cache: "no-store", credentials: "same-origin" })
+    fetch("/api/s?a=" + marks.a + "&c=" + marks.c + "&l=" + marks.l + (lists && !now ? "&w=1" : ""), { headers: { "X-Phone": "1" }, signal: stopper.signal, cache: "no-store", credentials: "same-origin" })
       .then(function (r) {
         if (mine !== turn) return;
-        if (r.status === 401) { gate("This phone is not paired", "Open the app's settings on the PC, choose Phone control, and scan the QR code."); return; }
+        if (r.status === 401) { gate(refused[0], refused[1]); return; }
         if (r.status !== 200 && r.status !== 204) throw 0;
         return (r.status === 200 ? r.json() : Promise.resolve(null)).then(function (j) {
           if (mine !== turn) return;
           if (j) {
             if (j.f) lists = j.f;
-            if (!lists) throw 0;
+            if (j.k) choices = j.k;
+            if (!lists || !choices) throw 0;
             live = j.v;
             marks.a = j.a;
             marks.l = j.l;
-            if (j.f) drawLists();
+            marks.c = j.c;
+            if (j.k) drawChoices();
+            if (j.f) drawAccounts();
             drawLive();
             $("main").hidden = false;
           }
           wait = 0;
+          refused = unpaired;
           $("net").textContent = "Connected";
           $("net").className = "";
           timer = setTimeout(poll, 50);
@@ -264,10 +276,11 @@ label.row{cursor:pointer}
   $("launch").addEventListener("click", function () {
     var ids = Array.from(picked);
     if (!ids.length || !$("game").value) return;
+    if (ids.length > 140) { say("Choose 140 accounts or fewer at a time.", true); return; }
     command("/api/launch", { g: $("game").value, a: ids }, $("launch")).then(function (ok) {
       if (!ok) return;
       picked.clear();
-      if (lists) drawLists();
+      if (lists) drawAccounts();
     });
   });
 
@@ -276,11 +289,14 @@ label.row{cursor:pointer}
 
   // The code from the QR code is after "#": the browser keeps that part to itself, and it is taken out of the address at once
   var code = location.hash.slice(1);
-  if (code) {
-    history.replaceState(null, "", location.pathname);
+  if (code) history.replaceState(null, "", location.pathname);
+  if (/^[A-Za-z0-9_-]{22}$/.test(code)) { // anything else is not a code from the app, and is not sent
+    pairing = true;
     send("/api/pair", { c: code }).then(function (ok) {
-      if (ok) poll(true);
-      else if (!ended) gate("This phone could not be paired", "The code is used once and lasts two minutes. Show a new QR code in the app's settings and scan it.");
+      pairing = false;
+      // A code that no longer works, on a phone that is paired already: its key still opens the page. Otherwise it is told why.
+      if (!ok) refused = ["This phone could not be paired", "The code is used once and lasts two minutes. Show a new QR code in the app's settings and scan it."];
+      poll(true);
     });
   } else poll(true);
 })();

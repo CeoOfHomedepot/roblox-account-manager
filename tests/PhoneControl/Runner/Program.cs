@@ -230,6 +230,10 @@ internal static class Runner
 
         lock (Visitors)
             foreach (object Each in ((IDictionary)Visitors).Values) Each.GetType().GetField("BlockedUntil").SetValue(Each, 0L);
+
+        // The 10-second window for connecting starts again too: one that ended in the middle of a check would start the count over there
+        lock (Visitors)
+            foreach (object Each in ((IDictionary)Visitors).Values) Each.GetType().GetField("WindowStart").SetValue(Each, Environment.TickCount64);
     }
 
     /// <summary>The phones' count of commands in the last minute starts again.</summary>
@@ -372,7 +376,7 @@ internal static class Runner
 
     private static void Addresses()
     {
-        MethodInfo Allowed = T("PhoneControl").GetMethod("IsAllowed", Any);
+        MethodInfo Allowed = T("PhoneControl").GetMethods(Any).First(Each => Each.Name == "IsAllowed" && Each.GetParameters().Length == 2);
 
         bool Is(string Address, bool Anywhere)
         {
@@ -384,6 +388,18 @@ internal static class Runner
         Check("the home network is let in", Is("192.168.1.20", false) && Is("10.0.0.5", false) && Is("172.16.0.1", false) && Is("172.31.255.255", false) && Is("127.0.0.1", false));
         Check("the internet is not let in", !Is("8.8.8.8", true) && !Is("172.32.0.1", true) && !Is("172.15.0.1", true) && !Is("192.169.0.1", true) && !Is("11.0.0.1", true) && !Is("100.128.0.1", true) && !Is("100.63.255.255", true) && !Is("0.0.0.0", true));
         Check("Tailscale is let in only with Anywhere", Is("100.64.0.1", true) && Is("100.127.255.254", true) && !Is("100.64.0.1", false) && !Is("100.100.100.100", false));
+
+        MethodInfo Arrived = T("PhoneControl").GetMethods(Any).First(Each => Each.Name == "IsAllowed" && Each.GetParameters().Length == 3);
+
+        bool From(string Address, string Reached, bool Anywhere)
+        {
+            byte[] B = IPAddress.Parse(Address).GetAddressBytes(), R = IPAddress.Parse(Reached).GetAddressBytes();
+
+            return (bool)Arrived.Invoke(null, new object[] { (uint)(B[0] << 24 | B[1] << 16 | B[2] << 8 | B[3]), (uint)(R[0] << 24 | R[1] << 16 | R[2] << 8 | R[3]), Anywhere });
+        }
+
+        Check("a connection has to arrive through the right adapter", From("192.168.1.20", "192.168.1.5", false) && From("100.64.0.9", "100.101.102.103", true) && From("127.0.0.1", "127.0.0.1", false)
+            && !From("100.64.0.9", "192.168.1.5", true) && !From("192.168.1.20", "100.101.102.103", true) && !From("100.64.0.9", "100.101.102.103", false) && !From("192.168.1.20", "8.8.4.4", true) && !From("8.8.8.8", "192.168.1.5", true));
 
         MethodInfo Own = T("PhoneHead").GetMethod("IsOwnAddress", Any);
 
@@ -521,7 +537,12 @@ internal static class Runner
 
         for (int Try = 0; Try < 5; Try++) Ask("/api/pair", "{\"c\":\"AAAAAAAAAAAAAAAAAAAAAA\"}");
 
-        Check("five wrong tries end the code", Ask("/api/pair", $"{{\"c\":\"{Code}\"}}").Status == 403 && Phones.Count == 1);
+        // Somebody else's wrong tries must not keep the real phone from being paired; their address is counted against instead
+        Answer AfterWrong = Ask("/api/pair", $"{{\"c\":\"{Code}\"}}", Agent: "Mozilla/5.0 (iPad; CPU OS 19_0 like Mac OS X)");
+
+        Check("wrong tries do not end the code for the real phone", AfterWrong.Status == 200 && Phones.Count == 2);
+
+        Control("Remove", PhoneId(1));
 
         // A new code ends the one before
         Pardon();
@@ -540,6 +561,7 @@ internal static class Runner
         Answer Again = Ask("/api/pair", $"{{\"c\":\"{Code}\"}}", Key: Key);
 
         Check("pairing a phone again replaces its old key", Again.Status == 200 && Phones.Count == 2 && Ask("/api/s", Key: Key).Status == 401 && Ask("/api/s", Key: KeyOf(Again)).Status == 200);
+        Check("and it keeps its name", PhoneName(0) == "Android phone" && PhoneName(1) == "iPhone");
 
         Pardon();
 
@@ -555,10 +577,15 @@ internal static class Runner
 
         Check("a refused phone is told to drop its key", Refused.Cookie != null && Refused.Cookie.StartsWith("__Host-ram=;") && Refused.Cookie.Contains("Max-Age=0"));
 
+        // A request without a key may be answered after a pairing's answer: it must not take the new key away
+        Answer Keyless = Ask("/api/s");
+
+        Check("a phone that sent no key is not told to drop one", Keyless.Status == 401 && Keyless.Cookie == null);
+
         // A phone that is waiting for news when it is removed
         string Waiting = KeyOf(Again);
         JsonElement Now = Ask("/api/s", Key: Waiting).Json;
-        Task<Answer> Held = Task.Run(() => Ask($"/api/s?a={Now.GetProperty("a").GetString()}&l={Now.GetProperty("l").GetString()}&w=1", Key: Waiting));
+        Task<Answer> Held = Task.Run(() => Ask($"/api/s?a={Now.GetProperty("a").GetString()}&c={Now.GetProperty("c").GetString()}&l={Now.GetProperty("l").GetString()}&w=1", Key: Waiting));
 
         Thread.Sleep(500);
         Control("Remove", PhoneId(0));
@@ -615,6 +642,8 @@ internal static class Runner
         Answer Small = Ask("/", Brotli: true);
 
         Check("the page is sent compressed", Small.Encoding == "br" && Small.Text == Page.Text);
+        Check("the page does not ask for news while it is pairing", Page.Text.Contains("pairing = true;") && Page.Text.Contains("pairing = false;") && Page.Text.Contains("if (ended || pairing || document.hidden) return;"));
+        Check("the page's hidden search box is emptied", Page.Text.Contains("if ($(\"find\").hidden) $(\"find\").value = \"\";"));
         Check("an unknown address is not found", Ask("/other").Status == 404 && Ask("/api/other", Key: Key).Status == 404 && Ask("/api/other", "{}", Key: Key).Status == 404 && Ask("/favicon.ico").Status == 404);
         Check("the page is only read, never posted to", Ask("/", "{}").Status == 405);
 
@@ -634,6 +663,7 @@ internal static class Runner
         // Broken or oversized requests
         Check("a plain, unencrypted request gets nothing", Raw(Head(), false, 1500) == string.Empty);
         Check("a well-formed request by hand works", Raw(Head()).StartsWith("HTTP/1.1 200 OK\r\n"));
+        Check("a connection without a phone's key is closed after its answer", Raw(Head()).Contains("Connection: close\r\n") && Raw(Head("/missing")).Contains("Connection: close\r\n") && !Raw(Head("/missing", $"Cookie: __Host-ram={Key}\r\n")).Contains("Connection: close"));
         Check("an unknown method is refused", Raw($"DELETE / HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400") && Raw($"OPTIONS /api/s HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400"));
         Check("an unknown version is refused", Raw($"GET / HTTP/2.0\r\nHost: 127.0.0.1:{Port}\r\n\r\n").StartsWith("HTTP/1.1 400") && Raw("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n").StartsWith("HTTP/1.1 400"));
         Check("a request without a host is refused", Raw("GET / HTTP/1.1\r\n\r\n").StartsWith("HTTP/1.1 400"));
@@ -651,6 +681,10 @@ internal static class Runner
         Check("two cookies headers are refused", Raw(Head("/", "Cookie: a=b\r\nCookie: c=d\r\n")).StartsWith("HTTP/1.1 400"));
         Check("an old browser's request is answered and closed", Raw($"GET / HTTP/1.0\r\nHost: 127.0.0.1:{Port}\r\n\r\n").Contains("Connection: close"));
 
+        string News = Raw(Head("/api/s", $"X-Phone: 1\r\nCookie: __Host-ram={Key}\r\nConnection: close\r\n"));
+
+        Check("a request for news that asks to be closed is closed too", News.StartsWith("HTTP/1.1 200 OK\r\n") && News.Contains("Connection: close"));
+
         Pardon();
 
         // Keeping a connection open
@@ -667,7 +701,7 @@ internal static class Runner
 
             for (int Turn = 0; Turn < 3; Turn++)
             {
-                byte[] Bytes = Encoding.ASCII.GetBytes(Head("/missing"));
+                byte[] Bytes = Encoding.ASCII.GetBytes(Head("/missing", $"Cookie: __Host-ram={Key}\r\n"));
 
                 Secure.Write(Bytes, 0, Bytes.Length);
 
@@ -677,7 +711,7 @@ internal static class Runner
                 Both &= Encoding.ASCII.GetString(Buffer, 0, Read).StartsWith("HTTP/1.1 404 Not Found\r\n");
             }
 
-            Check("one connection carries several requests", Both);
+            Check("a paired phone's connection carries several requests", Both);
             Check("the encryption is TLS 1.2 or newer", Secure.SslProtocol == System.Security.Authentication.SslProtocols.Tls13 || Secure.SslProtocol == System.Security.Authentication.SslProtocols.Tls12);
         }
 
@@ -700,11 +734,11 @@ internal static class Runner
         lock (Open) { Open.Clear(); Open.Add("222"); }
 
         Answer First = Ask("/api/s", Key: Key);
-        JsonElement All = First.Json, Lists = All.GetProperty("f"), Live = All.GetProperty("v");
+        JsonElement All = First.Json, Lists = All.GetProperty("f"), Choices = All.GetProperty("k"), Live = All.GetProperty("v");
 
         Check("the accounts are listed by name", Lists.GetProperty("n").GetArrayLength() == 3 && Lists.GetProperty("n")[0].GetString() == "Alpha" && Lists.GetProperty("n")[2].GetString() == "Charlie" && Lists.GetProperty("i").GetArrayLength() == 3);
-        Check("the presets are listed", Lists.GetProperty("p").GetArrayLength() == 2 && Lists.GetProperty("p")[0][1].GetString() == "Farm" && Lists.GetProperty("p")[0][2].GetString() == "Farm Game" && Lists.GetProperty("p")[0][3].GetInt32() == 2 && Lists.GetProperty("p")[0][4].GetString() == "Private server");
-        Check("the games to choose from are the presets' and the recent ones", Lists.GetProperty("g").GetArrayLength() == 2 && Lists.GetProperty("g")[0][1].GetString() == "Farm Game");
+        Check("the presets are listed", Choices.GetProperty("p").GetArrayLength() == 2 && Choices.GetProperty("p")[0][1].GetString() == "Farm" && Choices.GetProperty("p")[0][2].GetString() == "Farm Game" && Choices.GetProperty("p")[0][3].GetInt32() == 2 && Choices.GetProperty("p")[0][4].GetString() == "Private server");
+        Check("the games to choose from are the presets' and the recent ones", Choices.GetProperty("g").GetArrayLength() == 2 && Choices.GetProperty("g")[0][1].GetString() == "Farm Game");
         Check("who is in a game is shown", Live.GetProperty("o").GetArrayLength() == 1 && Live.GetProperty("o")[0].GetInt32() == 1 && !Live.GetProperty("h").GetBoolean());
 
         foreach (string Secret in new[] { "COOKIE-SECRET", "PASSWORD-SECRET", "PRIVATE-LINK-SECRET", "VIP:", "111", "222", "333", "1234", "5678", "SecurityToken", "Password" })
@@ -712,7 +746,7 @@ internal static class Runner
 
         Check("ids say nothing about what they name", Lists.GetProperty("i")[0].GetString().Length == 11 && Lists.GetProperty("i")[0].GetString() != Lists.GetProperty("i")[1].GetString());
 
-        string A = All.GetProperty("a").GetString(), L = All.GetProperty("l").GetString();
+        string A = All.GetProperty("a").GetString() + "&c=" + All.GetProperty("c").GetString(), L = All.GetProperty("l").GetString();
 
         Check("a phone that holds everything gets nothing more", Ask($"/api/s?a={A}&l={L}", Key: Key).Status == 204 && Ask($"/api/s?a={A}&l={L}", Key: Key).Text.Length == 0);
 
@@ -723,7 +757,7 @@ internal static class Runner
 
         Answer Next = Ask($"/api/s?a={A}&l={L}", Key: Key);
 
-        Check("when a game opens, only the live part is sent", Next.Status == 200 && !Next.Json.TryGetProperty("f", out _) && Next.Json.GetProperty("v").GetProperty("o").GetArrayLength() == 2 && Next.Json.GetProperty("a").GetString() == A && Next.Json.GetProperty("l").GetString() != L);
+        Check("when a game opens, only the live part is sent", Next.Status == 200 && !Next.Json.TryGetProperty("f", out _) && !Next.Json.TryGetProperty("k", out _) && Next.Json.GetProperty("v").GetProperty("o").GetArrayLength() == 2 && Next.Json.GetProperty("a").GetString() + "&c=" + Next.Json.GetProperty("c").GetString() == A && Next.Json.GetProperty("l").GetString() != L);
         Check("that answer is small", Next.Text.Length < 120);
 
         L = Next.Json.GetProperty("l").GetString();
@@ -739,6 +773,39 @@ internal static class Runner
         lock (Open) Open.Clear();
 
         Check("and is answered when something changes", Held.Wait(6000) && Held.Result.Status == 200 && Held.Result.Json.GetProperty("v").GetProperty("o").GetArrayLength() == 0 && Waited.Elapsed < TimeSpan.FromSeconds(7));
+
+        // A preset changes: the presets and games are sent again, the accounts are not
+        JsonElement Held2 = Held.Result.Json;
+        string Marks = $"a={Held2.GetProperty("a").GetString()}&c={Held2.GetProperty("c").GetString()}&l={Held2.GetProperty("l").GetString()}";
+        LaunchPreset Solo = LaunchPresets.Snapshot()[1];
+
+        Solo.Name = "Solo run";
+        LaunchPresets.Save();
+
+        Thread.Sleep(5200);
+
+        Answer Changed = Ask("/api/s?" + Marks, Key: Key);
+
+        Check("when a preset changes, the account list is not sent again", Changed.Status == 200 && Changed.Json.TryGetProperty("k", out JsonElement NewChoices) && NewChoices.GetProperty("p")[1][1].GetString() == "Solo run" && !Changed.Json.TryGetProperty("f", out _) && Changed.Json.GetProperty("a").GetString() == Held2.GetProperty("a").GetString());
+
+        Solo.Name = "Solo";
+        LaunchPresets.Save();
+
+        // What a launch says goes to the phone without another user's name or the text of an error
+        LaunchProgress Progress = AccountManager.Progress;
+        object Launch = new object();
+
+        typeof(LaunchProgress).GetMethod("Begin", Any).Invoke(Progress, new object[] { Launch, "Launching Alpha to join SECRET-FRIEND", 2, "Launching Alpha to join a user" });
+        typeof(LaunchProgress).GetMethod("End", Any).Invoke(Progress, new object[] { Launch, "1 of 2 started  ·  1 failed", "Bravo: C:\\Users\\SECRET-PATH\\x was not found", "details", false, "Not started: Bravo. The PC shows why." });
+
+        Thread.Sleep(1200);
+
+        Answer Told = Ask("/api/s", Key: Key);
+
+        Check("the phone is told how a launch went", Told.Status == 200 && Told.Json.GetProperty("v").TryGetProperty("p", out JsonElement Run) && Run[1].GetString() == "Launching Alpha to join a user" && Run[2].GetString().StartsWith("1 of 2 started") && Run[5].GetString() == "Not started: Bravo. The PC shows why.");
+        Check("without another user's name or the text of an error", !Told.Text.Contains("SECRET"));
+
+        Progress.Dismiss();
 
         // A long list is sent compressed
         List<Account> Many = Enumerable.Range(10, 300).Select(Index => new Account { Username = "Account" + Index, UserID = Index, SecurityToken = "COOKIE-SECRET", BrowserTrackerID = "9" + Index }).ToList();
@@ -795,10 +862,10 @@ internal static class Runner
         Pardon();
 
         string Key = NewPhone();
-        JsonElement Lists = Ask("/api/s", Key: Key).Json.GetProperty("f");
+        JsonElement Shown = Ask("/api/s", Key: Key).Json, Lists = Shown.GetProperty("f"), Choices = Shown.GetProperty("k");
         string Id(int Index) => Lists.GetProperty("i")[Index].GetString();
-        string Preset(int Index) => Lists.GetProperty("p")[Index][0].GetString();
-        string Game(int Index) => Lists.GetProperty("g")[Index][0].GetString();
+        string Preset(int Index) => Choices.GetProperty("p")[Index][0].GetString();
+        string Game(int Index) => Choices.GetProperty("g")[Index][0].GetString();
 
         Answer Done = Ask("/api/launch", $"{{\"p\":\"{Preset(0)}\"}}", Key: Key);
 
@@ -865,6 +932,37 @@ internal static class Runner
         Done = Ask("/api/panic", "{}", Key: Key);
 
         Check("the panic stop is pressed", Done.Status == 200 && WaitFor(() => Panics == 1, 2000));
+
+        // As many accounts at once as a request holds, and a long name with an emoji where it is cut
+        Pardon();
+        Rested();
+
+        List<Account> Few = AccountManager.AccountsList;
+        List<Account> Many = Enumerable.Range(10, 300).Select(Index => new Account { Username = "Account" + Index, UserID = Index, BrowserTrackerID = "9" + Index }).ToList();
+
+        Many[0].Username = new string('x', 46) + "\U0001F600" + "yy";
+        AccountManager.AccountsList = Many;
+
+        WaitFor(() => Value("PhoneApi", "Lists") == null, 3000); // no phone is connected, so the lists are made anew for the next one
+
+        Answer Long = Ask("/api/s", Key: Key);
+        JsonElement Ids = Long.Json.GetProperty("f").GetProperty("i");
+        string Chosen(int Count) => string.Join(",", Enumerable.Range(1, Count).Select(Index => "\"" + Ids[Index].GetString() + "\""));
+
+        Check("a name is not cut in the middle of an emoji", Ids.GetArrayLength() == 300 && !Long.Text.Contains("uFFFD") && !Long.Text.Contains("\uFFFD") && Long.Json.GetProperty("f").GetProperty("n")[0].GetString() == new string('x', 46) + "…");
+
+        int Sent = Launched.Count;
+
+        Done = Ask("/api/launch", $"{{\"g\":\"{Game(1)}\",\"a\":[{Chosen(140)}]}}", Key: Key);
+
+        Check("140 chosen accounts are launched at once", Done.Status == 200 && Launched.Count == Sent + 1 && Launched[Sent].Split('>')[0].Split(',').Length == 140);
+
+        Done = Ask("/api/launch", $"{{\"g\":\"{Game(1)}\",\"a\":[{Chosen(141)}]}}", Key: Key);
+
+        Check("one more than that is refused, and nothing is launched", Done.Status == 400 && Launched.Count == Sent + 1);
+        Check("the page knows that number", Ask("/").Text.Contains("if (ids.length > 140)"));
+
+        AccountManager.AccountsList = Few;
 
         // Too many commands
         Pardon();
@@ -954,6 +1052,35 @@ internal static class Runner
 
         Pardon();
 
+        // A phone that hangs up while its question is held gives its place back at once, not when the wait is over
+        string Key = NewPhone();
+        JsonElement Now = Ask("/api/s", Key: Key).Json;
+
+        Check("nothing is open before the phone asks", WaitFor(() => (int)Server.GetType().GetField("Open", Any).GetValue(Server) == 0, 5000));
+
+        using (TcpClient Client = new TcpClient())
+        {
+            Client.Connect(IPAddress.Loopback, Port);
+
+            using SslStream Secure = new SslStream(Client.GetStream(), false, (a, b, c, d) => true);
+
+            Secure.AuthenticateAsClient("127.0.0.1");
+
+            byte[] Bytes = Encoding.ASCII.GetBytes(Head($"/api/s?a={Now.GetProperty("a").GetString()}&c={Now.GetProperty("c").GetString()}&l={Now.GetProperty("l").GetString()}&w=1", $"X-Phone: 1\r\nCookie: __Host-ram={Key}\r\n"));
+
+            Secure.Write(Bytes, 0, Bytes.Length);
+            Secure.Flush();
+
+            Thread.Sleep(1500);
+
+            Check("a question is held while there is no news", (int)Server.GetType().GetField("Open", Any).GetValue(Server) == 1);
+        }
+
+        Check("a phone that hangs up while it waits gives its place back at once", WaitFor(() => (int)Server.GetType().GetField("Open", Any).GetValue(Server) == 0, 3000));
+
+        Control("Remove", PhoneId(0));
+        Pardon();
+
         Check("idle connections hold no buffers and end by themselves", WaitFor(() => (int)Server.GetType().GetField("Open", Any).GetValue(Server) == 0, 5000));
     }
 
@@ -980,7 +1107,7 @@ internal static class Runner
         Check("and the phone is still paired", Phones.Count == 1 && Ask("/api/s", Key: Key).Status == 200);
 
         Answer First = Ask("/api/s", Key: Key);
-        string Old = First.Json.GetProperty("f").GetProperty("p")[0][0].GetString();
+        string Old = First.Json.GetProperty("k").GetProperty("p")[0][0].GetString();
 
         Control("SetOn", false);
         Control("SetOn", true);
@@ -988,7 +1115,15 @@ internal static class Runner
         Root = $"https://127.0.0.1:{Port}";
 
         Check("turned off and on, the phone is still paired", Ask("/api/s", Key: Key).Status == 200);
-        Check("ids are new each time the server starts", Ask("/api/s", Key: Key).Json.GetProperty("f").GetProperty("p")[0][0].GetString() != Old && Ask("/api/launch", $"{{\"p\":\"{Old}\"}}", Key: Key).Status == 409);
+
+        // Turned on in Settings before the start-up work ran: that work must leave the phones in memory alone
+        object Held = Value("PhoneControl", "Data");
+
+        Put("PhoneControl", "Started", false);
+        Control("Start");
+
+        Check("starting up after it was turned on changes nothing", ReferenceEquals(Value("PhoneControl", "Data"), Held) && (bool)Value("PhoneControl", "Running") && Ask("/api/s", Key: Key).Status == 200);
+        Check("ids are new each time the server starts", Ask("/api/s", Key: Key).Json.GetProperty("k").GetProperty("p")[0][0].GetString() != Old && Ask("/api/launch", $"{{\"p\":\"{Old}\"}}", Key: Key).Status == 409);
 
         // Reaching it from anywhere is a setting of its own
         Control("SetAnywhere", true);

@@ -877,20 +877,17 @@ namespace RBX_Alt_Manager.UI
             {
                 Showing = true;
 
-                bool Wanted = PhoneControl.On, Running = PhoneControl.Running, Anywhere = PhoneControl.Anywhere;
-                string Address = Running ? PhoneControl.Address : null;
+                System.Collections.Generic.List<PairedPhone> Phones = PhoneControl.Look(out bool Wanted, out bool Running, out bool Anywhere, out string Address, out string Problem);
 
                 On.IsChecked = Wanted;
                 Reach.SelectedIndex = Anywhere ? 1 : 0;
 
                 State.Text = !Wanted ? "Off. Nothing is listening and it uses no memory." :
-                    PhoneControl.Problem is string Problem ? Problem :
+                    Problem != null ? Problem :
                     !Running ? "Starting..." :
                     Address != null ? $"On. Paired phones open {Address}" :
                     Anywhere ? "On, but Tailscale was not found on this PC. Install it from tailscale.com and sign in." : "On, but this PC is not connected to a home network.";
                 State.Visibility = Visibility.Visible;
-
-                System.Collections.Generic.List<PairedPhone> Phones = PhoneControl.Phones();
 
                 Add.IsEnabled = Running && Address != null && Phones.Count < PhoneControl.MaxPhones;
                 AddHint.Text = Phones.Count == 0 ? "No phone is paired yet." : Phones.Count >= PhoneControl.MaxPhones ? $"{PhoneControl.MaxPhones} phones are paired, which is the most. Remove one to add another." : "Each phone has its own key. Remove a phone here and it is locked out at once.";
@@ -950,6 +947,9 @@ namespace RBX_Alt_Manager.UI
             };
 
             PhoneControl.Changed += () => Ui.Post(Show); // the page is built once and kept, so this is subscribed once
+
+            // The address comes from the network, which tells nobody when it changes: looked at again each time this comes on screen
+            Rows.IsVisibleChanged += (s, e) => { if (Rows.IsVisible) Show(); };
 
             Show();
         }

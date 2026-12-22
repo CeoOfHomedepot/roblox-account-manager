@@ -246,7 +246,7 @@ namespace RBX_Alt_Manager.Classes
     internal struct PhoneWait
     {
         public bool Needed, Hold, Brotli;
-        public ulong Lists, Live;
+        public ulong Lists, Choices, Live;
         public PairedPhone Phone;
     }
 
@@ -304,8 +304,10 @@ namespace RBX_Alt_Manager.Classes
 
             PhoneApi.Begin(Port);
 
-            _ = Task.Run(Accept);
+            Accepting = Task.Run(Accept);
         }
+
+        private readonly Task Accepting;
 
         public void Dispose()
         {
@@ -314,6 +316,16 @@ namespace RBX_Alt_Manager.Classes
             Listener.Stop(); // open connections end through Ending
 
             PhoneApi.End();
+
+            // A moment for the connections to end, so the certificate (and the key file Windows keeps for it) is let go before the app may close
+            try { Accepting.Wait(1000); } catch (AggregateException) { }
+
+            for (int Try = 0; Try < 50; Try++)
+            {
+                lock (Visitors) if (Open == 0) break;
+
+                Thread.Sleep(20);
+            }
         }
 
         private async Task Accept()
@@ -327,21 +339,37 @@ namespace RBX_Alt_Manager.Classes
                     try { Client = await Listener.AcceptSocketAsync(Ending.Token); }
                     catch (SocketException) { await Task.Delay(200, Ending.Token); continue; }
 
-                    uint Address = Client.RemoteEndPoint is IPEndPoint Remote ? PhoneControl.ToNumber(Remote.Address) : 0;
-
-                    if (!Admit(Address))
+                    try
                     {
-                        try { Client.Close(0); } catch (SocketException) { } // dropped at once, nothing is read or sent
-                        continue;
-                    }
+                        uint Address = Client.RemoteEndPoint is IPEndPoint Remote ? PhoneControl.ToNumber(Remote.Address) : 0;
+                        uint Reached = Client.LocalEndPoint is IPEndPoint Here ? PhoneControl.ToNumber(Here.Address) : 0;
 
-                    _ = Serve(Client, Address);
+                        if (!PhoneControl.IsAllowed(Address, Reached, Anywhere) || !Admit(Address))
+                        {
+                            Client.Close(0); // dropped at once, nothing is read or sent
+                            continue;
+                        }
+
+                        _ = Serve(Client, Address);
+                    }
+                    catch (Exception x) when (x is SocketException || x is ObjectDisposedException) // one connection going wrong never ends the listening
+                    {
+                        Client.Dispose();
+                    }
                 }
             }
             catch (Exception x) when (x is OperationCanceledException || x is ObjectDisposedException) { }
             catch (Exception x) { Program.Logger.Error($"Phone control stopped listening: {x}"); }
             finally
             {
+                // Stopped by something else than being turned off: nothing stays bound, and Settings says so
+                if (!Ending.IsCancellationRequested)
+                {
+                    try { Listener.Stop(); } catch (SocketException) { }
+
+                    _ = Task.Run(() => PhoneControl.Failed(this));
+                }
+
                 // Only once nothing can use it any more; connections still open end by themselves and need neither
                 lock (Visitors)
                 {
@@ -355,8 +383,6 @@ namespace RBX_Alt_Manager.Classes
 
         private bool Admit(uint Address)
         {
-            if (Address == 0 || !PhoneControl.IsAllowed(Address, Anywhere)) return false;
-
             long Now = Environment.TickCount64;
 
             lock (Visitors)
@@ -466,17 +492,38 @@ namespace RBX_Alt_Manager.Classes
 
         private async Task Talk(SslStream Secure, uint Address, CancellationTokenSource Limit)
         {
-            while (true)
-            {
-                // Waiting for the next request holds no buffer
-                Limit.CancelAfter(IdleTime);
+            Task<int> Next = null; // the wait for the phone's next bytes, when it was already begun while a question was held
 
-                await Secure.ReadAsync(Memory<byte>.Empty, Limit.Token);
+            try
+            {
+                while (true)
+                {
+                    // Waiting for the next request holds no buffer
+                    Limit.CancelAfter(IdleTime);
+
+                    await (Next ?? Secure.ReadAsync(Memory<byte>.Empty, Limit.Token).AsTask());
+
+                    Next = null;
+
+                    if (!await Answer(Secure, Address, Limit, Began => Next = Began)) return;
+                }
+            }
+            finally
+            {
+                if (Next != null) _ = Next.ContinueWith(Ended => _ = Ended.Exception, TaskContinuationOptions.OnlyOnFaulted); // the connection closed under it
+            }
+        }
+
+        // One request and its answer; false when the connection is done
+        private async Task<bool> Answer(SslStream Secure, uint Address, CancellationTokenSource Limit, Action<Task<int>> Watching)
+        {
+            {
 
                 Limit.CancelAfter(RequestTime);
 
                 PhoneReply Reply;
                 PhoneWait Wait = default;
+                bool Close;
                 byte[] Buffer = ArrayPool<byte>.Shared.Rent(HeadLimit + BodyLimit);
 
                 try
@@ -485,11 +532,11 @@ namespace RBX_Alt_Manager.Classes
 
                     while (HeadEnd < 0)
                     {
-                        if (Filled >= HeadLimit) { await Send(Secure, PhoneReply.Empty(431, true), Limit); return; }
+                        if (Filled >= HeadLimit) { await Send(Secure, PhoneReply.Empty(431, true), Limit); return false; }
 
                         int Read = await Secure.ReadAsync(Buffer.AsMemory(Filled, HeadLimit - Filled), Limit.Token);
 
-                        if (Read == 0) return;
+                        if (Read == 0) return false;
 
                         int From = Math.Max(0, Filled - 3);
 
@@ -499,25 +546,24 @@ namespace RBX_Alt_Manager.Classes
                         if (HeadEnd >= 0) HeadEnd += From + 4;
                     }
 
-                    if (!PhoneHead.TryParse(Buffer, HeadEnd, out PhoneHead Head)) { await Send(Secure, PhoneReply.Empty(400, true), Limit); return; }
-                    if (Head.ContentLength > BodyLimit) { await Send(Secure, PhoneReply.Empty(413, true), Limit); return; }
+                    if (!PhoneHead.TryParse(Buffer, HeadEnd, out PhoneHead Head)) { await Send(Secure, PhoneReply.Empty(400, true), Limit); return false; }
+                    if (Head.ContentLength > BodyLimit) { await Send(Secure, PhoneReply.Empty(413, true), Limit); return false; }
 
                     int Total = HeadEnd + Head.ContentLength;
 
-                    if (Filled > Total) { await Send(Secure, PhoneReply.Empty(400, true), Limit); return; } // a second request sent before the first was answered: the page never does
+                    if (Filled > Total) { await Send(Secure, PhoneReply.Empty(400, true), Limit); return false; } // a second request sent before the first was answered: the page never does
 
                     while (Filled < Total)
                     {
                         int Read = await Secure.ReadAsync(Buffer.AsMemory(Filled, Total - Filled), Limit.Token);
 
-                        if (Read == 0) return;
+                        if (Read == 0) return false;
 
                         Filled += Read;
                     }
 
                     Reply = PhoneApi.Handle(Buffer, in Head, HeadEnd, Port, out Wait);
-
-                    if (Head.Close) Reply.Close = true;
+                    Close = Head.Close;
                 }
                 finally { ArrayPool<byte>.Shared.Return(Buffer, true); } // wiped: it held the phone's key
 
@@ -525,14 +571,23 @@ namespace RBX_Alt_Manager.Classes
                 {
                     Limit.CancelAfter(WorkTime);
 
-                    Reply = await PhoneApi.WaitForNews(Wait, Limit.Token);
+                    // A phone that hangs up while its question is held is noticed at once, instead of keeping its place until the wait is over
+                    Task<int> Gone = Secure.ReadAsync(Memory<byte>.Empty, Limit.Token).AsTask();
+
+                    Watching(Gone);
+
+                    Reply = await PhoneApi.WaitForNews(Wait, Gone, Limit.Token);
+
+                    if (Gone.IsCompleted && Reply.Status == 204 && Reply.Close) return false;
                 }
+
+                if (Close) Reply.Close = true; // asked for by the request; set here so the answer after a wait keeps it
 
                 if (Reply.Strike) Strike(Address);
 
                 await Send(Secure, Reply, Limit);
 
-                if (Reply.Close) return;
+                return !Reply.Close;
             }
         }
 

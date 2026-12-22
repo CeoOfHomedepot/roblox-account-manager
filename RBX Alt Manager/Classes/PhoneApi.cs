@@ -38,7 +38,8 @@ namespace RBX_Alt_Manager.Classes
     internal static class PhoneApi
     {
         private const int HoldMs = 25000, ScanEveryMs = 3000, ListsEveryMs = 5000, BuildEveryMs = 1000;
-        private const int MostNames = 48, MostGames = 24, MostAtOnce = 200, CompressFrom = 256;
+        private const int MostNames = 48, MostGames = 24, CompressFrom = 256;
+        private const int MostAtOnce = 140; // accounts in one launch: what fits in a request's body (PhoneServer's BodyLimit, 14 bytes each). The page knows the same number.
         private const string CookieRules = "; Path=/; Secure; HttpOnly; SameSite=Strict";
 
         private static readonly byte[] JsonType = "application/json"u8.ToArray(), PageType = "text/html; charset=utf-8"u8.ToArray();
@@ -66,13 +67,14 @@ namespace RBX_Alt_Manager.Classes
         private static byte[] Page, PageBr, PageHeaders, PageTag;
 
         // What phones are shown, kept while one is connected. All under Sync.
-        private static ArrayBufferWriter<byte> ListsDraft, LiveDraft;
+        private static ArrayBufferWriter<byte> ListsDraft, ChoicesDraft, LiveDraft;
         private static Utf8JsonWriter Json;
         private static Account[] Listed = Array.Empty<Account>();
         private static HashSet<string> OpenNow;
         private static RobloxClients.CommandLineCache CommandLines;
-        private static byte[] Lists, News, NewsBr, Everything, EverythingBr;
-        private static ulong ListsMark, LiveMark;
+        private static byte[] Lists, Choices, News, NewsBr;
+        private static byte[][] More, MoreBr; // answers that carry the accounts (1), the presets and games (2) or both (3), made when a phone needs one
+        private static ulong ListsMark, ChoicesMark, LiveMark;
         private static long BuiltAt, ListsAt, ScannedAt;
         private static bool Stale;
 
@@ -103,12 +105,13 @@ namespace RBX_Alt_Manager.Classes
         {
             Json?.Dispose();
             Json = null;
-            ListsDraft = LiveDraft = null;
+            ListsDraft = ChoicesDraft = LiveDraft = null;
             Listed = Array.Empty<Account>();
             OpenNow = null;
             CommandLines = null;
-            Lists = News = NewsBr = Everything = EverythingBr = null;
-            ListsMark = LiveMark = 0;
+            Lists = Choices = News = NewsBr = null;
+            More = MoreBr = null;
+            ListsMark = ChoicesMark = LiveMark = 0;
             BuiltAt = ListsAt = ScannedAt = 0;
         }
 
@@ -118,9 +121,33 @@ namespace RBX_Alt_Manager.Classes
         {
             Wait = default;
 
-            ReadOnlySpan<byte> Path = Head.Path.In(Buffer), Host = Head.Host.In(Buffer);
+            if (!PhoneHead.IsOwnAddress(Head.Host.In(Buffer), OnPort)) return PhoneReply.Empty(400, true);
 
-            if (!PhoneHead.IsOwnAddress(Host, OnPort)) return PhoneReply.Empty(400, true);
+            Span<byte> Key = stackalloc byte[PhoneControl.KeyBytes];
+
+            try
+            {
+                ReadOnlySpan<byte> Given = Head.Key.In(Buffer);
+                bool HasKey = Given.Length == 43 && Base64Url.DecodeFromUtf8(Given, Key, out _, out int Decoded) == OperationStatus.Done && Decoded == PhoneControl.KeyBytes;
+                PairedPhone Phone = HasKey ? PhoneControl.Find(Key) : null;
+                PhoneReply Reply = Route(Buffer, in Head, HeadEnd, Phone, Given.Length > 0, out Wait);
+
+                // Only a paired phone keeps its connection: anyone else has to connect again for each request, so the places can't be held by doing nothing
+                if (Phone == null) Reply.Close = true;
+
+                // A key that is not known counts against the address wherever it was sent, so the page's address can't be used to try keys for free
+                if (Phone == null && Given.Length > 0) Reply.Strike = true;
+
+                return Reply;
+            }
+            finally { CryptographicOperations.ZeroMemory(Key); }
+        }
+
+        private static PhoneReply Route(byte[] Buffer, in PhoneHead Head, int HeadEnd, PairedPhone Phone, bool SentKey, out PhoneWait Wait)
+        {
+            Wait = default;
+
+            ReadOnlySpan<byte> Path = Head.Path.In(Buffer), Host = Head.Host.In(Buffer);
 
             if (Path.SequenceEqual("/"u8)) return Head.Post ? PhoneReply.Empty(405) : PageReply(Head.Match.In(Buffer), Head.Brotli);
 
@@ -134,13 +161,7 @@ namespace RBX_Alt_Manager.Classes
             if (Head.HasOrigin && (!Origin.StartsWith("https://"u8) || !Origin.Slice(8).SequenceEqual(Host))) return PhoneReply.Empty(403, true);
             if (Head.Post && (!Head.Json || !Head.HasOrigin)) return PhoneReply.Empty(403, true);
 
-            Span<byte> Key = stackalloc byte[PhoneControl.KeyBytes];
-
-            try
             {
-                ReadOnlySpan<byte> Given = Head.Key.In(Buffer);
-                bool HasKey = Given.Length == 43 && Base64Url.DecodeFromUtf8(Given, Key, out _, out int Decoded) == OperationStatus.Done && Decoded == PhoneControl.KeyBytes;
-                PairedPhone Phone = HasKey ? PhoneControl.Find(Key) : null;
                 ReadOnlySpan<byte> Body = Buffer.AsSpan(HeadEnd, Head.ContentLength);
 
                 if (Path.SequenceEqual("/api/pair"u8)) return Head.Post ? Pair(Body, Head.Agent.In(Buffer), Phone) : PhoneReply.Empty(405);
@@ -149,9 +170,11 @@ namespace RBX_Alt_Manager.Classes
                 {
                     PhoneReply Refused = Message(401, "e", "This phone is not paired. Scan the QR code in the app's settings.");
 
-                    Refused.Strike = Given.Length > 0; // a key that is not known (a removed phone is told once, then holds none)
-                    Refused.Cookie = PhoneHead.CookieName + "=; Max-Age=0" + CookieRules;
+                    Refused.Strike = SentKey; // a key that is not known (a removed phone is told once, then holds none)
                     Refused.Close = true;
+
+                    // Only a phone that sent a key is told to drop it: an answer to a request without one could arrive after a pairing's and take the new key away
+                    if (SentKey) Refused.Cookie = PhoneHead.CookieName + "=; Max-Age=0" + CookieRules;
 
                     return Refused;
                 }
@@ -160,7 +183,7 @@ namespace RBX_Alt_Manager.Classes
                 {
                     if (Head.Post) return PhoneReply.Empty(405);
 
-                    ReadMarks(Head.Query.In(Buffer), out Wait.Lists, out Wait.Live, out Wait.Hold);
+                    ReadMarks(Head.Query.In(Buffer), out Wait.Lists, out Wait.Choices, out Wait.Live, out Wait.Hold);
 
                     Wait.Needed = true;
                     Wait.Brotli = Head.Brotli;
@@ -210,12 +233,11 @@ namespace RBX_Alt_Manager.Classes
 
                 return Done;
             }
-            finally { CryptographicOperations.ZeroMemory(Key); }
         }
 
-        private static void ReadMarks(ReadOnlySpan<byte> Query, out ulong ListsHeld, out ulong LiveHeld, out bool Hold)
+        private static void ReadMarks(ReadOnlySpan<byte> Query, out ulong ListsHeld, out ulong ChoicesHeld, out ulong LiveHeld, out bool Hold)
         {
-            ListsHeld = LiveHeld = 0;
+            ListsHeld = ChoicesHeld = LiveHeld = 0;
             Hold = false;
 
             while (Query.Length > 0)
@@ -231,6 +253,7 @@ namespace RBX_Alt_Manager.Classes
                     else if (Value.Length == 16 && Utf8Parser.TryParse(Value, out ulong Mark, out int Used, 'x') && Used == 16)
                     {
                         if (Each[0] == 'a') ListsHeld = Mark;
+                        else if (Each[0] == 'c') ChoicesHeld = Mark;
                         else if (Each[0] == 'l') LiveHeld = Mark;
                     }
                 }
@@ -252,7 +275,7 @@ namespace RBX_Alt_Manager.Classes
             try
             {
                 bool Whole = Asked.Code.Length == 22 && Base64Url.TryDecodeFromChars(Asked.Code, Code, out int Decoded) && Decoded == PhoneControl.CodeBytes;
-                PhoneControl.PairResult Result = Whole ? PhoneControl.TryPair(Code, DeviceName(Agent), Key) : PhoneControl.PairResult.Wrong;
+                PhoneControl.PairResult Result = Whole ? PhoneControl.TryPair(Code, DeviceName(Agent), Key, Before) : PhoneControl.PairResult.Wrong; // the same phone, paired again: its old key goes
 
                 if (Result == PhoneControl.PairResult.Full) return Message(403, "e", "Too many phones are paired. Remove one in the app's settings first.");
 
@@ -260,13 +283,10 @@ namespace RBX_Alt_Manager.Classes
                 {
                     PhoneReply Refused = Message(403, "e", Refusal);
 
-                    Refused.Strike = true;
-                    Refused.Close = true;
+                    Refused.Strike = Refused.Close = Before == null; // a paired phone that opened an old link is neither counted nor cut off
 
                     return Refused;
                 }
-
-                if (Before != null) PhoneControl.Forget(Before); // the same phone, paired again: its old key goes
 
                 PhoneReply Done = Message(200, "m", "Paired");
 
@@ -482,7 +502,11 @@ namespace RBX_Alt_Manager.Classes
 
         #region What phones are shown
 
-        internal static async Task<PhoneReply> WaitForNews(PhoneWait Wait, CancellationToken Cancel)
+        /// <summary>
+        /// The answer for a phone that asked what is new, at once when there is something, otherwise after up to 25 seconds.
+        /// Gone ends when the phone hangs up (or sends something out of turn): the wait then ends with it, and nothing is sent.
+        /// </summary>
+        internal static async Task<PhoneReply> WaitForNews(PhoneWait Wait, Task Gone, CancellationToken Cancel)
         {
             long Until = Environment.TickCount64 + HoldMs;
 
@@ -490,9 +514,9 @@ namespace RBX_Alt_Manager.Classes
             {
                 if (!PhoneControl.StillPaired(Wait.Phone)) // removed while it waited
                 {
+                    // Not told to drop its key here: a phone that was just paired again holds a new one by now, which this late answer would take away
                     PhoneReply Refused = Message(401, "e", "This phone is not paired. Scan the QR code in the app's settings.");
 
-                    Refused.Cookie = PhoneHead.CookieName + "=; Max-Age=0" + CookieRules;
                     Refused.Close = true;
 
                     return Refused;
@@ -502,7 +526,11 @@ namespace RBX_Alt_Manager.Classes
 
                 if (!Wait.Hold || Environment.TickCount64 >= Until) return PhoneReply.Empty(204);
 
-                await Task.Delay(BuildEveryMs, Cancel);
+                await Task.WhenAny(Task.Delay(BuildEveryMs, Cancel), Gone);
+
+                if (Gone.IsCompleted) return PhoneReply.Empty(204, true);
+
+                Cancel.ThrowIfCancellationRequested();
             }
         }
 
@@ -519,17 +547,27 @@ namespace RBX_Alt_Manager.Classes
 
                 if (News == null || Stale || Now - BuiltAt >= BuildEveryMs) Build(Now);
 
-                if (Wait.Lists == ListsMark && Wait.Live == LiveMark) return false;
+                int Parts = (Wait.Lists != ListsMark ? 1 : 0) | (Wait.Choices != ChoicesMark ? 2 : 0);
 
-                bool Whole = Wait.Lists != ListsMark;
+                if (Parts == 0 && Wait.Live == LiveMark) return false;
 
-                if (Whole && Everything == null)
+                byte[] Plain = News, Small = NewsBr;
+
+                if (Parts != 0)
                 {
-                    Everything = Compose(true);
-                    EverythingBr = Compress(Everything);
+                    More ??= new byte[3][];
+                    MoreBr ??= new byte[3][];
+
+                    if (More[Parts - 1] == null)
+                    {
+                        More[Parts - 1] = Compose(Parts);
+                        MoreBr[Parts - 1] = Compress(More[Parts - 1]);
+                    }
+
+                    Plain = More[Parts - 1];
+                    Small = MoreBr[Parts - 1];
                 }
 
-                byte[] Plain = Whole ? Everything : News, Small = Whole ? EverythingBr : NewsBr;
                 bool Brotli = Wait.Brotli && Small != null;
 
                 Reply = new PhoneReply { Status = 200, Type = JsonType, Body = Brotli ? Small : Plain, Brotli = Brotli };
@@ -541,6 +579,7 @@ namespace RBX_Alt_Manager.Classes
         private static void Build(long Now) // under Sync
         {
             ListsDraft ??= new ArrayBufferWriter<byte>(1024);
+            ChoicesDraft ??= new ArrayBufferWriter<byte>(512);
             LiveDraft ??= new ArrayBufferWriter<byte>(256);
             Json ??= new Utf8JsonWriter(ListsDraft);
 
@@ -548,8 +587,9 @@ namespace RBX_Alt_Manager.Classes
 
             Stale = false;
             BuiltAt = Now;
+            More = MoreBr = null; // made again when a phone needs one; let go first, so a build that fails halfway leaves nothing old behind
 
-            ulong ListsBefore = ListsMark, LiveBefore = LiveMark;
+            ulong ListsBefore = ListsMark, ChoicesBefore = ChoicesMark, LiveBefore = LiveMark;
 
             if (Lists == null || Asked || Now - ListsAt >= ListsEveryMs)
             {
@@ -566,6 +606,18 @@ namespace RBX_Alt_Manager.Classes
                 ListsMark = MarkOf(ListsDraft.WrittenSpan);
 
                 if (Lists == null || ListsMark != ListsBefore) Lists = ListsDraft.WrittenSpan.ToArray();
+
+                // The presets and games have a mark of their own: they change with every launch, the accounts hardly ever
+                ChoicesDraft.ResetWrittenCount();
+                Json.Reset(ChoicesDraft);
+
+                WriteChoices(Json);
+
+                Json.Flush();
+
+                ChoicesMark = MarkOf(ChoicesDraft.WrittenSpan);
+
+                if (Choices == null || ChoicesMark != ChoicesBefore) Choices = ChoicesDraft.WrittenSpan.ToArray();
             }
 
             if (OpenNow == null || Asked || Now - ScannedAt >= ScanEveryMs)
@@ -590,11 +642,9 @@ namespace RBX_Alt_Manager.Classes
 
             LiveMark = MarkOf(LiveDraft.WrittenSpan);
 
-            if (News != null && ListsMark == ListsBefore && LiveMark == LiveBefore) return;
+            if (News != null && ListsMark == ListsBefore && ChoicesMark == ChoicesBefore && LiveMark == LiveBefore) return;
 
-            Everything = EverythingBr = null; // made again when a phone needs all of it
-
-            News = Compose(false);
+            News = Compose(0);
             NewsBr = Compress(News);
         }
 
@@ -609,11 +659,11 @@ namespace RBX_Alt_Manager.Classes
             return Mark == 0 ? 1 : Mark; // 0 is a phone that holds nothing
         }
 
-        // {"a":"<lists mark>","l":"<live mark>","f":<lists>,"v":<live>}, without "f" for a phone that holds the lists
-        private static byte[] Compose(bool WithLists) // under Sync
+        // {"a":"<accounts mark>","c":"<choices mark>","l":"<live mark>","f":<accounts>,"k":<presets and games>,"v":<live>}; "f" and "k" only for a phone that does not hold them
+        private static byte[] Compose(int Parts) // under Sync
         {
             ReadOnlySpan<byte> Live = LiveDraft.WrittenSpan;
-            byte[] Whole = new byte[46 + (WithLists ? 5 + Lists.Length : 0) + 5 + Live.Length + 1];
+            byte[] Whole = new byte[69 + ((Parts & 1) != 0 ? 5 + Lists.Length : 0) + ((Parts & 2) != 0 ? 5 + Choices.Length : 0) + 5 + Live.Length + 1];
             int At = 0;
 
             void Put(ReadOnlySpan<byte> Text, byte[] Into) { Text.CopyTo(Into.AsSpan(At)); At += Text.Length; }
@@ -621,14 +671,22 @@ namespace RBX_Alt_Manager.Classes
 
             Put("{\"a\":\""u8, Whole);
             PutMark(ListsMark, Whole);
+            Put("\",\"c\":\""u8, Whole);
+            PutMark(ChoicesMark, Whole);
             Put("\",\"l\":\""u8, Whole);
             PutMark(LiveMark, Whole);
             Put("\""u8, Whole);
 
-            if (WithLists)
+            if ((Parts & 1) != 0)
             {
                 Put(",\"f\":"u8, Whole);
                 Put(Lists, Whole);
+            }
+
+            if ((Parts & 2) != 0)
+            {
+                Put(",\"k\":"u8, Whole);
+                Put(Choices, Whole);
             }
 
             Put(",\"v\":"u8, Whole);
@@ -652,7 +710,7 @@ namespace RBX_Alt_Manager.Classes
             finally { ArrayPool<byte>.Shared.Return(Buffer); }
         }
 
-        // {"i":[account ids],"n":[account names],"p":[[id,name,game,accounts,server note]],"g":[[id,name]]}
+        // {"i":[account ids],"n":[account names]}
         private static void WriteLists(Utf8JsonWriter Json, Account[] Accounts)
         {
             Json.WriteStartObject();
@@ -664,7 +722,13 @@ namespace RBX_Alt_Manager.Classes
             Json.WriteStartArray("n"u8);
             foreach (Account Each in Accounts) Json.WriteStringValue(Short(AccountManager.DisplayName(Each)));
             Json.WriteEndArray();
+            Json.WriteEndObject();
+        }
 
+        // {"p":[[id,name,game,accounts,server note]],"g":[[id,name]]}
+        private static void WriteChoices(Utf8JsonWriter Json)
+        {
+            Json.WriteStartObject();
             Json.WriteStartArray("p"u8);
 
             List<LaunchPreset> Presets = LaunchPresets.Snapshot();
@@ -717,18 +781,28 @@ namespace RBX_Alt_Manager.Classes
             {
                 Json.WriteStartArray("p"u8);
                 Json.WriteBooleanValue(Progress.Active);
-                Json.WriteStringValue(Short(Progress.Title, 120));
+                Json.WriteStringValue(Short(Progress.PhoneTitle, 120));
                 Json.WriteStringValue(Short(Progress.Status, 160));
                 Json.WriteNumberValue((int)Math.Floor(Progress.Value));
                 Json.WriteNumberValue(Progress.Total);
-                Json.WriteStringValue(Short(Progress.Problems, 600)); // the first line of each failure, as on the PC's launch card
+                Json.WriteStringValue(Short(Progress.PhoneProblems, 600)); // which accounts were not started; why is only on the PC, where the reasons can hold more
                 Json.WriteEndArray();
             }
 
             Json.WriteEndObject();
         }
 
-        private static string Short(string Text, int Most = MostNames) => string.IsNullOrEmpty(Text) ? string.Empty : Text.Length <= Most ? Text : Text.Substring(0, Most - 1) + "…";
+        private static string Short(string Text, int Most = MostNames)
+        {
+            if (string.IsNullOrEmpty(Text)) return string.Empty;
+            if (Text.Length <= Most) return Text;
+
+            int Kept = Most - 1;
+
+            if (char.IsHighSurrogate(Text[Kept - 1])) Kept--; // not between the two halves of an emoji
+
+            return Text.Substring(0, Kept) + "…";
+        }
 
         /// <summary>The games a phone may launch chosen accounts into: the recent ones and the presets'.</summary>
         private static List<(long PlaceId, string Name)> Games()

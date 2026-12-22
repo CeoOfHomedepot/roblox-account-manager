@@ -34,8 +34,8 @@ namespace RBX_Alt_Manager.Classes
     /// is read when the app starts (or Settings asks) and let go again. That file is encrypted for this Windows account, is
     /// not part of a backup and is never restored from one, so a phone can only be paired at this PC.
     ///
-    /// A phone gets in with a one-time code from the QR code, which ends after two minutes, the first use or five wrong
-    /// tries. From then on it holds its own random key, of which the app keeps a fingerprint only.
+    /// A phone gets in with a one-time code from the QR code, which ends after two minutes or its first use. From then on
+    /// it holds its own random key, of which the app keeps a fingerprint only.
     /// </summary>
     internal static class PhoneControl
     {
@@ -43,7 +43,7 @@ namespace RBX_Alt_Manager.Classes
 
         internal const int KeyBytes = 32, CodeBytes = 16;
 
-        private const int PortsToTry = 20, WrongTriesAllowed = 5, CommandsPerMinute = 30;
+        private const int PortsToTry = 20, CommandsPerMinute = 30;
 
         private static readonly TimeSpan PairingTime = TimeSpan.FromMinutes(2), CertificateLife = TimeSpan.FromDays(800), RenewBefore = TimeSpan.FromDays(30);
         private static readonly byte[] Entropy = Encoding.ASCII.GetBytes("Account Manager phone control");
@@ -62,10 +62,10 @@ namespace RBX_Alt_Manager.Classes
         private static Saved Data;          // held only while it is on
         private static PhoneServer Server;
         private static bool Started, Stopped, Unsaved;
+        private static long SavedAt; // Environment.TickCount64
 
         private static byte[] CodeHash;     // the pairing code that is out, or null
         private static long CodeUntil;      // Environment.TickCount64
-        private static int CodeWrong;
 
         /// <summary>It was turned on or off, a phone was added or removed, or the server's state changed. Any thread.</summary>
         public static event Action Changed;
@@ -104,6 +104,8 @@ namespace RBX_Alt_Manager.Classes
                 if (Started) return;
 
                 Started = true;
+
+                if (Data != null) return; // turned on in Settings before this ran: the phones in memory are the ones connections hold
 
                 Saved Found = Load();
 
@@ -235,7 +237,6 @@ namespace RBX_Alt_Manager.Classes
 
                 CodeHash = SHA256.HashData(Code);
                 CodeUntil = Environment.TickCount64 + (long)PairingTime.TotalMilliseconds;
-                CodeWrong = 0;
 
                 string Address = $"https://{Found}:{Server.Port}/#{Base64Url.EncodeToString(Code)}";
 
@@ -253,8 +254,11 @@ namespace RBX_Alt_Manager.Classes
 
         internal enum PairResult { Paired, NoCode, Wrong, Full }
 
-        /// <summary>A phone hands in a code. When it is the one that is out, the phone is added and Key is what it keeps.</summary>
-        internal static PairResult TryPair(ReadOnlySpan<byte> Code, string Name, Span<byte> Key)
+        /// <summary>
+        /// A phone hands in a code. When it is the one that is out, the phone is added and Key is what it keeps. Before is
+        /// the entry of a phone that is paired already and pairs again: the new one takes its place, and its old key goes.
+        /// </summary>
+        internal static PairResult TryPair(ReadOnlySpan<byte> Code, string Name, Span<byte> Key, PairedPhone Before = null)
         {
             string Added;
 
@@ -266,20 +270,15 @@ namespace RBX_Alt_Manager.Classes
 
                 SHA256.HashData(Code, Hash);
 
-                if (!CryptographicOperations.FixedTimeEquals(Hash, CodeHash))
-                {
-                    if (++CodeWrong >= WrongTriesAllowed)
-                    {
-                        CodeHash = null;
-                        Program.Logger.Warn("Phone control: the pairing code was guessed wrong too often and no longer works");
-                    }
-
-                    return PairResult.Wrong;
-                }
+                // A wrong try does not end the code: that would let anyone on the network keep a phone from being paired. The code can't
+                // be guessed (16 random bytes), and the address that sent it is counted against and shut out by the server.
+                if (!CryptographicOperations.FixedTimeEquals(Hash, CodeHash)) return PairResult.Wrong;
 
                 CodeHash = null; // one use
 
-                if (Data.Phones.Count >= MaxPhones) return PairResult.Full;
+                if (Data.Phones.Count - (Before != null && Data.Phones.Contains(Before) ? 1 : 0) >= MaxPhones) return PairResult.Full;
+
+                if (Before != null) Data.Phones.Remove(Before); // first, so it is neither counted nor in the way of its own name
 
                 RandomNumberGenerator.Fill(Key);
 
@@ -328,16 +327,13 @@ namespace RBX_Alt_Manager.Classes
 
                 DateTime Now = DateTime.UtcNow;
 
-                if (Now - Found.LastSeen > TimeSpan.FromHours(1) || Now < Found.LastSeen) // written now and then, not on every request
-                {
-                    Found.LastSeen = Now;
-                    Save(Data);
-                }
-                else if (Now - Found.LastSeen > TimeSpan.FromMinutes(1))
+                if (Now - Found.LastSeen > TimeSpan.FromMinutes(1) || Now < Found.LastSeen)
                 {
                     Found.LastSeen = Now;
                     Unsaved = true;
                 }
+
+                if (Unsaved && Environment.TickCount64 - SavedAt >= 3600000) Save(Data); // written now and then, not on every request
 
                 return Found;
             }
@@ -474,7 +470,7 @@ namespace RBX_Alt_Manager.Classes
         {
             using ECDsa Key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 
-            CertificateRequest Request = new CertificateRequest("CN=Account Manager phone control", Key, HashAlgorithmName.SHA256);
+            CertificateRequest Request = new CertificateRequest("CN=Phone control", Key, HashAlgorithmName.SHA256);
 
             Request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
             Request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
@@ -482,9 +478,7 @@ namespace RBX_Alt_Manager.Classes
 
             SubjectAlternativeNameBuilder Names = new SubjectAlternativeNameBuilder();
 
-            Names.AddIpAddress(IPAddress.Loopback);
-
-            foreach (IPAddress Each in LocalAddresses()) Names.AddIpAddress(Each);
+            Names.AddDnsName("phone-control.local"); // not this PC's addresses: anyone who connects can read the certificate
 
             Request.CertificateExtensions.Add(Names.Build());
 
@@ -506,6 +500,14 @@ namespace RBX_Alt_Manager.Classes
 
             return A == 127 || A == 10 || (A == 172 && B >= 16 && B <= 31) || (A == 192 && B == 168) || (A == 169 && B == 254) || (Anywhere && IsTailscale(Address));
         }
+
+        /// <summary>
+        /// The same for a connection that arrived at this PC's address Reached: one from Tailscale has to come in through
+        /// Tailscale's own adapter, and one from the home network through another. An internet provider that uses the same
+        /// numbers as Tailscale for its customers is not let in that way.
+        /// </summary>
+        internal static bool IsAllowed(uint Address, uint Reached, bool Anywhere) =>
+            Address != 0 && Reached != 0 && IsAllowed(Address, Anywhere) && IsAllowed(Reached, Anywhere) && IsTailscale(Address) == IsTailscale(Reached);
 
         private static bool IsTailscale(uint Address) => Address >> 22 == (100u << 2 | 1); // 100.64.0.0/10
 
@@ -549,6 +551,8 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>This PC's address for phones: Tailscale's with Anywhere, else the home network's. Null when there is none.</summary>
         internal static IPAddress LocalAddress(bool Anywhere)
         {
+            if (!Anywhere && OutwardAddress() is IPAddress Main) return Main;
+
             foreach (IPAddress Each in LocalAddresses())
             {
                 uint Number = ToNumber(Each);
@@ -557,6 +561,81 @@ namespace RBX_Alt_Manager.Classes
             }
 
             return null;
+        }
+
+        // The address Windows itself would send from: with several adapters (a VPN, virtual machines) that is the home network's.
+        // Nothing is sent: "connecting" a UDP socket only picks the route.
+        private static IPAddress OutwardAddress()
+        {
+            try
+            {
+                using Socket Probe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+
+                Probe.Connect(new IPAddress(new byte[] { 192, 0, 2, 1 }), 9); // an address set aside for examples
+
+                if (Probe.LocalEndPoint is IPEndPoint Here)
+                {
+                    uint Number = ToNumber(Here.Address);
+
+                    if (Number >> 24 != 127 && (Number >> 16) != (169u << 8 | 254) && IsAllowed(Number, false) && IsHomeAdapter(Here.Address)) return Here.Address;
+                }
+            }
+            catch (SocketException) { } // no network
+
+            return null;
+        }
+
+        // A network card or Wi-Fi with a router behind it. A VPN that takes all traffic is neither, and a phone at home can't reach its address.
+        private static bool IsHomeAdapter(IPAddress Address)
+        {
+            try
+            {
+                foreach (NetworkInterface Each in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (Each.OperationalStatus != OperationalStatus.Up) continue;
+                    if (Each.NetworkInterfaceType != NetworkInterfaceType.Ethernet && Each.NetworkInterfaceType != NetworkInterfaceType.Wireless80211 && Each.NetworkInterfaceType != NetworkInterfaceType.GigabitEthernet) continue;
+
+                    IPInterfaceProperties Properties = Each.GetIPProperties();
+
+                    if (Properties.UnicastAddresses.Any(Own => Own.Address.Equals(Address)))
+                        return Properties.GatewayAddresses.Any(Gate => Gate.Address.AddressFamily == AddressFamily.InterNetwork && !Gate.Address.Equals(IPAddress.Any));
+                }
+            }
+            catch (NetworkInformationException) { }
+
+            return false;
+        }
+
+        /// <summary>The listener ended by itself. Any thread.</summary>
+        internal static void Failed(PhoneServer Which)
+        {
+            lock (Sync)
+            {
+                if (Server != Which) return;
+
+                Close();
+
+                Problem = "It stopped unexpectedly. Turn it off and on again.";
+            }
+
+            Changed?.Invoke();
+        }
+
+        /// <summary>Everything Settings shows, read once.</summary>
+        public static List<PairedPhone> Look(out bool IsOn, out bool IsRunning, out bool IsAnywhere, out string At, out string Why)
+        {
+            lock (Sync)
+            {
+                Saved Now = Data ?? Load();
+
+                IsOn = Now?.On == true;
+                IsAnywhere = Now?.Anywhere == true;
+                IsRunning = Server != null;
+                Why = Problem;
+                At = Server != null && LocalAddress(IsAnywhere) is IPAddress Found ? $"https://{Found}:{Server.Port}/" : null;
+
+                return (Now?.Phones ?? new List<PairedPhone>()).Select(Each => new PairedPhone { Id = Each.Id, Name = Each.Name, Added = Each.Added, LastSeen = Each.LastSeen }).ToList();
+            }
         }
 
         #endregion
@@ -597,6 +676,7 @@ namespace RBX_Alt_Manager.Classes
         private static void Save(Saved Now) // under Sync
         {
             Unsaved = false;
+            SavedAt = Environment.TickCount64;
 
             byte[] Plain = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Now));
 
