@@ -287,6 +287,21 @@ namespace RBX_Alt_Manager.Classes
         private readonly TcpListener Listener;
         private readonly X509Certificate2 Certificate;
         private readonly SslServerAuthenticationOptions Tls;
+
+        /// <summary>A name this PC has in Tailscale's network, with the certificate for it.</summary>
+        internal sealed class Trusted
+        {
+            public string Name;
+            public byte[] Host; // the name and port as a browser sends them
+            public string Print; // the certificate's fingerprint and end, kept apart: they are asked for after it may have been let go
+            public DateTime Until;
+            public X509Certificate2 Certificate;
+            public SslServerAuthenticationOptions Tls;
+        }
+
+        private volatile Trusted Named; // null while there is none; the address with the app's own certificate always works beside it
+        private readonly List<X509Certificate2> Replaced = new List<X509Certificate2>(); // under Visitors: a handshake may still use one, so they are let go with the server
+        private bool LetGo;             // under Visitors
         private readonly CancellationTokenSource Ending = new CancellationTokenSource();
         private readonly Dictionary<uint, Visitor> Visitors = new Dictionary<uint, Visitor>();
         private readonly bool Anywhere;
@@ -301,14 +316,7 @@ namespace RBX_Alt_Manager.Classes
             this.Anywhere = Anywhere;
             this.Port = Port;
 
-            Tls = new SslServerAuthenticationOptions
-            {
-                ServerCertificateContext = SslStreamCertificateContext.Create(Certificate, null, true),
-                EnabledSslProtocols = SslProtocols.Tls13, // the newest only; see PhoneControl.Open for Windows versions that lack it
-                ClientCertificateRequired = false,
-                AllowRenegotiation = false,
-                ApplicationProtocols = new List<SslApplicationProtocol> { SslApplicationProtocol.Http11 }
-            };
+            Tls = OptionsFor(Certificate, null);
 
             Listener = new TcpListener(IPAddress.Any, Port) { ExclusiveAddressUse = true };
             Listener.Start(16);
@@ -316,6 +324,53 @@ namespace RBX_Alt_Manager.Classes
             PhoneApi.Begin(Port);
 
             Accepting = Task.Run(Accept);
+        }
+
+        private static SslServerAuthenticationOptions OptionsFor(X509Certificate2 Certificate, X509Certificate2Collection Between) => new SslServerAuthenticationOptions
+        {
+            ServerCertificateContext = SslStreamCertificateContext.Create(Certificate, Between, true),
+            EnabledSslProtocols = SslProtocols.Tls13, // the newest only; see PhoneControl.Open for Windows versions that lack it
+            ClientCertificateRequired = false,
+            AllowRenegotiation = false,
+            ApplicationProtocols = new List<SslApplicationProtocol> { SslApplicationProtocol.Http11 }
+        };
+
+        /// <summary>The trusted name phones can use, or null when there is none or its certificate has run out.</summary>
+        public string TrustedName => Named is Trusted Now && DateTime.Now < Now.Until ? Now.Name : null;
+
+        /// <summary>True when this is the name and certificate in use already.</summary>
+        public bool Uses(string Name, X509Certificate2 Certificate) => Named is Trusted Now && Now.Name == Name && Now.Print == Certificate.Thumbprint;
+
+        /// <summary>Gets a name ready for <see cref="Use"/>. Takes a moment, so not under a lock.</summary>
+        public Trusted Prepare(string Name, X509Certificate2 Certificate, X509Certificate2Collection Between) =>
+            new Trusted { Name = Name, Host = Encoding.ASCII.GetBytes($"{Name}:{Port}"), Certificate = Certificate, Print = Certificate.Thumbprint, Until = Certificate.NotAfter, Tls = OptionsFor(Certificate, Between) };
+
+        /// <summary>From now on phones can use this name too; null takes the name away. The certificate becomes the server's.</summary>
+        public void Use(Trusted Next)
+        {
+            lock (Visitors)
+            {
+                if (LetGo) { Next?.Certificate.Dispose(); return; }
+
+                if (Named != null) Replaced.Add(Named.Certificate);
+
+                Named = Next;
+            }
+        }
+
+        private void LetCertificatesGo() // under Visitors
+        {
+            LetGo = true;
+
+            Trusted Last = Named;
+
+            Named = null;
+            Last?.Certificate.Dispose();
+            Certificate.Dispose();
+
+            foreach (X509Certificate2 Each in Replaced) Each.Dispose();
+
+            Replaced.Clear();
         }
 
         private readonly Task Accepting;
@@ -384,7 +439,7 @@ namespace RBX_Alt_Manager.Classes
                 // Only once nothing can use it any more; connections still open end by themselves and need neither
                 lock (Visitors)
                 {
-                    if (Open == 0) Certificate.Dispose();
+                    if (Open == 0) LetCertificatesGo();
                     else Abandoned = true;
                 }
             }
@@ -448,7 +503,7 @@ namespace RBX_Alt_Manager.Classes
             }
 
             if (Idle) PhoneApi.Rest(); // no phone is looking: what was built for them is let go
-            if (Last) Certificate.Dispose();
+            if (Last) lock (Visitors) LetCertificatesGo();
         }
 
         /// <summary>A wrong key or pairing code came from this address. Too many and it is shut out for ten minutes.</summary>
@@ -485,7 +540,9 @@ namespace RBX_Alt_Manager.Classes
 
                 Limit.CancelAfter(HandshakeTime);
 
-                await Secure.AuthenticateAsServerAsync(Tls, Limit.Token);
+                // The certificate that fits what the phone asked for: the trusted one for the trusted name, otherwise the app's own
+                await Secure.AuthenticateAsServerAsync((Stream, Hello, State, Cancel) =>
+                    new ValueTask<SslServerAuthenticationOptions>(Named is Trusted Now && string.Equals(Hello.ServerName, Now.Name, StringComparison.OrdinalIgnoreCase) ? Now.Tls : Tls), null, Limit.Token);
                 await Talk(Secure, Address, Reached, Limit);
             }
             catch (Exception x) when (x is IOException || x is AuthenticationException || x is OperationCanceledException || x is SocketException || x is ObjectDisposedException || x is System.ComponentModel.Win32Exception) { } // gone, too slow, or not speaking TLS
@@ -573,7 +630,7 @@ namespace RBX_Alt_Manager.Classes
                         Filled += Read;
                     }
 
-                    Reply = PhoneApi.Handle(Buffer, in Head, HeadEnd, Port, Address, Reached, Ending.Token, out Wait);
+                    Reply = PhoneApi.Handle(Buffer, in Head, HeadEnd, Port, Address, Reached, Named?.Host, Ending.Token, out Wait);
                     Close = Head.Close;
                 }
                 finally { ArrayPool<byte>.Shared.Return(Buffer, true); } // wiped: it held the phone's key

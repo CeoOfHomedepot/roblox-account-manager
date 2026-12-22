@@ -107,6 +107,9 @@ namespace RBX_Alt_Manager.UI
             string Address = PhoneControl.BeginPairing(out string Why);
             bool[,] Squares = Address == null ? null : QrCode.Encode(Address);
 
+            // With Tailscale's certificate the phone has nothing to warn about
+            if (Address != null && Uri.TryCreate(Address, UriKind.Absolute, out Uri Where) && Where.HostNameType == UriHostNameType.Dns) Warning.Visibility = Visibility.Collapsed;
+
             Address = null;
 
             if (Squares == null)

@@ -52,7 +52,7 @@ internal static class Runner
         if (Args.Length > 1 && Args[1] == "qr") return Qr(Args[2]);
         if (Args.Length > 1 && Args[1] == "qrpng") return QrPicture(Args[2], Args[3]);
 
-        return Run(Args.Length > 1 && Args[1] == "serve");
+        return Run(Args.Length > 1 && Args[1] == "serve", Args.Length > 1 && int.TryParse(Args[1], out int Part) ? Part : 0);
     }
 
     // For checking a code with a real QR reader: prints it as rows of 0 and 1
@@ -114,7 +114,7 @@ internal static class Runner
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static int Run(bool Serve)
+    private static int Run(bool Serve, int Part)
     {
         Work = Path.Combine(Path.GetTempPath(), "RAMPhoneTest-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Work);
@@ -163,18 +163,12 @@ internal static class Runner
 
             if (Serve) return ServeForAPerson();
 
-            Addresses();
-            Codes();
-            OffByDefault();
-            Pairing();
-            Allowing();
-            Requests();
-            Shown();
-            Commands();
-            Limits();
-            Restart();
-            Firewall();
-            Backup();
+            // In three parts that don't depend on each other, each with a port of its own, so they can run side by side. 0: all of them.
+            if (Part <= 1) { Addresses(); Codes(); OffByDefault(); Pairing(); Allowing(); Limits(); }
+            else TurnOn(48000 + Part * 100);
+
+            if (Part == 0 || Part == 2) { Shown(); Commands(); }
+            if (Part == 0 || Part == 3) { Requests(); AsAnApp(); Restart(); Firewall(); Backup(); }
         }
         finally
         {
@@ -480,6 +474,272 @@ internal static class Runner
 
         Root = $"https://127.0.0.1:{Port}";
     }
+
+    private static void TurnOn(int OnPort)
+    {
+        object Kept = Activator.CreateInstance(T("PhoneControl").GetNestedType("Saved", Any), true);
+
+        Kept.GetType().GetField("Port").SetValue(Kept, OnPort);
+        Control("Save", Kept);
+        Control("Start");
+        Control("SetOn", true);
+
+        Root = $"https://127.0.0.1:{Port}";
+    }
+
+    #region As an app, with a trusted name
+
+    private const string TrustedName = "my-pc.tail123.ts.net";
+    private static byte[] TrustedPem;
+    private static string TrustedProblem;
+    private static bool TrustedSwitch;
+    private static readonly HashSet<string> MadeSigners = new HashSet<string>(); // fingerprints
+
+    private static Task<TAnswer> FakeAsk<TAnswer>(CancellationToken Cancel) => Task.FromResult((TAnswer)MakeAnswer());
+
+    private static Type AnswerType => T("PhoneTailscale").GetNestedType("Answer", Any);
+    private static object Of(object From, string Field) => From.GetType().GetField(Field).GetValue(From);
+
+    private static object MakeAnswer(string Name = TrustedName)
+    {
+        object Made = Activator.CreateInstance(AnswerType, true);
+
+        AnswerType.GetField("Name").SetValue(Made, Name);
+        AnswerType.GetField("Problem").SetValue(Made, TrustedProblem);
+        AnswerType.GetField("HttpsOff").SetValue(Made, TrustedSwitch);
+
+        if (TrustedProblem == null) T("PhoneTailscale").GetMethod("Read", Any).Invoke(null, new object[] { (ReadOnlyMemory<byte>)TrustedPem, Made });
+
+        return Made;
+    }
+
+    // What Tailscale gives: the PC's certificate, the one that signed it, then the key
+    private static byte[] MakePem(string Name, DateTimeOffset Until)
+    {
+        using ECDsa RootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256), CaKey = ECDsa.Create(ECCurve.NamedCurves.nistP256), Key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        System.Security.Cryptography.X509Certificates.CertificateRequest Root = new("CN=Phone test root", RootKey, HashAlgorithmName.SHA256), Ca = new("CN=Phone test signer", CaKey, HashAlgorithmName.SHA256), Own = new("CN=" + Name, Key, HashAlgorithmName.SHA256);
+
+        Root.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true));
+        Ca.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true));
+
+        System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder Names = new();
+
+        Names.AddDnsName(Name);
+        Own.CertificateExtensions.Add(Names.Build());
+
+        using System.Security.Cryptography.X509Certificates.X509Certificate2 Top = Root.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-30), DateTimeOffset.UtcNow.AddDays(500));
+        using System.Security.Cryptography.X509Certificates.X509Certificate2 Bare = Ca.Create(Top, DateTimeOffset.UtcNow.AddDays(-20), DateTimeOffset.UtcNow.AddDays(400), RandomNumberGenerator.GetBytes(8));
+        using System.Security.Cryptography.X509Certificates.X509Certificate2 Signer = System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions.CopyWithPrivateKey(Bare, CaKey);
+        using System.Security.Cryptography.X509Certificates.X509Certificate2 Signed = Own.Create(Signer, DateTimeOffset.UtcNow.AddDays(-10), Until, RandomNumberGenerator.GetBytes(8));
+
+        MadeSigners.Add(Signer.Thumbprint);
+
+        return Encoding.ASCII.GetBytes(Signed.ExportCertificatePem() + "\n" + Signer.ExportCertificatePem() + "\n" + Key.ExportECPrivateKeyPem() + "\n");
+    }
+
+    /// <summary>Asks for a name like a browser does: the subject of the certificate it is shown, and the answer.</summary>
+    private static (string Subject, string Text) AskAs(string Name, string Host)
+    {
+        using TcpClient Client = new TcpClient();
+
+        Client.Connect(IPAddress.Loopback, Port);
+        Client.ReceiveTimeout = 4000;
+
+        string Subject = null;
+
+        using SslStream Secure = new SslStream(Client.GetStream(), false, (a, Shown, c, d) => { Subject = Shown.Subject; return true; });
+
+        Secure.AuthenticateAsClient(Name);
+        Secure.Write(Encoding.ASCII.GetBytes($"GET / HTTP/1.1\r\nHost: {Host}\r\n\r\n"));
+
+        byte[] Buffer = new byte[4096];
+        int Read = Secure.Read(Buffer, 0, Buffer.Length);
+
+        return (Subject, Encoding.ASCII.GetString(Buffer, 0, Read));
+    }
+
+    private static object[] LookTrusted()
+    {
+        object[] Seen = { false, null, null, false };
+
+        T("PhoneControl").GetMethod("LookTrusted", Any).Invoke(null, Seen);
+
+        return Seen;
+    }
+
+    private static void AsAnApp()
+    {
+        Pardon();
+
+        // The files a phone installs it with
+        Answer Described = Ask("/app.webmanifest", Mark: false), Icon = Ask("/icon-512.png", Mark: false);
+
+        Check("the app's description is served to a phone without a key", Described.Status == 200 && Described.Json.GetProperty("display").GetString() == "standalone" && Described.Json.GetProperty("start_url").GetString() == "/" && Described.Json.GetProperty("icons").GetArrayLength() == 3);
+        Check("each icon it names is there", Described.Json.GetProperty("icons").EnumerateArray().All(Each => Ask(Each.GetProperty("src").GetString(), Mark: false) is { Status: 200 } Got && Got.Text.Contains("PNG")));
+        Check("the page names the description and may load it", Ask("/").Text.Contains("rel=\"manifest\" href=\"/app.webmanifest\"") && Ask("/").Policy.Contains("manifest-src 'self'"));
+        Check("nothing can be posted to them", Ask("/app.webmanifest", "{}").Status != 200);
+
+        Pardon();
+
+        // What Tailscale says about this PC
+        object Status(string Json) => T("PhoneTailscale").GetMethod("ReadStatus", Any).Invoke(null, new object[] { (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(Json) });
+
+        object On = Status("{\"BackendState\":\"Running\",\"Self\":{\"DNSName\":\"My-PC.tail123.ts.net.\"},\"CertDomains\":[\"my-pc.tail123.ts.net\"]}"), Off = Status("{\"BackendState\":\"Running\",\"Self\":{\"DNSName\":\"my-pc.tail123.ts.net.\"},\"CertDomains\":null}");
+
+        Check("this PC's name is read from Tailscale", (string)Of(On, "Name") == TrustedName && Of(On, "Problem") == null);
+        Check("certificates that are not turned on yet are noticed", (bool)Of(Off, "HttpsOff") && Of(Off, "Problem") != null);
+        Check("so is Tailscale being signed out", Of(Status("{\"BackendState\":\"NeedsLogin\"}"), "Problem") != null && !(bool)Of(Status("{\"BackendState\":\"NeedsLogin\"}"), "HttpsOff"));
+
+        bool Name(string Text) => (bool)T("PhoneTailscale").GetMethod("IsName", Any).Invoke(null, new object[] { Text });
+
+        Check("only a plain name of Tailscale's is used", Name(TrustedName) && !Name("my-pc.evil.com") && !Name("--serve-demo.a.ts.net") && !Name("a b.tail.ts.net") && !Name("a.tail.ts.net\n") && !Name("a\".tail.ts.net") && !Name(null) && !Name("ts.net"));
+
+        // A program that hangs is ended, by the time limit and when phone control is turned off
+        (string Error, double Seconds, bool Cancelled) Hang(double Longest, double CancelAfter)
+        {
+            using CancellationTokenSource Off = new CancellationTokenSource(TimeSpan.FromSeconds(CancelAfter));
+            Stopwatch Took = Stopwatch.StartNew();
+            Task Running = (Task)T("PhoneTailscale").GetMethod("Run", Any).Invoke(null, new object[] { Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 20 127.0.0.1", TimeSpan.FromSeconds(Longest), Off.Token });
+
+            try { Running.Wait(); }
+            catch (AggregateException x) when (x.InnerException is OperationCanceledException) { return (null, Took.Elapsed.TotalSeconds, true); }
+
+            return ((string)Of(Running.GetType().GetProperty("Result").GetValue(Running), "Item3"), Took.Elapsed.TotalSeconds, false);
+        }
+
+        (string Error, double Seconds, bool Cancelled) Slow = Hang(1, 60), Ended = Hang(60, 1);
+
+        Check("a Tailscale that hangs is given up on", Slow.Error == "it took too long" && Slow.Seconds < 5);
+        Check("and is ended when phone control is turned off", Ended.Cancelled && Ended.Seconds < 5);
+
+        // Certificates that must not be used
+        TrustedPem = MakePem("other.tail123.ts.net", DateTimeOffset.UtcNow.AddDays(80));
+        Check("a certificate for another name is not used", Of(MakeAnswer(), "Certificate") == null && Of(MakeAnswer(), "Problem") != null);
+        TrustedPem = MakePem(TrustedName, DateTimeOffset.UtcNow.AddDays(-1));
+        Check("nor one that has run out", Of(MakeAnswer(), "Certificate") == null);
+
+        // Turned on, while certificates are still off at Tailscale
+        System.Reflection.FieldInfo Hook = T("PhoneTailscale").GetField("Ask", Any);
+        object Real = Hook.GetValue(null);
+
+        Hook.SetValue(null, typeof(Runner).GetMethod("FakeAsk", Any).MakeGenericMethod(AnswerType).CreateDelegate(Hook.FieldType));
+
+        try
+        {
+            TrustedPem = MakePem(TrustedName, DateTimeOffset.UtcNow.AddDays(80));
+            TrustedProblem = "One step left";
+            TrustedSwitch = true;
+
+            Control("SetTrusted", true);
+
+            Check("without Anywhere, Tailscale is not asked", Value("PhoneControl", "Naming") == null);
+
+            Control("SetAnywhere", true);
+
+            Check("the user is told what is left to do", WaitFor(() => LookTrusted() is object[] Now && (bool)Now[0] && Now[1] == null && (string)Now[2] == "One step left" && (bool)Now[3], 3000));
+            Check("a name that is not set up is refused", AskAs(TrustedName, $"{TrustedName}:{Port}").Text.StartsWith("HTTP/1.1 400"));
+
+            TrustedProblem = null;
+            TrustedSwitch = false;
+
+            Control("SetTrusted", true); // looks again at once
+
+            Check("the name is used as soon as there is a certificate", WaitFor(() => (string)LookTrusted()[1] == TrustedName && LookTrusted()[2] == null, 5000));
+
+            (string Subject, string Text) ByName = AskAs(TrustedName, $"{TrustedName}:{Port}"), ByAddress = AskAs("127.0.0.1", $"127.0.0.1:{Port}");
+
+            Check("asked by name, the trusted certificate is shown", ByName.Subject == "CN=" + TrustedName && ByName.Text.StartsWith("HTTP/1.1 200"));
+
+            // Windows sends it along only when it trusts the end of the chain, which a made-up one is not: checked with a real certificate by hand
+            object Tls = Of(Server.GetType().GetField("Named", Any).GetValue(Server), "Tls");
+
+            Check("the one that signed it is handed to Windows to send along", ((SslServerAuthenticationOptions)Tls).ServerCertificateContext.IntermediateCertificates.Any(Each => Each.Subject == "CN=Phone test signer"));
+            Check("asked by address, the app's own still is", ByAddress.Subject == "CN=Phone control" && ByAddress.Text.StartsWith("HTTP/1.1 200"));
+            Check("no other name or port is accepted", AskAs(TrustedName, $"evil.tail123.ts.net:{Port}").Text.StartsWith("HTTP/1.1 400") && AskAs(TrustedName, TrustedName).Text.StartsWith("HTTP/1.1 400") && AskAs(TrustedName, $"{TrustedName}:1").Text.StartsWith("HTTP/1.1 400") && AskAs(TrustedName, $"{TrustedName}.evil.com:{Port}").Text.StartsWith("HTTP/1.1 400"));
+
+            Pardon();
+
+            if (T("PhoneControl").GetMethod("LocalAddress", Any).Invoke(null, new object[] { true }) != null) // only on a PC with Tailscale
+            {
+                string Shown = Pair(out string Code);
+
+                Check("the QR code holds the trusted name", Shown == $"https://{TrustedName}:{Port}/#{Code}");
+                Control("EndPairing");
+            }
+            else Console.WriteLine("Skipped: the QR code's trusted name (no Tailscale on this PC)");
+
+            string Key = NewPhone() ?? string.Empty;
+
+            Check("a phone's commands work by name, from the page at that name only", RawAs(Key, $"https://{TrustedName}:{Port}").StartsWith("HTTP/1.1 409") && RawAs(Key, $"https://127.0.0.1:{Port}").StartsWith("HTTP/1.1 403"));
+
+            Pardon();
+
+            // Renewed
+            object Before = Value("PhoneControl", "Server").GetType().GetField("Named", Any).GetValue(Server);
+
+            Control("SetTrusted", true);
+            Thread.Sleep(500);
+
+            Check("the same certificate is not taken again", ReferenceEquals(Before, Server.GetType().GetField("Named", Any).GetValue(Server)));
+
+            TrustedPem = MakePem(TrustedName, DateTimeOffset.UtcNow.AddDays(85));
+            Control("SetTrusted", true);
+
+            Check("a renewed one replaces it while the server runs", WaitFor(() => !ReferenceEquals(Before, Server.GetType().GetField("Named", Any).GetValue(Server)), 5000) && AskAs(TrustedName, $"{TrustedName}:{Port}").Text.StartsWith("HTTP/1.1 200"));
+
+            // Renewing fails: the earlier certificate goes on working, and the user is told
+            TrustedProblem = "no luck";
+            Control("SetTrusted", true);
+
+            Check("when renewing fails, the name goes on working and the user is told", WaitFor(() => (string)LookTrusted()[2] == "no luck", 3000) && (string)LookTrusted()[1] == TrustedName);
+
+            TrustedProblem = null;
+
+            Control("SetTrusted", false);
+
+            Check("turned off, the name is refused again and the address still works", LookTrusted()[1] == null && AskAs(TrustedName, $"{TrustedName}:{Port}").Text.StartsWith("HTTP/1.1 400") && AskAs("127.0.0.1", $"127.0.0.1:{Port}").Text.StartsWith("HTTP/1.1 200"));
+
+            Control("SetTrusted", true);
+            WaitFor(() => LookTrusted()[1] != null, 5000);
+            Control("SetOn", false);
+
+            Check("nothing of it is left while phone control is off", Value("PhoneControl", "Naming") == null && Server == null);
+
+            Control("SetOn", true);
+            Root = $"https://127.0.0.1:{Port}";
+
+            Check("and it comes back by itself", WaitFor(() => (string)LookTrusted()[1] == TrustedName, 5000));
+        }
+        finally
+        {
+            Control("SetTrusted", false);
+            Control("SetAnywhere", false);
+            Hook.SetValue(null, Real);
+
+            // .NET keeps the signers in this Windows account's list of certificates: only those made here are taken out again
+            using (System.Security.Cryptography.X509Certificates.X509Store Kept = new(System.Security.Cryptography.X509Certificates.StoreName.CertificateAuthority, System.Security.Cryptography.X509Certificates.StoreLocation.CurrentUser))
+            {
+                Kept.Open(System.Security.Cryptography.X509Certificates.OpenFlags.ReadWrite);
+
+                foreach (System.Security.Cryptography.X509Certificates.X509Certificate2 Each in Kept.Certificates.Where(Each => MadeSigners.Contains(Each.Thumbprint)).ToList()) Kept.Remove(Each);
+            }
+
+            while (Phones.Count > 0) Control("Remove", PhoneId(0));
+        }
+
+        Pardon();
+    }
+
+    // A command that names nothing real, sent to the trusted name from a page at Origin
+    private static string RawAs(string Key, string Origin)
+    {
+        const string Body = "{\"a\":\"AAAAAAAAAAE\"}";
+
+        return Raw($"POST /api/close HTTP/1.1\r\nHost: {TrustedName}:{Port}\r\nOrigin: {Origin}\r\nX-Phone: 1\r\nContent-Type: application/json\r\nContent-Length: {Body.Length}\r\nCookie: __Host-ramw={Key}\r\n\r\n{Body}");
+    }
+
+    #endregion
 
     private static bool CanConnect(int OnPort)
     {

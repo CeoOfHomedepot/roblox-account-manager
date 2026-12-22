@@ -20,6 +20,7 @@ namespace RBX_Alt_Manager.Classes
     /// What a phone may ask of the app, and nothing else:
     ///
     ///   GET  /             the remote page
+    ///   GET  /app.webmanifest, /icon-192.png, /icon-512.png   for installing the page like an app
     ///   POST /api/pair     hand in the code from the QR code, get a key
     ///   GET  /api/s        the account names with who is in a game, the presets, the games to choose from, the running launch
     ///   POST /api/launch   start a preset, or chosen accounts into one of the listed games
@@ -150,11 +151,16 @@ namespace RBX_Alt_Manager.Classes
 
         #region Requests
 
-        internal static PhoneReply Handle(byte[] Buffer, in PhoneHead Head, int HeadEnd, int OnPort, uint From, uint Reached, CancellationToken Stopping, out PhoneWait Wait)
+        internal static PhoneReply Handle(byte[] Buffer, in PhoneHead Head, int HeadEnd, int OnPort, uint From, uint Reached, byte[] TrustedHost, CancellationToken Stopping, out PhoneWait Wait)
         {
             Wait = default;
 
-            if (!PhoneHead.IsOwnAddress(Head.Host.In(Buffer), OnPort, Reached)) return PhoneReply.Empty(400, true);
+            // The address it arrived at, or exactly the name Tailscale gave this PC; no other name, whatever it points at
+            ReadOnlySpan<byte> Asked = Head.Host.In(Buffer);
+
+            if (!PhoneHead.IsOwnAddress(Asked, OnPort, Reached) && !(TrustedHost != null && Ascii.EqualsIgnoreCase(Asked, TrustedHost))) return PhoneReply.Empty(400, true);
+
+            if (!Head.Post && FileReply(Head.Path.In(Buffer), out PhoneReply File)) return File;
 
             Span<byte> Key = stackalloc byte[PhoneControl.KeyBytes];
 
@@ -1042,12 +1048,38 @@ namespace RBX_Alt_Manager.Classes
             PageHeaders = Encoding.ASCII.GetBytes(
                 "Cache-Control: no-cache\r\n" +
                 $"ETag: {Tag}\r\n" +
-                $"Content-Security-Policy: default-src 'none'; script-src 'sha256-{Fingerprint("<script>", "</script>")}'; style-src 'sha256-{Fingerprint("<style>", "</style>")}'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n" +
+                $"Content-Security-Policy: default-src 'none'; script-src 'sha256-{Fingerprint("<script>", "</script>")}'; style-src 'sha256-{Fingerprint("<style>", "</style>")}'; connect-src 'self'; manifest-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n" +
                 "Referrer-Policy: no-referrer\r\n" +
                 "X-Frame-Options: DENY\r\n" +
                 "Cross-Origin-Opener-Policy: same-origin\r\n" +
                 "Cross-Origin-Resource-Policy: same-origin\r\n");
         }
+
+        /// <summary>
+        /// What a phone needs to install the page like an app: its description and icons. The same for everyone, so no key is
+        /// looked at; read out of the app each time, as a phone asks for them about once.
+        /// </summary>
+        private static bool FileReply(ReadOnlySpan<byte> Path, out PhoneReply Reply)
+        {
+            string Name = Path.SequenceEqual("/app.webmanifest"u8) ? "Phone.webmanifest" : Path.SequenceEqual("/icon-192.png"u8) ? "Phone-192.png" : Path.SequenceEqual("/icon-512.png"u8) ? "Phone-512.png" : null;
+
+            Reply = default;
+
+            if (Name == null) return false;
+
+            using Stream Source = Assembly.GetExecutingAssembly().GetManifestResourceStream(Name);
+
+            byte[] Body = new byte[Source.Length];
+
+            Source.ReadExactly(Body);
+
+            Reply = new PhoneReply { Status = 200, Body = Body, Type = Name.EndsWith(".png", StringComparison.Ordinal) ? PngType : ManifestType, Extra = FileHeaders, Close = true };
+
+            return true;
+        }
+
+        private static readonly byte[] PngType = "image/png"u8.ToArray(), ManifestType = "application/manifest+json"u8.ToArray(),
+            FileHeaders = "Cache-Control: max-age=86400\r\nCross-Origin-Resource-Policy: same-origin\r\n"u8.ToArray();
 
         private static string Fingerprint(string Opens, string Closes)
         {

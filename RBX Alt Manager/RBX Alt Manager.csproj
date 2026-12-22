@@ -125,6 +125,9 @@
     <EmbeddedResource Include="log4.config" LogicalName="log4.config" />
     <!-- The page a paired phone opens (Classes/PhoneApi.cs). -->
     <EmbeddedResource Include="Resources\Phone.html" LogicalName="Phone.html" />
+    <EmbeddedResource Include="Resources\Phone.webmanifest" LogicalName="Phone.webmanifest" />
+    <EmbeddedResource Include="Resources\Phone-192.png" LogicalName="Phone-192.png" />
+    <EmbeddedResource Include="Resources\Phone-512.png" LogicalName="Phone-512.png" />
   </ItemGroup>
 
 </Project>

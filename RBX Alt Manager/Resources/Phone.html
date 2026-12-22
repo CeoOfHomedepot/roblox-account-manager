@@ -6,7 +6,10 @@
 <meta name="color-scheme" content="dark">
 <meta name="robots" content="noindex">
 <title>Account Manager</title>
+<meta name="theme-color" content="#0f1216">
 <link rel="icon" href="data:,">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <style>
 *{box-sizing:border-box;margin:0}
 html{-webkit-text-size-adjust:100%}
@@ -49,6 +52,7 @@ label.row{cursor:pointer}
 #gate{text-align:center;padding:48px 12px;color:#c3cad3}
 #gate b{display:block;font-size:19px;color:#e8ebef;margin-bottom:10px}
 .none{padding:14px 12px;color:#9aa4b1}
+#install{width:100%;min-height:50px;margin-top:20px}
 #bye{background:none;color:#9aa4b1;font-weight:400;text-decoration:underline;margin:22px auto 0;display:block}
 </style>
 </head>
@@ -65,6 +69,7 @@ label.row{cursor:pointer}
 <h2>Accounts</h2>
 <input id="find" type="search" placeholder="Search accounts" autocomplete="off" hidden>
 <div id="accounts" class="card"></div>
+<button id="install" class="go" hidden>Install as an app</button>
 <button id="bye">Unpair this phone</button>
 <div id="pick" hidden><div><select id="game" aria-label="Game"></select><button id="launch" class="go"></button></div></div>
 </main>
@@ -298,10 +303,22 @@ label.row{cursor:pointer}
     });
   });
 
+  // The browser says when it can install the page like an app; it only does with a trusted address
+  var offer = null;
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); offer = e; $("install").hidden = false; });
+  window.addEventListener("appinstalled", function () { offer = null; $("install").hidden = true; });
+  $("install").addEventListener("click", function () {
+    if (!offer) return;
+    offer.prompt();
+    offer = null;
+    $("install").hidden = true;
+  });
+
   $("find").addEventListener("input", filter);
   document.addEventListener("visibilitychange", function () { poll(true); });
 
   // The code from the QR code is after "#": the browser keeps that part to itself, and it is taken out of the address at once
+  window.addEventListener("hashchange", function () { if (location.hash.length > 1) location.reload(); }); // a code scanned while the page or the installed app is open already
   var code = location.hash.slice(1);
   if (code) history.replaceState(null, "", location.pathname);
   if (/^[A-Za-z0-9_-]{22}$/.test(code)) { // anything else is not a code from the app, and is not sent

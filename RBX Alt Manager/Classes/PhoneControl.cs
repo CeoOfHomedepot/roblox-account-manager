@@ -10,6 +10,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Threading;
 
 namespace RBX_Alt_Manager.Classes
 {
@@ -58,6 +59,7 @@ namespace RBX_Alt_Manager.Classes
         private sealed class Saved
         {
             public bool On, Anywhere;
+            public bool Trusted; // the user wants Tailscale's name and certificate used
             public int Port;
             [JsonIgnore] public byte[] Certificate; // PKCS#12 with its key. Kept beside the settings in the file, not in their text, so it is never held as a string.
             public List<PairedPhone> Phones = new List<PairedPhone>();
@@ -111,10 +113,156 @@ namespace RBX_Alt_Manager.Classes
                 {
                     if (Server == null) return null;
 
-                    return LocalAddress(Data.Anywhere) is IPAddress Found ? $"https://{Found}:{Server.Port}/" : null;
+                    return AddressNow();
                 }
             }
         }
+
+        // The trusted name when there is one, else this PC's address. Under Sync, with Server set.
+        private static string AddressNow() => AddressNow(LocalAddress(Data.Anywhere));
+
+        private static string AddressNow(IPAddress Found) => Found == null ? null : $"https://{(Data.Anywhere && Server.TrustedName is string Name ? Name : Found.ToString())}:{Server.Port}/";
+
+        #region The trusted name
+
+        private static CancellationTokenSource Naming; // the task below, while it runs; under Sync
+        private static string NameProblem;             // why there is no trusted name yet; under Sync
+        private static bool NameNeedsSwitch;
+
+        /// <summary>Uses Tailscale's name and certificate from now on, or stops using them.</summary>
+        public static void SetTrusted(bool Wanted)
+        {
+            lock (Sync)
+            {
+                if (Stopped) return;
+
+                Saved Now = Data ?? Load() ?? new Saved();
+
+                Now.Trusted = Wanted;
+                Save(Now);
+
+                if (!Wanted)
+                {
+                    EndNaming();
+                    Server?.Use(null);
+                }
+                else BeginNaming();
+            }
+
+            Changed?.Invoke();
+        }
+
+        /// <summary>Whether the trusted name is wanted, works (Name), or why not yet.</summary>
+        public static void LookTrusted(out bool Wanted, out string Name, out string Why, out bool NeedsSwitch)
+        {
+            lock (Sync)
+            {
+                Wanted = (Data ?? Load())?.Trusted == true;
+                Name = Server?.TrustedName;
+                Why = NameProblem; // also while an earlier certificate still works
+                NeedsSwitch = Name == null && NameNeedsSwitch;
+            }
+        }
+
+        private static void EndNaming() // under Sync
+        {
+            Naming?.Cancel();
+            Naming = null;
+            NameProblem = null;
+            NameNeedsSwitch = false;
+        }
+
+        private static void BeginNaming() // under Sync; also to look again at once
+        {
+            EndNaming();
+
+            if (Server == null || !Data.Anywhere || !Data.Trusted) return;
+
+            CancellationTokenSource Mine = Naming = new CancellationTokenSource();
+            PhoneServer For = Server;
+
+            _ = System.Threading.Tasks.Task.Run(() => KeepNamed(For, Mine));
+        }
+
+        // Gets the certificate and looks every hour whether Tailscale has renewed it or the PC has another name. While Tailscale is
+        // not ready it looks again after 10 seconds, then less and less often, up to every 5 minutes; after a certificate was
+        // refused only after 10 minutes, up to every 6 hours, as too many requests make the certificate's maker refuse all of them.
+        private static async System.Threading.Tasks.Task KeepNamed(PhoneServer For, CancellationTokenSource Mine)
+        {
+            double Soon = 10, Later = 600; // seconds
+
+            try
+            {
+                while (true)
+                {
+                    PhoneTailscale.Answer Found = null;
+                    PhoneServer.Trusted Ready = null;
+
+                    try
+                    {
+                        Found = await PhoneTailscale.Ask(Mine.Token);
+
+                        if (Found.Certificate != null && $"https://{Found.Name}:{For.Port}/#".Length + 22 > QrCode.Longest)
+                        {
+                            Found.Certificate.Dispose();
+                            Found.Certificate = null;
+                            Found.Problem = "This PC's name is too long for a QR code. Give it a shorter name in Tailscale.";
+                        }
+
+                        if (Found.Certificate != null)
+                        {
+                            if (For.Uses(Found.Name, Found.Certificate)) Found.Certificate.Dispose();
+                            else Ready = For.Prepare(Found.Name, Found.Certificate, Found.Between);
+                        }
+                    }
+                    catch (Exception x) when (x is not OperationCanceledException) // tried again like any other problem
+                    {
+                        Program.Logger.Error($"Phone control: getting the trusted name failed: {x}");
+
+                        Found?.Certificate?.Dispose();
+                        Found = new PhoneTailscale.Answer { Refused = true, Problem = "It could not be set up: " + x.Message };
+                    }
+
+                    if (Found.Between != null) foreach (X509Certificate2 Each in Found.Between) Each.Dispose();
+
+                    bool News;
+
+                    lock (Sync)
+                    {
+                        if (Naming != Mine) { Ready?.Certificate.Dispose(); return; } // turned off meanwhile
+
+                        News = Ready != null || Found.Problem != NameProblem;
+
+                        if (Ready != null)
+                        {
+                            For.Use(Ready);
+                            Program.Logger.Info("Phone control: using the name and certificate Tailscale gave this PC");
+                        }
+                        else if (Found.Problem != null && News) Program.Logger.Info($"Phone control: no new trusted name: {Found.Problem}");
+
+                        NameProblem = Found.Problem;
+                        NameNeedsSwitch = Found.HttpsOff;
+                    }
+
+                    if (News) Changed?.Invoke();
+
+                    double Wait;
+
+                    if (Found.Problem == null) { Wait = 3600; Soon = 10; Later = 600; }
+                    else if (Found.Refused) { Wait = Later; Later = Math.Min(21600, Later * 2); }
+                    else { Wait = Soon; Soon = Math.Min(300, Soon * 2); }
+
+                    // By the clock on the wall, in steps: a long wait does not count the time the PC was asleep
+                    DateTime Begun = DateTime.UtcNow;
+
+                    do await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(Math.Min(300, Wait)), Mine.Token);
+                    while (DateTime.UtcNow >= Begun && (DateTime.UtcNow - Begun).TotalSeconds < Wait - 1);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        #endregion
 
         public static void Start()
         {
@@ -261,7 +409,7 @@ namespace RBX_Alt_Manager.Classes
                 CodeUntil = Environment.TickCount64 + (long)PairingTime.TotalMilliseconds;
                 Asking = null; // a phone that was waiting for the code before is not allowed any more
 
-                string Address = $"https://{Found}:{Server.Port}/#{Base64Url.EncodeToString(Code)}";
+                string Address = AddressNow(Found) + "#" + Base64Url.EncodeToString(Code);
 
                 CryptographicOperations.ZeroMemory(Code);
 
@@ -544,6 +692,8 @@ namespace RBX_Alt_Manager.Classes
                     Save(Data);
                 }
 
+                BeginNaming();
+
                 Program.Logger.Info($"Phone control: listening on port {Server.Port} ({(Data.Anywhere ? "home network and Tailscale" : "home network only")})");
             }
             catch (Exception x)
@@ -560,6 +710,7 @@ namespace RBX_Alt_Manager.Classes
             CodeHash = null;
             Asking = null;
             Problem = null;
+            EndNaming();
 
             if (Server == null) return;
 
@@ -827,7 +978,7 @@ namespace RBX_Alt_Manager.Classes
                 IsAnywhere = Now?.Anywhere == true;
                 IsRunning = Server != null;
                 Why = Problem;
-                At = Server != null && LocalAddress(IsAnywhere) is IPAddress Found ? $"https://{Found}:{Server.Port}/" : null;
+                At = Server != null ? AddressNow() : null;
 
                 return (Now?.Phones ?? new List<PairedPhone>()).Select(Each => new PairedPhone { Id = Each.Id, Name = Each.Name, Added = Each.Added, LastSeen = Each.LastSeen }).ToList();
             }

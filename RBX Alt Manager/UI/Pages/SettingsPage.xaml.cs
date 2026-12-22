@@ -852,7 +852,7 @@ namespace RBX_Alt_Manager.UI
         {
             const string Title = "Phone control";
 
-            StackPanel Rows = Section(Body, Title, "A small remote page for your phone's browser: see which accounts are in a game, launch presets or accounts, close games and press the panic stop. Nothing is installed on the phone, and it never gets cookies, passwords or scripts.");
+            StackPanel Rows = Section(Body, Title, "A small remote page for your phone's browser: see which accounts are in a game, launch presets or accounts, close games and press the panic stop. The phone never gets cookies, passwords or scripts.");
 
             CheckBox On = Switch(false);
             TextBlock State = Row(Rows, "Let paired phones control the app", string.Empty, On);
@@ -863,6 +863,57 @@ namespace RBX_Alt_Manager.UI
             Reach.Items.Add("Anywhere, with Tailscale");
 
             Row(Rows, "Reach it from", "Anywhere needs the free Tailscale app on this PC and on your phone, signed in to the same account on both. It is a private link between your own devices: no port is opened on your router.", Reach);
+
+            StackPanel AppButtons = new StackPanel { Orientation = Orientation.Horizontal };
+            Button AppOpen = new Button { Content = "Open Tailscale's page", Margin = new Thickness(0, 0, 8, 0) };
+            Button AppSet = new Button { Content = "Set up..." };
+
+            AppButtons.Children.Add(AppOpen);
+            AppButtons.Children.Add(AppSet);
+
+            TextBlock AppHint = Row(Rows, "Install it on the phone like an app", string.Empty, AppButtons);
+
+            void ShowApp(bool Running, bool Anywhere)
+            {
+                PhoneControl.LookTrusted(out bool Wanted, out string Name, out string Why, out bool NeedsSwitch);
+
+                AppSet.Content = Wanted ? "Turn off" : "Set up...";
+                AppSet.IsEnabled = Wanted || (Running && Anywhere);
+                AppOpen.Visibility = NeedsSwitch ? Visibility.Visible : Visibility.Collapsed;
+                AppHint.Text = !Anywhere ? "Needs \"Anywhere, with Tailscale\" above: Tailscale provides the trusted address that phones ask for." :
+                    !Wanted ? "Gives the page a trusted address from Tailscale, so the phone no longer warns and can install it with its own icon." :
+                    !Running ? "Starts when phone control is turned on." :
+                    Name != null ? "Ready. Open the page on the phone and choose \"Install as an app\", or \"Add to Home screen\" in the browser's menu. A phone that was paired before this has to be paired once more." + (Why == null ? string.Empty : "\nRenewing it did not work yet, and is tried again by itself: " + Why) :
+                    Why ?? "Asking Tailscale for a certificate. The first time can take a minute...";
+            }
+
+            AppOpen.Click += (s, e) =>
+            {
+                try { Process.Start(new ProcessStartInfo(PhoneTailscale.AdminPage) { UseShellExecute = true })?.Dispose(); }
+                catch (System.ComponentModel.Win32Exception) { MessageBox.Show("Open this page in your browser:\n\n" + PhoneTailscale.AdminPage, Title, MessageBoxButtons.OK, MessageBoxIcon.Information); }
+
+                PhoneControl.SetTrusted(true); // looks again soon from here on, instead of every few minutes
+            };
+
+            AppSet.Click += async (s, e) =>
+            {
+                PhoneControl.LookTrusted(out bool Wanted, out _, out _, out _);
+
+                if (Wanted)
+                {
+                    if (MessageBox.Ask("The page goes back to the PC's plain address: phones warn again and have to be paired once more, and the app installed on a phone stops working until this is turned on again.", Title, "Turn off the trusted address?", "Turn off", "Cancel", MessageBoxIcon.Warning)) PhoneControl.SetTrusted(false);
+                    return;
+                }
+
+                AppSet.IsEnabled = false;
+
+                string Name = null;
+
+                try { Name = await Task.Run(PhoneTailscale.FindName); }
+                finally { AppSet.IsEnabled = true; }
+
+                if (MessageBox.Ask($"Tailscale gets a certificate for this PC's name{(Name == null ? string.Empty : $", {Name}")}. Certificates are listed publicly, so anyone can see that this name exists. Nobody can reach the PC through it: only your own Tailscale devices can.\n\nTo use another name, rename the PC in Tailscale first.", Title, "Get a trusted address?", "Continue", "Cancel", MessageBoxIcon.Information)) PhoneControl.SetTrusted(true);
+            };
 
             Button Wall = new Button { Content = "Set up...", IsEnabled = false };
             TextBlock WallHint = Row(Rows, "Windows Firewall", "Checking...", Wall);
@@ -929,6 +980,8 @@ namespace RBX_Alt_Manager.UI
                     Address != null ? $"On. Paired phones open {Address}" :
                     Anywhere ? "On, but Tailscale was not found on this PC. Install it from tailscale.com and sign in." : "On, but this PC is not connected to a home network.";
                 State.Visibility = Visibility.Visible;
+
+                ShowApp(Running, Anywhere);
 
                 Add.IsEnabled = Running && Address != null && Phones.Count < PhoneControl.MaxPhones;
                 AddHint.Text = Phones.Count == 0 ? "No phone is paired yet." : Phones.Count >= PhoneControl.MaxPhones ? $"{PhoneControl.MaxPhones} phones are paired, which is the most. Remove one to add another." : $"Each phone has its own key. Remove a phone here and it is locked out at once. A phone that is not used for {PhoneControl.UnusedLife.TotalDays:0} days is removed by itself.";
