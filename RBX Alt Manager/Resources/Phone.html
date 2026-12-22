@@ -108,6 +108,7 @@ label.row{cursor:pointer}
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) {
           if (r.status === 401) { gate(refused[0], refused[1]); return false; }
+          if (r.status === 202 && path !== "/api/pair") { poll(true); return false; } // not allowed at the PC yet: nothing was done
           if (!r.ok) { say(j.e || "That did not work. Try again.", true); return false; }
           if (j.m) say(j.m);
           return true;
@@ -235,6 +236,18 @@ label.row{cursor:pointer}
       .then(function (r) {
         if (mine !== turn) return;
         if (r.status === 401) { gate(refused[0], refused[1]); return; }
+        if (r.status === 202) { // the code was right; now the PC has to allow this phone
+          return r.json().then(function (j) {
+            if (mine !== turn) return;
+            refused = ["This phone was not allowed", "It was turned away at the PC, or nobody answered in time. Show a new QR code in the app's settings and scan it."];
+            $("main").hidden = true;
+            $("gateTitle").textContent = "Allow this phone on the PC";
+            $("gateText").textContent = "The PC is asking whether to allow this phone. Check that it shows the number " + j.n + ", then choose Allow there.";
+            $("gate").hidden = false;
+            $("net").textContent = "";
+            timer = setTimeout(function () { poll(true); }, 2000);
+          });
+        }
         if (r.status !== 200 && r.status !== 204) throw 0;
         return (r.status === 200 ? r.json() : Promise.resolve(null)).then(function (j) {
           if (mine !== turn) return;
@@ -250,6 +263,7 @@ label.row{cursor:pointer}
             if (j.f) drawAccounts();
             drawLive();
             $("main").hidden = false;
+            $("gate").hidden = true;
           }
           wait = 0;
           refused = unpaired;

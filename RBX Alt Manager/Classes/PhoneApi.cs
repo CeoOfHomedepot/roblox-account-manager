@@ -117,7 +117,7 @@ namespace RBX_Alt_Manager.Classes
 
         #region Requests
 
-        internal static PhoneReply Handle(byte[] Buffer, in PhoneHead Head, int HeadEnd, int OnPort, out PhoneWait Wait)
+        internal static PhoneReply Handle(byte[] Buffer, in PhoneHead Head, int HeadEnd, int OnPort, uint From, out PhoneWait Wait)
         {
             Wait = default;
 
@@ -130,20 +130,36 @@ namespace RBX_Alt_Manager.Classes
                 ReadOnlySpan<byte> Given = Head.Key.In(Buffer);
                 bool HasKey = Given.Length == 43 && Base64Url.DecodeFromUtf8(Given, Key, out _, out int Decoded) == OperationStatus.Done && Decoded == PhoneControl.KeyBytes;
                 PairedPhone Phone = HasKey ? PhoneControl.Find(Key) : null;
-                PhoneReply Reply = Route(Buffer, in Head, HeadEnd, Phone, Given.Length > 0, out Wait);
+                // A phone that handed in the code holds its new key apart from one it may have had before. Until it is allowed at the PC
+                // that key opens nothing; once it is, it takes the place of the old one.
+                ReadOnlySpan<byte> Fresh = Head.WaitingKey.In(Buffer);
+                string Number = null, Moved = null;
+
+                if (Fresh.Length == 43 && Base64Url.DecodeFromUtf8(Fresh, Key, out _, out Decoded) == OperationStatus.Done && Decoded == PhoneControl.KeyBytes)
+                {
+                    Number = PhoneControl.WaitingNumber(Key);
+
+                    if (Number == null && Phone == null && (Phone = PhoneControl.Find(Key)) != null)
+                        Moved = PhoneHead.CookieName + "=" + Base64Url.EncodeToString(Key) + "; Max-Age=34560000" + CookieRules; // not readable by the page, never sent to another site
+                }
+
+                PhoneReply Reply = Route(Buffer, in Head, HeadEnd, Phone, Given.Length > 0, Number, From, out Wait);
+
+                if (Moved != null && Wait.Needed) Wait.Cookie = Moved; // the answer is made after the wait
+                else if (Moved != null && Reply.Cookie == null) Reply.Cookie = Moved;
 
                 // Only a paired phone keeps its connection: anyone else has to connect again for each request, so the places can't be held by doing nothing
                 if (Phone == null) Reply.Close = true;
 
                 // A key that is not known counts against the address wherever it was sent, so the page's address can't be used to try keys for free
-                if (Phone == null && Given.Length > 0) Reply.Strike = true;
+                if (Phone == null && Given.Length > 0 && Number == null) Reply.Strike = true;
 
                 return Reply;
             }
             finally { CryptographicOperations.ZeroMemory(Key); }
         }
 
-        private static PhoneReply Route(byte[] Buffer, in PhoneHead Head, int HeadEnd, PairedPhone Phone, bool SentKey, out PhoneWait Wait)
+        private static PhoneReply Route(byte[] Buffer, in PhoneHead Head, int HeadEnd, PairedPhone Phone, bool SentKey, string Number, uint From, out PhoneWait Wait)
         {
             Wait = default;
 
@@ -164,7 +180,10 @@ namespace RBX_Alt_Manager.Classes
             {
                 ReadOnlySpan<byte> Body = Buffer.AsSpan(HeadEnd, Head.ContentLength);
 
-                if (Path.SequenceEqual("/api/pair"u8)) return Head.Post ? Pair(Body, Head.Agent.In(Buffer), Phone) : PhoneReply.Empty(405);
+                if (Path.SequenceEqual("/api/pair"u8)) return Head.Post ? Pair(Body, Head.Agent.In(Buffer), Phone, From) : PhoneReply.Empty(405);
+
+                // Its key opens nothing until it is allowed at the PC: it is only told the number to compare, and to ask again
+                if (Number != null) return Message(202, "n", Number);
 
                 if (Phone == null)
                 {
@@ -264,7 +283,7 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        private static PhoneReply Pair(ReadOnlySpan<byte> Body, ReadOnlySpan<byte> Agent, PairedPhone Before)
+        private static PhoneReply Pair(ReadOnlySpan<byte> Body, ReadOnlySpan<byte> Agent, PairedPhone Before, uint From)
         {
             const string Refusal = "That code is wrong or has run out. Show a new QR code in the app and scan it.";
 
@@ -275,7 +294,8 @@ namespace RBX_Alt_Manager.Classes
             try
             {
                 bool Whole = Asked.Code.Length == 22 && Base64Url.TryDecodeFromChars(Asked.Code, Code, out int Decoded) && Decoded == PhoneControl.CodeBytes;
-                PhoneControl.PairResult Result = Whole ? PhoneControl.TryPair(Code, DeviceName(Agent), Key, Before) : PhoneControl.PairResult.Wrong; // the same phone, paired again: its old key goes
+                string Number = null, Address = $"{From >> 24}.{(From >> 16) & 255}.{(From >> 8) & 255}.{From & 255}";
+                PhoneControl.PairResult Result = Whole ? PhoneControl.TryPair(Code, DeviceName(Agent), BrowserName(Agent), Address, Key, out Number, Before) : PhoneControl.PairResult.Wrong;
 
                 if (Result == PhoneControl.PairResult.Full) return Message(403, "e", "Too many phones are paired. Remove one in the app's settings first.");
 
@@ -288,9 +308,9 @@ namespace RBX_Alt_Manager.Classes
                     return Refused;
                 }
 
-                PhoneReply Done = Message(200, "m", "Paired");
+                PhoneReply Done = Message(200, "n", Number); // the phone shows this number until it is allowed at the PC, which shows it too
 
-                Done.Cookie = PhoneHead.CookieName + "=" + Base64Url.EncodeToString(Key) + "; Max-Age=34560000" + CookieRules; // not readable by the page, never sent to another site
+                Done.Cookie = PhoneHead.WaitingCookieName + "=" + Base64Url.EncodeToString(Key) + "; Max-Age=600" + CookieRules; // kept apart from a key the phone already has, until it is allowed
 
                 return Done;
             }
@@ -300,6 +320,15 @@ namespace RBX_Alt_Manager.Classes
                 CryptographicOperations.ZeroMemory(Key);
             }
         }
+
+        // Checked in this order: most browsers also name the ones they are built on
+        private static string BrowserName(ReadOnlySpan<byte> Agent) =>
+            Agent.IndexOf("EdgiOS"u8) >= 0 || Agent.IndexOf("EdgA"u8) >= 0 || Agent.IndexOf("Edg/"u8) >= 0 ? "Edge" :
+            Agent.IndexOf("SamsungBrowser"u8) >= 0 ? "Samsung Internet" :
+            Agent.IndexOf("FxiOS"u8) >= 0 || Agent.IndexOf("Firefox"u8) >= 0 ? "Firefox" :
+            Agent.IndexOf("OPR"u8) >= 0 || Agent.IndexOf("OPT/"u8) >= 0 ? "Opera" :
+            Agent.IndexOf("CriOS"u8) >= 0 || Agent.IndexOf("Chrome"u8) >= 0 ? "Chrome" :
+            Agent.IndexOf("Safari"u8) >= 0 ? "Safari" : "another browser";
 
         private static string DeviceName(ReadOnlySpan<byte> Agent) =>
             Agent.IndexOf("iPhone"u8) >= 0 ? "iPhone" : Agent.IndexOf("iPad"u8) >= 0 ? "iPad" : Agent.IndexOf("Android"u8) >= 0 ? "Android phone" :

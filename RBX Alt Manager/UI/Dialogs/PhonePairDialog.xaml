@@ -5,7 +5,7 @@
         Width="420" SizeToContent="Height"
         ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
     <StackPanel Margin="24,20,24,20">
-        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Scan this with your phone's camera" />
+        <TextBlock x:Name="Heading" Style="{StaticResource SubtitleTextBlockStyle}" Text="Scan this with your phone's camera" />
         <TextBlock x:Name="About" Style="{StaticResource Hint}" Margin="0,2,0,16" TextWrapping="Wrap" />
 
         <!-- Always black on white with an empty edge, whatever the theme: that is what cameras read -->
@@ -13,13 +13,24 @@
             <Rectangle x:Name="Code" SnapsToDevicePixels="True" AutomationProperties.Name="QR code for pairing a phone" />
         </Border>
 
+        <!-- A phone handed in the code: who it is, and the number it shows, before it is let in -->
+        <StackPanel x:Name="Request" Visibility="Collapsed">
+            <TextBlock x:Name="Who" TextWrapping="Wrap" />
+            <TextBlock Style="{StaticResource Hint}" Margin="0,14,0,4" Text="The number on the phone's screen has to be" />
+            <TextBlock x:Name="Number" FontSize="40" FontWeight="SemiBold" AutomationProperties.LiveSetting="Assertive" />
+            <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0" TextWrapping="Wrap"
+                       Text="Allow it only if this is your phone and it shows the same number. If the number differs, or you did not scan the code just now, someone else did: choose Don't allow." />
+        </StackPanel>
+
         <TextBlock x:Name="State" AutomationProperties.LiveSetting="Polite" Margin="0,14,0,0" TextWrapping="Wrap" TextAlignment="Center" />
-        <TextBlock Style="{StaticResource Hint}" Margin="0,12,0,0" TextWrapping="Wrap"
+        <TextBlock x:Name="Warning" Style="{StaticResource Hint}" Margin="0,12,0,0" TextWrapping="Wrap"
                    Text="Your phone will warn that the connection is not private. That is expected: the app uses its own certificate. Choose Advanced (or Show details), then continue to the page." />
 
         <DockPanel Margin="0,20,0,0" LastChildFill="False">
             <Button DockPanel.Dock="Right" Content="Close" MinWidth="96" Margin="8,0,0,0" IsCancel="True" />
             <Button x:Name="Again" DockPanel.Dock="Right" Content="New code" MinWidth="96" Click="Again_Click" Visibility="Collapsed" />
+            <Button x:Name="Deny" DockPanel.Dock="Right" Content="Don't allow" MinWidth="96" Click="Deny_Click" Visibility="Collapsed" />
+            <Button x:Name="Permit" DockPanel.Dock="Right" Content="Allow this phone" MinWidth="96" Margin="0,0,8,0" Style="{StaticResource AccentButton}" Click="Permit_Click" Visibility="Collapsed" />
         </DockPanel>
     </StackPanel>
 </Window>

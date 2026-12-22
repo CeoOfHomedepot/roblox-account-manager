@@ -34,8 +34,10 @@ namespace RBX_Alt_Manager.Classes
     /// is read when the app starts (or Settings asks) and let go again. That file is encrypted for this Windows account, is
     /// not part of a backup and is never restored from one, so a phone can only be paired at this PC.
     ///
-    /// A phone gets in with a one-time code from the QR code, which ends after two minutes or its first use. From then on
-    /// it holds its own random key, of which the app keeps a fingerprint only.
+    /// A phone gets in with a one-time code from the QR code, which ends after two minutes or its first use, and only once
+    /// it has been allowed at the PC, where its kind, browser, address and a number that the phone shows too are put on
+    /// screen. From then on it holds its own random key, of which the app keeps a fingerprint only. A phone that has not
+    /// been used for 30 days is unpaired by itself.
     /// </summary>
     internal static class PhoneControl
     {
@@ -44,6 +46,9 @@ namespace RBX_Alt_Manager.Classes
         internal const int KeyBytes = 32, CodeBytes = 16;
 
         private const int PortsToTry = 20, CommandsPerMinute = 30;
+
+        /// <summary>A phone that has not opened the page for this long is no longer paired.</summary>
+        public static readonly TimeSpan UnusedLife = TimeSpan.FromDays(30);
 
         private static readonly TimeSpan PairingTime = TimeSpan.FromMinutes(2), CertificateLife = TimeSpan.FromDays(800), RenewBefore = TimeSpan.FromDays(30);
         private static readonly byte[] Entropy = Encoding.ASCII.GetBytes("Account Manager phone control");
@@ -67,11 +72,25 @@ namespace RBX_Alt_Manager.Classes
         private static byte[] CodeHash;     // the pairing code that is out, or null
         private static long CodeUntil;      // Environment.TickCount64
 
+        // The phone that handed in the code and waits to be allowed at the PC, or null. It holds its key already, which opens nothing yet.
+        private sealed class Request
+        {
+            public byte[] KeyHash;
+            public string Name, Browser, From, Number;
+            public PairedPhone Replaces; // its own earlier entry, when it was paired before
+            public long Until;           // Environment.TickCount64
+        }
+
+        private static Request Asking;
+
         /// <summary>It was turned on or off, a phone was added or removed, or the server's state changed. Any thread.</summary>
         public static event Action Changed;
 
-        /// <summary>A phone was paired with the code that was out. Any thread.</summary>
+        /// <summary>A phone was allowed at the PC and is paired now. Any thread.</summary>
         public static event Action<string> Paired;
+
+        /// <summary>A phone handed in the code and waits to be allowed: see <see cref="Waiting"/>. Any thread.</summary>
+        public static event Action Asked;
 
         /// <summary>Why it is on but can't be reached, or null.</summary>
         public static string Problem { get; private set; }
@@ -221,6 +240,9 @@ namespace RBX_Alt_Manager.Classes
                 Why = null;
 
                 if (Server == null) { Why = Problem ?? "Phone control is turned off."; return null; }
+
+                Sweep(Data);
+
                 if (Data.Phones.Count >= MaxPhones) { Why = $"{MaxPhones} phones are paired already. Remove one first."; return null; }
 
                 IPAddress Found = LocalAddress(Data.Anywhere);
@@ -237,6 +259,7 @@ namespace RBX_Alt_Manager.Classes
 
                 CodeHash = SHA256.HashData(Code);
                 CodeUntil = Environment.TickCount64 + (long)PairingTime.TotalMilliseconds;
+                Asking = null; // a phone that was waiting for the code before is not allowed any more
 
                 string Address = $"https://{Found}:{Server.Port}/#{Base64Url.EncodeToString(Code)}";
 
@@ -246,21 +269,100 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        /// <summary>The code that is out stops working.</summary>
-        public static void EndPairing() { lock (Sync) CodeHash = null; }
+        /// <summary>The code that is out stops working, and a phone that waits to be allowed is turned away.</summary>
+        public static void EndPairing() { lock (Sync) { CodeHash = null; Asking = null; } }
 
         /// <summary>True while a code is out that has not been used or run out.</summary>
         public static bool Pairing { get { lock (Sync) return CodeHash != null && Environment.TickCount64 < CodeUntil; } }
 
+        /// <summary>
+        /// The phone that waits to be allowed, to show at the PC: what it is, its browser, the address it came from and the
+        /// number it shows on its own screen. False when none is waiting (any more).
+        /// </summary>
+        public static bool Waiting(out string Name, out string Browser, out string From, out string Number)
+        {
+            lock (Sync)
+            {
+                Request Now = Asking != null && Environment.TickCount64 < Asking.Until ? Asking : Asking = null;
+
+                Name = Now?.Name;
+                Browser = Now?.Browser;
+                From = Now?.From;
+                Number = Now?.Number;
+
+                return Now != null;
+            }
+        }
+
+        /// <summary>The user allows the waiting phone at the PC: it is paired from now on. False when none was waiting any more.</summary>
+        public static bool Allow()
+        {
+            string Added;
+
+            lock (Sync)
+            {
+                Request Now = Asking;
+
+                Asking = null;
+
+                if (Now == null || Server == null || Environment.TickCount64 >= Now.Until) return false;
+
+                if (Now.Replaces != null) Data.Phones.Remove(Now.Replaces); // the same phone, paired again: its old key goes, and it is neither counted nor in the way of its own name
+
+                if (Data.Phones.Count >= MaxPhones) return false;
+
+                Added = UniqueName(Now.Name, Data.Phones);
+
+                Data.Phones.Add(new PairedPhone { Id = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)), Name = Added, KeyHash = Now.KeyHash, Added = DateTime.UtcNow, LastSeen = DateTime.UtcNow });
+
+                Save(Data);
+
+                Program.Logger.Info($"Phone control: paired \"{Added}\" ({Now.Browser}, from {Now.From})");
+            }
+
+            Changed?.Invoke();
+            Paired?.Invoke(Added);
+
+            return true;
+        }
+
+        /// <summary>The user turns the waiting phone away. Its key never opened anything.</summary>
+        public static void Refuse()
+        {
+            lock (Sync)
+            {
+                if (Asking != null) Program.Logger.Info($"Phone control: a phone was not allowed ({Asking.Name}, {Asking.Browser}, from {Asking.From})");
+
+                Asking = null;
+            }
+        }
+
+        /// <summary>The number a waiting phone shows, when Key is that phone's; otherwise null.</summary>
+        internal static string WaitingNumber(ReadOnlySpan<byte> Key)
+        {
+            Span<byte> Hash = stackalloc byte[SHA256.HashSizeInBytes];
+
+            SHA256.HashData(Key, Hash);
+
+            lock (Sync)
+            {
+                if (Asking == null) return null;
+                if (Environment.TickCount64 >= Asking.Until) { Asking = null; return null; }
+
+                return CryptographicOperations.FixedTimeEquals(Hash, Asking.KeyHash) ? Asking.Number : null;
+            }
+        }
+
         internal enum PairResult { Paired, NoCode, Wrong, Full }
 
         /// <summary>
-        /// A phone hands in a code. When it is the one that is out, the phone is added and Key is what it keeps. Before is
-        /// the entry of a phone that is paired already and pairs again: the new one takes its place, and its old key goes.
+        /// A phone hands in a code. When it is the one that is out, Key is what the phone keeps, but it opens nothing until
+        /// the phone has been allowed at the PC (<see cref="Allow"/>); Number is what both show meanwhile, so the user can
+        /// tell it is their own phone that asks. Before is the entry of a phone that is paired already and pairs again.
         /// </summary>
-        internal static PairResult TryPair(ReadOnlySpan<byte> Code, string Name, Span<byte> Key, PairedPhone Before = null)
+        internal static PairResult TryPair(ReadOnlySpan<byte> Code, string Name, string Browser, string From, Span<byte> Key, out string Number, PairedPhone Before = null)
         {
-            string Added;
+            Number = null;
 
             lock (Sync)
             {
@@ -278,21 +380,14 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Data.Phones.Count - (Before != null && Data.Phones.Contains(Before) ? 1 : 0) >= MaxPhones) return PairResult.Full;
 
-                if (Before != null) Data.Phones.Remove(Before); // first, so it is neither counted nor in the way of its own name
-
                 RandomNumberGenerator.Fill(Key);
 
-                Added = UniqueName(Name, Data.Phones);
+                Number = RandomNumberGenerator.GetInt32(1000, 10000).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-                Data.Phones.Add(new PairedPhone { Id = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)), Name = Added, KeyHash = SHA256.HashData(Key), Added = DateTime.UtcNow, LastSeen = DateTime.UtcNow });
-
-                Save(Data);
-
-                Program.Logger.Info($"Phone control: paired \"{Added}\"");
+                Asking = new Request { KeyHash = SHA256.HashData(Key), Name = Name, Browser = Browser, From = From, Number = Number, Replaces = Before, Until = Environment.TickCount64 + (long)PairingTime.TotalMilliseconds };
             }
 
-            Changed?.Invoke();
-            Paired?.Invoke(Added);
+            Asked?.Invoke();
 
             return PairResult.Paired;
         }
@@ -310,6 +405,17 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>The phone this key belongs to, or null. Key is the 32 bytes the phone was given.</summary>
         internal static PairedPhone Find(ReadOnlySpan<byte> Key)
         {
+            PairedPhone Known = FindNow(Key, out bool Expired);
+
+            if (Expired) Changed?.Invoke(); // outside the lock
+
+            return Known;
+        }
+
+        private static PairedPhone FindNow(ReadOnlySpan<byte> Key, out bool Expired)
+        {
+            Expired = false;
+
             Span<byte> Hash = stackalloc byte[SHA256.HashSizeInBytes];
 
             SHA256.HashData(Key, Hash);
@@ -327,7 +433,19 @@ namespace RBX_Alt_Manager.Classes
 
                 DateTime Now = DateTime.UtcNow;
 
-                if (Now - Found.LastSeen > TimeSpan.FromMinutes(1) || Now < Found.LastSeen)
+                if (Now - Found.LastSeen > UnusedLife) // forgotten or lost: it has to be paired again at the PC
+                {
+                    Data.Phones.Remove(Found);
+                    Save(Data);
+
+                    Program.Logger.Info($"Phone control: \"{Found.Name}\" was not used for {UnusedLife.TotalDays:0} days and is no longer paired");
+
+                    Expired = true;
+
+                    return null;
+                }
+
+                if (Now - Found.LastSeen > TimeSpan.FromMinutes(1)) // never set back: a PC clock that is wrong for a while must not make a phone look unused later
                 {
                     Found.LastSeen = Now;
                     Unsaved = true;
@@ -430,6 +548,7 @@ namespace RBX_Alt_Manager.Classes
         private static void Close() // under Sync
         {
             CodeHash = null;
+            Asking = null;
             Problem = null;
 
             if (Server == null) return;
@@ -621,12 +740,22 @@ namespace RBX_Alt_Manager.Classes
             Changed?.Invoke();
         }
 
+        // Phones that were not used for too long are taken off the list where it is shown or counted, not only when they next connect. Under Sync.
+        private static void Sweep(Saved Now)
+        {
+            DateTime Limit = DateTime.UtcNow - UnusedLife;
+
+            if (Now.Phones.RemoveAll(Each => Each.LastSeen < Limit) > 0) Save(Now);
+        }
+
         /// <summary>Everything Settings shows, read once.</summary>
         public static List<PairedPhone> Look(out bool IsOn, out bool IsRunning, out bool IsAnywhere, out string At, out string Why)
         {
             lock (Sync)
             {
                 Saved Now = Data ?? Load();
+
+                if (Now != null) Sweep(Now);
 
                 IsOn = Now?.On == true;
                 IsAnywhere = Now?.Anywhere == true;
@@ -659,6 +788,8 @@ namespace RBX_Alt_Manager.Classes
                     Found.Phones = (Found.Phones ?? new List<PairedPhone>()).Where(Each => Each != null && Each.KeyHash?.Length == SHA256.HashSizeInBytes && !string.IsNullOrEmpty(Each.Id)).Take(MaxPhones).ToList();
 
                     foreach (PairedPhone Each in Found.Phones) Each.Name ??= string.Empty;
+
+                    Found.Phones.RemoveAll(Each => DateTime.UtcNow - Each.LastSeen > UnusedLife); // gone for good the next time the file is written
 
                     return Found;
                 }

@@ -8,30 +8,30 @@ namespace RBX_Alt_Manager.UI
 {
     /// <summary>
     /// Shows the QR code a phone scans to be paired (see Classes/PhoneControl.cs). The code in it works once and for two
-    /// minutes; closing the window ends it at once.
+    /// minutes. A phone that hands it in is then shown here, with a number it shows too, and is only paired when the user
+    /// allows it. Closing the window ends the code and turns a waiting phone away.
     /// </summary>
     public partial class PhonePairDialog : Window
     {
         private readonly DispatcherTimer Clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         private DateTime Until;
         private string Added;
+        private bool Asking; // a phone waits to be allowed
 
         private PhonePairDialog()
         {
             InitializeComponent();
 
-            About.Text = PhoneControl.Anywhere
-                ? "Tailscale has to be on, on this PC and on the phone, for the page to open."
-                : "The phone has to be on the same Wi-Fi as this PC.";
-
             Clock.Tick += (s, e) => Tick();
             PhoneControl.Paired += OnPaired;
+            PhoneControl.Asked += OnAsked;
 
             Closed += (s, e) =>
             {
                 Clock.Stop();
                 PhoneControl.Paired -= OnPaired;
-                PhoneControl.EndPairing(); // a code nobody is looking at no longer works
+                PhoneControl.Asked -= OnAsked;
+                PhoneControl.EndPairing(); // a code nobody is looking at no longer works, and a phone that waits is turned away
                 Code.Fill = null;
             };
 
@@ -44,8 +44,66 @@ namespace RBX_Alt_Manager.UI
             Close();
         });
 
+        private void OnAsked() => Ui.Post(() =>
+        {
+            if (!IsVisible || !PhoneControl.Waiting(out string Name, out string Browser, out string From, out string Shown)) return;
+
+            Asking = true;
+
+            Code.Fill = null;
+            Frame.Visibility = Warning.Visibility = Again.Visibility = Visibility.Collapsed;
+            Heading.Text = "Allow this phone?";
+            About.Text = "A phone scanned the code and asks to be paired.";
+            Who.Text = $"{Name}, using {Browser}\nFrom {From}";
+            Number.Text = Shown;
+            Request.Visibility = Permit.Visibility = Deny.Visibility = Visibility.Visible;
+            Until = DateTime.UtcNow.AddMinutes(2);
+
+            Clock.Start();
+            Tick();
+            Activate();
+        });
+
+        private void Permit_Click(object sender, RoutedEventArgs e)
+        {
+            if (PhoneControl.Allow()) return; // Paired closes the window
+
+            Asking = false;
+            Back("The phone was not paired: it waited too long, or too many phones are paired already.");
+        }
+
+        private void Deny_Click(object sender, RoutedEventArgs e)
+        {
+            PhoneControl.Refuse();
+
+            Asking = false;
+            NewCode();
+        }
+
+        // Back to where a code can be asked for, with why
+        private void Back(string Why)
+        {
+            Clock.Stop();
+            PhoneControl.EndPairing();
+
+            Code.Fill = null;
+            Frame.Visibility = Request.Visibility = Permit.Visibility = Deny.Visibility = Visibility.Collapsed;
+            Heading.Text = "Add a phone";
+            About.Text = string.Empty;
+            State.Text = Why;
+            Again.Visibility = Visibility.Visible;
+        }
+
         private void NewCode()
         {
+            Asking = false;
+            Heading.Text = "Scan this with your phone's camera";
+            About.Text = PhoneControl.Anywhere
+                ? "Tailscale has to be on, on this PC and on the phone, for the page to open."
+                : "The phone has to be on the same Wi-Fi as this PC.";
+            Request.Visibility = Permit.Visibility = Deny.Visibility = Visibility.Collapsed;
+            Warning.Visibility = Visibility.Visible;
+
             string Address = PhoneControl.BeginPairing(out string Why);
             bool[,] Squares = Address == null ? null : QrCode.Encode(Address);
 
@@ -111,11 +169,25 @@ namespace RBX_Alt_Manager.UI
         {
             TimeSpan Left = Until - DateTime.UtcNow;
 
+            if (Asking)
+            {
+                if (Left > TimeSpan.Zero && PhoneControl.Waiting(out _, out _, out _, out _)) State.Text = $"The phone waits for {(int)Left.TotalMinutes}:{Left.Seconds:00} more.";
+                else
+                {
+                    Asking = false;
+                    Back("Nobody answered in time, so the phone was not paired.");
+                }
+
+                return;
+            }
+
             if (Left > TimeSpan.Zero && PhoneControl.Pairing)
             {
                 State.Text = $"This code works once and ends in {(int)Left.TotalMinutes}:{Left.Seconds:00}.";
                 return;
             }
+
+            if (PhoneControl.Waiting(out _, out _, out _, out _)) return; // the code was just handed in: the phone is shown in a moment
 
             Clock.Stop();
             PhoneControl.EndPairing();

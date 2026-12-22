@@ -34,6 +34,7 @@ internal static class Runner
     private static readonly List<string> Launched = new List<string>(), Closed = new List<string>();
     private static readonly HashSet<string> Open = new HashSet<string>();
     private static string Refuse;
+    private static volatile bool AllowAll = true;
     private static int Panics, ClosedAll;
 
     private static int Main(string[] Args)
@@ -157,12 +158,16 @@ internal static class Runner
             Hook("Panic", new Action(() => Interlocked.Increment(ref Panics)));
             Hook("OpenGames", new Func<HashSet<string>>(() => { lock (Open) return new HashSet<string>(Open); }));
 
+            // A phone that hands in the right code is allowed at once, as if the user pressed Allow, except where a check says otherwise
+            T("PhoneControl").GetEvent("Asked", Any).AddEventHandler(null, new Action(() => { if (AllowAll) Control("Allow"); }));
+
             if (Serve) return ServeForAPerson();
 
             Addresses();
             Codes();
             OffByDefault();
             Pairing();
+            Allowing();
             Requests();
             Shown();
             Commands();
@@ -271,13 +276,13 @@ internal static class Runner
         public JsonElement Json => JsonDocument.Parse(Text).RootElement;
     }
 
-    private static Answer Ask(string Path, string Body = null, string Key = null, bool Mark = true, string Origin = "", string Host = null, bool Brotli = false, string Site = null, string Match = null, string Type = "application/json", string Agent = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)")
+    private static Answer Ask(string Path, string Body = null, string Key = null, bool Mark = true, string Origin = "", string Host = null, bool Brotli = false, string Site = null, string Match = null, string Type = "application/json", string Waiting = null, string Agent = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)")
     {
         using HttpRequestMessage Request = new HttpRequestMessage(Body == null ? HttpMethod.Get : HttpMethod.Post, Root + Path);
 
         if (Body != null) Request.Content = new StringContent(Body, Encoding.UTF8, Type);
         if (Mark) Request.Headers.TryAddWithoutValidation("X-Phone", "1");
-        if (Key != null) Request.Headers.TryAddWithoutValidation("Cookie", "other=1; __Host-ram=" + Key);
+        if (Key != null || Waiting != null) Request.Headers.TryAddWithoutValidation("Cookie", "other=1" + (Key != null ? "; __Host-ram=" + Key : string.Empty) + (Waiting != null ? "; __Host-ramw=" + Waiting : string.Empty));
         if (Origin == "" && Body != null) Origin = Root;
         if (!string.IsNullOrEmpty(Origin)) Request.Headers.TryAddWithoutValidation("Origin", Origin);
         if (Host != null) Request.Headers.Host = Host;
@@ -505,7 +510,7 @@ internal static class Runner
 
         Check("the right code pairs the phone, even after wrong tries", Paired.Status == 200 && Paired.Cookie != null && Phones.Count == 1);
         Check("the phone is named after what it is", PhoneName(0) == "iPhone");
-        Check("its key is kept from the page and from other sites", Paired.Cookie.StartsWith("__Host-ram=") && Paired.Cookie.Contains("HttpOnly") && Paired.Cookie.Contains("Secure") && Paired.Cookie.Contains("SameSite=Strict") && Paired.Cookie.Contains("Path=/") && !Paired.Cookie.Contains("Domain"));
+        Check("its key is kept from the page and from other sites", Paired.Cookie.StartsWith("__Host-ramw=") && Paired.Cookie.Contains("HttpOnly") && Paired.Cookie.Contains("Secure") && Paired.Cookie.Contains("SameSite=Strict") && Paired.Cookie.Contains("Path=/") && !Paired.Cookie.Contains("Domain"));
 
         string Key = KeyOf(Paired);
 
@@ -618,6 +623,167 @@ internal static class Runner
         Check("and it is let in again afterwards", Ask("/").Status == 200);
 
         Control("EndPairing");
+    }
+
+    private static void Allowing()
+    {
+        Pardon();
+
+        AllowAll = false;
+
+        try
+        {
+            Pair(out string Code);
+
+            Answer Handed = Ask("/api/pair", $"{{\"c\":\"{Code}\"}}", Agent: "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36");
+            string Key = KeyOf(Handed), Number = Handed.Status == 200 ? Handed.Json.GetProperty("n").GetString() : null;
+
+            Check("the right code alone does not pair a phone", Handed.Status == 200 && Key != null && Phones.Count == 0);
+            Check("the phone is given a number to compare", Number != null && Number.Length == 4 && int.TryParse(Number, out int Shown) && Shown >= 1000);
+
+            object[] Seen = { null, null, null, null };
+            bool Waits = (bool)T("PhoneControl").GetMethod("Waiting", Any).Invoke(null, Seen);
+
+            Check("the PC is shown what the phone is, its browser, where it comes from and the same number", Waits && (string)Seen[0] == "Android phone" && (string)Seen[1] == "Chrome" && (string)Seen[2] == "127.0.0.1" && (string)Seen[3] == Number);
+
+            Check("the new key is kept apart from one the phone may already have", Handed.Cookie.StartsWith("__Host-ramw=") && Handed.Cookie.Contains("HttpOnly") && Handed.Cookie.Contains("Secure") && Handed.Cookie.Contains("SameSite=Strict"));
+
+            Answer Early = Ask("/api/s", Waiting: Key);
+
+            Check("until it is allowed, its key opens nothing", Early.Status == 202 && Early.Json.GetProperty("n").GetString() == Number && !Early.Text.Contains("Alpha") && Early.Cookie == null);
+            Check("nor can it send commands", Ask("/api/panic", "{}", Waiting: Key).Status == 202 && Ask("/api/close", "{\"all\":true}", Waiting: Key).Status == 202 && Ask("/api/launch", "{}", Waiting: Key).Status == 202 && Ask("/api/bye", "{}", Waiting: Key).Status == 202 && Ask("/api/panic", "{}", Key: Key).Status == 401 && Panics == 0 && ClosedAll == 0);
+            Check("another key is still refused while one waits", Ask("/api/s", Key: new string('C', 43)).Status == 401);
+
+            Pardon();
+
+            Thread.Sleep(300);
+
+            Check("none of those did anything, and the wait is still on", Panics == 0 && ClosedAll == 0 && Ask("/api/s", Waiting: Key).Status == 202);
+
+            Pardon();
+
+            Check("allowing it at the PC pairs it", (bool)Control("Allow") && Phones.Count == 1 && PhoneName(0) == "Android phone");
+
+            Answer Moved = Ask("/api/s", Waiting: Key);
+
+            Check("its key then becomes the phone's own", Moved.Status == 200 && Moved.Cookie != null && Moved.Cookie.StartsWith("__Host-ram=" + Key + ";") && Ask("/api/s", Key: Key).Status == 200);
+            Check("it can be allowed only once", !(bool)Control("Allow") && Phones.Count == 1);
+
+            Control("Remove", PhoneId(0));
+
+            // Turned away
+            Pair(out Code);
+
+            Key = KeyOf(Ask("/api/pair", $"{{\"c\":\"{Code}\"}}"));
+
+            Control("Refuse");
+
+            Check("a phone that is turned away is not paired", !(bool)Control("Allow") && Phones.Count == 0 && Ask("/api/s", Waiting: Key).Status == 401 && Ask("/api/s", Key: Key).Status == 401);
+
+            Pardon();
+
+            // Nobody answers
+            Pair(out Code);
+
+            Key = KeyOf(Ask("/api/pair", $"{{\"c\":\"{Code}\"}}"));
+
+            object Request = Value("PhoneControl", "Asking");
+
+            Request.GetType().GetField("Until").SetValue(Request, Environment.TickCount64 - 1);
+
+            Check("a phone nobody answers in time is not paired", Ask("/api/s", Waiting: Key).Status == 401 && !(bool)Control("Allow") && Phones.Count == 0);
+
+            Pardon();
+
+            // A new code, or closing the window, turns a waiting phone away
+            Pair(out Code);
+
+            Key = KeyOf(Ask("/api/pair", $"{{\"c\":\"{Code}\"}}"));
+
+            Pair(out _);
+
+            Check("showing a new code turns a waiting phone away", !(bool)Control("Allow") && Ask("/api/s", Waiting: Key).Status == 401 && Phones.Count == 0);
+
+            Pardon();
+            Pair(out Code);
+
+            Key = KeyOf(Ask("/api/pair", $"{{\"c\":\"{Code}\"}}"));
+
+            Control("EndPairing");
+
+            Check("closing the window turns a waiting phone away", !(bool)Control("Allow") && Ask("/api/s", Waiting: Key).Status == 401 && Phones.Count == 0);
+
+            Pardon();
+
+            // A paired phone that scans again keeps working with nothing lost until it is allowed
+            AllowAll = true;
+
+            string Old = NewPhone();
+
+            AllowAll = false;
+
+            // Turned away: the key it had before still works, as the browser still holds it
+            Pair(out Code);
+
+            string Tried = KeyOf(Ask("/api/pair", $"{{\"c\":\"{Code}\"}}", Key: Old));
+
+            Check("while a paired phone waits to be allowed again, it shows the number too", Ask("/api/s", Key: Old, Waiting: Tried).Status == 202 && Phones.Count == 1);
+
+            Control("Refuse");
+
+            Answer Kept2 = Ask("/api/s", Key: Old, Waiting: Tried);
+
+            Check("a paired phone that is turned away keeps its old pairing", Kept2.Status == 200 && Kept2.Cookie == null && Phones.Count == 1 && Ask("/api/s", Waiting: Tried).Status == 401);
+
+            Pardon();
+            Pair(out Code);
+
+            string Fresh = KeyOf(Ask("/api/pair", $"{{\"c\":\"{Code}\"}}", Key: Old));
+
+            Check("a phone that pairs again is not replaced before it is allowed", Phones.Count == 1 && Ask("/api/s", Key: Old, Waiting: Fresh).Status == 202);
+            Check("once allowed, the new key takes the old one's place", (bool)Control("Allow") && Phones.Count == 1 && Ask("/api/s", Key: Old, Waiting: Fresh).Status == 200 && Ask("/api/s", Key: Fresh).Status == 200);
+
+            Pardon();
+
+            Check("and its old key is gone", Ask("/api/s", Key: Old).Status == 401);
+
+            Pardon();
+
+            // Not used for 30 days
+            object Data = Value("PhoneControl", "Data");
+            object Kept = ((IList)Data.GetType().GetField("Phones").GetValue(Data))[0];
+
+            Kept.GetType().GetField("LastSeen").SetValue(Kept, DateTime.UtcNow.AddDays(-29));
+
+            Check("a phone used within 30 days still works", Ask("/api/s", Key: Fresh).Status == 200 && Phones.Count == 1);
+
+            // The PC's clock was ahead for a while: the phone is not set back, so it can't look unused once the clock is right
+            Kept.GetType().GetField("LastSeen").SetValue(Kept, DateTime.UtcNow.AddDays(3));
+
+            Check("a clock that was ahead does not hurt", Ask("/api/s", Key: Fresh).Status == 200 && (DateTime)Kept.GetType().GetField("LastSeen").GetValue(Kept) > DateTime.UtcNow.AddDays(2));
+
+            // Gone from the list in Settings without having to connect first
+            Kept.GetType().GetField("LastSeen").SetValue(Kept, DateTime.UtcNow.AddDays(-31));
+
+            object[] Looked = { false, false, false, null, null };
+
+            Check("a phone not used for 30 days leaves the list in Settings", ((IList)T("PhoneControl").GetMethod("Look", Any).Invoke(null, Looked)).Count == 0);
+
+            AllowAll = true;
+            Fresh = NewPhone();
+            AllowAll = false;
+            Kept = ((IList)Data.GetType().GetField("Phones").GetValue(Data))[0];
+
+            Kept.GetType().GetField("LastSeen").SetValue(Kept, DateTime.UtcNow.AddDays(-31));
+
+            Answer Late = Ask("/api/s", Key: Fresh);
+
+            Check("a phone not used for 30 days is no longer paired", Late.Status == 401 && Phones.Count == 0 && Late.Cookie != null && Late.Cookie.Contains("Max-Age=0"));
+            Check("and stays unpaired", Ask("/api/s", Key: Fresh).Status == 401);
+
+            Pardon();
+        }
+        finally { AllowAll = true; }
     }
 
     private static void Requests()

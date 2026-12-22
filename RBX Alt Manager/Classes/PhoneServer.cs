@@ -32,8 +32,11 @@ namespace RBX_Alt_Manager.Classes
     {
         public const string CookieName = "__Host-ram";
 
+        /// <summary>Holds the key of a phone that handed in the code until it is allowed at the PC, so a key it had before is not lost if it is turned away.</summary>
+        public const string WaitingCookieName = "__Host-ramw";
+
         public bool Post, Close, Brotli, Marked, Json, CrossSite, HasOrigin, HasCookie;
-        public Slice Path, Query, Host, Key, Origin, Agent, Match;
+        public Slice Path, Query, Host, Key, WaitingKey, Origin, Agent, Match;
         public int ContentLength;
 
         private const int LongestTarget = 200, MostHeaders = 64;
@@ -126,7 +129,8 @@ namespace RBX_Alt_Manager.Classes
                     if (Head.HasCookie) return false;
 
                     Head.HasCookie = true;
-                    Head.Key = FindCookie(Value, At + From);
+                    Head.Key = FindCookie(Value, At + From, "__Host-ram="u8);
+                    Head.WaitingKey = FindCookie(Value, At + From, "__Host-ramw="u8);
                 }
                 else if (Is(Name, "origin"u8))
                 {
@@ -168,9 +172,8 @@ namespace RBX_Alt_Manager.Classes
             return false;
         }
 
-        private static Slice FindCookie(ReadOnlySpan<byte> Value, int Offset)
+        private static Slice FindCookie(ReadOnlySpan<byte> Value, int Offset, ReadOnlySpan<byte> Wanted)
         {
-            ReadOnlySpan<byte> Wanted = "__Host-ram="u8;
             int At = 0;
 
             while (At < Value.Length)
@@ -248,6 +251,7 @@ namespace RBX_Alt_Manager.Classes
         public bool Needed, Hold, Brotli;
         public ulong Lists, Choices, Live;
         public PairedPhone Phone;
+        public string Cookie; // a Set-Cookie value the answer has to carry, or null
     }
 
     /// <summary>
@@ -562,7 +566,7 @@ namespace RBX_Alt_Manager.Classes
                         Filled += Read;
                     }
 
-                    Reply = PhoneApi.Handle(Buffer, in Head, HeadEnd, Port, out Wait);
+                    Reply = PhoneApi.Handle(Buffer, in Head, HeadEnd, Port, Address, out Wait);
                     Close = Head.Close;
                 }
                 finally { ArrayPool<byte>.Shared.Return(Buffer, true); } // wiped: it held the phone's key
@@ -579,6 +583,8 @@ namespace RBX_Alt_Manager.Classes
                     Reply = await PhoneApi.WaitForNews(Wait, Gone, Limit.Token);
 
                     if (Gone.IsCompleted && Reply.Status == 204 && Reply.Close) return false;
+
+                    if (Wait.Cookie != null && Reply.Cookie == null && Reply.Status != 401) Reply.Cookie = Wait.Cookie;
                 }
 
                 if (Close) Reply.Close = true; // asked for by the request; set here so the answer after a wait keeps it
@@ -666,6 +672,7 @@ namespace RBX_Alt_Manager.Classes
         private static ReadOnlySpan<byte> StatusText(int Status) => Status switch
         {
             200 => " OK"u8,
+            202 => " Accepted"u8,
             204 => " No Content"u8,
             304 => " Not Modified"u8,
             400 => " Bad Request"u8,

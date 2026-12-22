@@ -890,7 +890,7 @@ namespace RBX_Alt_Manager.UI
                 State.Visibility = Visibility.Visible;
 
                 Add.IsEnabled = Running && Address != null && Phones.Count < PhoneControl.MaxPhones;
-                AddHint.Text = Phones.Count == 0 ? "No phone is paired yet." : Phones.Count >= PhoneControl.MaxPhones ? $"{PhoneControl.MaxPhones} phones are paired, which is the most. Remove one to add another." : "Each phone has its own key. Remove a phone here and it is locked out at once.";
+                AddHint.Text = Phones.Count == 0 ? "No phone is paired yet." : Phones.Count >= PhoneControl.MaxPhones ? $"{PhoneControl.MaxPhones} phones are paired, which is the most. Remove one to add another." : $"Each phone has its own key. Remove a phone here and it is locked out at once. A phone that is not used for {PhoneControl.UnusedLife.TotalDays:0} days is removed by itself.";
                 AddHint.Visibility = Visibility.Visible;
 
                 List.Children.Clear();
@@ -919,7 +919,7 @@ namespace RBX_Alt_Manager.UI
             {
                 bool Wanted = On.IsChecked == true;
 
-                if (Wanted && !MessageBox.Ask("Windows Firewall may ask whether to let the app through: choose Allow, for private networks.\n\nOnly phones you pair with the QR code get in, each with its own key, over an encrypted connection. A paired phone can launch and close accounts, so pair only phones you trust and remove one here if it is lost.", Title, "Turn on phone control?", "Turn on", "Cancel", MessageBoxIcon.Information))
+                if (Wanted && !MessageBox.Ask("Windows Firewall may ask whether to let the app through: choose Allow, for private networks.\n\nOnly phones you pair with the QR code and then allow here get in, each with its own key, over an encrypted connection. A paired phone can launch and close accounts, so pair only phones you trust and remove one here if it is lost.", Title, "Turn on phone control?", "Turn on", "Cancel", MessageBoxIcon.Information))
                 {
                     On.IsChecked = false;
                     return;
