@@ -227,7 +227,7 @@ namespace RBX_Alt_Manager.Nexus
                     else
                         NexusServer.EmitMessage(Value("Content"), true);
                 }
-                else if (Enum.TryParse(command.Name, out CommandCreateElement elementType))
+                else if (Enum.TryParse(command.Name, out CommandCreateElement elementType) && elementType >= 0 && elementType <= CommandCreateElement.NewLine)
                 {
                     if (elementType != CommandCreateElement.NewLine && !(command.Payload.ContainsKey("Name") && command.Payload.ContainsKey("Content")))
                         return;

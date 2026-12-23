@@ -55,6 +55,7 @@ async def main():
     await alpha.req(J + "Add", Queue="c", Data="1", Tries="1")
     r = await beta.req(J + "Take", Queue="c", Token="t1")
     await beta.send(J + "Cancel", Token="t1")
+    await beta.req(J + "Count", Queue="c")  # so the cancel has been handled
     again = await delta.req(J + "Take", Queue="c")
     check("a take that was given up on costs the job nothing", again.get("Job") == r["Job"], again)
     await delta.req(J + "Done", Job=again.get("Job"), Turn=again.get("Turn"))

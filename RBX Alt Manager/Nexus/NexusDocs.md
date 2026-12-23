@@ -149,6 +149,61 @@ Nexus:CreateButton('SendButton', 'Send', { 100, 20 }, { 10, 10, 10, 10 })
 Nexus:OnButtonClick('SendButton', function() print('SendButton was pressed!') end)
 ```
 
+# More controls for the panel
+
+These have a name (letters and digits only), a text, and a value that the user and your script can both change. They sit in the
+panel with the older ones, and go away with them. When several accounts run the same script, the first to make a control owns it:
+only that account's script can change or remove it, but every ticked account hears what the user does with it.
+
+## \<void\> Nexus:CreateToggle(\<string\> Name, \<string\> Text, [optional] \<bool\> On)
+### A switch
+```lua
+Nexus:CreateToggle('Farm', 'Farm gold', true)
+Nexus:OnChanged('Farm', function(On) _G.Farming = On end)
+```
+
+## \<void\> Nexus:CreateDropdown(\<string\> Name, \<string\> Text, \<table\> Options, [optional] \<string\> Selected)
+### A list to choose from, of at most 100 texts
+```lua
+Nexus:CreateDropdown('Area', 'Area to farm', { 'Forest', 'Cave', 'Desert' }, 'Cave')
+```
+
+## \<void\> Nexus:CreateSlider(\<string\> Name, \<string\> Text, \<number\> Minimum, \<number\> Maximum, [optional] \<number\> Value, [optional] \<number\> Step)
+### A slider for a number. Step is 1 unless you say otherwise
+```lua
+Nexus:CreateSlider('Speed', 'Walk speed', 16, 100, 32)
+Nexus:OnChanged('Speed', function(Speed) Player.Character.Humanoid.WalkSpeed = Speed end)
+```
+
+## \<void\> Nexus:CreateProgress(\<string\> Name, \<string\> Text, [optional] \<number\> Value)
+### A bar from 0 (empty) to 1 (full)
+```lua
+Nexus:CreateProgress('Quest', 'Quest progress')
+Nexus:SetValue('Quest', 0.4)
+```
+
+## \<void\> Nexus:OnChanged(\<string\> Name, \<function\> Function)
+### Calls the function with the new value when the user changes a control, also a text or number box. It is not called when a script changes it. Dragging a slider or typing calls it a moment later, with the newest value
+
+## \<value, string\> Nexus:GetValue(\<string\> Name)
+### The value now: true or false for a toggle, a number for a slider or progress bar, otherwise text. nil and the reason when there is no such control
+
+## \<void\> Nexus:SetValue(\<string\> Name, \<value\> Value)
+### Changes the value. One that does not fit becomes the nearest that does
+
+## \<void\> Nexus:SetText(\<string\> Name, \<string\> Text)
+### Changes what a control says, also a button or label. Call it as often as you like: only the newest is shown
+```lua
+Nexus:CreateLabel('Status', 'Starting...')
+Nexus:SetText('Status', 'Farming in the Forest')
+```
+
+## \<void\> Nexus:SetOptions(\<string\> Name, \<table\> Options)
+### Changes what a list has to choose from. What was chosen stays, if it is still there
+
+## \<void\> Nexus:RemoveElement(\<string\> Name)
+### Takes one of this account's controls away
+
 ## \<int\> Nexus.ShutdownTime
 ### The amount of time Nexus waits when disconnected before shutting down the game
 
@@ -383,7 +438,7 @@ change the same value never undo each other, and they are still there after a re
 accounts" or "Other accounts can use it" ticked, as for everything under "Accounts working together".
 
 A value is text, a number, true or false, or a table of those (a list, or a table with only text keys). A Vector3,
-an Instance or a function cannot be stored: keep its X, Y and Z, or its name. One value may take 64 KB, all of them
+an Instance or a function cannot be stored: keep its X, Y and Z, or its name. One value may take 64 KB (written as JSON), all of them
 together 4 MB and 2000 keys. Every account that takes part can read and change all of it, so keep nothing secret in it.
 
 ## \<bool\> Nexus.Shared:Set(\<string\> Key, \<value\> Value)
@@ -399,7 +454,7 @@ local Boss = Nexus.Shared:Get('Boss', {})
 ```
 
 ## \<table\> Nexus.Shared:GetAll(\<string\> [optional] Beginning)
-### Every value by its key, or those whose key starts with Beginning
+### Every value by its key, or those whose key starts with Beginning (without a * here)
 
 ## \<number\> Nexus.Shared:Add(\<string\> Key, \<number\> [optional] Amount = 1)
 ### Adds to a number in one step and returns the new number. Accounts that add at the same moment all count. A key without a value counts as 0, and a negative Amount takes away
@@ -418,7 +473,7 @@ end)
 ```
 
 ## \<connection\> Nexus.Shared:OnChange(\<string\> Key, \<function\> Callback)
-### Calls Callback with (Value, Key, By) each time the value changes, also when this account changed it itself. Value is nil when it was taken away. A * at the end watches every key that starts like that. Changes within a twentieth of a second of each other are told once, with the newest value. Stop with `:Disconnect()`
+### Calls Callback with (Value, Key, By) each time the value changes, also when this account changed it itself. Value is nil when it was taken away. A * at the end watches every key that starts like that. Changes within a twentieth of a second of each other are told once, with the newest value. Stop with `:Disconnect()`. An account can watch at most 100 keys, and one with a * counts as one; when it cannot watch it returns nil and the reason
 ### After a lost connection it goes on by itself, and tells you when the value of a whole key (not one with a *) changed meanwhile
 ```lua
 Nexus.Shared:OnChange('Boss', function(Boss, Key, By)

@@ -61,6 +61,33 @@ w1.Shared:Set('Boss', 'x')
 task.wait(0.3)
 check('nothing after Disconnect', #heard == before)
 
+local star, calls, one, two = 0, 0
+w2.Shared:OnChange('Not*', function() star = star + 1 end)
+w1.Shared:Remove('Nothing here')
+task.wait(0.3)
+check('taking away what is not there is not told', star == 0, star)
+one = w2.Shared:OnChange('Once', function() calls = calls + 1 two:Disconnect() end)
+two = w2.Shared:OnChange('Once', function() calls = calls + 1 one:Disconnect() end)
+w1.Shared:Set('Once', 1)
+task.wait(0.3)
+check('a callback that another one just disconnected is not called', calls == 1, calls)
+
+done = 0
+local lost = 0
+for i = 1, 40 do task.spawn(function()
+	if not ({ w1, w2, w3 })[i % 3 + 1].Shared:Update('Crowd', function(old) old = old or {} old[#old + 1] = i return old end) then lost = lost + 1 end
+	done = done + 1
+end) end
+eventually(function() return done == 40 end, 30)
+check('40 updates at once all get through', done == 40 and lost == 0 and #w1.Shared:Get('Crowd', {}) == 40, { done, lost })
+
+for i = 1, 97 do w3.Shared:OnChange('Many' .. i, print) end
+w3.Shared:OnChange('Many98', print) w3.Shared:OnChange('Many99', print)
+local refused = {}
+for i = 1, 2 do task.spawn(function() local got, problem = w3.Shared:OnChange('One more', print) refused[i] = not got and problem end) end
+eventually(function() return refused[1] and refused[2] end, 2)
+check('two that watch the same key at once are both told when it is refused', refused[1] and refused[2], refused)
+
 for label, bad in pairs({ ['a function'] = print, ['a mixed table'] = { 1, x = 2 }, ['a list with a gap'] = { [1] = 1, [2] = 2, [4] = 4 }, ['not a number'] = 0 / 0, ['too much'] = ('x'):rep(70000) }) do
 	local ok, problem = w1.Shared:Set('Bad', bad)
 	check(label .. ' is refused with a reason: ' .. tostring(problem), ok == false and type(problem) == 'string')

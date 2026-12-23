@@ -124,8 +124,7 @@ namespace RBX_Alt_Manager.UI
                 StatsView.Items.Refresh();
 
                 foreach (FrameworkElement Each in ElementsHost.Children.OfType<Panel>().SelectMany(Row => Row.Children.OfType<FrameworkElement>())) // what scripts made
-                    if (Each is Button { Tag: NexusElement Made } Pressed) Pressed.Content = HiddenNames.Hide(Made.Text);
-                    else if (Each is TextBlock) Each.GetBindingExpression(TextBlock.TextProperty)?.UpdateTarget();
+                    ShowNamesAgain(Each);
 
                 ShowSelection();
             }
@@ -592,8 +591,9 @@ namespace RBX_Alt_Manager.UI
             {
                 case CommandCreateElement.CreateButton:
                     {
-                        Button Made = new Button { Content = HiddenNames.Hide(Element.Text), Tag = Element, MinWidth = Element.Width, MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
+                        Button Made = new Button { Tag = Element, MinWidth = Element.Width, MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
 
+                        Made.SetBinding(ContentControl.ContentProperty, Shown(Element, nameof(NexusElement.Text)));
                         Made.Click += ElementButton_Click;
 
                         return Made;
@@ -604,7 +604,7 @@ namespace RBX_Alt_Manager.UI
                         TextBox Made = new TextBox { Width = Math.Max(40, Element.Width), MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
 
                         // What is typed is written back to the element, which is where a script's GetText reads it from.
-                        Made.SetBinding(TextBox.TextProperty, new Binding(nameof(NexusElement.Text)) { Source = Element, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+                        Made.SetBinding(TextBox.TextProperty, new Binding(nameof(NexusElement.Typed)) { Source = Element, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
 
                         return Made;
                     }
@@ -622,6 +622,7 @@ namespace RBX_Alt_Manager.UI
 
                         Element.Text = Made.Text;
 
+                        Made.SetBinding(ScriptValueProperty, new Binding(nameof(NexusElement.Text)) { Source = Element, Mode = BindingMode.OneWay });
                         Made.ValueChanged += ElementNumber_ValueChanged;
 
                         return Made;
@@ -631,14 +632,112 @@ namespace RBX_Alt_Manager.UI
                     {
                         TextBlock Made = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
 
-                        Made.SetBinding(TextBlock.TextProperty, new Binding(nameof(NexusElement.Text)) { Source = Element, Mode = BindingMode.OneWay, Converter = HideNamesConverter.Instance });
+                        Made.SetBinding(TextBlock.TextProperty, Shown(Element, nameof(NexusElement.Text)));
 
                         return Made;
+                    }
+
+                case CommandCreateElement.CreateToggle:
+                    {
+                        CheckBox Made = new CheckBox { MinWidth = Element.Width, VerticalAlignment = VerticalAlignment.Center };
+
+                        Made.SetBinding(ContentControl.ContentProperty, Shown(Element, nameof(NexusElement.Caption)));
+                        Made.SetBinding(CheckBox.IsCheckedProperty, new Binding(nameof(NexusElement.IsOn)) { Source = Element, Mode = BindingMode.TwoWay });
+
+                        return Made;
+                    }
+
+                case CommandCreateElement.CreateDropdown:
+                    {
+                        ComboBox Made = new ComboBox { MinWidth = Math.Max(120, Element.Width), MaxWidth = 340, ItemTemplate = OptionTemplate() };
+
+                        Made.SetBinding(ItemsControl.ItemsSourceProperty, new Binding(nameof(NexusElement.Options)) { Source = Element, Mode = BindingMode.OneWay });
+                        Made.SetBinding(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, new Binding(nameof(NexusElement.Picked)) { Source = Element, Mode = BindingMode.TwoWay });
+
+                        return UnderCaption(Element, Made, false);
+                    }
+
+                case CommandCreateElement.CreateSlider:
+                    {
+                        Slider Made = new Slider { Minimum = Element.Minimum, Maximum = Element.Maximum, SmallChange = Element.Step, LargeChange = Math.Max(Element.Step, (Element.Maximum - Element.Minimum) / 10), Width = Math.Max(160, Element.Width) };
+
+                        Made.SetBinding(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new Binding(nameof(NexusElement.Number)) { Source = Element, Mode = BindingMode.TwoWay });
+
+                        return UnderCaption(Element, Made, true);
+                    }
+
+                case CommandCreateElement.CreateProgress:
+                    {
+                        ProgressBar Made = new ProgressBar { Maximum = Element.Maximum, Width = Math.Max(160, Element.Width), Margin = new Thickness(0, 4, 0, 4) };
+
+                        Made.SetBinding(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new Binding(nameof(NexusElement.Number)) { Source = Element, Mode = BindingMode.OneWay });
+
+                        return UnderCaption(Element, Made, false);
                     }
 
                 default: return null;
             }
         }
+
+        // Hiding usernames was switched on or off: everything a script's control says is read again
+        private static void ShowNamesAgain(FrameworkElement Made)
+        {
+            Made.GetBindingExpression(ContentControl.ContentProperty)?.UpdateTarget();
+            Made.GetBindingExpression(TextBlock.TextProperty)?.UpdateTarget();
+
+            if (Made is ComboBox List)
+            {
+                DataTemplate Same = List.ItemTemplate;
+
+                List.ItemTemplate = null;
+                List.ItemTemplate = Same;
+            }
+
+            if (Made is Panel Parts)
+                foreach (FrameworkElement Part in Parts.Children.OfType<FrameworkElement>()) ShowNamesAgain(Part);
+        }
+
+        private static DataTemplate OptionTemplate()
+        {
+            FrameworkElementFactory Text = new FrameworkElementFactory(typeof(TextBlock));
+
+            Text.SetBinding(TextBlock.TextProperty, new Binding { Converter = HideNamesConverter.Instance });
+
+            return new DataTemplate { VisualTree = Text };
+        }
+
+        private static Binding Shown(NexusElement Element, string Property) => new Binding(Property) { Source = Element, Mode = BindingMode.OneWay, Converter = HideNamesConverter.Instance };
+
+        // A control with its text above it, and the value at the right when that is not to be seen on the control itself
+        private static FrameworkElement UnderCaption(NexusElement Element, FrameworkElement Made, bool WithValue)
+        {
+            StackPanel Both = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            DockPanel Above = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+
+            if (WithValue)
+            {
+                TextBlock Value = new TextBlock { Margin = new Thickness(8, 0, 0, 0) };
+
+                Value.SetBinding(TextBlock.TextProperty, new Binding(nameof(NexusElement.Text)) { Source = Element, Mode = BindingMode.OneWay });
+                DockPanel.SetDock(Value, Dock.Right);
+                Above.Children.Add(Value);
+            }
+
+            TextBlock Caption = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 340 };
+
+            Caption.SetBinding(TextBlock.TextProperty, Shown(Element, nameof(NexusElement.Caption)));
+            Above.Children.Add(Caption);
+            Both.Children.Add(Above);
+            Both.Children.Add(Made);
+
+            return Both;
+        }
+
+        // A script's new number for a number box. The box has no property of its own to bind to.
+        private static readonly DependencyProperty ScriptValueProperty = DependencyProperty.RegisterAttached("ScriptValue", typeof(string), typeof(ControlPage), new PropertyMetadata(null, (Of, e) =>
+        {
+            if (Of is NumberBox Box && (string)e.NewValue != Box.Text && decimal.TryParse((string)e.NewValue, out decimal New)) Box.Value = Math.Clamp(New, Box.Minimum, Box.Maximum);
+        }));
 
         private void ElementButton_Click(object sender, RoutedEventArgs e)
         {
@@ -649,7 +748,7 @@ namespace RBX_Alt_Manager.UI
         {
             NumberBox Box = (NumberBox)sender;
 
-            if (Box.Tag is NexusElement Element) Element.Text = Box.Text;
+            if (Box.Tag is NexusElement Element) Element.Typed = Box.Text;
         }
 
         #endregion

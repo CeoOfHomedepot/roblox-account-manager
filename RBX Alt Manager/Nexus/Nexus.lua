@@ -189,6 +189,71 @@ do -- Nexus
         return self:WaitForMessage('ElementText:', 'GetText', { Name = Name })
     end
 
+    -- A control's name goes into messages and commands, so it is kept to letters and digits
+    local function PanelName(Name)
+        assert(typeof(Name) == 'string', 'string expected on argument #1, got ' .. typeof(Name))
+        assert(Name ~= '' and Name:find'%W' == nil, 'argument #1 may only have letters and digits')
+
+        return Name
+    end
+
+    local Kinds = {} -- of the controls below, by name: what OnChanged has to make of the text it gets
+
+    local function CreateNew(Kind, Name, Payload)
+        Payload.Kind, Payload.Name = Kind, PanelName(Name)
+        Kinds[Name] = Kind
+
+        Nexus:Send('Panel.Create', Payload)
+    end
+
+    -- A switch. Its value is true or false.
+    function Nexus:CreateToggle(Name, Text, On)
+        CreateNew('CreateToggle', Name, { Text = tostring(Text or Name), Value = tostring(On == true) })
+    end
+
+    -- A list to choose from. Its value is the chosen text, at first Selected or else the first option.
+    function Nexus:CreateDropdown(Name, Text, Options, Selected)
+        assert(typeof(Options) == 'table', 'table expected on argument #3, got ' .. typeof(Options))
+
+        CreateNew('CreateDropdown', Name, { Text = tostring(Text or Name), Options = HttpService:JSONEncode(Options), Value = Selected ~= nil and tostring(Selected) or nil })
+    end
+
+    -- A slider for a number. Its value is that number.
+    function Nexus:CreateSlider(Name, Text, Minimum, Maximum, Value, Step)
+        CreateNew('CreateSlider', Name, { Text = tostring(Text or Name), Minimum = Minimum or 0, Maximum = Maximum or 100, Value = tostring(Value or Minimum or 0), Step = Step or 1 })
+    end
+
+    -- A bar from 0 (empty) to 1 (full)
+    function Nexus:CreateProgress(Name, Text, Value)
+        CreateNew('CreateProgress', Name, { Text = tostring(Text or Name), Value = tostring(Value or 0) })
+    end
+
+    -- Changes what a control of this account's script says, its value, or what a list has to choose from. Only the newest
+    -- of many quick changes is shown.
+    function Nexus:SetText(Name, Text)
+        self:Send('Panel.Set', { Name = PanelName(Name), Text = tostring(Text) })
+    end
+
+    function Nexus:SetValue(Name, Value)
+        self:Send('Panel.Set', { Name = PanelName(Name), Value = tostring(Value) })
+    end
+
+    function Nexus:SetOptions(Name, Options)
+        self:Send('Panel.Set', { Name = PanelName(Name), Options = HttpService:JSONEncode(Options) })
+    end
+
+    function Nexus:RemoveElement(Name)
+        self:Send('Panel.Remove', { Name = PanelName(Name) })
+    end
+
+    -- The value a control has now: true or false for a toggle, a number for a slider or progress bar, otherwise text.
+    -- nil and why not when there is none.
+    function Nexus:GetValue(Name)
+        local Answer = self:Request('Panel.Get', { Name = PanelName(Name) })
+
+        return Answer.Value, Answer.Error
+    end
+
     function Nexus:SetRelaunch(Seconds)
         self:Send('SetRelaunch', { Seconds = Seconds })
     end
@@ -313,8 +378,10 @@ do -- Nexus
 
         Timeout = Timeout or self.RequestTimeout
 
+        local Timer
+
         if Timeout ~= math.huge then -- math.huge: a request that waits in line is answered whenever its turn comes
-            task.delay(Timeout, function()
+            Timer = task.delay(Timeout, function()
                 if Pending[Id] == Thread then
                     Pending[Id] = nil
 
@@ -323,7 +390,12 @@ do -- Nexus
             end)
         end
 
-        return coroutine.yield()
+        local Answer = coroutine.yield()
+
+        -- Answered in time: the timer would otherwise stay, with this thread, for as long as the time limit (up to 10 minutes)
+        if Timer and not (Answer and Answer.TimedOut) then pcall(task.cancel, Timer) end
+
+        return Answer
     end
 
     -- Whatever is still waiting for an answer when the connection drops will never get one: Account Control takes a
@@ -656,6 +728,17 @@ do -- Nexus
         self:AddCommand('ButtonClicked:' .. Name, Function)
     end
 
+    -- Calls the function with the new value when the user changes a control (not when a script does)
+    function Nexus:OnChanged(Name, Function)
+        assert(typeof(Function) == 'function', 'function expected on argument #2, got ' .. typeof(Function))
+
+        self:AddCommand('ElementChanged:' .. Name, function(Value)
+            if Kinds[Name] == 'CreateToggle' then Value = Value == 'true' elseif Kinds[Name] == 'CreateSlider' then Value = tonumber(Value) end
+
+            Function(Value)
+        end)
+    end
+
     Nexus.MessageReceived:Connect(function(Message)
         local S = Message:find(' ')
 
@@ -915,7 +998,7 @@ do -- Shared memory: values that all accounts working together can read, change 
 
     Nexus.Shared = Shared
 
-    local Watching = {} -- by key (or 'Beginning*'): { Callbacks = { [Connection] = Function }, Version }
+    local Watching = {} -- by key (or 'Beginning*'): { Callbacks = { [Connection] = Function }, Version, Accepted }
 
     local function Ask(Command, Payload)
         return Nexus:Request('Hive.Shared.' .. Command, Payload)
@@ -974,7 +1057,7 @@ do -- Shared memory: values that all accounts working together can read, change 
         local Answer = Ask('Get', { Key = Key })
 
         for Try = 1, 25 do
-            if not Answer.Ok and not Answer.Conflict then return nil, Answer.Error end
+            if not Answer.Ok then return nil, Answer.Error end
 
             local New = Function(Answer.Value)
 
@@ -988,20 +1071,26 @@ do -- Shared memory: values that all accounts working together can read, change 
 
             if Answer.Ok then return Answer.Value end
 
+            if not Answer.Conflict then return nil, Answer.Error end
+
             task.wait(math.random() * 0.05 * math.min(Try, 6)) -- the others are at it too: not all again at the same instant
+
+            Answer = Ask('Get', { Key = Key }) -- after the wait: the value that came with the refusal is old by now, and would be refused again
         end
 
         return nil, 'other accounts kept changing it'
     end
 
     local function Tell(Watch, Value, Key, By)
-        for _, Callback in pairs(table.clone(Watch.Callbacks)) do
-            task.spawn(Callback, Value, Key, By)
+        for Connection, Callback in pairs(table.clone(Watch.Callbacks)) do
+            if Watch.Callbacks[Connection] then task.spawn(Callback, Value, Key, By) end -- unless one before it disconnected it
         end
     end
 
     local function Subscribe(Key, Watch)
         local Answer = Ask('Watch', { Key = Key })
+
+        Watch.Accepted = Answer.Ok
 
         if not Answer.Ok then return false, Answer.Error end
 
@@ -1025,9 +1114,8 @@ do -- Shared memory: values that all accounts working together can read, change 
         assert(typeof(Callback) == 'function', 'function expected on argument #2, got ' .. typeof(Callback))
 
         local Watch = Watching[Key]
-        local New = not Watch
 
-        if New then
+        if not Watch then
             Watch = { Callbacks = {} }
             Watching[Key] = Watch
         end
@@ -1048,7 +1136,7 @@ do -- Shared memory: values that all accounts working together can read, change 
             end
         end
 
-        if New and Nexus.IsConnected then -- otherwise as soon as it is connected
+        if not Watch.Accepted and Nexus.IsConnected then -- otherwise as soon as it is connected
             local Success, Error = Subscribe(Key, Watch)
 
             if not Success and Nexus.IsConnected then

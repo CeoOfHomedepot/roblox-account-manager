@@ -37,14 +37,14 @@ async def main():
     check("infinity cannot be added", (await alpha.req(S + "Add", Key="v", Amount="Infinity"))["Ok"] is False and (await alpha.req(S + "Add", Key="v", Amount="nan"))["Ok"] is False)
 
     big = json.dumps("y" * 60000)
-    ids = [await alpha.ask(S + "Set", Key=f"big{i}", Value=big) for i in range(45)]
-    await asyncio.sleep(1.5)
+    ids = [await alpha.ask(S + "Set", Key=f"big{i}", Value=big) for i in range(80)]
+    await asyncio.sleep(2.5)
     replies = [alpha.answer(i) for i in ids]
     full = [r for r in replies if not r["Ok"]]
-    check("it fills up at its limit and says so", all(replies) and 5 < len(full) < 40 and "no room" in full[0]["Error"], len(full))
+    check("it fills up at its limit of 4 MB and says so", all(replies) and 80 - len(full) == 4 * 1024 * 1024 // 60006 and "no room" in full[0]["Error"], len(full))
     r = await alpha.req(S + "All", timeout=15)
     check("everything can still be read at once", len(r["Values"]) >= 10)
-    for i in range(45):
+    for i in range(80):
         await alpha.req(S + "Set", Key=f"big{i}")
 
     for i in range(100):

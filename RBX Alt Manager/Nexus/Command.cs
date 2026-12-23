@@ -14,6 +14,10 @@ namespace RBX_Alt_Manager.Nexus
         CreateTextBox,
         CreateNumeric,
         CreateLabel,
-        NewLine
+        NewLine,
+        CreateToggle, // these four through Panel.Create
+        CreateDropdown,
+        CreateSlider,
+        CreateProgress
     }
 }

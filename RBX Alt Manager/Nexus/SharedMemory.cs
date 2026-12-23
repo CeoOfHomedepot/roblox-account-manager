@@ -58,7 +58,7 @@ namespace RBX_Alt_Manager.Nexus
 
                     if (Json != null) Error = NexusJson.Problem(Json);
 
-                    Changed = Error == null;
+                    Changed = Error == null && !(Json == null && NexusServer.Shared.Get(Key) == null); // taking away what is not there changes nothing
                     Error ??= NexusServer.Shared.Set(Key, Json, Username, IfVersion, out Now, out Conflict);
                     Changed &= Error == null;
                     break;
@@ -132,6 +132,7 @@ namespace RBX_Alt_Manager.Nexus
         private const int TellDelayMs = 50;
 
         private static readonly object WatchLock = new object(); // nothing else is locked or sent while it is held
+        private static readonly object Telling = new object();   // one round of telling at a time, so an older value never arrives after a newer one; taken before WatchLock
 
         // What each connection watches: whole keys, and beginnings of keys (watched as "Boss*")
         private static readonly Dictionary<NexusConnection, (HashSet<string> Keys, HashSet<string> Beginnings)> Watches = new Dictionary<NexusConnection, (HashSet<string>, HashSet<string>)>();
@@ -139,6 +140,7 @@ namespace RBX_Alt_Manager.Nexus
         // Keys that changed and that nobody was told about yet
         private static HashSet<string> ToTell = new HashSet<string>();
         private static bool TellPlanned;
+        private static Dictionary<string, long> LastTold = new Dictionary<string, long>(); // by key, which version the last round told; under Telling
 
         internal static string WatchShared(NexusConnection Watcher, string Key)
         {
@@ -197,6 +199,7 @@ namespace RBX_Alt_Manager.Nexus
 
         private static void TellChanges()
         {
+            lock (Telling)
             try
             {
                 List<(NexusConnection Watcher, string Key)> Tell = new List<(NexusConnection, string)>();
@@ -214,10 +217,17 @@ namespace RBX_Alt_Manager.Nexus
                                 Tell.Add((Each.Key, Key));
                 }
 
+                Dictionary<string, long> Told = new Dictionary<string, long>();
+
                 // Made once per key, whoever it goes to
                 foreach (IGrouping<string, NexusConnection> Each in Tell.GroupBy(Pair => Pair.Key, Pair => Pair.Watcher))
                 {
-                    Dictionary<string, object> About = DescribeShared(Shared.Get(Each.Key));
+                    NexusStore.Entry Now = Shared.Get(Each.Key);
+                    long Version = Told[Each.Key] = Now?.Version ?? 0;
+
+                    if (LastTold.TryGetValue(Each.Key, out long Before) && Before == Version) continue; // it changed just as the last round was telling it, which took it along
+
+                    Dictionary<string, object> About = DescribeShared(Now);
 
                     About["Key"] = Each.Key;
 
@@ -227,6 +237,8 @@ namespace RBX_Alt_Manager.Nexus
                         if (ContextList.TryGetValue(Watcher, out ControlledAccount Account) && Account.InHive) // the switches may have been turned off since
                             Watcher.Send(Message);
                 }
+
+                LastTold = Told;
             }
             catch (Exception x) { Program.Logger.Error($"Account Control: telling accounts about shared values failed: {x}"); }
         }

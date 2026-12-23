@@ -37,6 +37,15 @@ for i = 1, 60 do task.spawn(function() local r = w3:Ask('w2', 'Double', { Value 
 eventually(function() return all == 60 end)
 check('60 questions at once each get their own answer', right == 60, right)
 
+local timers, delay, cancel = {}, task.delay, task.cancel
+task.delay = function(seconds, f) local timer timer = delay(seconds, function() timers[timer] = nil f() end) timers[timer] = true return timer end
+task.cancel = function(timer) timers[timer] = nil cancel(timer) end
+for i = 1, 20 do w1:Ask('w2', 'Double', { Value = i }, 600) end
+check('an answered question leaves no timer behind', next(timers) == nil)
+value, why = w1:Ask('w2', 'Slow', nil, 0.2)
+check('and the time limit still works', why == 'w2 did not answer in time' and next(timers) == nil, why)
+task.delay, task.cancel = delay, cancel
+
 local letters = {}
 w2.AccountMessage:Connect(function(from, content) letters[#letters + 1] = { from, content } end)
 w1:SendTo('w2', { Go = 'north', List = { 1, 2 } })

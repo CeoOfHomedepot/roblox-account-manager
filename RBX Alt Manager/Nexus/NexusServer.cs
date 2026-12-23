@@ -113,6 +113,10 @@ namespace RBX_Alt_Manager.Nexus
             bool External = Settings.Get<bool>("AllowExternalConnections");
             int ListenPort = Port;
 
+            Shared.Load(); // before listening: a client that came in first would add to values that are not there yet, and take the place of the saved ones
+            States.Load();
+            StartJobs();
+
             try
             {
                 Server = new NexusListener(External ? IPAddress.Any : IPAddress.Loopback, ListenPort);
@@ -507,7 +511,7 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>Adds a control a script asked for, unless one with that name already exists. Safe from any thread.</summary>
         public static void AddElement(NexusElement Element)
         {
-            Ui.Post(() =>
+            AfterChanges(() =>
             {
                 if (Elements.Count >= MaxElements)
                 {
@@ -535,7 +539,7 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>Takes away the controls the account's script made (it connected again, or left Account Control). Safe from any thread.</summary>
         public static void RemoveElementsOf(ControlledAccount Account)
         {
-            Ui.Post(() =>
+            AfterChanges(() =>
             {
                 for (int i = Elements.Count - 1; i >= 0; i--)
                     if (ReferenceEquals(Elements[i].Owner, Account))
@@ -718,7 +722,7 @@ namespace RBX_Alt_Manager.Nexus
     }
 
     /// <summary>A control that a script created in the Account Control panel.</summary>
-    public sealed class NexusElement : INotifyPropertyChanged
+    public sealed partial class NexusElement : INotifyPropertyChanged
     {
         private string _Text;
 
@@ -734,8 +738,10 @@ namespace RBX_Alt_Manager.Nexus
         public string Text
         {
             get => _Text;
-            set { if (_Text == value) return; _Text = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Text))); }
+            set { if (_Text == value) return; _Text = value; Raise(nameof(Text)); Raise(nameof(IsOn)); Raise(nameof(Picked)); Raise(nameof(Typed)); Raise(nameof(Number)); }
         }
+
+        private void Raise(string Property) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(Property));
 
         public double Width { get; set; } = 75;
         public double Height { get; set; } = 22;

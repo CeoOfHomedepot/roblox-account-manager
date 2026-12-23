@@ -37,7 +37,11 @@ internal static class Program
         Lua.Globals["_encode"] = (Func<DynValue, string>)(Value => { StringBuilder Text = new(); Encode(Value, Text); return Text.ToString(); });
         Lua.Globals["_decode"] = (Func<string, DynValue>)(Text => { using JsonDocument Read = JsonDocument.Parse(Text); return Decode(Lua, Read.RootElement); });
         Lua.Globals["_connect"] = (Func<string, int>)Connect;
-        Lua.Globals["_send"] = (Action<int, string>)((Id, Text) => Sockets[Id].SendAsync(Encoding.UTF8.GetBytes(Text), WebSocketMessageType.Text, true, CancellationToken.None).GetAwaiter().GetResult());
+        Lua.Globals["_send"] = (Action<int, string>)((Id, Text) =>
+        {
+            try { Sockets[Id].SendAsync(Encoding.UTF8.GetBytes(Text), WebSocketMessageType.Text, true, CancellationToken.None).GetAwaiter().GetResult(); }
+            catch (Exception x) when (x is WebSocketException || x is ObjectDisposedException || x is InvalidOperationException || x is OperationCanceledException) { throw new ScriptRuntimeException(x.Message); } // one that Lua's pcall can catch
+        });
         Lua.Globals["_close"] = (Action<int>)(Id => Sockets[Id].Abort());
         Lua.Globals["_next"] = (Func<double, DynValue>)(Seconds =>
         {

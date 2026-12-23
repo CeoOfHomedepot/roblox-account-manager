@@ -88,7 +88,7 @@ namespace RBX_Alt_Manager.Nexus
             this.MaxBytes = MaxBytes;
         }
 
-        private static long SizeOf(string Key, string Json) => (Key.Length + (long)Json.Length) * sizeof(char);
+        private static long SizeOf(string Key, string Json) => Encoding.UTF8.GetByteCount(Key) + (long)Encoding.UTF8.GetByteCount(Json); // counted as the limit of one value is
 
         public Entry Get(string Key)
         {
@@ -187,6 +187,7 @@ namespace RBX_Alt_Manager.Nexus
         private sealed class Saved
         {
             public string Key, Json, By;
+            public long Version;
         }
 
         /// <summary>Reads the saved values, the first time it is called.</summary>
@@ -207,7 +208,12 @@ namespace RBX_Alt_Manager.Nexus
                         if (string.IsNullOrEmpty(Each?.Key) || NexusJson.Problem(Each.Json) != null || Values.ContainsKey(Each.Key)) continue;
                         if (Values.Count >= MaxKeys || Bytes + SizeOf(Each.Key, Each.Json) > MaxBytes) break;
 
-                        Values[Each.Key] = new Entry { Json = Each.Json, By = Each.By, Version = ++LastVersion };
+                        // As it was, so a client that comes back after a restart is only told of what really changed
+                        bool Known = Each.Version > 0 && Each.Version < long.MaxValue / 2;
+
+                        if (Known) LastVersion = Math.Max(LastVersion, Each.Version);
+
+                        Values[Each.Key] = new Entry { Json = Each.Json, By = Each.By, Version = Known ? Each.Version : ++LastVersion };
                         Bytes += SizeOf(Each.Key, Each.Json);
                     }
                 }
@@ -246,7 +252,7 @@ namespace RBX_Alt_Manager.Nexus
                     if (!Unsaved) return;
 
                     Unsaved = false;
-                    Now = Values.Select(Each => new Saved { Key = Each.Key, Json = Each.Value.Json, By = Each.Value.By }).ToList(); // the texts themselves are not copied
+                    Now = Values.Select(Each => new Saved { Key = Each.Key, Json = Each.Value.Json, By = Each.Value.By, Version = Each.Value.Version }).ToList(); // the texts themselves are not copied
                 }
 
                 try
