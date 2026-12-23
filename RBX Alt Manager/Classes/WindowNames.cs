@@ -232,6 +232,8 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Window == IntPtr.Zero || !IsWindow(Window)) return false;
 
+            FrameThrottle.LetRun(Window, 2); // or the interface would wait for it
+
             if (IsIconic(Window)) ShowWindow(Window, SW_RESTORE);
 
             SetForegroundWindow(Window);
@@ -252,6 +254,8 @@ namespace RBX_Alt_Manager.Classes
 
         private static bool SetTitle(IntPtr Window, string Title)
         {
+            FrameThrottle.LetRun(Window, 2);
+
             // WM_SETTEXT with a timeout, so a frozen Roblox can't stall Performance Mode's pass.
             IntPtr Sent = SendMessageTimeout(Window, WM_SETTEXT, IntPtr.Zero, Title, SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, out IntPtr Result);
 

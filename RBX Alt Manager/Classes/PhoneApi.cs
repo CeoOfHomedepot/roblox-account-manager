@@ -583,7 +583,7 @@ namespace RBX_Alt_Manager.Classes
                 Owner.ClosedBySchedule = true; // closed on purpose: Account Control's auto relaunch leaves it closed
 
                 foreach (Process Game in Found)
-                    try { Game.CloseMainWindow(); } catch (InvalidOperationException) { }
+                    try { RobloxClients.AskToClose(Game); } catch (InvalidOperationException) { }
 
                 Thread.Sleep(1000);
 

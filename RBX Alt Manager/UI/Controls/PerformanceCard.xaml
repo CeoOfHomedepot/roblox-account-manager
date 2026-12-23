@@ -1,6 +1,7 @@
 <UserControl x:Class="RBX_Alt_Manager.UI.PerformanceCard"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:RBX_Alt_Manager.UI">
     <!--
         The sidebar's Performance card: one-click presets and the main-account mark (which is the Main preset) for the selected accounts.
         Everything binds to a PerformanceCardModel, which reads and writes the same store the Performance page shows.
@@ -34,6 +35,25 @@
             <CheckBox Content="Main account (Main preset)" Margin="0,10,0,0" IsChecked="{Binding IsMain}" IsEnabled="{Binding CanMarkMain}"
                       AutomationProperties.Name="Mark as main account and use the Main preset" ToolTipService.ShowOnDisabled="True" ToolTipService.ShowDuration="30000"
                       ToolTip="Mark the selected account as your main one: it gets the Main preset. Only one account can be the main one.&#x0a;Main: high priority, no power saving, up to 240 FPS, and its own share of the CPU's cores while background accounts are running.&#x0a;Also sets graphics FastFlags at launch: no anti-aliasing, medium textures, no grass.&#x0a;While one is marked, every other account uses Background unless you pick a preset for it.&#x0a;&#x0a;Nothing in this app can lower your ping. What helps: a wired (Ethernet) connection,&#x0a;a server close to you, and fewer accounts running at once." />
+
+            <!-- Apart from the presets: it works on a running game, with any of them -->
+            <DockPanel Margin="0,8,0,0" IsEnabled="{Binding HasSelection}">
+                <TextBlock DockPanel.Dock="Right" Text="FPS" Style="{StaticResource FieldLabel}" Margin="8,0,0,0"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <ui:NumberBox DockPanel.Dock="Right" Width="72" Minimum="1" Maximum="60" Value="{Binding LiveFpsValue}" IsEnabled="{Binding AnyLiveFps}"
+                              AutomationProperties.Name="Live FPS limit" />
+                <CheckBox Content="Live FPS limit" IsChecked="{Binding IsLiveFpsOn}" VerticalAlignment="Center"
+                          AutomationProperties.Name="Turn the live FPS limit on" ToolTipService.ShowDuration="60000"
+                          ToolTip="Holds the selected accounts' running Roblox near this frame rate. Changes work straight away, without a restart.&#x0a;&#x0a;It pauses and resumes Roblox many times a second; not an official Roblox feature, use at your own risk.&#x0a;How Roblox and its protection take being paused is not known: a game may disconnect or crash, and action against the account can't be ruled out.&#x0a;Below about 5 FPS the connection to the game is more likely to drop, and loading takes much longer.&#x0a;On Windows 10, a game can stay paused if this app is ended by force; opening the app again resumes it.&#x0a;&#x0a;Works with any preset, and with Performance Mode off. If a preset also has an FPS cap, the lower number counts.&#x0a;Starts 20 seconds after a game opens (up to 3 minutes while Account Control waits for its script), and lifts while the game's window is in use." />
+            </DockPanel>
+
+            <CheckBox Content="Keep it while I use the window" Margin="0,4,0,0" IsChecked="{Binding LiveFpsWhileFocused}"
+                      Visibility="{Binding AnyLiveFps, Converter={StaticResource BoolToVisibility}}"
+                      AutomationProperties.Name="Keep the live FPS limit while the window is in use"
+                      ToolTip="Off: the limit lifts while the account's Roblox window is the one in front, so you can play normally.&#x0a;On: it stays, and the game answers keys and clicks late." />
+
+            <TextBlock Text="Pauses Roblox from outside, which is not official: games may disconnect or crash, and action against the account can't be ruled out."
+                       Style="{StaticResource Hint}" Margin="0,4,0,0" Visibility="{Binding AnyLiveFps, Converter={StaticResource BoolToVisibility}}" />
 
             <!-- The preset the selection is on, in the same colour as on the Performance page -->
             <Border Background="{Binding Badge}" CornerRadius="9" Padding="8,1,8,2" Margin="0,10,0,0" HorizontalAlignment="Left"

@@ -105,6 +105,66 @@ namespace RBX_Alt_Manager.UI
             }
         }
 
+        /// <summary>The number shown while the live FPS limit is off, and used when it is turned on.</summary>
+        private int PendingLiveFps = 10;
+
+        private IEnumerable<Account> LiveFpsTargets => HasSelection ? Targets.Where(Target => Store.GetLiveFps(Target.UserID, out _) != null) : Enumerable.Empty<Account>();
+
+        /// <summary>A selected account has a live FPS limit.</summary>
+        public bool AnyLiveFps => LiveFpsTargets.Any();
+
+        /// <summary>Null when only some of the selected accounts have a live FPS limit; a click then turns it off for all of them.</summary>
+        public bool? IsLiveFpsOn
+        {
+            get => !AnyLiveFps ? false : LiveFpsTargets.Count() == Targets.Count ? true : null;
+            set
+            {
+                if (!HasSelection || value == null || value == IsLiveFpsOn) return;
+
+                PendingLiveFps = (int)LiveFpsValue; // turning it off keeps the number for the next time
+
+                foreach (Account Target in Targets)
+                {
+                    Store.GetLiveFps(Target.UserID, out bool WhileFocused);
+                    Store.SetLiveFps(Target.UserID, value == true ? PendingLiveFps : null, WhileFocused);
+                }
+
+                PerformanceManager.SettingsChanged();
+            }
+        }
+
+        /// <summary>The first number found among the selected accounts. Changes only those that have a limit.</summary>
+        public decimal LiveFpsValue
+        {
+            get => LiveFpsTargets.Select(Target => Store.GetLiveFps(Target.UserID, out _)).FirstOrDefault() ?? PendingLiveFps;
+            set
+            {
+                if (LiveFpsTargets.All(Target => Store.GetLiveFps(Target.UserID, out _) == value)) return;
+
+                foreach (Account Target in LiveFpsTargets)
+                {
+                    Store.GetLiveFps(Target.UserID, out bool WhileFocused);
+                    Store.SetLiveFps(Target.UserID, (int)value, WhileFocused);
+                }
+
+                PerformanceManager.SettingsChanged();
+            }
+        }
+
+        /// <summary>Of those that have a limit.</summary>
+        public bool LiveFpsWhileFocused
+        {
+            get => AnyLiveFps && LiveFpsTargets.All(Target => Store.GetLiveFps(Target.UserID, out bool WhileFocused) != null && WhileFocused);
+            set
+            {
+                if (value == LiveFpsWhileFocused) return;
+
+                foreach (Account Target in LiveFpsTargets) Store.SetLiveFps(Target.UserID, Store.GetLiveFps(Target.UserID, out _), value);
+
+                PerformanceManager.SettingsChanged();
+            }
+        }
+
         /// <summary>True when a selected account has a preset picked by hand, which "Back to automatic" would drop.</summary>
         public bool CanReset => HasSelection && Targets.Any(Target => !Store.IsAutomatic(Target.UserID));
 
@@ -160,6 +220,8 @@ namespace RBX_Alt_Manager.UI
                 Line = Used.Count == 1 ? $"{Targets.Count} accounts, all on {PerformancePresets.Name(Used[0].Key)}" : $"{Targets.Count} accounts on {Used.Count} different presets";
                 Extra = "Picking a preset sets it for all of them.";
 
+                if (AnyLiveFps) Extra += $" The live FPS limit is on for {LiveFpsTargets.Count()} of {Targets.Count}, at {string.Join(", ", LiveFpsTargets.Select(Target => Store.GetLiveFps(Target.UserID, out _)).Distinct().Order())} FPS.";
+
                 // Who is on what, so settings meant for some of them are not given to the others by mistake.
                 Detail = string.Join("\n", Used.Select(Group =>
                     $"{PerformancePresets.Name(Group.Key)} ({Group.Count()}): {string.Join(", ", Group.Select(PerformanceActions.DisplayName).Take(6))}{(Group.Count() > 6 ? $" and {Group.Count() - 6} more" : "")}"));
@@ -168,7 +230,7 @@ namespace RBX_Alt_Manager.UI
                 else Name = "Mixed";
             }
 
-            string State = Store == null ? Line : $"{Line}|{PerformanceManager.BackgroundRunning}|{Extra}|{Detail}|{Restart}|{CanReset}|{IsMain}|{string.Join(",", Targets.Select(Target => (int)Store.GetPreset(Target.UserID)))}";
+            string State = Store == null ? Line : $"{Line}|{PerformanceManager.BackgroundRunning}|{Extra}|{Detail}|{Restart}|{CanReset}|{IsMain}|{string.Join(",", Targets.Select(Target => (int)Store.GetPreset(Target.UserID)))}|{IsLiveFpsOn}|{LiveFpsValue}|{LiveFpsWhileFocused}";
 
             if (!Force && State == LastState) return;
 
@@ -203,6 +265,8 @@ namespace RBX_Alt_Manager.UI
             Line = Preset == PerformancePreset.Off
                 ? "Off: no limits"
                 : $"{PerformancePresets.Name(Preset)}{(Automatic ? " (automatic)" : "")}: {PerformancePresets.Describe(Settings)}";
+
+            if (Store.GetLiveFps(Target.UserID, out _) is int LiveFps) Line = Preset == PerformancePreset.Off ? $"Off: only the live limit of {LiveFps} FPS" : $"{Line} · live {LiveFps} FPS";
 
             Extra = null;
 

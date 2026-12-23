@@ -25,7 +25,7 @@
 
         <TextBlock Grid.Row="1" Style="{StaticResource Hint}" Margin="0,4,0,14"
                    Text="Performance Mode makes background accounts use less of your PC. Tick an account and press Enable selected; hover here for more."
-                   ToolTip="The limits apply to an account's Roblox window whenever it is running. Presets and the main account are chosen in the Accounts page's sidebar; saving an account's Advanced settings switches it to Custom and turns Performance Mode on for it. Hover the Settings column to see every limit an account gets. CPU, GPU and window limits change a running game straight away; an FPS cap or graphics change needs a restart. While a window layout is on in Settings, the layout decides each window's size and place instead of the Window size here." />
+                   ToolTip="The limits apply to an account's Roblox window whenever it is running. Presets and the main account are chosen in the Accounts page's sidebar; saving an account's Advanced settings switches it to Custom and turns Performance Mode on for it. Hover the Settings column to see every limit an account gets. CPU, GPU and window limits change a running game straight away; an FPS cap or graphics change needs a restart (the live FPS limit in the Accounts page's sidebar does not). While a window layout is on in Settings, the layout decides each window's size and place instead of the Window size here." />
 
         <!-- Actions on the selected rows -->
         <DockPanel Grid.Row="2" Margin="0,0,0,10">

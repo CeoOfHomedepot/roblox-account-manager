@@ -793,9 +793,9 @@ namespace RBX_Alt_Manager
 
                                 try // ignore ObjectDisposedExceptions
                                 {
-                                    proc.CloseMainWindow();
+                                    RobloxClients.AskToClose(proc);
                                     await Task.Delay(250);
-                                    proc.CloseMainWindow(); // Allows Roblox to disconnect from the server so we don't get the "Same account launched" error
+                                    RobloxClients.AskToClose(proc); // Allows Roblox to disconnect from the server so we don't get the "Same account launched" error
                                     await Task.Delay(250);
                                     RobloxBackground.CloseClient(proc); // kills it, unless it is Roblox's background process (see there)
                                 }

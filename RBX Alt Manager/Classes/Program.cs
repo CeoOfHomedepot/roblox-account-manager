@@ -164,7 +164,7 @@ namespace RBX_Alt_Manager
 
                             App.MainWindow = Window;
                             App.ShutdownMode = ShutdownMode.OnMainWindowClose;
-                            App.SessionEnding += (s, e) => Window.Exiting = true; // signing out must close the app, not hide it
+                            App.SessionEnding += (s, e) => { Window.Exiting = true; FrameThrottle.LetAllRun(60); }; // signing out must close the app, not hide it, and Windows asks every Roblox to close as well
 
                             TrayIcon.Apply();
                             ListenForShowRequests();

@@ -280,7 +280,7 @@
                                 <ui:NumberBox x:Name="FpsNumber" DockPanel.Dock="Right" Width="76" Minimum="1" Maximum="1000"
                                               IsEnabled="{Binding IsChecked, ElementName=FpsBox}" />
                                 <CheckBox x:Name="FpsBox" Content="Limit frame rate to"
-                                          ToolTip="Sets Roblox's own frame rate cap just before launching this account." />
+                                          ToolTip="Sets Roblox's own frame rate cap just before launching this account.&#x0a;If the account also has a live FPS limit (Performance card), the lower number counts." />
                             </DockPanel>
 
                             <TextBlock Text="Takes effect the next time the account launches." Style="{StaticResource Hint}" Margin="0,4,0,0" />

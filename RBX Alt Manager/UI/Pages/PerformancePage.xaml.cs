@@ -661,12 +661,15 @@ namespace RBX_Alt_Manager.UI
             // What the account would get once ticked, so an account that is off still shows its settings.
             PerformanceSettings Effective = Preset == PerformancePreset.Off ? Store.GetSettings(Owner.UserID) : Store.GetEffective(Owner.UserID, PerformanceManager.BackgroundRunning);
             string SettingsKey = Preset == PerformancePreset.Off ? "off:" + Effective?.Signature() : Effective?.Signature();
+            int? LiveFps = Store.GetLiveFps(Owner.UserID, out _);
+
+            if (LiveFps != null) SettingsKey += $"|{LiveFps}";
 
             if (SettingsKey != ShownSettingsKey)
             {
                 ShownSettingsKey = SettingsKey;
 
-                Set(ref _Settings, Preset == PerformancePreset.Off ? "No limits" : PerformancePresets.Describe(Effective), SettingsChanged);
+                Set(ref _Settings, Preset == PerformancePreset.Off ? LiveFps == null ? "No limits" : $"Live {LiveFps} FPS limit only" : PerformancePresets.Describe(Effective) + (LiveFps == null ? "" : $" · live {LiveFps} FPS"), SettingsChanged);
                 Set(ref _SettingsTip, Preset == PerformancePreset.Off
                     ? "Performance Mode is off for this account. Once ticked it would use:\n" + string.Join("\n", PerformancePresets.Details(Effective))
                     : string.Join("\n", PerformancePresets.Details(Effective)), SettingsTipChanged);

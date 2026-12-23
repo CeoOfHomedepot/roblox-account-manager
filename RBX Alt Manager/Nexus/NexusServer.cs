@@ -387,6 +387,17 @@ namespace RBX_Alt_Manager.Nexus
             lock (Accounts) return Accounts.Exists(Each => Each.LinkedAccount == Owner && (Each.AutoRelaunch || Each.Shared || Each.LockedBy != null));
         }
 
+        /// <summary>
+        /// Whether this account's client still has to connect (again, after a teleport), and is launched again or closed when that takes too long.
+        /// Only when it started or its script last pinged after Since: it may have no script at all.
+        /// </summary>
+        internal static bool AwaitsClient(Account Owner, DateTime Started, DateTime Since)
+        {
+            if (!Running) return false;
+
+            lock (Accounts) return Accounts.Exists(Each => Each.LinkedAccount == Owner && !Each.IsOnline && (Started > Since || Each.LastPing > Since) && (Each.AutoRelaunch || Each.Launching || Each.AwaitingJoin != null));
+        }
+
         /// <summary>Puts accounts under Account Control. Returns how many were not already there.</summary>
         public static int AddAccounts(IEnumerable<Account> Added)
         {

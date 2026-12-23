@@ -290,6 +290,13 @@ namespace RBX_Alt_Manager.Classes
 
         #endregion
 
+        /// <summary>Asks a Roblox to close itself, so it leaves its server properly. It has to be running for that, see <see cref="FrameThrottle"/>.</summary>
+        public static void AskToClose(Process Target)
+        {
+            FrameThrottle.LetRun(Target.Id);
+            Target.CloseMainWindow();
+        }
+
         /// <summary><see cref="Open(string)"/> for each name in turn.</summary>
         public static IEnumerable<Process> Open(IEnumerable<string> Names)
         {

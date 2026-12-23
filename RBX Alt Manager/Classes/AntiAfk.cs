@@ -586,6 +586,8 @@ namespace RBX_Alt_Manager.Classes
         /// <param name="InFront">The window you were already looking at: it is pressed as it is, not hidden.</param>
         private static bool NudgeOne(IntPtr Window, bool InFront)
         {
+            FrameThrottle.LetRun(Window, 5); // it has to be running to take the focus and the key
+
             if (!IsWindow(Window) || IsHungAppWindow(Window) || !IsWindowVisible(Window)) return false;
 
             bool WasMinimized = IsIconic(Window);

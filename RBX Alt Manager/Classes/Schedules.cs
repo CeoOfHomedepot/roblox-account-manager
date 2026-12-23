@@ -398,7 +398,7 @@ namespace RBX_Alt_Manager.Classes
                     Owner.ClosedBySchedule = true;
                     ClientAlerts.ClosedByManager(Owner, "is being closed: its schedule has ended");
 
-                    try { Game.CloseMainWindow(); } catch (InvalidOperationException) { }
+                    try { RobloxClients.AskToClose(Game); } catch (InvalidOperationException) { }
                 }
 
                 if (Found.Count > 0) Thread.Sleep(1000);

@@ -391,6 +391,7 @@ namespace RBX_Alt_Manager
         public void Shutdown()
         {
             Program.Closed = true;
+            FrameThrottle.StopAll(); // first: no Roblox may be left paused
 
             ForgetRemoved();
             FlushAccounts();

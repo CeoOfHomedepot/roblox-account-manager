@@ -1,4 +1,5 @@
-﻿using System;
+﻿using RBX_Alt_Manager.Nexus;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -111,6 +112,7 @@ namespace RBX_Alt_Manager.Classes
             public IntPtr Window;
 
             public bool Restarting;
+            public string LiveFpsRefused; // why Windows would not let the live FPS limit pause it
             public string Status = "Detecting account...";
         }
 
@@ -157,11 +159,16 @@ namespace RBX_Alt_Manager.Classes
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
+        [DllImport("user32.dll")]
+        private static extern bool IsHungAppWindow(IntPtr Window);
+
         public static void Start()
         {
             if (Store != null) return;
 
             Store = PerformanceStore.Load();
+
+            FrameThrottle.RecoverLeftovers();
 
             AppDomain.CurrentDomain.ProcessExit += (s, e) => Shutdown(); // covers exits that skip the main window closing
 
@@ -226,6 +233,8 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Takes every limit off again. Called when the manager closes.</summary>
         public static void Shutdown()
         {
+            FrameThrottle.StopAll(); // before anything that waits: no Roblox may be left paused
+
             lock (Sync)
             {
                 if (Stopped) return;
@@ -414,7 +423,7 @@ namespace RBX_Alt_Manager.Classes
 
             try
             {
-                bool Wanted = UiOpen || Store.AnyEnabled || Store.MuteUsed || WindowNames.Enabled || WindowNames.AnyApplied; // AnyApplied: titles are put back after the setting is turned off
+                bool Wanted = UiOpen || Store.AnyEnabled || Store.AnyLiveFps || Store.MuteUsed || WindowNames.Enabled || WindowNames.AnyApplied; // AnyApplied: titles are put back after the setting is turned off
 
                 lock (Sync)
                 {
@@ -422,7 +431,7 @@ namespace RBX_Alt_Manager.Classes
 
                     if (!Wanted && !Instances.Values.Any(Running => Running.AppliedSignature != null || Running.Muted))
                     {
-                        foreach (Instance Running in Instances.Values) { Running.Limiter?.Dispose(); Running.Process?.Dispose(); WindowNames.Forget(Running.Window); }
+                        foreach (Instance Running in Instances.Values) { FrameThrottle.Remove(Running.Pid); Running.Limiter?.Dispose(); Running.Process?.Dispose(); WindowNames.Forget(Running.Window); }
 
                         Instances.Clear();
 
@@ -556,6 +565,7 @@ namespace RBX_Alt_Manager.Classes
 
         private static void Forget(Instance Gone)
         {
+            FrameThrottle.Remove(Gone.Pid);
             Gone.Limiter?.Dispose();
             Gone.Process?.Dispose();
 
@@ -686,7 +696,7 @@ namespace RBX_Alt_Manager.Classes
             // The mute is lifted with the other limits while the window is in use, and comes back once it is not.
             UpdateMute(Running, Wanted != null && Wanted.Mute && !PausedForFocus(Running, Wanted, Focused), Now);
 
-            if (Running.Account == null) return;
+            if (Running.Account == null) { FrameThrottle.Remove(Running.Pid); return; }
 
             Running.NeedsRestart = Running.LaunchSignature != null && Running.LaunchSignature != LaunchSignatureOf(Wanted);
 
@@ -696,6 +706,70 @@ namespace RBX_Alt_Manager.Classes
 
             if (Running.NeedsRestart && !Running.Restarting)
                 Running.Status += " · FPS cap or graphics changed: restart to apply";
+
+            LimitFps(Running, Now, Focused);
+        }
+
+        /// <summary>How long a new game runs at full speed before a live FPS limit starts, so it can load and join.</summary>
+        private const int LiveFpsDelaySeconds = 20;
+
+        /// <summary>The same for one Account Control waits for, at most, also after a teleport: loading at a few FPS, it would be taken for one that never joined and be launched again and again.</summary>
+        private const int LiveFpsControlledDelaySeconds = 180;
+
+        /// <summary>
+        /// Puts the account's live FPS limit on this instance, changes it or takes it off. It is separate from the FPS cap of a preset, which
+        /// Roblox only reads while starting: with both, the lower one decides, because a game can't be paused into running faster.
+        /// </summary>
+        private static void LimitFps(Instance Running, DateTime Now, IntPtr Focused)
+        {
+            int? Fps = Store.GetLiveFps(Running.Account.UserID, out bool WhileFocused);
+
+            // An account that was removed keeps its settings (an undo may put it back), but nobody could turn its limit off.
+            // Roblox's background process is never paused, not even while it plays: other launches talk to it.
+            if (Fps == null || !Running.GameClient || RobloxBackground.AdoptedAt(Running.Pid) != null || !AccountManager.IsListed(Running.Account)) { FrameThrottle.Remove(Running.Pid); return; }
+
+            double Wait = LiveFpsDelaySeconds - (Now - Running.StartTime).TotalSeconds;
+            bool Joining = NexusServer.AwaitsClient(Running.Account, Running.StartTime.ToLocalTime(), Now.ToLocalTime().AddSeconds(-LiveFpsControlledDelaySeconds));
+
+            if (Wait > 0 || Joining || Running.Window == IntPtr.Zero)
+            {
+                FrameThrottle.Remove(Running.Pid);
+                Running.Status += $" · live {Fps} FPS limit starts {(Wait > 0 ? $"in {Math.Ceiling(Wait):0}s" : Joining ? "once its script has connected" : "once the game has a window")}";
+
+                return;
+            }
+
+            // Windows takes its window for frozen: the pauses leave it too little time (a busy PC, a heavy game), so it gets to catch up
+            if (IsHungAppWindow(Running.Window)) FrameThrottle.LetRun(Running.Pid, 10);
+
+            int Own = OwnFps(Running);
+            bool InUse = !WhileFocused && Running.Window == Focused && !PerformanceLimiter.IsMinimized(Running.Window);
+            string Refused;
+
+            lock (Sync) // Restart takes the limit off on another thread: not put back on after that
+            {
+                if (Running.Restarting || !Instances.ContainsKey(Running.Pid)) return;
+
+                Refused = FrameThrottle.Set(Running.Pid, Running.StartTime, Running.Window, Fps.Value, Own, WhileFocused, InUse);
+            }
+
+            if (Refused != Running.LiveFpsRefused && Refused != null) Program.Logger.Warn($"No live FPS limit on Roblox {Running.Pid}: {Refused}");
+
+            Running.LiveFpsRefused = Refused;
+            Running.Status += Refused != null ? $" · no live FPS limit ({Refused})"
+                : InUse ? $" · live {Fps} FPS limit lifted while the window is in use"
+                : Fps >= Own ? $" · live {Fps} FPS limit not needed (it runs at {Own} FPS or less)"
+                : $" · live limit about {Fps} FPS";
+        }
+
+        /// <summary>What the instance runs at by itself: the FPS cap it was launched with, else Unlock FPS's, the player's own from Roblox's settings, or Roblox's usual 60.</summary>
+        private static int OwnFps(Instance Running)
+        {
+            if (int.TryParse(Running.LaunchSignature?.Split('|')[0], out int Launched) && Launched > 0) return Launched;
+
+            if (string.Equals(AccountManager.General.Get("UnlockFPS"), "true", StringComparison.OrdinalIgnoreCase) && int.TryParse(AccountManager.General.Get("MaxFPSValue"), out int Unlocked) && Unlocked > 0) return Unlocked;
+
+            return Store.NormalGraphics?.FramerateCap is int Chosen && Chosen > 0 ? Chosen : 60;
         }
 
         private static void Evaluate(Instance Running, DateTime Now, IntPtr Focused, PerformanceSettings Wanted)
@@ -956,6 +1030,8 @@ namespace RBX_Alt_Manager.Classes
             Owner.StartedOrClosedAt = DateTime.UtcNow; // brought back below: not a crash to rejoin after as well
             Running.Status = Status;
 
+            FrameThrottle.Remove(Running.Pid); // it has to be running to close itself properly
+
             int Pid = Running.Pid;
             DateTime Asked = DateTime.UtcNow;
 
@@ -965,7 +1041,7 @@ namespace RBX_Alt_Manager.Classes
                 {
                     using (Process Target = Process.GetProcessById(Pid))
                     {
-                        Target.CloseMainWindow(); // lets Roblox leave the server cleanly first
+                        RobloxClients.AskToClose(Target); // lets Roblox leave the server cleanly first
 
                         if (!Target.WaitForExit(3000) && RobloxBackground.CloseClient(Target)) // Roblox's background process only goes back to the tray
                             Target.WaitForExit(5000);

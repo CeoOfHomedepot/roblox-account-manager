@@ -267,6 +267,8 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Window == IntPtr.Zero) return;
 
+            FrameThrottle.LetRun(Window, 2); // some of what follows waits for it
+
             if (IsIconic(Window))
             {
                 // The restored rectangle is in workspace coordinates, which start at the main screen's work area.

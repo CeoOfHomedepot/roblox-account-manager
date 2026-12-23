@@ -127,6 +127,9 @@ namespace RBX_Alt_Manager.Classes
             }
             finally { System.Threading.Monitor.Exit(Reading); }
 
+            // Not in its first game yet, between two (a teleport) or losing one: loading at a few FPS could take so long that it looks like a lost connection
+            if ((HadGame || !Lost) && Seconds < 60) FrameThrottle.LetRun(RbxProcess.Id);
+
             if (Tell) ClientAlerts.LostGame(RbxProcess.Id);
 
             if (AccountManager.Watcher.Get<bool>("ExitIfNoConnection") && AccountManager.Watcher.Get<double>("NoConnectionTimeout") is double Timeout && Timeout > 0 &&
@@ -288,6 +291,8 @@ namespace RBX_Alt_Manager.Classes
             LogFileRetries += 1;
 
             if (!RobloxWatcher.EnsureHandle()) return;
+
+            FrameThrottle.LetRun(RbxProcess.Id, 7); // Handle can wait on a file that a paused Roblox was busy with
 
             ProcessStartInfo handle = new ProcessStartInfo(RobloxWatcher.HandlePath)
             {

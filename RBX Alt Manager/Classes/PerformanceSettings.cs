@@ -184,6 +184,10 @@ namespace RBX_Alt_Manager.Classes
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public PerformancePreset? Preset;
         /// <summary>The values behind the Custom preset. Null means "use the default settings".</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public PerformanceSettings Custom;
+        /// <summary>The live FPS limit (see FrameThrottle), or null for none. Apart from the presets, so it works with any of them and with Performance Mode off.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? LiveFps;
+        /// <summary>Keep the live FPS limit while the account's window is the one being used.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool LiveFpsWhileFocused;
     }
 
     /// <summary>
@@ -275,6 +279,8 @@ namespace RBX_Alt_Manager.Classes
 
                 Entry.Custom?.Sanitize();
 
+                if (Entry.LiveFps is int LiveFps) Entry.LiveFps = LiveFps < FrameThrottle.MinFps ? null : Math.Min(LiveFps, FrameThrottle.MaxFps); // a damaged number must not become the harshest limit
+
                 if (Entry.Preset != null && !Enum.IsDefined(typeof(PerformancePreset), Entry.Preset.Value)) Entry.Preset = null;
             }
 
@@ -362,6 +368,35 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
+        /// <summary>True while any account has a live FPS limit, so running instances are looked at even with Performance Mode off.</summary>
+        public bool AnyLiveFps { get { lock (this) return Accounts.Values.Any(Entry => Entry?.LiveFps != null); } }
+
+        /// <summary>The account's live FPS limit, or null for none.</summary>
+        public int? GetLiveFps(long UserID, out bool WhileFocused)
+        {
+            lock (this)
+            {
+                Accounts.TryGetValue(UserID, out AccountPerformance Entry);
+                WhileFocused = Entry?.LiveFpsWhileFocused == true;
+
+                return Entry?.LiveFps;
+            }
+        }
+
+        /// <summary>Pass null to take the limit off.</summary>
+        public void SetLiveFps(long UserID, int? Fps, bool WhileFocused)
+        {
+            lock (this)
+            {
+                AccountPerformance Entry = EntryFor(UserID);
+
+                Entry.LiveFps = Fps == null ? null : Math.Clamp(Fps.Value, FrameThrottle.MinFps, FrameThrottle.MaxFps);
+                Entry.LiveFpsWhileFocused = Fps != null && WhileFocused;
+
+                Tidy(UserID);
+            }
+        }
+
         public bool IsEnabled(long UserID) => GetPreset(UserID) != PerformancePreset.Off;
 
         public bool HasCustom(long UserID) { lock (this) return Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry?.Custom != null; }
@@ -426,7 +461,7 @@ namespace RBX_Alt_Manager.Classes
 
         private void Tidy(long UserID)
         {
-            if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && (Entry == null || (!Entry.Enabled && Entry.Custom == null && Entry.Preset == null)))
+            if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && (Entry == null || (!Entry.Enabled && Entry.Custom == null && Entry.Preset == null && Entry.LiveFps == null)))
                 Accounts.Remove(UserID);
         }
 
