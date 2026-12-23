@@ -115,6 +115,7 @@ namespace RBX_Alt_Manager.Nexus
 
             Shared.Load(); // before listening: a client that came in first would add to values that are not there yet, and take the place of the saved ones
             States.Load();
+            ForgetStatesOfRemoved();
             StartJobs();
 
             try
@@ -466,6 +467,8 @@ namespace RBX_Alt_Manager.Nexus
                 States.Load(); // Account Control may never have been started
                 States.RemoveWhere(account.OwnsState);
             }
+
+            StatsChanged();
 
             SaveAccounts();
             AccountsChanged?.Invoke();

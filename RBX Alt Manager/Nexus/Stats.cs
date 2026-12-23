@@ -15,7 +15,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             public string Text;     // as it is shown
             public double? Number;  // null: it is text
-            public float[] History; // one entry per NexusServer.StatTick, only for numbers; NaN where there is none
+            public double[] History; // one entry per NexusServer.StatTick, once it was a number; NaN where there is none
         }
 
         // Under NexusServer.StatLock. Null until the script sets one.
@@ -63,7 +63,10 @@ namespace RBX_Alt_Manager.Nexus
         private const int MaxStatsEach = 30, MaxStatName = 40, MaxStatText = 100;
 
         internal static readonly object StatLock = new object(); // nothing else is locked or sent while it is held
-        private static long StatTick, StatVersion, NextStatSample;
+        private static long StatTick = Environment.TickCount64 / (StatSampleSeconds * 1000), StatVersion;
+
+        /// <summary>An account connected, left or was removed: that changes the table and the sum as well.</summary>
+        internal static void StatsChanged() => System.Threading.Interlocked.Increment(ref StatVersion);
 
         /// <summary>Goes up when anything in <see cref="StatTable"/> may have changed.</summary>
         public static long StatsVersion => System.Threading.Interlocked.Read(ref StatVersion);
@@ -74,7 +77,7 @@ namespace RBX_Alt_Manager.Nexus
 
             lock (StatLock)
             {
-                foreach (JProperty Each in Given.Properties())
+                foreach (JProperty Each in Given.Properties().OrderBy(Each => Each.Value.Type != JTokenType.Null)) // those that go make room first
                 {
                     string Name = CleanText(Each.Name, MaxStatName);
 
@@ -102,12 +105,11 @@ namespace RBX_Alt_Manager.Nexus
                         Mine.Number = (double)Found; // also one too long for a long
                         Mine.Text = StatText(Mine.Number.Value);
 
-                        if (Mine.History == null) { Mine.History = new float[StatSamples]; Array.Fill(Mine.History, float.NaN); }
+                        if (Mine.History == null) { Mine.History = new double[StatSamples]; Array.Fill(Mine.History, double.NaN); }
                     }
                     else
                     {
-                        Mine.Number = null;
-                        Mine.History = null;
+                        Mine.Number = null; // its history stays: a number can be text for a moment ("nan", "loading")
                         Mine.Text = Found.Type == JTokenType.Boolean ? ((bool)Found ? "Yes" : "No") : CleanText((string)Found, MaxStatText);
                     }
                 }
@@ -115,37 +117,56 @@ namespace RBX_Alt_Manager.Nexus
                 if (Of.Stats?.Count == 0) Of.Stats = null;
             }
 
-            System.Threading.Interlocked.Increment(ref StatVersion);
+            StatsChanged();
 
             return Wrong;
         }
 
-        /// <summary>12,345.67, or 1.23E+20 when it is too long to read.</summary>
-        public static string StatText(double Number) => Math.Abs(Number) >= 1e15 ? Number.ToString("0.##E+0", CultureInfo.CurrentCulture) : Number.ToString("#,0.##", CultureInfo.CurrentCulture);
+        /// <summary>12,345.67, or 1.23E+20 when it is too long to read. Below 1 with four decimals, for a chance like 0.004.</summary>
+        public static string StatText(double Number) => Math.Abs(Number) switch
+        {
+            < 0.00005 => "0", // not -0
+            < 1 => Number.ToString("0.####", CultureInfo.CurrentCulture),
+            >= 1e15 => Number.ToString("0.##E+0", CultureInfo.CurrentCulture),
+            _ => Number.ToString("#,0.##", CultureInfo.CurrentCulture)
+        };
 
-        // Called every 2 seconds; every 30 it writes down what each number is now.
+        // Called every 2 seconds; every 30 it writes down what each number is now. Those it missed (the PC slept) stay empty.
         private static void SampleStats(ControlledAccount[] All)
         {
-            long Now = Environment.TickCount64;
-
-            if (Now < NextStatSample) return;
-
-            NextStatSample = Now + StatSampleSeconds * 1000;
+            long Tick = Environment.TickCount64 / (StatSampleSeconds * 1000);
 
             lock (StatLock)
             {
-                StatTick++;
+                if (Tick == StatTick) return;
+
+                long Missed = Math.Min(Tick - StatTick - 1, StatSamples - 1);
+
+                StatTick = Tick;
 
                 foreach (ControlledAccount Each in All)
                     if (Each.Stats != null)
                         foreach (ControlledAccount.Stat Mine in Each.Stats.Values)
-                            if (Mine.History != null) Mine.History[StatTick % StatSamples] = Each.IsOnline ? (float)Mine.Number.Value : float.NaN;
+                            if (Mine.History != null)
+                            {
+                                for (long i = 1; i <= Missed; i++) Mine.History[(Tick - i) % StatSamples] = double.NaN;
+
+                                Mine.History[Tick % StatSamples] = Each.IsOnline ? Mine.Number ?? double.NaN : double.NaN;
+                            }
             }
 
-            System.Threading.Interlocked.Increment(ref StatVersion);
+            StatsChanged();
         }
 
-        public static StatTable StatsNow()
+        /// <summary>The first few figures one account shows, as "Name text".</summary>
+        internal static string[] StatsOf(ControlledAccount Of, int Most)
+        {
+            lock (StatLock) return Of.Stats == null ? Array.Empty<string>() : Of.Stats.Take(Most).Select(Pair => $"{Pair.Key} {Pair.Value.Text}").ToArray();
+        }
+
+        /// <param name="Columns">Of how many names the rows hold a cell. Every account may have names of its own, so all of them would be far too many.</param>
+        /// <param name="Before">The names that were shown until now: those that are still there keep their place, in front of new ones.</param>
+        public static StatTable StatsNow(int Columns, List<string> Before)
         {
             StatTable Table = new StatTable();
             ControlledAccount[] All = Everyone();
@@ -162,9 +183,18 @@ namespace RBX_Alt_Manager.Nexus
                             if (Pair.Value.Number != null) Table.Numbers.Add(Pair.Key);
                         }
 
+                if (Before?.Count > 0)
+                {
+                    List<string> Kept = Before.Where(Known.Remove).ToList(); // what is left in Known is new
+
+                    Table.Names = Kept.Concat(Table.Names.Where(Known.Contains)).ToList();
+                }
+
+                string[] Shown = Table.Names.Take(Columns).ToArray();
+
                 foreach (ControlledAccount Each in All)
                     if (Each.Stats != null)
-                        Table.Rows.Add(new StatTable.Row { Account = Each, Cells = Table.Names.Select(Name => Each.Stats.TryGetValue(Name, out ControlledAccount.Stat Mine) ? Mine.Text : null).ToArray() });
+                        Table.Rows.Add(new StatTable.Row { Account = Each, Cells = Shown.Select(Name => Each.Stats.TryGetValue(Name, out ControlledAccount.Stat Mine) ? Mine.Text : null).ToArray() });
             }
 
             return Table;
@@ -174,12 +204,12 @@ namespace RBX_Alt_Manager.Nexus
         /// A number over the last hour, oldest first, one point every <see cref="StatSampleSeconds"/>, and what it is now (NaN: no
         /// account has it). Of one account, or with null of all together; an account that is not connected does not count then.
         /// </summary>
-        public static float[] StatHistory(ControlledAccount Of, string Name, out double Now)
+        public static double[] StatHistory(ControlledAccount Of, string Name, out double Now)
         {
             ControlledAccount[] All = Of != null ? new[] { Of } : Everyone();
-            float[] Points = new float[StatSamples];
+            double[] Points = new double[StatSamples];
 
-            Array.Fill(Points, float.NaN);
+            Array.Fill(Points, double.NaN);
             Now = double.NaN;
 
             lock (StatLock)
@@ -189,12 +219,12 @@ namespace RBX_Alt_Manager.Nexus
 
                     for (int i = 0; i < StatSamples; i++)
                     {
-                        float At = Mine.History[(StatTick + 1 + i) % StatSamples];
+                        double At = Mine.History[(StatTick + 1 + i) % StatSamples];
 
-                        if (!float.IsNaN(At)) Points[i] = float.IsNaN(Points[i]) ? At : Points[i] + At;
+                        if (!double.IsNaN(At)) Points[i] = double.IsNaN(Points[i]) ? At : Points[i] + At;
                     }
 
-                    if (Of != null || Each.IsOnline) Now = double.IsNaN(Now) ? Mine.Number.Value : Now + Mine.Number.Value;
+                    if (Mine.Number is double Number && (Of != null || Each.IsOnline)) Now = double.IsNaN(Now) ? Number : Now + Number;
                 }
 
             return Points;
@@ -208,7 +238,7 @@ namespace RBX_Alt_Manager.Nexus
             lock (StatLock)
                 foreach (ControlledAccount Each in All) Each.Stats = null;
 
-            System.Threading.Interlocked.Increment(ref StatVersion);
+            StatsChanged();
         }
     }
 }

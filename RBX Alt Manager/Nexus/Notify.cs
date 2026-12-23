@@ -13,6 +13,7 @@ namespace RBX_Alt_Manager.Nexus
     public partial class ControlledAccount
     {
         private const int MaxNotifyText = 500;
+        private const string PicturesWaiting = "Too many pictures are already waiting to be sent to Discord.";
 
         private bool HandleNotify(string Name, Func<string, string> Value, NexusConnection From, Action<bool, string, Dictionary<string, object>> Reply)
         {
@@ -29,7 +30,9 @@ namespace RBX_Alt_Manager.Nexus
 
             NexusServer.LogMessage($"{Username}: {Text}");
 
-            if (Value("Screenshot") != "true" || LinkedAccount == null || !ClientAlerts.Ready) { TellUser(Text, null, null, Reply); return true; }
+            if (Value("Screenshot") != "true") { TellUser(Text, null, null, Reply); return true; }
+            if (LinkedAccount == null) { TellUser(Text, null, $"{Username} is not in the account list.", Reply); return true; }
+            if (!ClientAlerts.Ready) { TellUser(Text, null, "A screenshot only goes to Discord, and Discord alerts are not set up.", Reply); return true; }
 
             // The same limit as Nexus:Screenshot: one at a time for each account
             if (Interlocked.Exchange(ref TakingPicture, 1) == 1) { TellUser(Text, null, "A screenshot of this account is already being taken.", Reply); return true; }
@@ -38,13 +41,16 @@ namespace RBX_Alt_Manager.Nexus
             {
                 byte[] Picture = null;
                 string Problem;
+                bool Full = false; // asked when it is this picture's turn: taking one that is then thrown away can mean opening a minimized window
 
-                try { Picture = Capture(LinkedAccount, WindowCapture.DefaultMaxSize, false, WindowCapture.DefaultQuality, () => From?.IsClosed != true, out Problem)?.Data; }
+                try { Picture = Capture(LinkedAccount, WindowCapture.DefaultMaxSize, false, WindowCapture.DefaultQuality, () => !(Full = ClientAlerts.PicturesFull) && From?.IsClosed != true, out Problem)?.Data; }
                 catch (Exception x)
                 {
                     Program.Logger.Error($"Account Control: the screenshot of {Username} for a notification failed: {x}");
                     Problem = "Account Control could not take the screenshot.";
                 }
+
+                if (Full) Problem = PicturesWaiting;
 
                 Volatile.Write(ref TakingPicture, 0);
 
@@ -58,6 +64,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             Account Owner = LinkedAccount;
             string Unlisted = ShownName;
+            bool Taken = Picture != null;
 
             // The text often holds the account's name: hidden there as well
             bool Discord = ClientAlerts.FromScript(Owner, Unlisted, HiddenNames.Hide(Text), ref Picture);
@@ -65,9 +72,10 @@ namespace RBX_Alt_Manager.Nexus
 
             Dictionary<string, object> Sent = new Dictionary<string, object> { ["Discord"] = Discord, ["Windows"] = Windows, ["Screenshot"] = Discord && Picture != null };
 
+            if (Taken && !(Discord && Picture != null)) NoPicture = "Too much is waiting to be sent to Discord.";
             if (NoPicture != null) Sent["ScreenshotError"] = NoPicture;
 
-            Reply(Discord || Windows, Discord || Windows ? null : "It is only in the Output tab: Discord alerts are not set up or too many are waiting, and Windows notifications are off or the account manager is in front.", Sent);
+            Reply(Discord || Windows, Discord || Windows ? null : $"It is only in the Output tab: {(ClientAlerts.Ready ? "too much is waiting to be sent to Discord" : "Discord alerts are not set up")}, and Windows notifications are off or the account manager is in front.", Sent);
         }
 
         /// <summary>The text as a Windows notification may show it, which never names an account on the Hidden tab. Interface thread only.</summary>

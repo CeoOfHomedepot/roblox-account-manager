@@ -18,7 +18,7 @@ namespace RBX_Alt_Manager.UI
 
         private static DependencyProperty Register(string Name) => DependencyProperty.Register(Name, typeof(Brush), typeof(StatGraph), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
-        private float[] Points = Array.Empty<float>();
+        private double[] Points = Array.Empty<double>();
         private double Now = double.NaN;
         private double? Pointed;
 
@@ -36,13 +36,16 @@ namespace RBX_Alt_Manager.UI
 
         private Brush Of(DependencyProperty Which) => (Brush)GetValue(Which);
 
-        public void Show(float[] Points, double Now)
+        public void Show(double[] Points, double Now)
         {
             this.Points = Points;
             this.Now = Now;
 
             InvalidateVisual();
         }
+
+        // The very largest numbers there are cannot be calculated with
+        private static double Drawable(double Value) => Math.Clamp(Value, -1e300, 1e300);
 
         protected override void OnRender(DrawingContext Drawing)
         {
@@ -55,9 +58,9 @@ namespace RBX_Alt_Manager.UI
             // The samples, and last of all what it is now
             List<(double Ago, double Value)> Known = new List<(double, double)>();
 
-            for (int i = 0; i < Points.Length; i++) Known.Add(((Points.Length - i) * NexusServer.StatSampleSeconds, Points[i]));
+            for (int i = 0; i < Points.Length; i++) Known.Add(((Points.Length - i) * NexusServer.StatSampleSeconds, Drawable(Points[i])));
 
-            Known.Add((0, Now));
+            Known.Add((0, Drawable(Now)));
 
             List<double> Values = Known.Where(Each => double.IsFinite(Each.Value)).Select(Each => Each.Value).ToList();
 
@@ -76,7 +79,7 @@ namespace RBX_Alt_Manager.UI
                 double At = Math.Round(Y(Low + Step * i)) + 0.5;
 
                 Drawing.DrawLine(Thin, new Point(Left, At), new Point(Left + Wide, At));
-                Write(Drawing, Short(Low + Step * i), Left - 8, At - 8, 1);
+                Write(Drawing, Short(Low + Step * i, Step), Left - 8, At - 8, 1);
             }
 
             Write(Drawing, "1 hour ago", Left, Top + High + 4, 0);
@@ -127,7 +130,7 @@ namespace RBX_Alt_Manager.UI
         {
             double Range = Most - Least;
 
-            if (Range <= Math.Abs(Most) * 1e-6) { Range = Math.Max(Math.Abs(Most) * 0.1, 1); Least -= Range / 2; Most += Range / 2; }
+            if (Range <= Math.Max(Math.Abs(Most) * 1e-6, 1e-300)) { Range = Math.Max(Math.Abs(Most) * 0.1, 1); Least -= Range / 2; Most += Range / 2; }
 
             for (double Size = Math.Pow(10, Math.Floor(Math.Log10(Range / 4))); ; Size *= 10)
                 foreach (double Step in new[] { Size, Size * 2, Size * 2.5, Size * 5 })
@@ -138,15 +141,16 @@ namespace RBX_Alt_Manager.UI
                 }
         }
 
-        /// <summary>1.2K, 3.4M: a scale has little room.</summary>
-        internal static string Short(double Value)
+        /// <summary>1.2K, 3.4M: a scale has little room. With as many decimals as it takes to tell one step from the next.</summary>
+        internal static string Short(double Value, double Step)
         {
             double Size = Math.Abs(Value);
+            string Decimals(double Of) => "0." + new string('#', (int)Math.Clamp(1 - Math.Floor(Math.Log10(Step / Of)), 2, 8));
 
             foreach ((double From, string Letter) in new[] { (1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K") })
-                if (Size >= From) return Size >= From * 1e5 ? Value.ToString("0.#E+0", CultureInfo.CurrentCulture) : (Value / From).ToString("0.##", CultureInfo.CurrentCulture) + Letter;
+                if (Size >= From) return Size >= From * 1e5 ? Value.ToString("0.#E+0", CultureInfo.CurrentCulture) : (Value / From).ToString(Decimals(From), CultureInfo.CurrentCulture) + Letter;
 
-            return Value.ToString("0.##", CultureInfo.CurrentCulture);
+            return Value.ToString(Decimals(1), CultureInfo.CurrentCulture);
         }
 
         private FormattedText Format(string Text) => new FormattedText(Text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, Of(InkProperty) ?? Brushes.Gray, VisualTreeHelper.GetDpi(this).PixelsPerDip);

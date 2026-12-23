@@ -49,9 +49,10 @@ function Close-TestDialogs([int]$Id) {
     }
 }
 
-function Start-TestApp([string]$Launch) {
+function Start-TestApp([string]$Launch, [string]$Tab) {
     if ($Launch) { $env:RAM_TEST_FAKE_LAUNCH = $Launch } else { Remove-Item Env:RAM_TEST_FAKE_LAUNCH -ErrorAction SilentlyContinue }
-    $Process = Start-Process -FilePath $Exe -WorkingDirectory $App -PassThru
+    $Show = if ($Tab) { @{ ArgumentList = "-page Control -tab `"$Tab`"" } } else { @{} }
+    $Process = Start-Process -FilePath $Exe -WorkingDirectory $App -PassThru @Show
     Remove-Item Env:RAM_TEST_FAKE_LAUNCH -ErrorAction SilentlyContinue
     foreach ($Try in 1..40) {
         Start-Sleep -Milliseconds 700
@@ -80,12 +81,14 @@ $Failed = @()
 $Tests = @(Get-ChildItem $Here -Filter "test_*.py") + @(Get-ChildItem (Join-Path $Here "lua") -Filter "test_*.lua") | Where-Object { $_.Name -like "*$Only*" } | Sort-Object Name
 
 foreach ($Test in $Tests) {
-    # The first lines of a test say what it needs:  # seed: team JoinTimeoutSeconds=6   # launch: 1   # phases: 2   # script: some.lua
+    # The first lines of a test say what it needs:  # seed: team JoinTimeoutSeconds=6   # launch: 1   # phases: 2   # page: Stats   # script: some.lua
     $Head = Get-Content $Test.FullName -TotalCount 12
     if ($Test.Extension -eq ".lua") { $Head = $Head -replace '^-- ', '# ' }
     $Seed = (($Head | Select-String '^# seed:\s*(.+)$').Matches.Groups[1].Value).Trim() -split '\s+'
     $LaunchLine = $Head | Select-String '^# launch:\s*(\S+)'
     $Launch = if ($LaunchLine) { $LaunchLine.Matches.Groups[1].Value } else { "" }
+    $TabLine = $Head | Select-String '^# page:\s*(.+)$' # opens Account Control on that tab
+    $Tab = if ($TabLine) { $TabLine.Matches.Groups[1].Value.Trim() } else { "" }
     $PhaseLine = $Head | Select-String '^# phases:\s*(\d+)'
     $Phases = if ($PhaseLine) { [int]$PhaseLine.Matches.Groups[1].Value } else { 1 }
     $ScriptLine = $Head | Select-String '^# script:\s*(\S+)'
@@ -108,7 +111,7 @@ foreach ($Test in $Tests) {
 
     foreach ($Phase in 1..$Phases) {
         # A phase after the first starts the app again on the same data: that is how the restart tests restart it
-        $Process = Start-TestApp $Launch
+        $Process = Start-TestApp $Launch $Tab
         try {
             $env:RAM_TEST_PHASE = "$Phase"
             if ($Test.Extension -eq ".lua") {

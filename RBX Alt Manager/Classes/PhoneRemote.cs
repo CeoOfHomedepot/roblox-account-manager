@@ -126,9 +126,6 @@ namespace RBX_Alt_Manager.Classes
 
             using (Utf8JsonWriter Json = new Utf8JsonWriter(Into))
             {
-                StatTable Stats = NexusServer.StatsNow();
-                Dictionary<ControlledAccount, string[]> Shown = Stats.Rows.ToDictionary(Each => Each.Account, Each => Each.Cells);
-
                 Json.WriteStartObject();
                 Json.WriteBoolean("on"u8, NexusServer.Running);
                 Json.WriteStartArray("i"u8);
@@ -142,9 +139,7 @@ namespace RBX_Alt_Manager.Classes
                     if (Each.IsOnline && Each.Ready) Notes.Add("Ready");
                     if (Each.LockedBy is string Owner) Notes.Add("Used by " + HiddenNames.Hide(Owner));
 
-                    if (Shown.TryGetValue(Each, out string[] Cells))
-                        for (int i = 0; i < Cells.Length && Notes.Count < 6; i++)
-                            if (Cells[i] != null) Notes.Add(Short(HiddenNames.Hide($"{Stats.Names[i]} {Cells[i]}"), 40));
+                    foreach (string Figure in NexusServer.StatsOf(Each, 4)) Notes.Add(Short(HiddenNames.Hide(Figure), 40));
 
                     Json.WriteStartArray();
                     WriteId(Json, AccountId(Each.LinkedAccount));

@@ -40,7 +40,7 @@ internal static class Program
         Lua.Globals["_send"] = (Action<int, string>)((Id, Text) =>
         {
             try { Sockets[Id].SendAsync(Encoding.UTF8.GetBytes(Text), WebSocketMessageType.Text, true, CancellationToken.None).GetAwaiter().GetResult(); }
-            catch (Exception x) when (x is WebSocketException || x is ObjectDisposedException || x is InvalidOperationException || x is OperationCanceledException) { throw new ScriptRuntimeException(x.Message); } // one that Lua's pcall can catch
+            catch (Exception x) { throw new ScriptRuntimeException(x.Message); } // a closed socket is an error the script can catch, as in Roblox
         });
         Lua.Globals["_close"] = (Action<int>)(Id => Sockets[Id].Abort());
         Lua.Globals["_next"] = (Func<double, DynValue>)(Seconds =>

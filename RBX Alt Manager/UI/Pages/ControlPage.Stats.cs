@@ -1,7 +1,9 @@
+using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.Nexus;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,17 +14,25 @@ namespace RBX_Alt_Manager.UI
     // The Stats tab: what scripts show with Nexus:SetStat, a row for each account, and one number of it over the last hour.
     public partial class ControlPage
     {
-        private const int MaxStatColumns = 20;
+        private const double StatWidth = 100;
+        private const int MaxStatColumns = 30; // as many as one account can show
 
         private readonly ObservableCollection<StatRow> StatRows = new ObservableCollection<StatRow>();
-        private List<string> StatColumns = new List<string>(), StatChoices = new List<string>();
+        private List<string> StatNames = new List<string>(), StatColumns = new List<string>(), StatChoices = new List<string>();
+        private readonly Dictionary<string, double> StatWidths = new Dictionary<string, double>(); // of the columns the user made wider or narrower
+        private string WantedStat; // what the user picked for the graph, also while no account has it
         private long ShownStats = -1;
         private bool FillingStats;
 
-        public sealed class StatRow
+        // Changed in place while its figures do, so it stays selected and keeps the keyboard
+        public sealed class StatRow : INotifyPropertyChanged
         {
+            private string[] _Cells;
+
+            public event PropertyChangedEventHandler PropertyChanged;
+
             public ControlledAccount Account { get; init; }
-            public string[] Cells { get; init; }
+            public string[] Cells { get => _Cells; set { _Cells = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Cells))); } }
         }
 
         // Every second while the tab is open. Does nothing while no figure changed.
@@ -34,19 +44,33 @@ namespace RBX_Alt_Manager.UI
 
             ShownStats = Version;
 
-            StatTable Table = NexusServer.StatsNow();
-            List<string> Names = Table.Names.Take(MaxStatColumns).ToList(), Numbers = Table.Names.Where(Table.Numbers.Contains).ToList();
+            StatTable Table = NexusServer.StatsNow(MaxStatColumns, StatNames);
+
+            StatNames = Table.Names;
+
+            List<string> Names = StatNames.Take(MaxStatColumns).ToList(), Numbers = StatNames.Where(Table.Numbers.Contains).ToList();
 
             if (!Names.SequenceEqual(StatColumns))
             {
-                StatColumns = Names;
+                GridViewColumnCollection Columns = ((GridView)StatsView.View).Columns; // the first is the account
 
-                GridView View = (GridView)StatsView.View;
+                for (int i = 0; i < StatColumns.Count; i++)
+                    if (Columns[i + 1].Width != StatWidth) StatWidths[StatColumns[i]] = Columns[i + 1].Width;
+                    else StatWidths.Remove(StatColumns[i]);
 
-                while (View.Columns.Count > 1) View.Columns.RemoveAt(1);
+                while (Columns.Count > Names.Count + 1) Columns.RemoveAt(Columns.Count - 1);
 
                 for (int i = 0; i < Names.Count; i++)
-                    View.Columns.Add(new GridViewColumn { Header = new TextBlock { Text = Names[i] }, Width = 100, CellTemplate = StatCell(i) });
+                {
+                    if (i < StatColumns.Count && Names[i] == StatColumns[i]) continue;
+
+                    if (i + 1 == Columns.Count) Columns.Add(new GridViewColumn { CellTemplate = StatCell(i) });
+
+                    Columns[i + 1].Header = StatHeader(Names[i]);
+                    Columns[i + 1].Width = StatWidths.TryGetValue(Names[i], out double Width) ? Width : StatWidth;
+                }
+
+                StatColumns = Names;
             }
 
             FillingStats = true;
@@ -58,7 +82,8 @@ namespace RBX_Alt_Manager.UI
                 StatRow Fresh = new StatRow { Account = Table.Rows[i].Account, Cells = Table.Rows[i].Cells };
 
                 if (i >= StatRows.Count) StatRows.Add(Fresh);
-                else if (StatRows[i].Account != Fresh.Account || !StatRows[i].Cells.SequenceEqual(Fresh.Cells)) StatRows[i] = Fresh;
+                else if (StatRows[i].Account != Fresh.Account) StatRows[i] = Fresh;
+                else if (!StatRows[i].Cells.SequenceEqual(Fresh.Cells)) StatRows[i].Cells = Fresh.Cells;
             }
 
             while (StatRows.Count > Table.Rows.Count) StatRows.RemoveAt(StatRows.Count - 1);
@@ -67,7 +92,7 @@ namespace RBX_Alt_Manager.UI
 
             if (!Numbers.SequenceEqual(StatChoices))
             {
-                string Chosen = StatChoice.SelectedItem as string;
+                string Chosen = WantedStat != null && Numbers.Contains(WantedStat) ? WantedStat : StatChoice.SelectedItem as string;
 
                 StatChoices = Numbers;
                 StatChoice.ItemsSource = Numbers;
@@ -82,6 +107,22 @@ namespace RBX_Alt_Manager.UI
             DrawStat();
         }
 
+        // Usernames were hidden or shown again: they can be in the name of a figure too
+        private void RefreshStatNames()
+        {
+            for (int i = 0; i < StatColumns.Count; i++) ((GridView)StatsView.View).Columns[i + 1].Header = StatHeader(StatColumns[i]);
+
+            FillingStats = true;
+            object Chosen = StatChoice.SelectedItem;
+
+            StatChoice.SelectedItem = null; // or it would keep showing the name as it was
+            StatChoice.Items.Refresh();
+            StatChoice.SelectedItem = Chosen;
+            FillingStats = false;
+        }
+
+        private static TextBlock StatHeader(string Name) => new TextBlock { Text = HiddenNames.Hide(Name), ClipToBounds = true };
+
         private static DataTemplate StatCell(int Index)
         {
             FrameworkElementFactory Text = new FrameworkElementFactory(typeof(TextBlock));
@@ -90,6 +131,7 @@ namespace RBX_Alt_Manager.UI
             Text.SetBinding(TextBlock.TextProperty, Cell);
             Text.SetBinding(ToolTipProperty, Cell);
             Text.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+            Text.SetValue(ClipToBoundsProperty, true); // letters with piles of marks on them would be drawn over the other rows
 
             return new DataTemplate { VisualTree = Text };
         }
@@ -100,11 +142,11 @@ namespace RBX_Alt_Manager.UI
             if (!(StatChoice.SelectedItem is string Name)) return;
 
             ControlledAccount Of = (StatsView.SelectedItem as StatRow)?.Account;
-            float[] Points = NexusServer.StatHistory(Of, Name, out double Now);
+            double[] Points = NexusServer.StatHistory(Of, Name, out double Now);
 
             Graph.Show(Points, Now);
 
-            int First = Array.FindIndex(Points, Each => !float.IsNaN(Each));
+            int First = Array.FindIndex(Points, Each => !double.IsNaN(Each));
             string Change = "";
 
             if (First >= 0 && !double.IsNaN(Now))
@@ -112,14 +154,21 @@ namespace RBX_Alt_Manager.UI
                 double More = Now - Points[First];
                 int Minutes = (Points.Length - First) * NexusServer.StatSampleSeconds / 60;
 
-                if (Minutes > 0) Change = $"  ·  {(More < 0 ? "" : "+")}{NexusServer.StatText(More)} in {Minutes} min";
+                if (Minutes > 0 && double.IsFinite(More)) Change = $"  ·  {(More < 0 ? "" : "+")}{NexusServer.StatText(More)} in {Minutes} min";
             }
 
             GraphTitle.Text = Of?.ShownName ?? "All connected accounts together";
-            GraphNow.Text = double.IsNaN(Now) ? "Nobody has it right now" : NexusServer.StatText(Now) + Change;
+            GraphNow.Text = double.IsNaN(Now) ? (Of != null ? "It does not have this right now" : "Nobody has it right now") : NexusServer.StatText(Now) + Change;
         }
 
-        private void StatChoice_Changed(object sender, SelectionChangedEventArgs e) { if (!FillingStats) DrawStat(); }
+        private void StatChoice_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (FillingStats) return;
+
+            WantedStat = StatChoice.SelectedItem as string;
+
+            DrawStat();
+        }
 
         private void StatsView_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (!FillingStats) DrawStat(); }
 

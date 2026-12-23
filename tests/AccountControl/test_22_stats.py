@@ -20,6 +20,8 @@ async def main():
     check("at most 30", r["Ok"] is False and "at most 30" in r["Error"], r)
     r = await stats({f"s{i}": None for i in range(60)})
     check("taking them away makes room", r["Ok"] and (await stats({f"t{i}": i for i in range(25)}))["Ok"], r)
+    r = await stats({**{f"n{i}": i for i in range(25)}, **{f"t{i}": None for i in range(25)}})
+    check("also when new ones come in the same message, before those that go", r["Ok"], r)
     check("a huge number does not break anything", (await stats('{"Gold": 123456789012345678901234567890}'))["Ok"])
 
 

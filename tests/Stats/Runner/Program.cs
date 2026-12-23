@@ -1,0 +1,390 @@
+using log4net;
+using log4net.Appender;
+using log4net.Config;
+using log4net.Layout;
+using Newtonsoft.Json;
+using RBX_Alt_Manager;
+using RBX_Alt_Manager.Classes;
+using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.UI;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+/// <summary>Checks for the Stats tab. See run-tests.ps1.</summary>
+internal static class Runner
+{
+    private const BindingFlags Any = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
+
+    private static int Passed, Failed;
+    private static string Pictures;
+
+    [STAThread]
+    private static int Main(string[] Args)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+        string AppDir = Path.GetFullPath(Args[0]);
+
+        HttpClient.DefaultProxy = new WebProxy("http://127.0.0.1:9") { BypassProxyOnLocal = false };
+
+        AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
+        {
+            string File = Path.Combine(AppDir, new AssemblyName(e.Name).Name + ".dll");
+            return System.IO.File.Exists(File) ? Assembly.LoadFrom(File) : null;
+        };
+
+        if (Args.Length > 1) Directory.CreateDirectory(Pictures = Path.GetFullPath(Args[1]));
+
+        return Run();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int Run()
+    {
+        string Work = Path.Combine(Path.GetTempPath(), "RAMStatsTest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Work);
+        Environment.CurrentDirectory = Work;
+        Environment.SetEnvironmentVariable("RAM_TEST_FAKE_LAUNCH", "1");
+        File.WriteAllText("RAMSettings.ini", "[General]\r\nShowPresence=false\r\nDisableImages=true\r\nCacheWarning=false\r\n");
+
+        log4net.Repository.ILoggerRepository Repository = LogManager.GetRepository(typeof(AccountManager).Assembly);
+        FileAppender LogFile = new FileAppender { File = Path.Combine(Work, "log.txt"), Layout = new PatternLayout("%level %message%newline"), LockingModel = new FileAppender.MinimalLock() };
+        LogFile.ActivateOptions();
+        BasicConfigurator.Configure(Repository, LogFile);
+
+        try
+        {
+            Scales();
+
+            if (Failed == 0) // the page would hang on the same numbers
+            {
+                AccountManager.LoadSettings();
+                typeof(AccountManager).GetProperty("Instance").SetValue(null, Activator.CreateInstance(typeof(AccountManager), true));
+
+                Application Ours = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly; // as the app does
+                AppTheme.Apply(Ours);
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+                Ours.DispatcherUnhandledException += (s, e) => { Check("the page threw " + e.Exception, false); e.Handled = true; };
+
+                Page();
+
+                string Errors = string.Join("\n", File.ReadAllLines("log.txt").Where(Line => Line.StartsWith("ERROR")));
+                Check("nothing was logged as an error: " + Errors, Errors.Length == 0);
+            }
+        }
+        finally
+        {
+            Repository.Shutdown();
+            Environment.CurrentDirectory = Path.GetTempPath();
+            try { Directory.Delete(Work, true); } catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Console.WriteLine($"Left behind: {Work} ({x.Message})"); }
+        }
+
+        Console.WriteLine($"{Passed} passed, {Failed} failed");
+        return Failed == 0 ? 0 : 1;
+    }
+
+    private static void Check(string What, bool Ok)
+    {
+        if (Ok) Passed++;
+        else { Failed++; Console.WriteLine("FAILED: " + What); }
+    }
+
+    private static void Pump(int Ms)
+    {
+        Stopwatch Time = Stopwatch.StartNew();
+
+        do
+        {
+            DispatcherFrame Frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => Frame.Continue = false);
+            Dispatcher.PushFrame(Frame);
+            Thread.Sleep(5);
+        }
+        while (Time.ElapsedMilliseconds < Ms);
+    }
+
+    // The graph's scale: ends for whatever may be drawn, and holds it
+    private static void Scales()
+    {
+        MethodInfo Scale = typeof(StatGraph).GetMethod("Scale", Any), CanDraw = typeof(StatGraph).GetMethod("CanDraw", Any);
+        List<double> Odd = new List<double> { 0, 1, 0.1, 5e-324, 1e-323, 3e-322, 2.2e-308, 1e-300, 1e-45, 1e-9, 16777217, 1e15, 3.4e38, 9.9e299, 1e300, 1e307, 1.6e308, double.MaxValue, double.PositiveInfinity, double.NaN };
+        Random Dice = new Random(6);
+
+        for (int i = 0; i < 60; i++) Odd.Add(BitConverter.Int64BitsToDouble(Dice.NextInt64()));
+
+        Odd.AddRange(Odd.ToArray().Select(Each => -Each));
+
+        double[] All = Odd.Where(Each => CanDraw == null ? Math.Abs(Each) <= 1e300 : (bool)CanDraw.Invoke(null, new object[] { Each })).ToArray();
+        string At = "", Wrong = null;
+
+        Thread Work = new Thread(() =>
+        {
+            foreach (double Least in All)
+                foreach (double Most in All)
+                {
+                    if (Most < Least) continue;
+
+                    At = $"{Least:R} to {Most:R}";
+
+                    (double Low, double Step) = ((double, double))Scale.Invoke(null, new object[] { Least, Most });
+
+                    if (!double.IsFinite(Low) || !double.IsFinite(Low + Step * 4) || !(Step > 0) || Low > Least + Step * 1e-6 || Low + Step * 4 < Most - Step * 1e-6) Wrong ??= $"{At} gives {Low:R} and {Step:R}";
+                }
+        }) { IsBackground = true };
+
+        Work.Start();
+        bool Ended = Work.Join(10000);
+        Check("the scale never ends for " + At, Ended);
+        Check("a wrong scale: " + Wrong, Wrong == null);
+    }
+
+    private static ControlledAccount Add(string Name, long Id)
+    {
+        Account Made = new Account { Username = Name, UserID = Id };
+
+        lock (AccountManager.AccountsList) AccountManager.AccountsList.Add(Made);
+
+        ControlledAccount Under = new ControlledAccount(Made) { Status = AccountStatus.Online };
+
+        lock (NexusServer.Accounts) NexusServer.Accounts.Add(Under);
+
+        return Under;
+    }
+
+    // As it comes in from a client
+    private static void Send(ControlledAccount From, string Json)
+    {
+        TextWriter Out = Console.Out;
+
+        Console.SetOut(TextWriter.Null); // a Debug build writes down every message
+        From.HandleMessage(JsonConvert.SerializeObject(new { Name = "Stats", Payload = new { Stats = Json } }));
+        Console.SetOut(Out);
+    }
+
+    private static void Send(ControlledAccount From, string Name, object Value) => Send(From, JsonConvert.SerializeObject(new Dictionary<string, object> { [Name] = Value }));
+
+    private static void Sample()
+    {
+        typeof(NexusServer).GetField("StatTick", Any).SetValue(null, Environment.TickCount64 / 30000 - 1);
+        typeof(NexusServer).GetMethod("SampleStats", Any).Invoke(null, new object[] { NexusServer.Accounts.ToArray() });
+    }
+
+    private static IEnumerable<DependencyObject> Under(DependencyObject Of)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(Of); i++)
+        {
+            DependencyObject Child = VisualTreeHelper.GetChild(Of, i);
+
+            yield return Child;
+            foreach (DependencyObject Deeper in Under(Child)) yield return Deeper;
+        }
+    }
+
+    private static void Page()
+    {
+        AccountManager.AccountsList = new List<Account>();
+        NexusServer.EnsureLoaded();
+
+        ControlledAccount First = Add("SecretName77", 1), Second = Add("OtherPerson88", 2);
+
+        typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager.Classes.HiddenNames").GetMethod("ListChanged", Any).Invoke(null, null);
+
+        ControlPage Shown = new ControlPage();
+        TabControl Tabs = (TabControl)Shown.FindName("Tabs");
+        ListView List = (ListView)Shown.FindName("StatsView");
+        ComboBox Choice = (ComboBox)Shown.FindName("StatChoice");
+        TextBlock Now = (TextBlock)Shown.FindName("GraphNow");
+        Window Around = new Window { Content = Shown, WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000, Top = 0, Width = 1160, Height = 760, ShowInTaskbar = false, ShowActivated = false };
+
+        Tabs.SelectedItem = Shown.FindName("StatsTab");
+        Around.Show();
+        Pump(500);
+
+        MethodInfo RefreshStats = typeof(ControlPage).GetMethod("RefreshStats", Any);
+        void Refresh() { RefreshStats.Invoke(Shown, new object[] { false }); Pump(50); }
+        double Height() => Under(List).OfType<ListViewItem>().Max(Each => Each.ActualHeight);
+        double Head() => Under(List).OfType<GridViewHeaderRowPresenter>().First().ActualHeight;
+
+        void Save(string Name)
+        {
+            if (Pictures == null) return;
+
+            RenderTargetBitmap Shot = new RenderTargetBitmap(1160, 760, 96, 96, PixelFormats.Pbgra32);
+            DrawingVisual Back = new DrawingVisual();
+            using (DrawingContext Draw = Back.RenderOpen()) Draw.DrawRectangle(new SolidColorBrush(Color.FromRgb(32, 32, 32)), null, new Rect(0, 0, 1160, 760));
+            Shot.Render(Back);
+            Shot.Render(Shown);
+
+            PngBitmapEncoder Encoder = new PngBitmapEncoder();
+            Encoder.Frames.Add(BitmapFrame.Create(Shot));
+            using FileStream To = File.Create(Path.Combine(Pictures, Name + ".png"));
+            Encoder.Save(To);
+        }
+
+        // A figure that stays the same did not change, also one with more digits than a float has
+        Send(First, "Gold", 123456789);
+        Sample(); Sample(); Sample();
+        Refresh();
+        Check("a large figure that stayed the same: " + Now.Text, Now.Text.Contains("+0 in"));
+        Save("plain");
+
+        double Row = Height(), Header = Head();
+
+        // Every odd number, one after another, with the mouse on the graph
+        typeof(StatGraph).GetField("Pointed", Any).SetValue(Shown.FindName("Graph"), 300.0);
+
+        foreach (string Each in new[] { "5e-324", "-5e-324", "0", "-0.0", "1e-320", "1e37", "1e50", "-1e50", "1e299", "1e300", "1.7976931348623157e308", "-1.7976931348623157e308", "0", "-1.7976931348623157e308", "123456789012345678901234567890", "0.1" })
+        {
+            Send(First, $"{{\"Gold\":{Each}}}");
+            Send(Second, $"{{\"Gold\":{Each}}}");
+            Refresh();
+            Sample();
+            Refresh();
+            Check($"after {Each}: {Now.Text}", !Now.Text.Contains("∞ in") && !Now.Text.Contains("NaN"));
+        }
+
+        Save("numbers");
+
+        // Text that is taller than a line would cover the other rows
+        string Tall = string.Concat(Enumerable.Repeat("a\u2028\u2029\u0085\n", 20)), Marks = "Z" + string.Concat(Enumerable.Repeat("\u0315\u0489\u0e49\u0e49\u0f7c\u0321", 16)), Right = "\u202e\u2067\u0627\u0644\u0639\u0631\u0628\u064a\u0629 abc\u202d";
+
+        string Zalgo = "Z" + string.Concat(Enumerable.Range(0x300, 90).Select(Mark => (char)Mark));
+
+        foreach (string Each in new[] { Tall, Marks, Zalgo, Right, "\ufdfd\ufdfd\ufdfd", "\U0001F468\u200d\U0001F469\u200d\U0001F467\u200d\U0001F466", new string('\u200b', 60), new string('W', 5000), "Gold", "_a__b_", "{Binding}", "\u0f40\u0f90\u0fb5\u0f71\u0f72" })
+        {
+            NexusServer.ClearStats();
+            Send(First, Each, Each);
+            Refresh();
+            Check($"a row of {Height()} instead of {Row} high after {string.Concat(Each.Take(4).Select(Letter => $"{(int)Letter:x4} "))}", Height() <= Row * 1.6);
+            double Ink = Under(List).Where(Each => Each is ListViewItem or GridViewHeaderRowPresenter).Cast<Visual>().Select(VisualTreeHelper.GetDescendantBounds).Where(Bounds => !Bounds.IsEmpty).Max(Bounds => Bounds.Height);
+            Check($"text of {Ink} high in a row of {Row}", Ink <= Row * 1.6);
+            Check($"a header of {Head()} instead of {Header} high", Head() <= Header * 1.6);
+        }
+
+        Save("text");
+
+        // Hidden usernames, wherever a script puts them
+        Send(First, "SecretName77 gems", 5);
+        Send(First, "Partner", "with OtherPerson88");
+        NexusServer.ClearStats();
+        Send(First, "SecretName77 gems", 5);
+        Send(First, "Partner", "with OtherPerson88");
+        Send(First, "OtherPerson88", "x");
+        Refresh();
+        Check("names are shown while they are not hidden", Under(Shown).OfType<TextBlock>().Any(Each => Each.Text.Contains("SecretName77 gems")));
+
+        Around.Content = null; // the setting is on another page
+        Pump(50);
+        AccountManager.State.HideUsernames = true;
+        Around.Content = Shown;
+        Pump(200);
+        Choice.IsDropDownOpen = true;
+        Pump(200);
+
+        IEnumerable<DependencyObject> Seen = Under(Shown).Concat(Choice.Items.Cast<object>().Select(Each => Choice.ItemContainerGenerator.ContainerFromItem(Each)).Where(Each => Each != null).SelectMany(Under));
+        string Leaks = string.Join(" | ", Seen.OfType<FrameworkElement>().SelectMany(Each => new[] { (Each as TextBlock)?.Text, Each.ToolTip as string }).Where(Each => Each != null && (Each.Contains("SecretName77") || Each.Contains("OtherPerson88"))).Distinct());
+
+        Check("hidden usernames that are shown: " + Leaks, Leaks.Length == 0);
+        Choice.IsDropDownOpen = false;
+        Pump(50);
+        Save("hidden");
+        AccountManager.State.HideUsernames = false;
+
+        // Many accounts, each with names of its own
+        List<ControlledAccount> Crowd = Enumerable.Range(0, 300).Select(i => Add($"crowd{i}", 1000 + i)).ToList();
+
+        for (int Each = 0; Each < Crowd.Count; Each++) Send(Crowd[Each], JsonConvert.SerializeObject(Enumerable.Range(0, 30).ToDictionary(i => $"c{Each} {i}", i => i)));
+
+        RefreshStats.Invoke(Shown, new object[] { false });
+        Pump(100);
+        Send(First, "Gold", 1);
+
+        long Before = GC.GetAllocatedBytesForCurrentThread();
+        Stopwatch Time = Stopwatch.StartNew();
+        RefreshStats.Invoke(Shown, new object[] { false });
+        long Took = Time.ElapsedMilliseconds, Bytes = GC.GetAllocatedBytesForCurrentThread() - Before;
+
+        Console.WriteLine($"  300 accounts with 30 names each: {Took} ms, {Bytes / 1024} KB for one look");
+        Check($"one look at many figures takes {Bytes / 1024} KB", Bytes < 8 * 1024 * 1024);
+
+        Time.Restart();
+        Choice.IsDropDownOpen = true;
+        Pump(1);
+        Console.WriteLine($"  opening the list of {Choice.Items.Count} numbers: {Time.ElapsedMilliseconds} ms");
+        int Made = Choice.Items.Cast<object>().Count(Each => Choice.ItemContainerGenerator.ContainerFromItem(Each) != null);
+        Check($"the list of numbers made {Made} rows at once", Made is > 0 and < 200); // all of them take 15 seconds
+        Choice.IsDropDownOpen = false;
+        Save("crowd");
+
+        // Scripts that send as fast as they can, with other names each time, while the page looks, writes down and clears
+        bool Stop = false;
+        string Thrown = null;
+        TextWriter Out = Console.Out;
+
+        Console.SetOut(TextWriter.Null);
+
+        Task[] Busy = Crowd.Take(8).Select((Each, Index) => Task.Factory.StartNew(() =>
+        {
+            Random Dice = new Random(Index);
+
+            try
+            {
+                while (!Volatile.Read(ref Stop))
+                    Each.HandleMessage(JsonConvert.SerializeObject(new { Name = "Stats", Payload = new { Stats = JsonConvert.SerializeObject(Enumerable.Range(0, 40).ToDictionary(i => $"r{Dice.Next(200)} {i}", i => Dice.Next(3) switch { 0 => (object)null, 1 => i * 5e-324, _ => "text" })) } }));
+            }
+            catch (Exception x) { Thrown = x.ToString(); }
+        }, TaskCreationOptions.LongRunning)).ToArray();
+
+        long Slowest = 0;
+        bool Remade = false;
+        GridViewColumn Kept = ((GridView)List.View).Columns[1];
+
+        for (int i = 0; i < 60; i++)
+        {
+            Time.Restart();
+            RefreshStats.Invoke(Shown, new object[] { false });
+            Pump(1);
+            Slowest = Math.Max(Slowest, Time.ElapsedMilliseconds);
+            Sample();
+            if (i == 30) { Remade = !ReferenceEquals(Kept, ((GridView)List.View).Columns[1]); NexusServer.ClearStats(); }
+        }
+
+        Volatile.Write(ref Stop, true);
+        Task.WaitAll(Busy);
+        Console.SetOut(Out);
+        Console.WriteLine($"  the slowest look during a flood: {Slowest} ms");
+        Check($"the slowest look during a flood took {Slowest} ms", Slowest < 5000);
+        Check("the columns were made again, which takes long", !Remade);
+        Check("a flood threw " + Thrown, Thrown == null);
+        Check("an account shows more than 30", Crowd.All(Each => { lock (NexusServer.Accounts) return ((System.Collections.ICollection)typeof(ControlledAccount).GetField("Stats", Any).GetValue(Each))?.Count is null or <= 30; }));
+
+        // An account that was removed leaves the tab, also when no figure changes any more
+        NexusServer.ClearStats();
+        Send(First, "Gold", 1);
+        Send(Second, "Gold", 1);
+        Refresh();
+        lock (NexusServer.Accounts) NexusServer.Accounts.Remove(Second);
+        typeof(ControlPage).GetMethod("QueueRefresh", Any).Invoke(Shown, null); // what the server's news of it does
+        Pump(100);
+        Refresh();
+        Check($"{List.Items.Count} rows after an account was removed", List.Items.Count == 1);
+
+        Around.Close();
+    }
+}

@@ -585,7 +585,8 @@ end)
 Account Control can keep where a script was, so that it goes on from there after a crash, a rejoin or a restart of the PC. Each
 account has its own, needs no tick boxes for it, and cannot see another account's. It goes when the account is removed from
 Account Control or from the app. What can be saved is the same as for the shared memory; an account can save 20 things of
-at most 64 KB, and 256 KB in all.
+at most 64 KB, and 256 KB in all. It is written to disk about a second after it was saved: if the account manager itself
+crashes or the PC loses power, what was saved in that last second can be lost.
 
 ## \<bool\> Nexus:SaveState(\<value\> Value, \<string\> [optional] Name)
 ### Saves a value in place of the one before it. Name keeps several apart. Returns true, or false and the reason
@@ -616,8 +617,9 @@ Nexus:ClearState()
 ## \<bool\>, \<string\>, \<table\> Nexus:Notify(\<string\> Text, \<table\> [optional] Options)
 ### Tells you something in your Discord channel and as a Windows notification, whichever you have set up in Settings. The script never sees the webhook. No tick boxes are needed; "Let scripts send notifications" in Account Control's settings turns it off for every script
 * `Screenshot = true` adds a picture of this account's Roblox window (Discord only). The picture shows what is on the screen, so also names you hide in the app
-### Returns true, or false and why it was not shown. The third result is a table with `Discord`, `Windows` and `Screenshot` (which of them it was) and `ScreenshotError`
-### Every text is also in the Output tab. An account can send 10 a minute and all accounts together 30; a text is cut at 500 characters. Nobody is pinged by an @ in it. Windows shows none while the account manager is in front
+### Returns true, or false and why it was not shown. The third result is a table with `Discord`, `Windows` and `Screenshot` (which of them it was) and, when a screenshot was asked for but not sent, `ScreenshotError` with the reason
+### Every text that is not refused is also in the Output tab. An account can send 10 a minute and all accounts together 30; a text is cut at 500 characters. Nobody is pinged by an @ in it. Usernames you hide in the app are hidden in it too
+### Windows shows none while the account manager is in front, and only about the first 250 characters. When several come within half a minute it shows the first, and then the newest with how many more there were; Discord gets them all
 ```lua
 Nexus:Notify('Found a Dragon Egg!', { Screenshot = true })
 ```
@@ -629,7 +631,7 @@ What a script shows with these is in the Stats tab of Account Control: a row for
 last hour, for one account or for all of them together. No tick boxes are needed.
 
 ## \<void\> Nexus:SetStat(\<string\> Name, \<value\> Value)
-### Shows a number, text, or true or false under a name. nil takes it away. Call it as often as you like: only changes are sent, at most twice a second. An account can show 30; a name can have 40 characters and a text 100
+### Shows a number, text, or true or false under a name. nil takes it away. Call it as often as you like: only changes are sent, at most twice a second. An account can show 30, and more are left out; the table has room for 30 different names over all accounts. A name is cut after 40 characters and a text after 100
 ```lua
 while task.wait(1) do
 	Nexus:SetStat('Gold', Player.leaderstats.Gold.Value)

@@ -291,9 +291,14 @@ do -- Nexus
     -- Options may hold Screenshot = true (Discord only). Returns true, or false and why it was not shown. The last result is
     -- a table with Discord, Windows and Screenshot: which of them it was.
     function Nexus:Notify(Text, Options)
+        Text = tostring(Text)
+
+        -- Only the first 500 characters are shown, and a message of over 256 KB would end the connection. Not cut inside a character.
+        if #Text > 4000 then Text = Text:sub(1, 4000):gsub('[\192-\255]?[\128-\191]*$', '') end
+
         local Picture = Options and Options.Screenshot == true
         local Finish = Picture and Drawn()
-        local Answer = self:Request('Notify', { Text = tostring(Text), Screenshot = tostring(Picture) }, 45)
+        local Answer = self:Request('Notify', { Text = Text, Screenshot = tostring(Picture) }, 45)
 
         if Finish then Finish() end
 
@@ -1534,24 +1539,74 @@ do -- State: where this account's script was, kept by Account Control so it can 
 end
 
 do -- Stats: figures this account's script shows in the Stats tab
-    local Shown, Changed, Planned = {}, {}, false
+    local MostStats = 30 -- as many as Account Control shows of one account
+    local Shown, Amount, Changed, Planned = {}, 0, {}, false
+    local Sent = {} -- the names Account Control has
     local Nothing = {} -- in Changed: this one was taken away
 
-    local function Tell()
-        Planned = false
+    -- The first Most bytes, without half a letter at the end
+    local function Cut(Text, Most)
+        if #Text <= Most then return Text end
 
+        while Most > 0 and Text:byte(Most + 1) >= 128 and Text:byte(Most + 1) < 192 do Most = Most - 1 end
+
+        return Text:sub(1, Most)
+    end
+
+    local function Json(Value)
+        local Success, Text = pcall(HttpService.JSONEncode, HttpService, Value)
+
+        if Success then return Text end
+
+        Success, Text = pcall(HttpService.JSONEncode, HttpService, (tostring(Value):gsub('[\128-\255]', '?'))) -- text that is not UTF-8
+
+        return Success and Text or nil
+    end
+
+    local function Tell()
         if not Nexus.IsConnected or next(Changed) == nil then return end -- all of them are sent on connecting
 
         -- Written out here: a value that was taken away is null, which a table cannot hold
-        local Parts = {}
-
-        for Name, Value in pairs(Changed) do
-            Parts[#Parts + 1] = HttpService:JSONEncode(Name) .. ':' .. (Value == Nothing and 'null' or HttpService:JSONEncode(Value))
-        end
+        local All, Parts, Size, Failed = Changed, {}, 0, false
 
         Changed = {}
 
-        pcall(Nexus.Send, Nexus, 'Stats', { Stats = '{' .. table.concat(Parts, ',') .. '}' })
+        local function SendParts()
+            if #Parts > 0 and not pcall(Nexus.Send, Nexus, 'Stats', { Stats = '{' .. table.concat(Parts, ',') .. '}' }) then Failed = true end
+
+            Parts, Size = {}, 0
+        end
+
+        -- Those that go come first, to make room
+        for _, Going in ipairs({ true, false }) do
+            for Name, Value in pairs(All) do
+                if (Value == Nothing) == Going then
+                    local Key, Text = Json(Name), Going and 'null' or Json(Value)
+
+                    if Key and Text then -- one that cannot be sent at all does not hold up the others
+                        local Part = Key .. ':' .. Text
+
+                        if Size + #Part > 60000 then SendParts() end -- Account Control takes 64 KB at once
+
+                        Parts[#Parts + 1] = Part
+                        Size = Size + #Part + 1
+                    end
+                end
+            end
+        end
+
+        SendParts()
+
+        if not Failed then
+            for Name, Value in pairs(All) do Sent[Name] = Value ~= Nothing or nil end
+
+            return
+        end
+
+        -- The connection is ending: what changed is kept for the next one
+        for Name, Value in pairs(All) do
+            if Changed[Name] == nil then Changed[Name] = Value end
+        end
     end
 
     -- Shows a figure under a name: a number, text or true/false. nil takes it away. It may be called as often as you like:
@@ -1560,17 +1615,34 @@ do -- Stats: figures this account's script shows in the Stats tab
         assert(typeof(Name) == 'string', 'string expected on argument #1, got ' .. typeof(Name))
 
         if typeof(Value) == 'number' and (Value ~= Value or Value == math.huge or Value == -math.huge) then Value = tostring(Value) end
-        if Value ~= nil and typeof(Value) ~= 'number' and typeof(Value) ~= 'boolean' then Value = tostring(Value):sub(1, 400) end
+        if Value ~= nil and typeof(Value) ~= 'number' and typeof(Value) ~= 'boolean' then Value = Cut(tostring(Value), 400) end
+
+        Name = Cut(Name, 160)
+
         if Shown[Name] == Value then return end
 
+        if Shown[Name] == nil then
+            if Amount >= MostStats then return end
+
+            Amount = Amount + 1
+        elseif Value == nil then
+            Amount = Amount - 1
+        end
+
         Shown[Name] = Value
-        Changed[Name] = Value == nil and Nothing or Value
+
+        if Value ~= nil then Changed[Name] = Value
+        else Changed[Name] = Sent[Name] and Nothing or nil end -- one that came and went before it was sent leaves nothing behind
 
         if Planned then return end
 
         Planned = true
 
-        task.delay(0.5, Tell)
+        task.delay(0.5, function()
+            Planned = false
+
+            Tell()
+        end)
     end
 
     -- Several at once: { Gold = 5, Area = 'Forest' }

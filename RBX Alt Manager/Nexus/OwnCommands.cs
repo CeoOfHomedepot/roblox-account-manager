@@ -41,6 +41,9 @@ namespace RBX_Alt_Manager.Nexus
 
             string Key = StateKey(Name);
 
+            // What scripts saved may already have been written for the last time: never say something is kept that will not be
+            if (Program.Closed && Command != "State.Get") { Reply(false, "The account manager is closing.", null); return true; }
+
             if (Command == "State.Get")
             {
                 NexusStore.Entry Found = NexusServer.States.Get(Key);
@@ -48,6 +51,9 @@ namespace RBX_Alt_Manager.Nexus
                 Reply(true, null, Found == null ? null : new Dictionary<string, object> { ["Value"] = new JRaw(Found.Json) });
                 return true;
             }
+
+            // The same again (a script that saves every second while nothing happens): nothing to write to the disk
+            if (Command == "State.Save" && NexusServer.States.Get(Key)?.Json == Json) { Reply(true, null, null); return true; }
 
             if (Command == "State.Save")
             {
@@ -93,5 +99,19 @@ namespace RBX_Alt_Manager.Nexus
 
         /// <summary>Where each account's script was (Nexus:SaveState), so it can go on after a crash. Goes when the account is removed from Account Control or from the app.</summary>
         internal static readonly NexusStore States = new NexusStore(Path.Combine(Program.DataFolder, "AccountControlState.json"), "the progress scripts saved", 5000, 8 * 1024 * 1024);
+
+        /// <summary>Forgets what was saved for accounts that were removed from the account list, not here: nothing else would, and it would take up room for good.</summary>
+        private static void ForgetStatesOfRemoved()
+        {
+            Account[] Listed = AccountManager.AccountsAndRemoved();
+
+            if (Listed.Length == 0) return; // more likely a list that could not be read
+
+            HashSet<string> Known = Listed.Select(Each => StateKey(Each, Each.Username)).ToHashSet();
+
+            lock (Accounts) Known.UnionWith(Accounts.Select(Each => StateKey(Each.LinkedAccount, Each.Username)));
+
+            States.RemoveWhere(Key => !Known.Contains(Key.Substring(0, Key.IndexOf('/') + 1)));
+        }
     }
 }

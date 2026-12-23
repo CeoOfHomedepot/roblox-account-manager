@@ -185,6 +185,32 @@ internal static class Runner
         Call("ClientAlerts", "Crashed", Named, 0xC0000005);
         Check("a rate limit is waited out, then sent", Until(() => Count() == 2 && Idle()) && Took.ElapsedMilliseconds >= 1000 && Sent[0] == Sent[1] && Status.StartsWith("Connected"));
 
+        // The pictures themselves, not only their messages: what was sent, tried again, failed or not wanted any more is let go of
+        List<WeakReference> Pictures = new List<WeakReference>(), Bodies = new List<WeakReference>();
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Watched = (Request, Stop) => { lock (Bodies) Bodies.Add(new WeakReference(Request.Content)); return Answer(Request, Stop); };
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void Big() { byte[] Large = new byte[300_000]; Pictures.Add(new WeakReference(Large)); Note(Large); }
+        bool LetGo() { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); return !Pictures.Concat(Bodies).Any(Each => Each.IsAlive); }
+
+        SetField("ClientAlerts", "Send", Watched);
+        Sent.Clear();
+        Replies.Enqueue(() => { HttpResponseMessage Slow = new HttpResponseMessage((HttpStatusCode)429); Slow.Headers.Add("Retry-After", "1"); return Slow; });
+        Replies.Enqueue(() => new HttpResponseMessage(HttpStatusCode.BadRequest));
+        Replies.Enqueue(() => throw new InvalidOperationException("made up"));
+        for (int i = 0; i < 20; i++) { Big(); Thread.Sleep(20); }
+        Check("the pictures are sent", Until(Idle, 15000) && Count() >= 3);
+        Check("and none is kept afterwards", Until(LetGo));
+
+        Sent.Clear();
+        Replies.Clear();
+        Replies.Enqueue(() => { HttpResponseMessage Slow = new HttpResponseMessage((HttpStatusCode)429); Slow.Headers.Add("Retry-After", "2"); return Slow; });
+        Big();
+        Until(() => Count() == 1);
+        Call("ClientAlerts", "SetWebhook", new object[] { null });
+        Check("a picture that waits to be sent again is not, once its webhook is removed", Until(Idle, 6000) && Count() == 1 && Until(LetGo));
+        Call("ClientAlerts", "SetWebhook", Hook);
+        SetField("ClientAlerts", "Send", Answer);
+
         Sent.Clear();
         Replies.Enqueue(() => new HttpResponseMessage(HttpStatusCode.BadRequest));
         Call("ClientAlerts", "Crashed", Named, 0xC0000005);
@@ -200,10 +226,59 @@ internal static class Runner
         Check("nor by a script", !(bool)Note(null)[4]);
         Check("a deleted webhook is not used again", Count() == 1 && Status.Contains("no longer exists"));
 
+        Call("ClientAlerts", "SetWebhook", Hook);
+        Notifying(Named, Jpeg, Idle);
+
         Call("ClientAlerts", "SetWebhook", new object[] { null });
+        Check("a picture nobody gets says why", Notify(Named, true) is var (NoHook, NoHookError, NoHookMore) && !NoHook && NoHookError.Contains("not set up") && NoHookMore.TryGetValue("ScreenshotError", out object NoHookPicture) && ((string)NoHookPicture).Contains("Discord"));
         Check("removing it empties the setting", !AccountManager.Alerts.Exists("Webhook") && Status == "Not connected.");
         Call("ClientAlerts", "Crashed", Named, 0xC0000005);
         Check("nothing is collected without one", ((ICollection)Field("ClientAlerts", "Waiting")).Count == 0);
+    }
+
+    private static Type Controlled => App.GetType("RBX_Alt_Manager.Nexus.ControlledAccount", true);
+
+    // Nexus:Notify as Account Control handles it, without a connection
+    private static (bool Ok, string Error, Dictionary<string, object> More) Notify(Account Who, bool Screenshot, string Text = "hello")
+    {
+        (bool, string, Dictionary<string, object>) Answer = default;
+        Action<bool, string, Dictionary<string, object>> Reply = (Ok, Error, More) => Answer = (Ok, Error, More);
+        Func<string, string> Value = Key => Key == "Text" ? Text : Key == "Screenshot" && Screenshot ? "true" : null;
+
+        Controlled.GetMethod("HandleNotify", Any).Invoke(Activator.CreateInstance(Controlled, Who), new object[] { "Notify", Value, null, Reply });
+
+        return Answer;
+    }
+
+    private static void Notifying(Account Named, byte[] Jpeg, Func<bool> Idle)
+    {
+        string Last() { lock (Sent) return Sent.Count == 0 ? "" : Sent[^1]; }
+
+        Sent.Clear();
+        Notify(Named, false, new string('*', 500));
+        Until(Idle);
+        Check("500 characters arrive whole, also when each is escaped", Last().Contains(string.Concat(Enumerable.Repeat(@"\\*", 500))));
+
+        SetField("HiddenNames", "On", true);
+        SetField("HiddenNames", "Known", new[] { new Account { Username = "SecretName", UserID = 8 } });
+        Sent.Clear();
+        Notify(Named, false, "SecretName died");
+        Until(Idle);
+        Check("a hidden username in a script's text stays hidden", Last().Contains("died") && !Last().Contains("SecretName"));
+        SetField("HiddenNames", "On", false);
+
+        (bool, string, Dictionary<string, object> More) Told = default;
+        Action<bool, string, Dictionary<string, object>> Reply = (Ok, Error, More) => Told = (Ok, Error, More);
+        void Tell(byte[] Picture) => Controlled.GetMethod("TellUser", Any).Invoke(Activator.CreateInstance(Controlled, Named), new object[] { "hello", Picture, null, Reply });
+
+        for (int i = 0; i < 6; i++) Tell(Jpeg);
+        Check("a picture left out because too many wait says so", Told.Item1 && !(bool)Told.More["Screenshot"] && Told.More.ContainsKey("ScreenshotError"));
+        for (int i = 0; i < 60; i++) Tell(null);
+        Check("too many waiting: the script hears that, not that nothing is set up", !Told.Item1 && Told.Item2.Contains("waiting"));
+        Sent.Clear();
+        Call("ClientAlerts", "Crashed", Named, 0xC0000005);
+        Until(Idle, 15000);
+        Check("scripts leave room for the app's own alerts", Sent.Exists(Each => Each.Contains("crashed")) && !Sent.Exists(Each => Each.Contains("more\"")));
     }
 
     private static string Newtonsoft(string Json) => System.Text.Json.JsonDocument.Parse(Json).RootElement.GetProperty("content").GetString();

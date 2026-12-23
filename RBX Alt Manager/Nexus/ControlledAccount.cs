@@ -20,7 +20,7 @@ namespace RBX_Alt_Manager.Nexus
         private bool _IsChecked, _AutoRelaunch;
 
         [JsonIgnore] public Account LinkedAccount;
-        [JsonIgnore] public AccountStatus Status { get => _Status; set { _Status = value; Changed(nameof(Status)); Changed(nameof(IsOnline)); } }
+        [JsonIgnore] public AccountStatus Status { get => _Status; set { _Status = value; Changed(nameof(Status)); Changed(nameof(IsOnline)); NexusServer.StatsChanged(); } }
         [JsonIgnore] public bool IsOnline => _Status == AccountStatus.Online;
 
         [JsonIgnore] public DateTime LastPing;

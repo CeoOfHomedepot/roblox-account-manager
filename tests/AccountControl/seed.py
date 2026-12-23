@@ -1,6 +1,6 @@
 """Writes a fresh data folder for one test: settings, accounts (made up, never signed in) and their Account Control switches.
 
-usage: seed.py <folder> <team|team-relaunch|crowd> [Setting=value ...]   (settings go under [AccountControl], General.Setting=value under [General])"""
+usage: seed.py <folder> <team|team-relaunch|team-loose|team-noid|crowd> [Setting=value ...]   (settings go under [AccountControl], General.Setting=value under [General])"""
 import json, os, sys
 
 folder, kind, extra = sys.argv[1], sys.argv[2], dict(a.split("=", 1) for a in sys.argv[3:])
@@ -14,7 +14,7 @@ TRACKER = "9900" + os.environ.get("RAM_TEST_PORT", "5299").zfill(5)
 
 relaunch = kind == "team-relaunch"  # the same team, with auto relaunch ticked for beta (shared) and gamma (not shared)
 
-if kind in ("team", "team-relaunch", "team-loose"):
+if kind in ("team", "team-relaunch", "team-loose", "team-noid"):
     # alpha and delta may use others; beta and epsilon are shared; gamma takes no part
     accounts = [
         {"Username": "alpha", "UserID": 101, "Group": "Mains"},
@@ -32,6 +32,9 @@ if kind in ("team", "team-relaunch", "team-loose"):
     ]
     if kind == "team-loose":
         accounts.append({"Username": "zeta", "UserID": 106, "Group": "Loose"})  # an account that is not in Account Control
+    if kind == "team-noid":  # copied from a file that had no user ids
+        accounts += [{"Username": "noid1", "Group": "Loose"}, {"Username": "noid2", "Group": "Loose"}]
+        control += [{"Username": "noid1"}, {"Username": "noid2"}]
 else:
     # ten accounts that may use others, three shared farmers and one more shared account
     accounts = [{"Username": f"w{i}", "UserID": 200 + i, "Group": "Mains"} for i in range(1, 11)] \
@@ -53,4 +56,4 @@ with open(os.path.join(folder, "RAMSettings.ini"), "w", newline="\r\n") as ini:
 
 json.dump(accounts, open(os.path.join(folder, "AccountData.json"), "w"))
 json.dump(control, open(os.path.join(folder, "AccountControlData.json"), "w"))
-json.dump({a["Username"]: a["UserID"] for a in accounts}, open(os.path.join(folder, "ids.json"), "w"))
+json.dump({a["Username"]: a.get("UserID", 1) for a in accounts}, open(os.path.join(folder, "ids.json"), "w"))

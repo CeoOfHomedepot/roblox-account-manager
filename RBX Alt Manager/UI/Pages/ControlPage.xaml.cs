@@ -122,6 +122,7 @@ namespace RBX_Alt_Manager.UI
                 TeamView.Items.Refresh();
                 LineView.Items.Refresh();
                 StatsView.Items.Refresh();
+                RefreshStatNames();
 
                 foreach (FrameworkElement Each in ElementsHost.Children.OfType<Panel>().SelectMany(Row => Row.Children.OfType<FrameworkElement>())) // what scripts made
                     ShowNamesAgain(Each);
@@ -218,6 +219,8 @@ namespace RBX_Alt_Manager.UI
         // Brings the rows in line with the server's list without rebuilding it, so the selection and scroll position survive.
         private void SyncRows()
         {
+            ShownStats = -1; // the Stats tab as well, the next time it looks
+
             ControlledAccount[] Current;
 
             lock (NexusServer.Accounts) Current = NexusServer.Accounts.ToArray();
@@ -238,6 +241,7 @@ namespace RBX_Alt_Manager.UI
                 else Rows.Insert(i, Current[i]);
             }
 
+            SizeColumns();
             UpdateSummary();
         }
 
@@ -251,13 +255,42 @@ namespace RBX_Alt_Manager.UI
 
         private List<ControlledAccount> SelectedRows => AccountsView.SelectedItems.Cast<ControlledAccount>().ToList();
 
-        // The Job ID column takes whatever width the other columns leave.
-        private void AccountsView_SizeChanged(object sender, SizeChangedEventArgs e)
-        {
-            double Others = Columns.Columns.Where(Each => Each != JobColumn).Sum(Each => Each.ActualWidth);
-            double Free = AccountsView.ActualWidth - Others - SystemParameters.VerticalScrollBarWidth - 14;
+        private void AccountsView_SizeChanged(object sender, SizeChangedEventArgs e) => SizeColumns();
 
-            if (Free > 0) JobColumn.Width = Math.Max(80, Free);
+        // "In use by" is only there while accounts work together, and the Job ID takes what is left. With too little room for
+        // more than its first letters it goes: it can still be copied from the menu.
+        private void SizeColumns()
+        {
+            bool Together = Rows.Any(Each => Each.CanUseOthers || Each.Shared || Each.LockedBy != null);
+
+            ShowColumn(InUseColumn, Together, 2);
+
+            double Free = AccountsView.ActualWidth - Columns.Columns.Where(Each => Each != JobColumn).Sum(Each => Each.Width) - SystemParameters.VerticalScrollBarWidth - 14;
+
+            if (AccountsView.ActualWidth == 0 || double.IsNaN(Free)) return; // not on screen yet, or a column fitted to its text by a double-click
+
+            ShowColumn(JobColumn, Free >= 80, Columns.Columns.Count);
+
+            if (Free >= 80) JobColumn.Width = Free;
+        }
+
+        private void ShowColumn(GridViewColumn Column, bool Wanted, int At)
+        {
+            if (Columns.Columns.Contains(Column) == Wanted) return;
+
+            if (Wanted) Columns.Columns.Insert(At, Column);
+            else Columns.Columns.Remove(Column);
+        }
+
+        // The columns share the width there is
+        private void TeamView_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (!e.WidthChanged) return;
+
+            GridViewColumnCollection Shown = ((GridView)TeamView.View).Columns;
+            double Now = Shown.Sum(Each => Each.Width), Free = TeamView.ActualWidth - 16;
+
+            if (Free > 100 && Now > 0) foreach (GridViewColumn Each in Shown) Each.Width *= Free / Now; // nothing while one is fitted to its text (NaN)
         }
 
         private void AccountsView_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -291,6 +324,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (AccountsView.SelectedItems.Count == 0) e.Handled = true; // nothing to act on
 
+            CopyJobIdItem.IsEnabled = !string.IsNullOrEmpty((AccountsView.SelectedItem as ControlledAccount)?.InGameJobId);
             ReleaseLockItem.IsEnabled = SelectedRows.Exists(Each => Each.LockedBy != null);
         }
 
@@ -306,6 +340,9 @@ namespace RBX_Alt_Manager.UI
                 if (Each.IsChecked != Ticked)
                     Each.IsChecked = Ticked;
         }
+
+        // One on each line, as on the Accounts page
+        private void CopyUsername_Click(object sender, RoutedEventArgs e) => Ui.Copy(string.Join(Environment.NewLine, Rows.Where(AccountsView.SelectedItems.Contains).Select(Each => Each.Username)));
 
         private void CopyJobId_Click(object sender, RoutedEventArgs e)
         {
@@ -969,6 +1006,30 @@ namespace RBX_Alt_Manager.UI
 
             TeamHint.Visibility = TeamRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             LineHint.Visibility = LineRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            TeamView.Visibility = TeamRows.Count == 0 ? Visibility.Hidden : Visibility.Visible; // the hint would be drawn over the header
+            LineView.Visibility = LineRows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+            (int Values, long Bytes) = NexusServer.Shared.Size;
+            (int Waiting, int Taken) Jobs = NexusServer.JobTotals();
+
+            SharedText.Text = Values == 0 ? "Shared memory: empty" : $"Shared memory: {Values:N0} value{(Values == 1 ? "" : "s")}, {Math.Max(1, Bytes / 1024):N0} KB";
+            JobsText.Text = Jobs.Waiting + Jobs.Taken == 0 ? "Jobs: none" : $"Jobs: {Jobs.Waiting:N0} waiting, {Jobs.Taken:N0} being done";
+            ClearSharedButton.IsEnabled = Values > 0;
+            ClearJobsButton.IsEnabled = Jobs.Waiting + Jobs.Taken > 0;
+        }
+
+        private void ClearShared_Click(object sender, RoutedEventArgs e)
+        {
+            if (MessageBox.Show("Forget every value in the shared memory? Scripts that are running lose what they keep there.", "Account Control", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            Task.Run(NexusServer.ClearShared);
+        }
+
+        private void ClearJobs_Click(object sender, RoutedEventArgs e)
+        {
+            if (MessageBox.Show("Forget every job, also those that are being done?", "Account Control", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            Task.Run(() => NexusServer.ClearJobs());
         }
 
         private void TeamView_ContextMenuOpening(object sender, ContextMenuEventArgs e)

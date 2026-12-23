@@ -227,7 +227,10 @@ namespace RBX_Alt_Manager.Classes
         /// webhook or too much is waiting. The picture becomes null when it is not sent along: too many are waiting already.
         /// </summary>
         public static bool FromScript(Account Owner, string Unlisted, string Text, ref byte[] Picture) =>
-            Add($"💬 **{(Owner == null ? Plain(Unlisted) : NameOf(Owner))}**: {Plain(Text, 800)}", ref Picture, true);
+            Add($"💬 **{(Owner == null ? Plain(Unlisted) : NameOf(Owner))}**: {Plain(Text, 1100)}", ref Picture, true); // 500 characters, each escaped
+
+        /// <summary>As many pictures as may wait are waiting: another one would not be sent, so it need not be taken.</summary>
+        public static bool PicturesFull { get { lock (Sync) return Waiting.Count(Each => Each.Picture != null) >= MaxPictures; } }
 
         internal static Account OwnerOf(int Pid) => ClientMonitor.OwnerOf(RobloxBackground.TrackerOf(Pid, Utilities.ReadCommandLine(Pid)));
 
@@ -272,7 +275,7 @@ namespace RBX_Alt_Manager.Classes
                 if (Target == null || Gone || Stopping.IsCancellationRequested) return false;
                 if (Script && Waiting.Count(Each => Each.Script) >= MaxFromScripts) return false; // the script is told
                 if (Waiting.Count >= MaxWaiting) { Dropped++; return false; }
-                if (Picture != null && Waiting.Count(Each => Each.Picture != null) >= MaxPictures) Picture = null;
+                if (Picture != null && PicturesFull) Picture = null;
 
                 Waiting.Enqueue((Line, Picture, Script));
 
@@ -425,7 +428,12 @@ namespace RBX_Alt_Manager.Classes
                     catch (HttpRequestException) { Failed = "Discord could not be reached."; }
                 }
 
-                if (Attempt < Tries) await Task.Delay(Wait, Stopping.Token);
+                if (Attempt >= Tries) break;
+
+                await Task.Delay(Wait, Stopping.Token);
+
+                lock (Sync)
+                    if (Target != To) return Failed; // removed or replaced meanwhile: a picture must not go there any more, nor be kept for it
             }
 
             Program.Logger.Warn($"Discord alert: {Failed}");

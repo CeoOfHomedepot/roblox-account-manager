@@ -13,3 +13,5 @@ for i = 1, 8 do gamma:Notify('n' .. i) end
 ok, why = gamma:Notify('one too many')
 check('at most 10 a minute', ok == false and why:find('Try again in'), why)
 check('another account still can', beta:Notify('hi') == true)
+ok, why = beta:Notify(('long text é '):rep(40000))
+check('a text of any length is cut, and the connection stays', ok == true and beta.IsConnected, why)
