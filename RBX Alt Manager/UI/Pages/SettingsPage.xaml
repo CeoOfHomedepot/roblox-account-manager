@@ -14,7 +14,7 @@
             <TabItem Header="General" Tag="General" />
             <TabItem Header="Appearance" Tag="Appearance" />
             <TabItem Header="Launching" Tag="Launching" />
-            <TabItem Header="Hotkeys &amp; alerts" Tag="Alerts" />
+            <TabItem Header="Hotkeys, alerts &amp; phone" Tag="Alerts" />
             <TabItem Header="Watcher" Tag="Watcher" />
             <TabItem Header="Developer" Tag="Developer" />
         </TabControl>

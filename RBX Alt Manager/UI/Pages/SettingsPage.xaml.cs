@@ -88,7 +88,7 @@ namespace RBX_Alt_Manager.UI
                 case "General": BuildGeneral(Body); break;
                 case "Appearance": BuildAppearance(Body); break;
                 case "Launching": BuildLaunching(Body); break;
-                case "Alerts": BuildHotkeys(Body); BuildAlerts(Body); break;
+                case "Alerts": BuildHotkeys(Body); BuildAlerts(Body); BuildPhone(Body); break;
                 case "Watcher": BuildWatcher(Body); break;
                 case "Developer": BuildDeveloper(Body); break;
             }
@@ -846,6 +846,152 @@ namespace RBX_Alt_Manager.UI
             Add(HotkeyAction.ShowWindow, "Show or hide this window", null);
 
             ShowAll();
+        }
+
+        private void BuildPhone(StackPanel Body)
+        {
+            const string Title = "Phone control";
+
+            StackPanel Rows = Section(Body, Title, "Use your phone as a remote: see which accounts are in a game, launch presets or accounts, close games and press the panic stop. The phone never gets cookies, passwords or scripts.");
+
+            CheckBox On = Switch(false);
+            TextBlock State = Row(Rows, "Let paired phones control the app", string.Empty, On);
+
+            Button Setup = new Button { Content = "Set up..." };
+            TextBlock SetupHint = Row(Rows, "Setup", string.Empty, Setup);
+
+            Button Add = new Button { Content = "Add a phone..." };
+            TextBlock AddHint = Row(Rows, "Phones", string.Empty, Add);
+
+            StackPanel List = new StackPanel();
+
+            Rows.Children.Add(List);
+
+            string WallChecked = null; // the firewall rule that was last asked about
+            bool? WallThere = null;    // and whether it is there; null while that is not known
+
+            void Show()
+            {
+                System.Collections.Generic.List<PairedPhone> Phones = PhoneControl.Look(out bool Wanted, out bool Running, out bool Anywhere, out string Address, out string Problem);
+                bool Known = PhoneControl.HasSetup;
+
+                On.IsChecked = Wanted;
+
+                State.Text = !Wanted ? "Off. Nothing is listening and it uses no memory." :
+                    Problem != null ? Problem :
+                    !Running ? "Starting..." :
+                    Address != null ? $"On. Paired phones open {Address}" :
+                    Anywhere ? "On, but Tailscale was not found on this PC. Install it from tailscale.com and sign in." : "On, but this PC is not connected to a home network.";
+                State.Visibility = Visibility.Visible;
+
+                // One line for how it is set up, and what is still missing
+                PhoneControl.LookTrusted(out bool Trusted, out string Name, out string Why, out _);
+
+                Setup.Content = Known ? "Change..." : "Set up...";
+                SetupHint.Text = !Known ? "A few questions, then your phone scans a code. Takes a minute or two." :
+                    (Anywhere ? "Anywhere, with Tailscale" : "Home Wi-Fi only") +
+                    (!Anywhere ? string.Empty : Name != null ? "  ·  installs on the phone like an app" : Trusted ? "  ·  trusted address: " + (!Running ? "used when it is on" : Why ?? "asking Tailscale...") : "  ·  without a trusted address, so the phone warns once") +
+                    (Wanted && WallThere == false && PhoneControl.Supported ? "  ·  the Windows Firewall rule is missing: choose Change" : string.Empty);
+                SetupHint.Visibility = Visibility.Visible;
+
+                Add.IsEnabled = Running && Address != null && Phones.Count < PhoneControl.MaxPhones;
+                AddHint.Text = Phones.Count == 0 ? "No phone is paired yet." : Phones.Count >= PhoneControl.MaxPhones ? $"{PhoneControl.MaxPhones} phones are paired, which is the most. Remove one to add another." : $"Each phone has its own key. Remove a phone here and it is locked out at once. A phone that is not used for {PhoneControl.UnusedLife.TotalDays:0} days is removed by itself.";
+                AddHint.Visibility = Visibility.Visible;
+
+                List.Children.Clear();
+
+                foreach (PairedPhone Each in Phones)
+                {
+                    Button Remove = new Button { Content = "Remove" };
+                    string Id = Each.Id, Name2 = Each.Name;
+
+                    Remove.Click += (s, e) =>
+                    {
+                        if (MessageBox.Ask($"{Name2} will no longer be able to open the remote page until it is paired again.", Title, $"Remove {Name2}?", "Remove", "Cancel", MessageBoxIcon.Warning)) PhoneControl.Remove(Id);
+                    };
+
+                    bool First = List.Children.Count == 0;
+
+                    Row(List, Name2, $"Paired {Each.Added.ToLocalTime():d}  ·  last used {Each.LastSeen.ToLocalTime():g}", Remove);
+
+                    if (First) List.Children.Insert(0, new Border { Style = Shared("Divider"), Margin = new Thickness(0) }); // Row draws the line above every row but a panel's first
+                }
+
+                // Whether Windows lets phones through, asked off the interface's thread: it takes a moment to answer
+                if (!Wanted) return;
+
+                int Port = PhoneControl.Port;
+                string Rule = PhoneFirewall.RuleName(Port, Anywhere);
+
+                if (Rule == WallChecked) return;
+
+                WallChecked = Rule;
+                WallThere = null;
+
+                Task.Run(() => PhoneFirewall.Exists(Port, Anywhere)).ContinueWith(Found => Ui.Post(() =>
+                {
+                    if (Rule != WallChecked) return; // asked about another one since
+
+                    WallThere = Found.Status == TaskStatus.RanToCompletion && Found.Result;
+
+                    Show();
+                }));
+            }
+
+            void Guide()
+            {
+                PhoneSetupDialog.Run(Window.GetWindow(this));
+
+                WallChecked = null; // it may have added the rule
+                Show();
+            }
+
+            On.Click += async (s, e) =>
+            {
+                bool Wanted = On.IsChecked == true;
+
+                // The first time, turning it on is the guided setup
+                if (Wanted && !PhoneControl.HasSetup)
+                {
+                    On.IsChecked = false;
+                    Guide();
+                    return;
+                }
+
+                // Its firewall rule first, if that has gone missing: Windows would otherwise ask in its own, wider way
+                if (Wanted && PhoneControl.Supported)
+                {
+                    int Port = PhoneControl.Port;
+                    bool Far = PhoneControl.Anywhere;
+
+                    On.IsEnabled = false;
+
+                    try { await Task.Run(() => { if (!PhoneFirewall.Exists(Port, Far)) PhoneFirewall.Add(Port, Far); }); }
+                    catch (Exception x) { Program.Logger.Error($"Phone control: the firewall rule could not be checked: {x.Message}"); }
+                    finally { On.IsEnabled = true; }
+
+                    WallChecked = null;
+                }
+
+                PhoneControl.SetOn(Wanted);
+                Show();
+            };
+
+            Setup.Click += (s, e) => Guide();
+
+            Add.Click += (s, e) =>
+            {
+                string Added = PhonePairDialog.Ask(Window.GetWindow(this));
+
+                if (Added != null) MessageBox.Show($"{Added} can now open the remote page. Add it to the phone's home screen to find it again.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+
+            PhoneControl.Changed += () => Ui.Post(Show); // the page is built once and kept, so this is subscribed once
+
+            // The address comes from the network, which tells nobody when it changes: looked at again each time this comes on screen
+            Rows.IsVisibleChanged += (s, e) => { if (Rows.IsVisible) { WallChecked = null; Show(); } };
+
+            Show();
         }
 
         private void BuildAlerts(StackPanel Body)

@@ -26,6 +26,7 @@ namespace RBX_Alt_Manager
         /// <summary>The shortest wait between two accounts, even when the first one's window is already up.</summary>
         private static readonly TimeSpan MinimumJoinGap = TimeSpan.FromSeconds(2);
         private CancellationTokenSource LauncherToken; // the running launch; a new launch or Cancel ends it
+        private bool RemoteWaiting; // under LaunchLock: a phone's launch was accepted and has not taken its place as the running launch yet
 
         /// <summary>
         /// How many accounts a launch starts before it pauses so they can load ("Launch in batches of" in Settings).
@@ -81,6 +82,38 @@ namespace RBX_Alt_Manager
             List<Account> Started = new List<Account>();
 
             return await RunLaunch(Accounts, PlaceId, JobId, false, VIPServer, false, Destination, Asked, Started) ? Started : null;
+        }
+
+        /// <summary>
+        /// A launch asked for from a paired phone (Classes/PhoneApi.cs). It counts as the user's, so a schedule leaves these
+        /// games open. Unlike a launch at the PC it never ends a panic stop, never cuts a running launch short and shows no
+        /// message box: nobody may be at the PC. Returns why it was not started, or null.
+        /// </summary>
+        internal string LaunchFromPhone(List<Account> Accounts, long PlaceId, string JobText, string Destination)
+        {
+            List<Account> Targets = Accounts?.Where(Each => Each != null).Distinct().ToList() ?? new List<Account>();
+
+            if (Targets.Count == 0 || PlaceId <= 0) return "There is nothing to launch.";
+
+            DateTime Asked = DateTime.UtcNow;
+
+            if (Panicked(Asked)) return "The panic stop is on. Launch an account at the PC to allow launches again.";
+
+            string JobId = ReadJobText(JobText, out bool VIPServer);
+
+            lock (LaunchLock)
+            {
+                if (RemoteWaiting || (LauncherToken != null && !LauncherToken.IsCancellationRequested)) return "Another launch is still running.";
+
+                RemoteWaiting = true; // until RunLaunch has taken its place: a second phone's launch in between is told so, not dropped without a word
+            }
+
+            foreach (Account Each in Targets) Each.LaunchedByUserAt = Asked;
+
+            _ = Task.Run(() => AddRecentGame(new Game(PlaceId)));
+            _ = Task.Run(() => RunLaunch(Targets, PlaceId, JobId, false, VIPServer, false, Destination, Asked, Remote: true));
+
+            return null;
         }
 
         /// <summary>Waits out the launch delay after the last Roblox that was started, by anything.</summary>
@@ -327,8 +360,9 @@ namespace RBX_Alt_Manager
             return MaskedName(Named.Username, Named.Alias);
         }
 
-        // Scheduled: only for a scheduled launch, which adds the accounts it started to it. Returns false when that gave way to a running launch.
-        private async Task<bool> RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked, List<Account> Scheduled = null)
+        // Scheduled: only for a scheduled launch, which adds the accounts it started to it. Remote: asked for from a phone.
+        // Returns false when either of those gave way to a running launch.
+        private async Task<bool> RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked, List<Account> Scheduled = null, bool Remote = false)
         {
             bool Quiet = Scheduled != null;
             CancellationTokenSource Token = new CancellationTokenSource(), Previous;
@@ -337,7 +371,9 @@ namespace RBX_Alt_Manager
             {
                 Previous = LauncherToken;
 
-                if (Quiet && Previous != null && !Previous.IsCancellationRequested) return false; // cancelled as soon as a launch is over
+                if (Remote) RemoteWaiting = false;
+
+                if ((Quiet || Remote) && Previous != null && !Previous.IsCancellationRequested) return false; // cancelled as soon as a launch is over
 
                 LauncherToken = Token;
             }
@@ -358,14 +394,14 @@ namespace RBX_Alt_Manager
             TimeSpan BatchPause = LaunchBatchPause;
             string BatchOf(int At) => Batched ? $"  ·  batch {At / BatchSize + 1} of {Batches}" : string.Empty;
 
-            List<string> Failed = new List<string>(), FailedInFull = new List<string>();
+            List<string> Failed = new List<string>(), FailedInFull = new List<string>(), FailedNames = new List<string>();
             string Who = Count == 1 ? DisplayName(Accounts[0]) : $"{Count} accounts";
             string Where = !string.IsNullOrWhiteSpace(Destination) ? Destination.Trim() : FollowUser ? "a user" : $"place {PlaceID}";
             string Together = string.Empty;
 
             LaunchNext = false;
 
-            Progress.Begin(Token, $"Launching {Who} {(FollowUser ? "to join" : "into")} {Where}", Count);
+            Progress.Begin(Token, $"Launching {Who} {(FollowUser ? "to join" : "into")} {Where}", Count, FollowUser ? $"Launching {Who} to join a user" : null);
 
             try
             {
@@ -412,7 +448,7 @@ namespace RBX_Alt_Manager
 
                     if (Quiet) account.LaunchedByScheduleAt = DateTime.UtcNow; // from here on: another schedule's closing may fall due while Roblox starts
 
-                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true, Quiet: Quiet) ?? string.Empty; }
+                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true, Quiet: Quiet || Remote) ?? string.Empty; }
                     catch (Exception x)
                     {
                         Program.Logger.Error($"Failed to launch {account.Username}: {x}");
@@ -434,6 +470,7 @@ namespace RBX_Alt_Manager
                         // The reason usually names the account itself; no need to say it twice.
                         Failed.Add(Short.StartsWith(Name, StringComparison.OrdinalIgnoreCase) ? Short : $"{Name}: {Short}");
                         FailedInFull.Add($"{Name}\n{Reason.Trim()}");
+                        FailedNames.Add(Name);
                     }
 
                     Progress.Report(Token, Index + 1, $"{Index + 1} of {Count} done");
@@ -478,14 +515,15 @@ namespace RBX_Alt_Manager
                     Failed.Count == 0 ? (Count == 1 ? $"{Who} was started" : $"All {Count} accounts were started{Together}") :
                     Count == 1 ? $"{Who} could not be started" : $"{Started} of {Count} started  ·  {Failed.Count} failed";
 
-                Progress.End(Token, Outcome, string.Join("\n", Failed), string.Join("\n\n", FailedInFull), Failed.Count == 0);
+                Progress.End(Token, Outcome, string.Join("\n", Failed), string.Join("\n\n", FailedInFull), Failed.Count == 0,
+                    FailedNames.Count > 0 ? $"Not started: {string.Join(", ", FailedNames)}. The PC shows why." : Failed.Count > 0 ? "The launch stopped early. The PC shows why." : string.Empty);
 
                 try { Token.Cancel(); } // marks the launch as over for CancelLaunching
                 catch (ObjectDisposedException) { }
             }
 
             // One account failing is worth a message of its own, as it always was; several are listed on the progress card.
-            if (Count == 1 && FailedInFull.Count == 1 && !Quiet)
+            if (Count == 1 && FailedInFull.Count == 1 && !Quiet && !Remote)
                 MessageBox.Show(FailedInFull[0].Substring(FailedInFull[0].IndexOf('\n') + 1), "Could not start " + Who, MessageBoxButtons.OK, MessageBoxIcon.Error);
 
             return true;
@@ -669,9 +707,16 @@ namespace RBX_Alt_Manager
         /// <summary>What the card's button does right now.</summary>
         public string ActionLabel => Active ? "Cancel" : "Dismiss";
 
-        internal void Begin(object Launch, string Title, int Total)
+        /// <summary>What a paired phone is shown instead of Title and Problems: the same without another user's name or the text of an error.</summary>
+        public string PhoneTitle { get; private set; } = string.Empty;
+        public string PhoneProblems { get; private set; } = string.Empty;
+
+        internal void Begin(object Launch, string Title, int Total, string ForPhone = null)
         {
             Owner = Launch;
+
+            PhoneTitle = ForPhone ?? Title;
+            PhoneProblems = string.Empty;
 
             this.Total = Total;
             Value = 0;
@@ -690,9 +735,11 @@ namespace RBX_Alt_Manager
             this.Status = Status;
         }
 
-        internal void End(object Launch, string Outcome, string Problems, string Details, bool HideSoon)
+        internal void End(object Launch, string Outcome, string Problems, string Details, bool HideSoon, string ForPhone = null)
         {
             if (!ReferenceEquals(Owner, Launch)) return;
+
+            PhoneProblems = ForPhone ?? string.Empty;
 
             Status = Outcome;
             this.Problems = Problems ?? string.Empty;

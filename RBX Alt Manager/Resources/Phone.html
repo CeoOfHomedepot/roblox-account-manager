@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>Account Manager</title>
+<meta name="theme-color" content="#0f1216">
+<link rel="icon" href="data:,">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<style>
+*{box-sizing:border-box;margin:0}
+html{-webkit-text-size-adjust:100%}
+body{font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#0f1216;color:#e8ebef;padding:12px 12px calc(96px + env(safe-area-inset-bottom));max-width:640px;margin:auto}
+[hidden]{display:none!important}
+header{display:flex;align-items:center;gap:8px;padding:4px 2px 12px}
+h1{font-size:19px;font-weight:650;flex:1}
+h2{font-size:13px;font-weight:600;color:#9aa4b1;text-transform:uppercase;letter-spacing:.05em;margin:20px 2px 8px}
+#net{font-size:13px;color:#9aa4b1}
+#net.off{color:#f0b429}
+.card{background:#191e25;border:1px solid #262d37;border-radius:12px;overflow:hidden}
+.row{display:flex;align-items:center;gap:10px;padding:10px 12px;min-height:54px;border-top:1px solid #232a33}
+.row:first-child{border-top:0}
+.grow{flex:1;min-width:0}
+.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{font-size:13px;color:#9aa4b1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.in .sub{color:#4cc26a}
+button,select,input{font:inherit;color:inherit}
+button{border:0;border-radius:10px;min-height:40px;padding:0 14px;background:#2a323d;font-weight:600;touch-action:manipulation}
+button:active{filter:brightness(1.25)}
+button:disabled{opacity:.45}
+.go{background:#2f6fed}
+.stop{background:#b4232c}
+#stops{display:flex;gap:8px}
+#stops button{flex:1;min-height:52px;padding:0 8px}
+input[type=checkbox]{width:24px;height:24px;accent-color:#2f6fed;flex:none}
+label.row{cursor:pointer}
+#find,select{width:100%;min-height:44px;border-radius:10px;border:1px solid #2c3440;background:#141920;padding:0 12px;margin-bottom:8px}
+#note{background:#3a2a0c;border:1px solid #6b4d12;color:#ffd27a;border-radius:12px;padding:12px;margin-bottom:12px}
+#run{padding:12px;margin-bottom:12px}
+#run b{display:block;margin-bottom:4px}
+#bar{height:6px;border-radius:3px;background:#2a323d;margin:8px 0;overflow:hidden}
+#fill{height:100%;width:0;background:#2f6fed;transition:width .3s}
+#bad{font-size:13px;color:#ff9a9a;white-space:pre-wrap;overflow-wrap:anywhere}
+#pick{position:fixed;left:0;right:0;bottom:0;background:#191e25;border-top:1px solid #2c3440;padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+#pick div{max-width:616px;margin:auto;display:flex;gap:8px}
+#pick select{margin:0;flex:1;min-width:0}
+#said{position:fixed;left:12px;right:12px;top:10px;max-width:616px;margin:auto;background:#26303c;border:1px solid #3a4656;border-radius:12px;padding:12px;box-shadow:0 6px 24px #000a;z-index:2}
+#said.bad{background:#4a1d21;border-color:#7d2a31}
+#gate{text-align:center;padding:48px 12px;color:#c3cad3}
+#gate.wait{display:flex;flex-direction:column;justify-content:center;min-height:72vh;padding-top:0}
+#gateNumber{font-size:min(30vw,132px);line-height:1;font-weight:800;letter-spacing:.06em;font-variant-numeric:tabular-nums;color:#fff;margin:26px 0 30px}
+#gate b{display:block;font-size:19px;color:#e8ebef;margin-bottom:10px}
+.none{padding:14px 12px;color:#9aa4b1}
+#install{width:100%;min-height:50px;margin-top:20px}
+#bye{background:none;color:#9aa4b1;font-weight:400;text-decoration:underline;margin:22px auto 0;display:block}
+</style>
+</head>
+<body>
+<header><h1>Account Manager</h1><span id="net"></span></header>
+<div id="said" hidden></div>
+<div id="gate" hidden><b id="gateTitle"></b><div id="gateNumber" hidden></div><span id="gateText"></span></div>
+<main id="main" hidden>
+<div id="note" hidden>The panic stop is on. Launch an account at the PC to allow launches again.</div>
+<div id="run" class="card" hidden><b id="runTitle"></b><span id="runText"></span><div id="bar"><div id="fill"></div></div><div id="bad"></div></div>
+<div id="stops"><button id="closeAll">Close all Roblox</button><button id="panic" class="stop">Panic stop</button></div>
+<h2 id="presetsTitle">Presets</h2>
+<div id="presets" class="card"></div>
+<h2>Accounts</h2>
+<input id="find" type="search" placeholder="Search accounts" autocomplete="off" hidden>
+<div id="accounts" class="card"></div>
+<button id="install" class="go" hidden>Install as an app</button>
+<button id="bye">Unpair this phone</button>
+<div id="pick" hidden><div><select id="game" aria-label="Game"></select><button id="launch" class="go"></button></div></div>
+</main>
+<script>
+"use strict";
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var lists = null, choices = null, live = null, marks = { a: "", c: "", l: "" }, picked = new Set(), turn = 0, stopper = null, timer = 0, wait = 0, saidTimer = 0, ended = false, pairing = false;
+  var unpaired = ["This phone is not paired", "Open the app's settings on the PC, choose Phone control, and scan the QR code."], refused = unpaired;
+
+  function make(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function say(text, bad) {
+    var box = $("said");
+    box.textContent = text;
+    box.className = bad ? "bad" : "";
+    box.hidden = false;
+    clearTimeout(saidTimer);
+    saidTimer = setTimeout(function () { box.hidden = true; }, bad ? 7000 : 3500);
+  }
+
+  function gate(title, text) {
+    ended = true;
+    turn++;
+    clearTimeout(timer);
+    if (stopper) stopper.abort();
+    $("main").hidden = true;
+    $("gateTitle").textContent = title;
+    $("gateNumber").hidden = true;
+    $("gate").className = "";
+    $("gateText").textContent = text;
+    $("gate").hidden = false;
+    $("net").textContent = "";
+  }
+
+  function send(path, body) {
+    return fetch(path, { method: "POST", headers: { "X-Phone": "1", "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", credentials: "same-origin" })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (r.status === 401) { gate(refused[0], refused[1]); return false; }
+          if (r.status === 202 && path !== "/api/pair") { poll(true); return false; } // not allowed at the PC yet: nothing was done
+          if (!r.ok) { say(j.e || "That did not work. Try again.", true); return false; }
+          if (j.m) say(j.m);
+          return true;
+        });
+      })
+      .catch(function () { say("The PC can't be reached right now.", true); return false; });
+  }
+
+  function command(path, body, button) {
+    if (button) button.disabled = true;
+    return send(path, body).then(function (ok) {
+      if (button) button.disabled = false;
+      if (ok && !ended) poll(true);
+      return ok;
+    });
+  }
+
+  // A button that only acts on a second tap within three seconds
+  function twice(button, label, act) {
+    var armed = 0;
+    button.textContent = label;
+    button.addEventListener("click", function () {
+      if (armed) { clearTimeout(armed); armed = 0; button.textContent = label; act(button); return; }
+      button.textContent = "Tap again to confirm";
+      armed = setTimeout(function () { armed = 0; button.textContent = label; }, 3000);
+    });
+  }
+
+  function drawChoices() {
+    var presets = $("presets"), game = $("game"), kept = game.value;
+
+    presets.textContent = "";
+    choices.p.forEach(function (p) {
+      var row = make("div", "row"), text = make("div", "grow"), go = make("button", "go", "Launch");
+      text.appendChild(make("div", "name", p[1]));
+      text.appendChild(make("div", "sub", p[2] + "  ·  " + p[3] + (p[3] === 1 ? " account" : " accounts") + (p[4] ? "  ·  " + p[4] : "")));
+      go.addEventListener("click", function () { command("/api/launch", { p: p[0] }, go); });
+      row.appendChild(text);
+      row.appendChild(go);
+      presets.appendChild(row);
+    });
+    $("presetsTitle").hidden = presets.hidden = choices.p.length === 0;
+
+    game.textContent = "";
+    choices.g.forEach(function (g) {
+      var o = make("option", null, g[1]);
+      o.value = g[0];
+      game.appendChild(o);
+    });
+    if (kept) game.value = kept;
+    if (game.selectedIndex < 0 && game.options.length) game.selectedIndex = 0;
+
+    drawPick();
+  }
+
+  function drawAccounts() {
+    var accounts = $("accounts");
+
+    accounts.textContent = "";
+    if (lists.i.length === 0) accounts.appendChild(make("div", "none", "No accounts in the app yet."));
+    lists.i.forEach(function (id, index) {
+      var row = make("label", "row"), box = make("input"), text = make("div", "grow"), close = make("button", null, "Close");
+      box.type = "checkbox";
+      box.checked = picked.has(id);
+      box.addEventListener("change", function () { if (box.checked) picked.add(id); else picked.delete(id); drawPick(); });
+      text.appendChild(make("div", "name", lists.n[index]));
+      text.appendChild(make("div", "sub", "In a game"));
+      close.hidden = true;
+      close.addEventListener("click", function (e) { e.preventDefault(); command("/api/close", { a: id }, close); });
+      row.appendChild(box);
+      row.appendChild(text);
+      row.appendChild(close);
+      accounts.appendChild(row);
+    });
+    $("find").hidden = lists.i.length < 9;
+    if ($("find").hidden) $("find").value = ""; // a search nobody can see or clear must not keep hiding accounts
+
+    picked.forEach(function (id) { if (lists.i.indexOf(id) < 0) picked.delete(id); });
+
+    filter();
+    drawPick();
+  }
+
+  function drawLive() {
+    var rows = $("accounts").children, open = new Set(live.o), p = live.p;
+
+    for (var i = 0; i < lists.i.length && i < rows.length; i++) {
+      var on = open.has(i), row = rows[i];
+      row.classList.toggle("in", on);
+      row.children[1].children[1].hidden = !on;
+      row.children[2].hidden = !on;
+    }
+
+    $("note").hidden = !live.h;
+    $("run").hidden = !p;
+    if (p) {
+      $("runTitle").textContent = p[1];
+      $("runText").textContent = p[2];
+      $("bar").hidden = !p[0];
+      $("fill").style.width = Math.max(0, Math.min(100, 100 * p[3] / Math.max(1, p[4]))) + "%";
+      $("bad").textContent = p[5];
+    }
+  }
+
+  function drawPick() {
+    var count = picked.size, none = !choices || choices.g.length === 0;
+    $("pick").hidden = count === 0;
+    $("launch").textContent = none ? "No games yet" : "Launch " + count;
+    $("launch").disabled = none;
+  }
+
+  function filter() {
+    var text = $("find").value.trim().toLowerCase(), rows = $("accounts").children;
+    for (var i = 0; i < lists.i.length && i < rows.length; i++) rows[i].hidden = text !== "" && lists.n[i].toLowerCase().indexOf(text) < 0;
+  }
+
+  // Asks what is new. The PC answers at once when there is something, otherwise it keeps the question for up to 25 seconds.
+  function poll(now) {
+    var mine = ++turn;
+    clearTimeout(timer);
+    if (stopper) stopper.abort();
+    if (ended || pairing || document.hidden) return; // not while pairing: the key is not here yet, and asking without it would be refused
+    stopper = new AbortController();
+    fetch("/api/s?a=" + marks.a + "&c=" + marks.c + "&l=" + marks.l + (lists && !now ? "&w=1" : ""), { headers: { "X-Phone": "1" }, signal: stopper.signal, cache: "no-store", credentials: "same-origin" })
+      .then(function (r) {
+        if (mine !== turn) return;
+        if (r.status === 401) { gate(refused[0], refused[1]); return; }
+        if (r.status === 202) { // the code was right; now the PC has to allow this phone
+          return r.json().then(function (j) {
+            if (mine !== turn) return;
+            refused = ["This phone was not allowed", "It was turned away at the PC, or nobody answered in time. Show a new QR code in the app's settings and scan it."];
+            $("main").hidden = true;
+            $("gateTitle").textContent = "Allow this phone on the PC";
+            $("gateNumber").textContent = j.n;
+            $("gateNumber").hidden = false;
+            $("gateText").textContent = "Check that the PC shows this same number, then choose Allow there.";
+            $("gate").className = "wait";
+            $("gate").hidden = false;
+            $("net").textContent = "";
+            timer = setTimeout(function () { poll(true); }, 2000);
+          });
+        }
+        if (r.status !== 200 && r.status !== 204) throw 0;
+        return (r.status === 200 ? r.json() : Promise.resolve(null)).then(function (j) {
+          if (mine !== turn) return;
+          if (j) {
+            if (j.f) lists = j.f;
+            if (j.k) choices = j.k;
+            if (!lists || !choices) throw 0;
+            live = j.v;
+            marks.a = j.a;
+            marks.l = j.l;
+            marks.c = j.c;
+            if (j.k) drawChoices();
+            if (j.f) drawAccounts();
+            drawLive();
+            $("main").hidden = false;
+            $("gate").hidden = true;
+          }
+          wait = 0;
+          refused = unpaired;
+          $("net").textContent = "Connected";
+          $("net").className = "";
+          timer = setTimeout(poll, 50);
+        });
+      })
+      .catch(function () {
+        if (mine !== turn) return;
+        wait = Math.min(wait ? wait * 2 : 1000, 15000);
+        $("net").textContent = "Reconnecting…";
+        $("net").className = "off";
+        timer = setTimeout(poll, wait);
+      });
+  }
+
+  twice($("closeAll"), "Close all Roblox", function (b) { command("/api/close", { all: true }, b); });
+  twice($("panic"), "Panic stop", function (b) { command("/api/panic", {}, b); });
+  twice($("bye"), "Unpair this phone", function () {
+    send("/api/bye", {}).then(function (ok) { if (ok) gate("This phone is no longer paired", "Scan the QR code in the app's settings to pair it again."); });
+  });
+
+  $("launch").addEventListener("click", function () {
+    var ids = Array.from(picked);
+    if (!ids.length || !$("game").value) return;
+    if (ids.length > 140) { say("Choose 140 accounts or fewer at a time.", true); return; }
+    command("/api/launch", { g: $("game").value, a: ids }, $("launch")).then(function (ok) {
+      if (!ok) return;
+      picked.clear();
+      if (lists) drawAccounts();
+    });
+  });
+
+  // The browser says when it can install the page like an app; it only does with a trusted address
+  var offer = null;
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); offer = e; $("install").hidden = false; });
+  window.addEventListener("appinstalled", function () { offer = null; $("install").hidden = true; });
+  $("install").addEventListener("click", function () {
+    if (!offer) return;
+    offer.prompt();
+    offer = null;
+    $("install").hidden = true;
+  });
+
+  $("find").addEventListener("input", filter);
+  document.addEventListener("visibilitychange", function () { poll(true); });
+
+  // The code from the QR code is after "#": the browser keeps that part to itself, and it is taken out of the address at once
+  window.addEventListener("hashchange", function () { if (location.hash.length > 1) location.reload(); }); // a code scanned while the page or the installed app is open already
+  var code = location.hash.slice(1);
+  if (code) history.replaceState(null, "", location.pathname);
+  if (/^[A-Za-z0-9_-]{22}$/.test(code)) { // anything else is not a code from the app, and is not sent
+    pairing = true;
+    send("/api/pair", { c: code }).then(function (ok) {
+      pairing = false;
+      // A code that no longer works, on a phone that is paired already: its key still opens the page. Otherwise it is told why.
+      if (!ok) refused = ["This phone could not be paired", "The code is used once and lasts two minutes. Show a new QR code in the app's settings and scan it."];
+      poll(true);
+    });
+  } else poll(true);
+})();
+</script>
+</body>
+</html>
