@@ -21,13 +21,14 @@ namespace RBX_Alt_Manager.Classes
         private bool Killed;
         private int Exited; // the exit tick can run twice when the 500 ms timer fires while the last one waits on a long read
         private long LastPosition = 0;
+        private long LastRead; // Environment.TickCount64 of the last time the log was read to its end, 0 before that; under Reading
         private long CurrentDataModel;
         private bool IsDMPaused;
         private bool StreamDisposed;
         private bool IsConnected;
         private DateTime DisconnectedTime;
         private string LastLine;
-        private readonly LostGameDetector LostGame = new LostGameDetector(); // under Reading; for the Discord alert only, it never closes anything
+        private readonly LostGameDetector LostGame = new LostGameDetector(); // under Reading; for the Discord alert and the no-connection check
         private System.Timers.Timer WaitForExitTimer;
 
         const string TimestampRegex = @"[\d+\-]+T[\d+:]+\.\w+Z,[\d.+]+,\w+,\d+[\s+]?";
@@ -47,7 +48,7 @@ namespace RBX_Alt_Manager.Classes
             { "ReturnToApp2", @"\[FLog::SingleSurfaceApp\] returnToLuaApp: \.\.\. App has been initialized, returning from game\." }
         }.ToDictionary(Pattern => Pattern.Key, Pattern => new Regex(Pattern.Value));
 
-        private static readonly Regex LogFileLine = new Regex(@"\w+: File.+(\w+:.+\\logs\\)([\d+.]+_\w+_Player_\w+_last.log)");
+        private static readonly Regex LogFileLine = new Regex(@"\w+: File.+(\w+:.+\\logs\\)([\d+.]+_\w+_Player_[0-9A-Za-z]+_last\.log)");
 
         public RobloxProcess(Process process)
         {
@@ -67,24 +68,10 @@ namespace RBX_Alt_Manager.Classes
                 try
                 {
                     // Inside the try: an error here used to stop the exit check below from ever running, so the client was neither closed nor let go.
-                    // Only once its log was found: without it, whether the client is connected is not known (that error is why such clients were never closed).
-                    if (!Killed && LogStream != null && AccountManager.Watcher.Get<bool>("ExitIfNoConnection") && AccountManager.Watcher.Get<double>("NoConnectionTimeout") is double Timeout && Timeout > 0 && !IsConnected && (DateTime.Now - DisconnectedTime).TotalSeconds is double Seconds && Seconds > Timeout)
-                        KillProcess($"Lost connection for more than {Seconds} second(s)");
+                    CheckConnection();
 
                     if (!RbxProcess.HasExited && !Program.Closed)
-                    {
-                        if (!Killed && System.Threading.Monitor.TryEnter(Reading)) // busy reading: looked at again in half a second
-                        {
-                            bool Lost;
-
-                            try { Lost = LostGame.TakeLost(DateTime.UtcNow); }
-                            finally { System.Threading.Monitor.Exit(Reading); }
-
-                            if (Lost) ClientAlerts.LostGame(RbxProcess.Id);
-                        }
-
                         return;
-                    }
 
                     if (System.Threading.Interlocked.Exchange(ref Exited, 1) == 1) return;
 
@@ -111,6 +98,39 @@ namespace RBX_Alt_Manager.Classes
                 catch (Exception x) { Program.Logger.Error($"WaitForExit Error: {x}"); }
             };
             WaitForExitTimer.Start();
+        }
+
+        /// <summary>Tells Discord once when the client lost its game, and closes it when that lasts longer than "There is no connection to the server" allows.</summary>
+        private void CheckConnection()
+        {
+            // Only once its log was found: without it, whether the client is connected is not known
+            if (Killed || LogStream == null || RbxProcess.HasExited || !System.Threading.Monitor.TryEnter(Reading)) return; // busy reading: looked at again in half a second
+
+            bool Tell;
+            double Seconds;
+            bool Lost;
+
+            try
+            {
+                // With the Watcher off, or before its log was read, what is known here is old: the client may be in a game by now
+                if (!RobloxWatcher.ReadTimer.Enabled || LastRead == 0 || Environment.TickCount64 - LastRead > Math.Max(2000, 4 * RobloxWatcher.ReadTimer.Interval)) return;
+
+                DateTime Now = DateTime.UtcNow;
+
+                Tell = LostGame.TakeLost(Now);
+
+                // Never joined a game (counted from 90 seconds after its start), or lost the one it was in. Leaving to
+                // Roblox's home page is not a lost connection: "The beta home menu is detected" is for that.
+                Lost = IsConnected;
+                Seconds = !IsConnected ? (DateTime.Now - DisconnectedTime).TotalSeconds : LostGame.LostSince is DateTime Since ? (Now - Since).TotalSeconds : 0;
+            }
+            finally { System.Threading.Monitor.Exit(Reading); }
+
+            if (Tell) ClientAlerts.LostGame(RbxProcess.Id);
+
+            if (AccountManager.Watcher.Get<bool>("ExitIfNoConnection") && AccountManager.Watcher.Get<double>("NoConnectionTimeout") is double Timeout && Timeout > 0 &&
+                Seconds > (Lost ? Math.Max(Timeout, LostGameDetector.RejoinWithin.TotalSeconds) : Timeout)) // a teleport looks like a lost game until it has joined again
+                KillProcess($"Lost connection for more than {Timeout:0} second(s)");
         }
 
         private void ReadLogFile(object s, EventArgs e)
@@ -212,6 +232,8 @@ namespace RBX_Alt_Manager.Classes
                     // so the beta-menu check below only compares lines that arrived together. Keeps "Exit on beta" closing what it did.
                     LastLine = string.Empty;
                 }
+
+                LastRead = Environment.TickCount64;
             }
             catch (Exception x) { Program.Logger.Error($"An error occured while trying to read LogFile of {RbxProcess.Id}: {x}"); }
             finally { System.Threading.Monitor.Exit(Reading); }
@@ -225,15 +247,29 @@ namespace RBX_Alt_Manager.Classes
             Killed = true;
 
             Program.Logger.Info($"Attempting to kill process {RbxProcess.Id}, reason: {Reason}");
-            StreamDisposed = true;
-
-            if (System.Threading.Monitor.IsEntered(Reading)) LogStream?.Dispose(); // from a log read: the stream is ours to close
-            else lock (Reading) LogStream?.Dispose();
 
             Action Tell = ClientAlerts.PrepareClosed(RbxProcess.Id, $"was closed by the Watcher ({ClientAlerts.Plain(Reason)})");
 
             // Roblox's background process is only sent back to the tray (see there), or left alone when it has no game open: not told then
-            if (RobloxBackground.CloseClient(RbxProcess)) Tell?.Invoke();
+            if (!RobloxBackground.CloseClient(RbxProcess))
+            {
+                lock (Reading) // it runs on and the next launch may be handed to it: keep watching, as a client without a game
+                {
+                    IsConnected = true;
+                    LostGame.Reset();
+                    Killed = false;
+                }
+
+                return false;
+            }
+
+            lock (Reading) // held already when called from a log read
+            {
+                StreamDisposed = true;
+                LogStream?.Dispose();
+            }
+
+            Tell?.Invoke();
 
             return true;
         }

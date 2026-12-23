@@ -64,6 +64,7 @@ internal static class Runner
             if (RealLogs) Real();
             Keys();
             Panic();
+            Watcher();
             Monitor();
 
             Check("the webhook is never in the log", !Log.GetEvents().Any(Each => Each.RenderedMessage.Contains(Token)));
@@ -187,6 +188,7 @@ internal static class Runner
         private readonly MethodInfo ReadLine = T("LostGameDetector").GetMethod("Read", Any), Take = T("LostGameDetector").GetMethod("TakeLost", Any);
 
         public void Read(string Line, DateTime At) => ReadLine.Invoke(Detector, new object[] { Line, At });
+        public object Since => T("LostGameDetector").GetProperty("LostSince", Any).GetValue(Detector);
         public bool Lost(DateTime At) => (bool)Take.Invoke(Detector, new object[] { At });
     }
 
@@ -213,6 +215,11 @@ internal static class Runner
         Check("closing Roblox", !Lost(Join, Shut, Leave, Gone, Data));
         Check("leaving to the home page", !Lost(Join, Leave, Shut, Gone, Data));
         Check("what a game prints does not count", !Lost(Join, "[FLog::Output] [DFLog::NetworkClient] Client:Disconnect"));
+        Reader Kicked = new Reader();
+        Kicked.Read(Join, Start); Kicked.Read(Gone, Start); Kicked.Lost(Start.AddSeconds(40)); Kicked.Read(Remove, Start.AddSeconds(41));
+        Check("still lost after it was told", Kicked.Since != null);
+        Kicked.Read(Join, Start.AddSeconds(50));
+        Check("reconnecting ends it", Kicked.Since == null);
         Check("kicked after a teleport", Lost(Join, Gone, Data, Join, Gone, Remove, Gone, Data));
     }
 
@@ -293,6 +300,73 @@ internal static class Runner
         Call("Hotkeys", "Stop");
         Call("Hotkeys", "Apply");
         Check("stopped for good", Field("Hotkeys", "Current") == null);
+    }
+
+    // The real reading and closing code, on a stand-in process and a log written here. Its constructor is skipped: it would look for a real log with Handle.
+    private static void Watcher()
+    {
+        AccountManager.Watcher.Set("ExitIfNoConnection", "true");
+        AccountManager.Watcher.Set("NoConnectionTimeout", "1");
+
+        const string At = "2026-01-01T00:00:00.000Z,1.000000,9e08,6 ";
+        const string Join = At + "[FLog::Output] ! Joining game '12345678-1234-1234-1234-123456789012' place 1 at 1.1.1.1", Gone = At + "[DFLog::NetworkClient] Client:Disconnect", Data = At + "[FLog::Network] Time to disconnect replication data: 0.7",
+            Leave = At + "[FLog::SingleSurfaceApp] leaveUGCGameInternal";
+        Type Class = T("RobloxProcess");
+
+        System.Timers.Timer Reads = (System.Timers.Timer)T("RobloxWatcher").GetProperty("ReadTimer", Any).GetValue(null);
+        Reads.Interval = 250;
+        Reads.Enabled = true; // nothing listens: the reads are called below
+
+        bool Closes(bool On, params string[] Lines) => Run(On, "", true, true, out _, Lines);
+
+        bool Run(bool On, string Arguments, bool Backdate, bool ReadIt, out bool Watched, params string[] Lines)
+        {
+            AccountManager.Watcher.Set("ExitIfNoConnection", On ? "true" : "false");
+
+            using Process Stand = Process.Start(new ProcessStartInfo("cmd.exe", "/c pause & rem " + Arguments) { CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false });
+            string Path = "stand-in.log";
+            File.WriteAllLines(Path, Lines);
+
+            object Client = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(Class);
+            void Set(string Name, object Value) => Class.GetField(Name, Any).SetValue(Client, Value);
+            Set("RbxProcess", Process.GetProcessById(Stand.Id));
+            Set("Reading", new object());
+            Set("LostGame", Activator.CreateInstance(T("LostGameDetector"), true));
+            Set("DisconnectedTime", DateTime.Now.AddSeconds(90));
+            using FileStream Stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Set("LogStream", Stream);
+
+            void Call(string Name, params object[] Args) => Class.GetMethod(Name, Any).Invoke(Client, Args);
+            if (ReadIt) Call("ReadLogFile", null, EventArgs.Empty);
+            Call("CheckConnection");
+            bool Early = Stand.HasExited;
+            Thread.Sleep(1300);
+            object Detector = Class.GetField("LostGame", Any).GetValue(Client);
+            FieldInfo LostAt = Detector.GetType().GetField("LostAt", Any);
+            if (Backdate && LostAt.GetValue(Detector) is DateTime Since) LostAt.SetValue(Detector, Since.AddSeconds(-40)); // instead of waiting that long
+            if (!ReadIt) Set("DisconnectedTime", DateTime.Now.AddSeconds(-500));
+            Call("CheckConnection");
+            Watched = !(bool)Class.GetField("Killed", Any).GetValue(Client) && !(bool)Class.GetField("StreamDisposed", Any).GetValue(Client) && LostAt.GetValue(Detector) == null;
+            bool Closed = Stand.WaitForExit(500);
+            if (!Closed) { Stand.Kill(true); Stand.WaitForExit(); }
+
+            Check("not closed before its time", !Early);
+            return Closed;
+        }
+
+        Check("watcher: kicked is closed", Closes(true, Join, Gone, Data));
+        Check("watcher: in game stays", !Closes(true, Join));
+        Check("watcher: a teleport stays", !Closes(true, Join, Gone, Data, Join));
+        Check("watcher: left on purpose stays", !Closes(true, Join, Leave, Gone, Data));
+        Check("watcher: still loading stays", !Closes(true, At + "[FLog::Network] x"));
+        Check("watcher: the old line still counts", Closes(true, Join, At + "[FLog::Network] Sending disconnect with reason: 277"));
+        Check("watcher: a lost game gets 30 seconds, whatever the setting", !Run(true, "", false, true, out _, Join, Gone, Data));
+        Check("watcher: a log not read yet closes nothing", !Run(true, "", true, false, out _, Join));
+        Check("watcher: Roblox's idle background process stays, and stays watched", !Run(true, "launch-to-tray", true, true, out bool Watching, Join, Gone, Data) && Watching);
+        Reads.Enabled = false;
+        Check("watcher: turned off meanwhile closes nothing", !Closes(true, Join, Gone, Data));
+        Reads.Enabled = true;
+        Check("watcher: off closes nothing", !Closes(false, Join, Gone, Data));
     }
 
     // Only the bookkeeping: PanicStop itself would close the Roblox that is open on this PC

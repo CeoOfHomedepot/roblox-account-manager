@@ -84,6 +84,7 @@ internal static class Runner
         {
             ("1", S1_Pipeline), ("2", S2_Redirects), ("3", S3_NotAccepted), ("4", S4_Race), ("5", S5_Parsing),
             ("6", S6_AddAccount), ("7", S7_Import), ("8", S8_Refresh), ("9", S9_Backoff), ("10", S10_RefreshPass),
+            ("10c", S10_MaxPerPass), ("10d", S10_FailedAndStopped), ("10f", S10_NotOffered),
             ("11", S11_Browser), ("12", S12_Health),
         };
 
@@ -93,7 +94,7 @@ internal static class Runner
         {
             foreach ((string Id, Action Body) in Scenarios)
             {
-                if (Only.Count > 0 && !Only.Contains(Id)) continue;
+                if (Only.Count > 0 && !Only.Contains(Id)) continue; // run-tests.ps1 runs the parts of 10 side by side
 
                 Console.WriteLine($"\n== Scenario {Id}");
                 Stopwatch Each = Stopwatch.StartNew();
@@ -1100,6 +1101,13 @@ internal static class Runner
         Check("10b skipped accounts untouched", NotDue.LastAttemptedRefresh == Now.AddDays(-2.4) && Opted.LastAttemptedRefresh == Now.AddDays(-10) && Unlisted.LastAttemptedRefresh == Now.AddDays(-10) && Old1h.LastAttemptedRefresh == Now.AddHours(-1), "LastAttemptedRefresh unchanged");
         SetHook("Listed", (Func<Account, bool>)(Each => Current.Contains(Each)));
         Logs();
+    }
+
+    private static void S10_MaxPerPass()
+    {
+        DateTime Now;
+        TimeSpan Took;
+        List<FakeHandler.Seen> Posts;
 
         // c) MaxPerPass: 7 due accounts -> 6 refreshed in this pass, the 7th in the next
         Reset();
@@ -1113,6 +1121,13 @@ internal static class Runner
         (Took, Posts) = Pass();
         Check("10c the next pass refreshes the 7th only", Posts.Count == 1 && Who(Posts[0], Seven) == "Many7", $"refreshed [{string.Join(", ", Posts.Select(Each => Who(Each, Seven)))}], took {Took.TotalSeconds:0.0}s");
         Logs();
+    }
+
+    private static void S10_FailedAndStopped()
+    {
+        DateTime Now;
+        TimeSpan Took;
+        List<FakeHandler.Seen> Posts;
 
         // d) a Failed refresh ends the pass at once; the next pass skips that account (backoff) and goes on
         Reset();
@@ -1157,6 +1172,13 @@ internal static class Runner
         (Took, Posts) = Pass();
         Check("10e a launch 3 minutes ago -> the pass goes on", Posts.Count == 1 && Who(Posts[0], L1, L2) == "Launch2", $"refreshed [{string.Join(", ", Posts.Select(Each => Who(Each, L1, L2)))}]");
         Logs();
+    }
+
+    private static void S10_NotOffered()
+    {
+        DateTime Now;
+        TimeSpan Took;
+        List<FakeHandler.Seen> Posts;
 
         // f) NotOffered: three in a row switch to the old way for a day, only for accounts unused 20 days and not tried for 7
         Reset();

@@ -387,14 +387,18 @@ namespace RBX_Alt_Manager.Classes
     /// Tells from a client's log whether it lost its game: it was kicked, lost its connection, was idle too long or its
     /// server closed. Roblox no longer writes a reason, so this goes by order: a disconnect that is followed neither by a
     /// new join (a teleport: at most 2 seconds in 50 seen) nor by Roblox leaving or closing on purpose.
-    /// Used by one reader at a time.
+    /// Used for the Discord alert and the Watcher's "There is no connection to the server". Used by one reader at a time.
     /// </summary>
     internal sealed class LostGameDetector
     {
-        private static readonly TimeSpan RejoinWithin = TimeSpan.FromSeconds(30);
+        /// <summary>Longer than any teleport takes.</summary>
+        public static readonly TimeSpan RejoinWithin = TimeSpan.FromSeconds(30);
 
         private DateTime? LostAt; // UTC
-        private bool InGame, Leaving, DataClosed;
+        private bool InGame, Leaving, DataClosed, Told;
+
+        /// <summary>Since when (UTC) the client has been without its game, or null while it has one, is not in one yet, or left on purpose. A teleport shows here for its first seconds.</summary>
+        public DateTime? LostSince => LostAt;
 
         public void Read(string Line, DateTime Now)
         {
@@ -405,23 +409,23 @@ namespace RBX_Alt_Manager.Classes
 
             ReadOnlySpan<char> Text = Line.AsSpan(Tag);
 
-            if (Text.StartsWith("[FLog::Output] ! Joining game")) { InGame = true; Leaving = DataClosed = false; LostAt = null; }
+            if (Text.StartsWith("[FLog::Output] ! Joining game")) { InGame = true; Leaving = DataClosed = Told = false; LostAt = null; }
             else if (Text.StartsWith("[FLog::SingleSurfaceApp] leaveUGCGame") || Text.StartsWith("[FLog::SingleSurfaceApp] shutDown") || Text.StartsWith("[FLog::SingleSurfaceApp] returnToLuaApp")) { Leaving = true; LostAt = null; }
             else if (!InGame || Leaving) return;
             else if (Text.StartsWith("[DFLog::NetworkClient] Client:Disconnect") || Text.StartsWith("[FLog::Network] Sending disconnect with reason")) LostAt ??= Now;
             else if (Text.StartsWith("[FLog::Network] Time to disconnect replication data")) { LostAt ??= Now; DataClosed = true; }
-            else if (Text.StartsWith("[FLog::Network] NetworkClient:Remove") && !DataClosed) LostAt = null; // the end of a teleport: the old server's connection, closed after the new one was joined
+            else if (Text.StartsWith("[FLog::Network] NetworkClient:Remove") && !DataClosed && !Told) LostAt = null; // the end of a teleport: the old server's connection, closed after the new one was joined
         }
+
+        /// <summary>Forgets the game it was in; the next join starts over.</summary>
+        public void Reset() { InGame = Leaving = DataClosed = Told = false; LostAt = null; }
 
         /// <summary>True once, when the client has been without a game for longer than any teleport takes.</summary>
         public bool TakeLost(DateTime Now)
         {
-            if (!(LostAt is DateTime Since) || Now - Since < RejoinWithin) return false;
+            if (Told || !(LostAt is DateTime Since) || Now - Since < RejoinWithin) return false;
 
-            LostAt = null;
-            InGame = false; // told once; the next join starts over
-
-            return true;
+            return Told = true; // once; the next join starts over
         }
     }
 }
