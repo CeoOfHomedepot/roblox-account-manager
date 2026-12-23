@@ -523,8 +523,8 @@ Boss:Send({ Area = 'Cave' })
 
 A list of work that accounts share out between them. Each job is with one account at a time. If that account crashes, freezes or
 disconnects for longer than the time set in the Teamwork tab, or runs out of time, the job goes back to the front of its queue for
-another account. Jobs are kept after a restart (each account then has at least half a minute to connect again), but what happened
-in the last second or so before a crash of the account manager may be missing. They need "Can use other accounts" or "Other
+another account. Jobs are kept after a restart or a crash of the account manager (each account then has at least half a minute to
+connect again); only when the PC loses power can the last second or so be missing. They need "Can use other accounts" or "Other
 accounts can use it" ticked.
 
 A job can be handed out again after an account did part of it, so check first what is already done when that matters.
@@ -588,8 +588,8 @@ end)
 Account Control can keep where a script was, so that it goes on from there after a crash, a rejoin or a restart of the PC. Each
 account has its own, needs no tick boxes for it, and cannot see another account's. It goes when the account is removed from
 Account Control or from the app. What can be saved is the same as for the shared memory; an account can save 20 things of
-at most 64 KB, and 256 KB in all. It is written to disk about a second after it was saved: if the account manager itself
-crashes or the PC loses power, what was saved in that last second can be lost.
+at most 64 KB, and 256 KB in all. A crash of the account manager does not take what was saved; only when the PC loses power can
+the last second or so be lost.
 
 ## \<bool\> Nexus:SaveState(\<value\> Value, \<string\> [optional] Name)
 ### Saves a value in place of the one before it. Name keeps several apart. Returns true, or false and the reason
