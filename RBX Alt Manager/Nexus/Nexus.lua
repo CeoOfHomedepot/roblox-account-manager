@@ -296,7 +296,7 @@ do -- Nexus
                 if Pending[Id] == Thread then
                     Pending[Id] = nil
 
-                    pcall(task.spawn, Thread, { Ok = false, Error = 'Account Control did not answer in time' })
+                    pcall(task.spawn, Thread, { Ok = false, TimedOut = true, Error = 'Account Control did not answer in time' })
                 end
             end)
         end
@@ -322,16 +322,28 @@ do -- Nexus
         end
     end)
 
-    -- Sends a message to one account by name. The other account gets it from Nexus.AccountMessage.
+    -- Sends a message to one account by name: text, or a table. The other account gets it from Nexus.AccountMessage.
     function Nexus:SendTo(Account, Message)
-        local Answer = self:Request('Hive.Send', { To = Account, Content = tostring(Message) })
+        local Payload, Problem = self.Letter(Message)
+
+        if not Payload then return false, Problem end
+
+        Payload.To = Account
+
+        local Answer = self:Request('Hive.Send', Payload)
 
         return Answer.Ok, Answer.Error
     end
 
     -- Sends a message to every other connected account that works with others. Returns how many got it.
     function Nexus:Broadcast(Message)
-        local Answer = self:Request('Hive.Send', { To = '*', Content = tostring(Message) })
+        local Payload, Problem = self.Letter(Message)
+
+        if not Payload then return 0, Problem end
+
+        Payload.To = '*'
+
+        local Answer = self:Request('Hive.Send', Payload)
 
         return Answer.Delivered or 0, Answer.Error
     end
@@ -861,6 +873,17 @@ do -- Values: what goes to Account Control and other accounts is sent as JSON te
 
         return Json
     end
+
+    -- A message as it is sent: a table keeps being one, anything else becomes text
+    function Nexus.Letter(Message)
+        if typeof(Message) ~= 'table' then return { Content = tostring(Message) } end
+
+        local Json, Problem = Nexus.Encode(Message)
+
+        if not Json then return nil, Problem end
+
+        return { Content = Json, Table = 'true' }
+    end
 end
 
 do -- Shared memory: values that all accounts working together can read, change and watch
@@ -1033,6 +1056,150 @@ do -- Shared memory: values that all accounts working together can read, change 
     Nexus.Connected:Connect(function()
         for Key, Watch in pairs(table.clone(Watching)) do
             task.spawn(Subscribe, Key, Watch)
+        end
+    end)
+end
+
+do -- Questions between accounts, and channels
+    local Handlers = {}
+
+    -- Answers what other accounts ask for by this name: the function gets (From, Data) and what it returns is the answer.
+    -- One function per name; nil takes it away.
+    function Nexus:Handle(Name, Function)
+        assert(typeof(Name) == 'string', 'string expected on argument #1, got ' .. typeof(Name))
+        assert(Function == nil or typeof(Function) == 'function', 'function expected on argument #2, got ' .. typeof(Function))
+
+        Handlers[Name] = Function
+    end
+
+    -- Asks another account something and waits for its answer, for at most Seconds (15 by default, 600 at most).
+    -- Returns the answer, or nil and why there is none. (An answer may be nil too: then there is no second result.)
+    function Nexus:Ask(Account, Name, Data, Seconds)
+        local Json, Problem
+
+        if Data ~= nil then
+            Json, Problem = self.Encode(Data)
+
+            if not Json then return nil, Problem end
+        end
+
+        Seconds = math.clamp(tonumber(Seconds) or 15, 0.1, 600)
+
+        local Answer = self:Request('Hive.Ask', { To = Account, Name = Name, Data = Json, Seconds = Seconds }, Seconds)
+
+        if Answer.Ok then return Answer.Data end
+        if Answer.TimedOut then return nil, tostring(Account) .. ' did not answer in time' end
+
+        return nil, Answer.Error
+    end
+
+    Nexus:AddCommand('hive:ask', function(Message)
+        local Question = HttpService:JSONDecode(Message)
+        local Handler = Handlers[Question.Name]
+
+        local function Answer(Payload)
+            Payload.Ticket = Question.Ticket
+
+            pcall(Nexus.Send, Nexus, 'Hive.Answer', Payload)
+        end
+
+        if not Handler then
+            return Answer { Ok = 'false', Error = ('%s does not answer to %s'):format(LocalPlayer.Name, Question.Name) }
+        end
+
+        task.spawn(function() -- the function may take its time; other messages go on meanwhile
+            local Success, Result = pcall(Handler, Question.From, Question.Data)
+
+            if not Success then return Answer { Ok = 'false', Error = tostring(Result) } end
+            if Result == nil then return Answer { Ok = 'true' } end
+
+            local Json, Problem = Nexus.Encode(Result)
+
+            if not Json then return Answer { Ok = 'false', Error = 'the answer could not be sent: ' .. Problem } end
+
+            Answer { Ok = 'true', Data = Json }
+        end)
+    end)
+
+    local Channels = {} -- by name in lower case: { Channel, Callbacks = { [Connection] = Function } }
+
+    -- A channel by its name: messages for whoever listens to it. Channel:Send(Message), Channel:OnMessage(Function).
+    function Nexus:Channel(Name)
+        assert(typeof(Name) == 'string', 'string expected on argument #1, got ' .. typeof(Name))
+
+        local Key, Channel = Name:lower(), { Name = Name }
+
+        -- Sends text or a table to every other account that listens. Returns how many got it (0 and why, when it failed).
+        function Channel:Send(Message)
+            local Payload, Problem = Nexus.Letter(Message)
+
+            if not Payload then return 0, Problem end
+
+            Payload.Channel = Name
+
+            local Answer = Nexus:Request('Hive.Channel.Send', Payload)
+
+            return Answer.Delivered or 0, Answer.Error
+        end
+
+        -- Calls the function with (From, Message) for each message. Returns a connection with Disconnect, or nil and why not.
+        function Channel:OnMessage(Callback)
+            assert(typeof(Callback) == 'function', 'function expected on argument #1, got ' .. typeof(Callback))
+
+            local Listened = Channels[Key]
+            local New = not Listened
+
+            if New then
+                Listened = { Name = Name, Callbacks = {} }
+                Channels[Key] = Listened
+            end
+
+            local Connection = {}
+
+            Listened.Callbacks[Connection] = Callback
+
+            function Connection:Disconnect()
+                if not Listened.Callbacks[Connection] then return end
+
+                Listened.Callbacks[Connection] = nil
+
+                if next(Listened.Callbacks) == nil and Channels[Key] == Listened then
+                    Channels[Key] = nil
+
+                    pcall(Nexus.Send, Nexus, 'Hive.Channel.Leave', { Channel = Name })
+                end
+            end
+
+            if New and Nexus.IsConnected then -- otherwise as soon as it is connected
+                local Answer = Nexus:Request('Hive.Channel.Join', { Channel = Name })
+
+                if not Answer.Ok and Nexus.IsConnected then
+                    Connection:Disconnect()
+
+                    return nil, Answer.Error
+                end
+            end
+
+            return Connection
+        end
+
+        return Channel
+    end
+
+    Nexus:AddCommand('hive:channel', function(Message)
+        local Sent = HttpService:JSONDecode(Message)
+        local Listened = Channels[Sent.Channel:lower()]
+
+        if not Listened then return end
+
+        for _, Callback in pairs(table.clone(Listened.Callbacks)) do
+            task.spawn(Callback, Sent.From, Sent.Content)
+        end
+    end)
+
+    Nexus.Connected:Connect(function()
+        for _, Listened in pairs(Channels) do
+            pcall(Nexus.Send, Nexus, 'Hive.Channel.Join', { Channel = Listened.Name })
         end
     end)
 end

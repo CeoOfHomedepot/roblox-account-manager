@@ -252,6 +252,9 @@ namespace RBX_Alt_Manager.Nexus
         internal static void ConnectionEnded(NexusConnection Connection)
         {
             UnwatchShared(Connection, null);
+            LeaveChannel(Connection, null);
+            EndQuestions(Each => Each.Asker == Connection, false);
+            EndQuestions(Each => Each.Asked == Connection, true);
         }
     }
 }

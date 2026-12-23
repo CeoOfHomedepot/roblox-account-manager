@@ -427,6 +427,40 @@ end)
 ```
 
 
+# Questions, tables and channels
+
+These need "Can use other accounts" or "Other accounts can use it" ticked too, on both sides.
+
+`Nexus:SendTo` and `Nexus:Broadcast` also take a table instead of text. It arrives in `Nexus.AccountMessage` as a table. What a
+table may hold is the same as for the shared memory above.
+
+## \<void\> Nexus:Handle(\<string\> Name, \<function\> Function)
+### Answers what other accounts ask for by this name. The function gets (From, Data), may take its time, and what it returns is the answer. nil instead of a function takes it away
+
+## \<value\> Nexus:Ask(\<string\> Account, \<string\> Name, \<value\> [optional] Data, \<number\> [optional] Seconds = 15)
+### Asks another account and waits for its answer, for at most Seconds (600 at most). Returns the answer, or nil and why there is none: it is not connected, it does not answer to that name, its function had an error, it disconnected, or the time ran out
+```lua
+-- on Bob
+Nexus:Handle('Gold', function(From, Data) return { Gold = 1500, Area = 'Forest' } end)
+
+-- on another account
+local Answer, Why = Nexus:Ask('Bob', 'Gold')
+
+if Answer then print(Answer.Gold) else print('No answer:', Why) end
+```
+
+## \<channel\> Nexus:Channel(\<string\> Name)
+### A channel is a name accounts can listen to, so a message only reaches those it is meant for. Capital letters in the name do not matter
+* `Channel:Send(Message)` sends text or a table to every other account that listens, and returns how many got it. The sender does not have to listen itself
+* `Channel:OnMessage(Function)` listens: Function gets (From, Message). It returns a connection; `:Disconnect()` stops it. It goes on by itself after a lost connection
+```lua
+local Boss = Nexus:Channel('Boss')
+
+Boss:OnMessage(function(From, Message) print(From, 'saw it at', Message.Area) end)
+Boss:Send({ Area = 'Cave' })
+```
+
+
 # Scripts that run in the account manager
 ### The Scripts tab of Account Control runs Lua inside the account manager itself, not in Roblox. Use it to launch accounts, wait for their clients to connect, and tell them what to do, in whatever order and with whatever waiting you need
 ### Scripts are plain Lua 5.2: `local`, `if`, `for`, `while`, functions, tables, `string`, `table`, `math`, `os.time`, `os.clock`, `os.date`, `pcall` and `print` all work

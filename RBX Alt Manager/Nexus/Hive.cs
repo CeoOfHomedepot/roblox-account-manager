@@ -144,9 +144,10 @@ namespace RBX_Alt_Manager.Nexus
             {
                 case "Hive.Send":
                 {
-                    string To = Value("To"), Content = Value("Content");
+                    string To = Value("To");
+                    object Content = MessageContent(Value, out string Wrong);
 
-                    if (string.IsNullOrEmpty(To) || Content == null) { Reply(false, "To and Content are needed."); break; }
+                    if (string.IsNullOrEmpty(To) || Content == null) { Reply(false, Wrong ?? "To is needed."); break; }
 
                     int Delivered = NexusServer.Deliver(this, To, Content);
 
@@ -277,7 +278,7 @@ namespace RBX_Alt_Manager.Nexus
                 }
 
                 default:
-                    if (HandleShared(command.Name, Value, From, Answer)) break;
+                    if (HandleShared(command.Name, Value, From, Answer) || HandleTalking(command.Name, Value, From, Answer)) break;
 
                     Reply(false, $"Unknown command {command.Name}.");
                     break;
@@ -885,6 +886,8 @@ namespace RBX_Alt_Manager.Nexus
 
             try
             {
+                SweepQuestions();
+
                 ControlledAccount[] All = Everyone();
 
                 DateTime Now = DateTime.Now;
@@ -1672,13 +1675,13 @@ namespace RBX_Alt_Manager.Nexus
         /// Sends <paramref name="Content"/> from one account to another by name, or with "*" to every other connected account
         /// that works with others. It arrives as "hive:message {From, To, Content}", which Nexus.lua never runs as a script.
         /// </summary>
-        public static int Deliver(ControlledAccount From, string To, string Content) =>
+        public static int Deliver(ControlledAccount From, string To, object Content) =>
             Deliver(From.Username, To, Content, Everyone().Where(Each => Each != From && Each.InHive && (To == "*" || string.Equals(Each.Username, To, StringComparison.OrdinalIgnoreCase))).ToList());
 
         /// <summary>Sends a message typed into Account Control to these accounts. Scripts get it from Nexus.AccountMessage, sent by "Account Control".</summary>
         public static int Announce(string Content, IEnumerable<ControlledAccount> Targets) => Deliver(ManagerName, "*", Content, Targets.ToList());
 
-        private static int Deliver(string FromName, string To, string Content, List<ControlledAccount> Targets)
+        private static int Deliver(string FromName, string To, object Content, List<ControlledAccount> Targets)
         {
             string Message = "hive:message " + JsonConvert.SerializeObject(new Dictionary<string, object> { ["From"] = FromName, ["To"] = To, ["Content"] = Content });
             int Delivered = 0;
@@ -1697,9 +1700,9 @@ namespace RBX_Alt_Manager.Nexus
 
             if (ShowAccountMessages)
             {
-                string Shown = Content.Length > 200 ? Content.Substring(0, 200) + "..." : Content;
+                string Text = Content.ToString(), Shown = Text.Length > 200 ? Text.Substring(0, 200) + "..." : Text;
 
-                Note($"{FromName} to {(To == "*" ? $"everyone ({Delivered})" : To)}: {Shown.Replace('\r', ' ').Replace('\n', ' ')}{(Delivered == 0 ? "  (not delivered)" : "")}");
+                Note($"{FromName} to {(To == "*" ? $"everyone ({Delivered})" : To)}: {OneLine(Shown)}{(Delivered == 0 ? "  (not delivered)" : "")}");
             }
 
             return Delivered;
