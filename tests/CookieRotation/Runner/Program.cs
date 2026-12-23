@@ -1373,6 +1373,35 @@ internal static class Runner
         Check("12 step 2 Failed + NeedsSignIn -> 'Signed out', SignIn", S.Summary == "Signed out" && S.Fix == HealthFix.SignIn, $"summary={S.Summary}");
         HealthReport P = Made(HealthState.Passed, "Signed in as X. Its sign-in cookie was in Roblox's old format and has been renewed");
         Check("12 all passed -> 'Healthy', Overall Passed", P.Overall == HealthState.Passed && P.Summary == "Healthy", $"overall={P.Overall}, summary={P.Summary}");
+
+        // The list shows problems first, then warnings, then the rest, each in the order they were in
+        List<HealthReport> Rows = Enumerable.Range(0, 7).Select(i => AccountHealth.Prepare(NewAccount($"Row{i}", NewCookie($"R{i}"), 100 + i))).ToList();
+        List<HealthReport> Shown = Rows.ToList();
+        void Checked(int Row, HealthState Result)
+        {
+            Rows[Row].Overall = Result;
+            int To = AccountHealth.SortedIndex(Shown, Rows[Row]);
+            Shown.Remove(Rows[Row]);
+            Shown.Insert(To, Rows[Row]);
+        }
+        void Order(string Case, string Expected)
+        {
+            string Is = string.Join("", Shown.Select(Each => Rows.IndexOf(Each)));
+            Check($"12 order: {Case} -> {Expected}", Is == Expected, Is);
+        }
+
+        Checked(0, HealthState.Passed); Checked(1, HealthState.Warning); Checked(2, HealthState.Failed);
+        Order("a problem goes above a warning, both above healthy and waiting accounts", "2103456");
+        Checked(3, HealthState.Passed); Checked(4, HealthState.Warning); Checked(5, HealthState.Failed); Checked(6, HealthState.Skipped);
+        Order("same results keep their order", "2514036");
+        Checked(5, HealthState.Failed); Checked(3, HealthState.Passed);
+        Order("the same result again moves nothing", "2514036");
+        Checked(2, HealthState.Passed);
+        Order("a fixed account goes below the problems and warnings", "5142036");
+        Checked(5, HealthState.Warning);
+        Order("a problem that is now a warning stays among the warnings", "5142036");
+        Checked(6, HealthState.Failed);
+        Order("a new problem goes to the top", "6514203");
     }
 
     #endregion

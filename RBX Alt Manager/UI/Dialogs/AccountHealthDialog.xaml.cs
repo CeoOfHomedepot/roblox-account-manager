@@ -168,6 +168,7 @@ namespace RBX_Alt_Manager.UI
                         RowWork = null;
                     }
 
+                    ShowProblemsFirst(Next);
                     Progress.Value = ++Done;
                     UpdateSignInButton();
                 }
@@ -196,6 +197,18 @@ namespace RBX_Alt_Manager.UI
             }
 
             ShowTotals(Token.IsCancellationRequested);
+        }
+
+        /// <summary>Moves a just-checked account up if it has a problem or a warning, or back down once it is healthy.</summary>
+        private void ShowProblemsFirst(HealthReport Report)
+        {
+            int From = Reports.IndexOf(Report);
+
+            if (From < 0) return; // its row was removed while it was checked
+
+            int To = AccountHealth.SortedIndex(Reports, Report);
+
+            if (To != From) Reports.Move(From, To); // a move keeps the row's details open
         }
 
         private void ShowTotals(bool Stopped = false)

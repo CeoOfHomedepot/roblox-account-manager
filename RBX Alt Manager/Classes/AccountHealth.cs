@@ -126,6 +126,26 @@ namespace RBX_Alt_Manager.Classes
             return Report;
         }
 
+        /// <summary>
+        /// Where a just-checked report belongs in a list that shows problems first, then warnings, then everything else.
+        /// It moves no further than needed, so accounts with the same kind of result keep their order.
+        /// </summary>
+        public static int SortedIndex(IReadOnlyList<HealthReport> Reports, HealthReport Report)
+        {
+            static int Rank(HealthReport Each) => Each.Overall switch { HealthState.Failed => 0, HealthState.Warning => 1, _ => 2 };
+
+            int Mine = Rank(Report), Position = 0, First = 0, Same = 0;
+
+            for (int i = 0; i < Reports.Count; i++)
+            {
+                if (ReferenceEquals(Reports[i], Report)) Position = i;
+                else if (Rank(Reports[i]) < Mine) First++;
+                else if (Rank(Reports[i]) == Mine) Same++;
+            }
+
+            return Math.Clamp(Position, First, First + Same);
+        }
+
         /// <summary>Runs every step of <paramref name="Report"/>. Never throws for Roblox's answers; runs off the interface thread.</summary>
         public static Task Run(HealthReport Report, long PlaceId, CancellationToken Token) => Task.Run(() => RunSteps(Report, PlaceId, Token), Token);
 
