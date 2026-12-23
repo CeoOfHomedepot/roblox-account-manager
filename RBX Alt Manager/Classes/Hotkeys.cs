@@ -131,18 +131,22 @@ namespace RBX_Alt_Manager.Classes
 
             switch (Action)
             {
-                case HotkeyAction.PanicStop: 
-                    // Not on the interface's thread, which may be busy, nor on a pool thread, which may have to be waited for
-                    if (AccountManager.Instance is AccountManager Manager)
-                        new Thread(() =>
-                        {
-                            try { Manager.PanicStop(); }
-                            catch (Exception x) { Program.Logger.Error($"The panic stop failed: {x}"); }
-                        }) { IsBackground = true, Name = "Panic stop" }.Start();
-                    break;
+                case HotkeyAction.PanicStop: PanicStop(); break;
                 case HotkeyAction.LaunchSelected: Ui.Post(LaunchSelected); break;
                 case HotkeyAction.ShowWindow: Ui.Post(() => MainWindow.Instance?.ShowOrMinimize()); break;
             }
+        }
+
+        /// <summary>The panic stop, without asking.</summary>
+        internal static void PanicStop()
+        {
+            // Not on the interface's thread, which may be busy, nor on a pool thread, which may have to be waited for
+            if (AccountManager.Instance is AccountManager Manager)
+                new Thread(() =>
+                {
+                    try { Manager.PanicStop(); }
+                    catch (Exception x) { Program.Logger.Error($"The panic stop failed: {x}"); }
+                }) { IsBackground = true, Name = "Panic stop" }.Start();
         }
 
         private static void LaunchSelected()

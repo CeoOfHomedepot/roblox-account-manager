@@ -150,6 +150,15 @@ namespace RBX_Alt_Manager.UI
             else if ((e.Key == Key.Enter && !PickedByHand) || e.Key == Key.Back || e.Key == Key.Delete) Suggesting.Close();
         }
 
+        // Ctrl with a key is the editor's own while a script is being written, also when it does nothing with it: the app's
+        // shortcuts (see MainWindow.OnKeyDown) would leave the page. Not Ctrl+Tab: only that takes the keyboard out of the editor.
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+
+            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key != Key.Tab) e.Handled = true;
+        }
+
         // After each typed character: open the list of what fits, or close it when nothing does any more. Tab or Enter
         // takes the marked suggestion, Escape closes the list, and typing on simply narrows it down.
         private void Suggest(string Typed)

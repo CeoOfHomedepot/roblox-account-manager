@@ -343,8 +343,11 @@ namespace RBX_Alt_Manager.UI
         // The button on a card: join with that account alone, or sign in to it when it has no cookie yet.
         private void CardAction_Click(object sender, RoutedEventArgs e)
         {
-            if (!((sender as FrameworkElement)?.DataContext is Account Target)) return;
+            if ((sender as FrameworkElement)?.DataContext is Account Target) JoinOnly(Target);
+        }
 
+        private void JoinOnly(Account Target)
+        {
             // Selecting it first is what clicking its card would do: the Launch panel takes the place saved on the account, if it has one.
             if (AccountsView.SelectedItems.Count != 1 || !ReferenceEquals(AccountsView.SelectedItem, Target))
             {

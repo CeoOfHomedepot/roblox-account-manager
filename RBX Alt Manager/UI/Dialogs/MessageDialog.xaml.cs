@@ -3,6 +3,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 
 namespace RBX_Alt_Manager
 {
@@ -126,6 +127,15 @@ namespace RBX_Alt_Manager.UI
             ButtonRow.Children.Add(Created);
 
             if (IsDefault) Loaded += (s, e) => Created.Focus();
+        }
+
+        // Enter still held from what opened this must not answer it as well. Asked of Windows (bit 30: it was down already), as
+        // IsRepeat is also true for a new press when the last one was let go in a window that isn't WPF's, such as a file dialog.
+        protected override void OnPreviewKeyDown(KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && ((long)ComponentDispatcher.CurrentKeyboardMessage.lParam & 1 << 30) != 0) e.Handled = true;
+
+            base.OnPreviewKeyDown(e);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)

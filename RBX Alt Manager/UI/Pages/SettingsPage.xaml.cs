@@ -5,6 +5,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
@@ -39,7 +40,7 @@ namespace RBX_Alt_Manager.UI
                     if (string.Equals(Tab.Tag as string, Arguments[Flag + 1], StringComparison.OrdinalIgnoreCase))
                     {
                         // Asking for a hidden tab by name means it is wanted: the advanced tabs are shown from then on.
-                        if (IsAdvancedTab(Tab) && !AdvancedTabsWanted(Tab))
+                        if (!TabShown(Tab.Tag as string))
                         {
                             General.Set(AccountManager.ShowAdvancedSettingsKey, "true");
                             AccountManager.SaveSettings();
@@ -56,20 +57,34 @@ namespace RBX_Alt_Manager.UI
             Nexus.NexusServer.RunningChanged += () => Ui.Post(ShowAdvancedTabs);
         }
 
-        private static bool IsAdvancedTab(TabItem Tab) => Tab.Tag as string == "Watcher" || Tab.Tag as string == "Developer";
-
         // The Developer tab holds the web server password that Account Control needs (so it is there while Account Control is
         // shown or running) and the test-branch picker (so it is there once that is unlocked).
-        private static bool AdvancedTabsWanted(TabItem Tab) =>
-            General.Get<bool>(AccountManager.ShowAdvancedSettingsKey)
-            || (Tab.Tag as string == "Developer" && (General.Get<bool>(AccountManager.ShowAccountControlKey) || Nexus.NexusServer.Running || Updater.TestBranchesUnlocked));
+        internal static bool TabShown(string Tab) =>
+            (Tab != "Watcher" && Tab != "Developer") || General.Get<bool>(AccountManager.ShowAdvancedSettingsKey)
+            || (Tab == "Developer" && (General.Get<bool>(AccountManager.ShowAccountControlKey) || Nexus.NexusServer.Running || Updater.TestBranchesUnlocked));
 
         /// <summary>Shows or hides the Watcher and Developer tabs. A new install starts without them, to keep Settings short.</summary>
         private void ShowAdvancedTabs()
         {
             foreach (TabItem Tab in Tabs.Items)
-                if (IsAdvancedTab(Tab))
-                    Tab.Visibility = AdvancedTabsWanted(Tab) ? Visibility.Visible : Visibility.Collapsed;
+                Tab.Visibility = TabShown(Tab.Tag as string) ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>Opens a tab, scrolled to one of its cards if its title is given.</summary>
+        internal void Open(string Name, string Card = null)
+        {
+            TabItem Tab = Tabs.Items.OfType<TabItem>().First(Each => Each.Tag as string == Name);
+
+            Tabs.SelectedItem = Tab;
+
+            Dispatcher.BeginInvoke(new Action(() => // once it has been laid out
+            {
+                if (!(Tab.Content is ScrollViewer Scroller)) return;
+
+                TextBlock Title = Card == null ? null : ((StackPanel)((Grid)Scroller.Content).Children[0]).Children.OfType<TextBlock>().FirstOrDefault(Each => Each.Text == Card);
+
+                Scroller.ScrollToVerticalOffset(Title == null ? 0 : Title.TranslatePoint(new Point(), (UIElement)Scroller.Content).Y);
+            }), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         private void Tabs_SelectionChanged(object sender, SelectionChangedEventArgs e)

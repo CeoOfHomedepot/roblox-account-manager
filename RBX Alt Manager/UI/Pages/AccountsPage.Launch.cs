@@ -433,12 +433,7 @@ namespace RBX_Alt_Manager.UI
                     Row.Image = null;
                 }
 
-                string Server = LaunchPresets.ServerNote(Preset.JobId);
-
-                Row.Name = string.IsNullOrWhiteSpace(Preset.Name) ? "Preset" : Preset.Name;
-                string When = Schedules.Describe(Preset.Schedule);
-
-                Row.Detail = (When.Length == 0 ? "" : When + "  ·  ") + Plural(Preset.Accounts.Count, "account") + "  ·  " + (string.IsNullOrEmpty(Preset.PlaceName) ? $"Place {Preset.PlaceId}" : Preset.PlaceName) + (Server.Length == 0 ? "" : "  ·  " + Server);
+                (Row.Name, Row.Detail) = Describe(Preset);
 
                 PresetRows.Add(Row);
             }
@@ -449,6 +444,15 @@ namespace RBX_Alt_Manager.UI
                 : "The play button launches a preset's accounts into its game, whatever is selected. Right-click a preset to launch it by itself at a set time.";
 
             _ = TileImages.Load(PresetRows.ToList(), TileImages.PlaceIcons, IconPixels, Restart(ref PresetRowsWork).Token);
+        }
+
+        /// <summary>A preset's name, and when it starts by itself, how many accounts it has and where they go.</summary>
+        internal static (string Name, string Detail) Describe(LaunchPreset Preset)
+        {
+            string Server = LaunchPresets.ServerNote(Preset.JobId), When = Schedules.Describe(Preset.Schedule);
+
+            return (string.IsNullOrWhiteSpace(Preset.Name) ? "Preset" : Preset.Name,
+                (When.Length == 0 ? "" : When + "  ·  ") + Plural(Preset.Accounts.Count, "account") + "  ·  " + (string.IsNullOrEmpty(Preset.PlaceName) ? $"Place {Preset.PlaceId}" : Preset.PlaceName) + (Server.Length == 0 ? "" : "  ·  " + Server));
         }
 
         private LaunchPreset MenuPreset => (PresetsList.SelectedItem as ThumbTile)?.Preset;

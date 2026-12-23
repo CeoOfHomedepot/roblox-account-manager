@@ -34,12 +34,17 @@ namespace RBX_Alt_Manager.UI
             if (Target != null && !Target.HasShutdownStarted) Target.BeginInvoke(Work);
         }
 
-        /// <summary>The window a dialog should sit on top of: whichever of ours is active, otherwise the main window.</summary>
+        /// <summary>
+        /// The window for a dialog that is about to open to sit on top of: whichever of ours is active, otherwise the main window.
+        /// Never the quick search: that would close under the dialog, and take it along or leave another program in front after it.
+        /// </summary>
         public static Window ActiveWindow
         {
             get
             {
                 if (Application.Current == null) return null;
+
+                QuickSearch.PutAway();
 
                 Window Active = Application.Current.Windows.OfType<Window>().FirstOrDefault(Candidate => Candidate.IsActive && Candidate.IsVisible);
 

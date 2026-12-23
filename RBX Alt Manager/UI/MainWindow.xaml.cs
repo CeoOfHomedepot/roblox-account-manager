@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 
 namespace RBX_Alt_Manager.UI
@@ -373,7 +374,7 @@ namespace RBX_Alt_Manager.UI
         /// <summary>The show or hide hotkey: minimizes the window when it is in front, otherwise puts it there.</summary>
         public void ShowOrMinimize()
         {
-            if (IsActive && WindowState != WindowState.Minimized) WindowState = WindowState.Minimized;
+            if ((IsActive || QuickSearch.InUse) && WindowState != WindowState.Minimized) WindowState = WindowState.Minimized;
             else BringUp();
         }
 
@@ -393,7 +394,72 @@ namespace RBX_Alt_Manager.UI
                 Pages[Page] = Content = Create(Page);
 
             PageHost.Content = Content;
+
+            KeepKeyboardFocus();
         }
+
+        /// <summary>The page on screen.</summary>
+        internal object OpenPage => PageHost.Content;
+
+        /// <summary>Opens a page, for something that is then done on it.</summary>
+        internal UserControl ShowPage(AppPage Page)
+        {
+            Navigate(Page);
+
+            return Pages[Page];
+        }
+
+        #region Keyboard shortcuts
+
+        /// <summary>The pages in the sidebar by their number: the first is Ctrl+1. One that is not shown has none.</summary>
+        internal List<(AppPage Page, string Name)> PagesShown() =>
+            NavItems.Where(Item => Item.Value.Visibility == Visibility.Visible).Select(Item => (Item.Key, (string)Item.Value.Content)).ToList();
+
+        /// <summary>
+        /// The app's own shortcuts, for the keys that whatever has the focus did not use itself. Only plain Ctrl: Ctrl+Alt types
+        /// characters on some keyboards. The ones that work in any program are in <see cref="Hotkeys"/>.
+        /// </summary>
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+
+            if (!e.Handled && !e.IsRepeat && Keyboard.Modifiers == ModifierKeys.Control) e.Handled = RunShortcut(e.Key);
+        }
+
+        private bool RunShortcut(Key Pressed)
+        {
+            switch (Pressed)
+            {
+                case Key.K: QuickSearch.Open(this); return true;
+                case Key.F: ((AccountsPage)ShowPage(AppPage.Accounts)).FocusSearch(); return true;
+                case Key.N: ((AccountsPage)ShowPage(AppPage.Accounts)).AddAccount(); return true;
+            }
+
+            int Number = Pressed >= Key.D1 && Pressed <= Key.D9 ? Pressed - Key.D1 : Pressed >= Key.NumPad1 && Pressed <= Key.NumPad9 ? Pressed - Key.NumPad1 : -1;
+            List<(AppPage Page, string Name)> Shown = Number < 0 ? null : PagesShown();
+
+            if (Shown == null || Number >= Shown.Count) return false;
+
+            Navigate(Shown[Number].Page);
+
+            return true;
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+
+            KeepKeyboardFocus();
+        }
+
+        /// <summary>
+        /// Keys only reach the window while something in it has the keyboard's focus. Right after start-up, or when what had it
+        /// was on a page that was left, nothing has: the window takes it itself.
+        /// </summary>
+        private void KeepKeyboardFocus() =>
+            Dispatcher.BeginInvoke(new Action(() => { if (IsActive && !IsKeyboardFocusWithin) Focus(); }), System.Windows.Threading.DispatcherPriority.Input);
+
+        #endregion
 
         private static UserControl Create(AppPage Page)
         {

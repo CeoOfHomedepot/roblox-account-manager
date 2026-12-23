@@ -1,0 +1,40 @@
+<Window x:Class="RBX_Alt_Manager.UI.QuickSearch"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Quick search"
+        Width="560" Height="460"
+        WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+    <Border BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}" BorderThickness="1" Padding="14">
+        <DockPanel>
+            <TextBox x:Name="Box" DockPanel.Dock="Top" FontSize="16" TextChanged="Box_TextChanged"
+                     AutomationProperties.Name="Search accounts, presets, games, pages, actions and settings" />
+            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Hint}" Margin="4,8,4,0"
+                       Text="↑ ↓ choose  ·  Enter opens  ·  Ctrl+Enter joins with an account  ·  Esc closes" />
+            <Grid Margin="0,8,0,0">
+                <TextBlock x:Name="Nothing" Style="{StaticResource Hint}" Text="Nothing found" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <!-- The keyboard stays in the box: the rows never take the focus. OneTime, or WPF would watch every entry shown and never let go of it. -->
+                <ListBox x:Name="Results" Background="Transparent" BorderThickness="0" Focusable="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         MouseLeftButtonUp="Results_MouseLeftButtonUp">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource MenuRow}">
+                            <Setter Property="Focusable" Value="False" />
+                            <Setter Property="Padding" Value="12,5" />
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Title, Mode=OneTime}" />
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Kind, Mode=OneTime}" Style="{StaticResource Hint}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Title, Mode=OneTime}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Detail, Mode=OneTime}" Style="{StaticResource Hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </DockPanel>
+    </Border>
+</Window>
