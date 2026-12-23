@@ -367,6 +367,7 @@ namespace RBX_Alt_Manager
             _ = Task.Run(ClientAlerts.LoadSetting); // off the interface's thread: it decrypts the webhook
 
             Backups.LoadSetting();
+            _ = Task.Run(Schedules.Start); // reads the launch presets
 
             if (AccountControl.Get<bool>("StartOnLaunch"))
                 NexusServer.Start();
@@ -389,6 +390,7 @@ namespace RBX_Alt_Manager
 
             Hotkeys.Stop();
             ClientMonitor.Stop();
+            Schedules.Stop();
             Backups.Stop();
             ClientAlerts.Stop();
             AntiAfk.Stop(); // first, so a window in the middle of a key press is put back
@@ -831,6 +833,8 @@ namespace RBX_Alt_Manager
 
             if (Joinable != true && Reason != null &&
                 !Utilities.YesNoPrompt("Warning", Joinable == false ? $"Roblox says this user can't be followed right now: {Reason}" : Reason, "Do you want to attempt to join anyways?")) return;
+
+            foreach (Account Each in Targets) Each.LaunchedByUserAt = DateTime.UtcNow;
 
             if (Targets.Count > 0)
                 await Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Target, Asked));

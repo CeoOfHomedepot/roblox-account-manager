@@ -19,6 +19,9 @@ namespace RBX_Alt_Manager.Classes
         public string JobId = string.Empty;
 
         public List<PresetAccount> Accounts = new List<PresetAccount>();
+
+        /// <summary>When it starts by itself, or null.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public PresetSchedule Schedule;
     }
 
     /// <summary>An account in a preset. The user id finds it again; the name is only for saying which one is missing.</summary>
@@ -57,6 +60,7 @@ namespace RBX_Alt_Manager.Classes
                     Preset.Name ??= string.Empty;
                     Preset.PlaceName ??= string.Empty;
                     Preset.JobId ??= string.Empty;
+                    Preset.Schedule = Schedules.Clean(Preset.Schedule);
                     Preset.Accounts = (Preset.Accounts ?? new List<PresetAccount>()).Where(Each => Each != null).ToList();
                 }
             }

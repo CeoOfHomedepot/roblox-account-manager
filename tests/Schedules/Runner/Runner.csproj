@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Runs the schedule checks against the app's Debug build.
+    The app assembly (and RestSharp, log4net) is loaded from the app's own output folder at run time, so nothing of it is
+    copied here. Nothing uses the network.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <AppBuild>$(MSBuildThisFileDirectory)..\..\..\RBX Alt Manager\bin\Debug\net10.0-windows\win-x64\</AppBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Roblox Account Manager">
+      <HintPath>$(AppBuild)Roblox Account Manager.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="log4net">
+      <HintPath>$(AppBuild)log4net.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RestSharp">
+      <HintPath>$(AppBuild)RestSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

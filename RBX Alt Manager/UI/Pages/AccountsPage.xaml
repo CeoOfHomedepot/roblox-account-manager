@@ -544,6 +544,7 @@
                                         <MenuItem Header="Launch Preset" Click="PresetLaunch_Click" />
                                         <MenuItem Header="Select Its Accounts" Click="PresetSelect_Click" ToolTip="Selects the preset's accounts in the list and puts its game on the Launch tab" />
                                         <Separator />
+                                        <MenuItem Header="Schedule..." Click="PresetSchedule_Click" ToolTip="Launch this preset by itself at a set time" />
                                         <MenuItem Header="Rename..." Click="PresetRename_Click" />
                                         <MenuItem Header="Replace with Current Selection" Click="PresetReplace_Click" ToolTip="Keeps the name, and saves the selected accounts and the game on the Launch tab in its place" />
                                         <MenuItem Header="Remove" Click="PresetRemove_Click" />
