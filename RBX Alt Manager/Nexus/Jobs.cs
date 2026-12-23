@@ -13,6 +13,7 @@ namespace RBX_Alt_Manager.Nexus
 {
     // Nexus.Jobs: lists of work that accounts share out between them. A job is with one account at a time. When that account
     // crashes, disconnects for too long or runs out of time, the job goes back to the front of its list for another one.
+    // A job may have to wait before it can be taken: for a time, or until other jobs are done. One that repeats comes back after it is over.
     public partial class ControlledAccount
     {
         /// <summary>Handles a "Hive.Jobs.*" command. Returns false when the name is not one.</summary>
@@ -21,7 +22,7 @@ namespace RBX_Alt_Manager.Nexus
             if (!Name.StartsWith("Hive.Jobs.", StringComparison.Ordinal)) return false;
             if (Program.Closed) return true; // it may not be saved any more. Without an answer the script says it again after the restart
 
-            double Number(string Key) => double.TryParse(Value(Key), NumberStyles.Float, CultureInfo.InvariantCulture, out double Read) && Read > 0 ? Math.Min(Read, NexusServer.MaxJobSeconds) : 0;
+            double Number(string Key, double Most = NexusServer.MaxJobSeconds) => double.TryParse(Value(Key), NumberStyles.Float, CultureInfo.InvariantCulture, out double Read) && Read > 0 ? Math.Min(Read, Most) : 0;
 
             switch (Name)
             {
@@ -37,11 +38,37 @@ namespace RBX_Alt_Manager.Nexus
                         // Both are kept while the account waits, the token for as long as it has the job
                         ?? (Name == "Hive.Jobs.Take" && (Value("Token")?.Length > NexusServer.MaxNameLength || Value("Id")?.Length > NexusServer.MaxNameLength) ? $"Token and Id may have at most {NexusServer.MaxNameLength} characters." : null);
 
-                    if (Wrong != null) Reply(false, Wrong, null);
-                    else if (Name == "Hive.Jobs.Add") NexusServer.AddJob(this, Queue, Data, Once, Number("Tries") is double Tries && Tries >= 1 ? (int)Math.Min(Tries, 100) : 3, Reply);
+                    if (Name == "Hive.Jobs.Add")
+                    {
+                        List<long> After = null;
+
+                        Wrong ??= NexusServer.ReadJobIds(Value("After"), out After);
+
+                        if (Wrong != null) Reply(false, Wrong, null);
+                        else NexusServer.AddJob(this, new NexusServer.Job
+                        {
+                            Queue = Queue,
+                            Data = Data,
+                            Once = Once,
+                            Tries = Number("Tries") is double Tries && Tries >= 1 ? (int)Math.Min(Tries, 100) : 3,
+                            Priority = double.TryParse(Value("Priority"), NumberStyles.Float, CultureInfo.InvariantCulture, out double Priority) && !double.IsNaN(Priority) ? (int)Math.Clamp(Priority, -1000, 1000) : 0,
+                            NotBefore = Number("In", NexusServer.MaxJobWait) is double In && In > 0 ? DateTime.UtcNow.AddSeconds(In) : null,
+                            Every = Number("Every", NexusServer.MaxJobWait) is double Every && Every > 0 ? Math.Max(1, Every) : 0,
+                            After = After
+                        }, Reply);
+                    }
+                    else if (Wrong != null) Reply(false, Wrong, null);
                     else if (Name == "Hive.Jobs.Take") NexusServer.TakeJob(this, From, Queue, Value("Token"), Number("Wait"), Number("Seconds"), Reply);
                     else if (Name == "Hive.Jobs.Count") NexusServer.CountJobs(Queue, Reply);
                     else Reply(true, null, new Dictionary<string, object> { ["Count"] = NexusServer.ClearJobs(Queue) });
+
+                    return true;
+                }
+
+                case "Hive.Jobs.Remove":
+                {
+                    if (long.TryParse(Value("Job"), NumberStyles.None, CultureInfo.InvariantCulture, out long Which)) Reply(true, null, new Dictionary<string, object> { ["Removed"] = NexusServer.RemoveJob(Which) });
+                    else Reply(false, "Job must be what Nexus.Jobs:Add returned.", null);
 
                     return true;
                 }
@@ -74,12 +101,12 @@ namespace RBX_Alt_Manager.Nexus
 
     public static partial class NexusServer
     {
-        internal const double MaxJobSeconds = 24 * 60 * 60;
+        internal const double MaxJobSeconds = 24 * 60 * 60, MaxJobWait = 30 * MaxJobSeconds;
 
-        private const int MaxJobs = 10000, MaxHeldEach = 100, MaxTakesEach = 20;
+        private const int MaxJobs = 10000, MaxAfter = 50, MaxHeldEach = 100, MaxTakesEach = 20;
         private const long MaxJobBytes = 8 * 1024 * 1024;
 
-        private sealed class Job
+        internal sealed class Job
         {
             public long Id;
             public string Queue, Data, Once, AddedBy;
@@ -87,13 +114,20 @@ namespace RBX_Alt_Manager.Nexus
             public int Turn;      // how many times it was; an account that lost it and comes back late has an older number
             public string TakenBy; // null while it waits
             public double Seconds; // how long an account may take, 0 = as long as it likes
+            public int Priority;   // the highest is handed out first
+            public DateTime? NotBefore; // UTC
+            public List<long> After;    // the jobs that have to be done first; null when there are none (any more)
+            public double Every;        // it comes back this many seconds after it is over, 0 = it does not
+            public int TriesEach;       // how many tries it has then
 
             [JsonIgnore] public string Token; // which Take it was handed to
             [JsonIgnore] public NexusConnection Holder; // null after a restart, until its account says it still has it
             [JsonIgnore] public DateTime? Gone, Due;    // since when its account is away; when its time is up
             [JsonIgnore] public LinkedListNode<Job> Place; // in its list, while it waits
 
-            public long Size() => (Queue.Length + (long)(Data?.Length ?? 0) + (Once?.Length ?? 0)) * sizeof(char) + 200;
+            public long Size() => (Queue.Length + (long)(Data?.Length ?? 0) + (Once?.Length ?? 0)) * sizeof(char) + 200 + AfterSize;
+
+            [JsonIgnore] public int AfterSize; // as it was at first, so it takes away what it added
         }
 
         private sealed class JobTaker
@@ -108,7 +142,8 @@ namespace RBX_Alt_Manager.Nexus
 
         private sealed class JobQueue
         {
-            public readonly LinkedList<Job> Waiting = new LinkedList<Job>();
+            public readonly LinkedList<Job> Waiting = new LinkedList<Job>(); // the highest priority first
+            public readonly HashSet<Job> Later = new HashSet<Job>(); // those that cannot be taken yet
             public readonly LinkedList<JobTaker> Takers = new LinkedList<JobTaker>(); // only while nothing is waiting
             public int Taken;
         }
@@ -119,7 +154,8 @@ namespace RBX_Alt_Manager.Nexus
         private static readonly Dictionary<long, Job> Jobs = new Dictionary<long, Job>();
         private static readonly Dictionary<string, JobQueue> JobQueues = new Dictionary<string, JobQueue>(StringComparer.Ordinal);
         private static readonly Dictionary<(string Queue, string Once), Job> OnceJobs = new Dictionary<(string, string), Job>();
-        private static readonly HashSet<Job> TakenJobs = new HashSet<Job>();
+        private static readonly HashSet<Job> TakenJobs = new HashSet<Job>(), TimedJobs = new HashSet<Job>(); // TimedJobs: those of Later that wait for a time
+        private static readonly Dictionary<long, HashSet<Job>> WaitingFor = new Dictionary<long, HashSet<Job>>(); // by job: those that can only be taken after it
         private static readonly Dictionary<string, int> HeldBy = new Dictionary<string, int>(StringComparer.Ordinal); // how many of those each account has
         private static long LastJob = DateTime.UtcNow.Ticks, JobBytes;
         private static bool JobsLoaded;
@@ -137,7 +173,7 @@ namespace RBX_Alt_Manager.Nexus
         // A list nobody uses any more is not kept: scripts may make up a new name for every round
         private static void DropIfEmpty(string Name)
         {
-            if (JobQueues.TryGetValue(Name, out JobQueue Found) && Found.Waiting.Count == 0 && Found.Takers.Count == 0 && Found.Taken == 0) JobQueues.Remove(Name);
+            if (JobQueues.TryGetValue(Name, out JobQueue Found) && Found.Waiting.Count == 0 && Found.Later.Count == 0 && Found.Takers.Count == 0 && Found.Taken == 0) JobQueues.Remove(Name);
         }
 
         private static string IdText(long Id) => Id.ToString(CultureInfo.InvariantCulture); // as text: too long for a script's number
@@ -151,17 +187,44 @@ namespace RBX_Alt_Manager.Nexus
             return About;
         }
 
-        internal static void AddJob(ControlledAccount By, string Queue, string Data, string Once, int Tries, Action<bool, string, Dictionary<string, object>> Reply)
+        /// <summary>The jobs in the option After, with commas between them. Returns what is wrong with it, or null.</summary>
+        internal static string ReadJobIds(string Text, out List<long> Ids)
+        {
+            Ids = null;
+
+            if (string.IsNullOrEmpty(Text)) return null;
+
+            string[] Parts = Text.Length > MaxAfter * 21 ? null : Text.Split(',');
+
+            if (Parts == null || Parts.Length > MaxAfter) return $"A job can wait for at most {MaxAfter} others.";
+
+            Ids = new List<long>();
+
+            foreach (string Each in Parts)
+                if (long.TryParse(Each, NumberStyles.None, CultureInfo.InvariantCulture, out long Id)) Ids.Add(Id);
+                else return "After must be what Nexus.Jobs:Add returned, or a list of those.";
+
+            return null;
+        }
+
+        internal static void AddJob(ControlledAccount By, Job New, Action<bool, string, Dictionary<string, object>> Reply)
         {
             lock (JobLock)
             {
-                if (Once != null && OnceJobs.TryGetValue((Queue, Once), out Job There))
+                if (New.Once != null && OnceJobs.TryGetValue((New.Queue, New.Once), out Job There))
                 {
                     Reply(true, null, new Dictionary<string, object> { ["Job"] = IdText(There.Id), ["Existed"] = true });
                     return;
                 }
 
-                Job New = new Job { Id = LastJob + 1, Queue = Queue, Data = Data, Once = Once, AddedBy = By.Username, Tries = Tries };
+                New.Id = LastJob + 1;
+                New.AddedBy = By.Username;
+                New.TriesEach = New.Tries;
+                New.After = New.After?.Where(Jobs.ContainsKey).Distinct().ToList(); // the others are over already
+
+                if (New.After?.Count == 0) New.After = null;
+
+                New.AfterSize = (New.After?.Count ?? 0) * 100;
 
                 if (Jobs.Count >= MaxJobs) { Reply(false, $"There are already {MaxJobs} jobs.", null); return; }
                 if (JobBytes + New.Size() > MaxJobBytes) { Reply(false, $"There is no room for more jobs ({MaxJobBytes / 1024 / 1024} MB in all).", null); return; }
@@ -169,7 +232,7 @@ namespace RBX_Alt_Manager.Nexus
                 LastJob++;
                 Keep(New);
                 bool Kept = WriteDown(New, true);
-                Offer(New, false);
+                if (!PutOff(New)) Offer(New, false);
 
                 Reply(true, Kept ? null : NotKept, new Dictionary<string, object> { ["Job"] = IdText(New.Id) });
                 JobFile.Changed();
@@ -219,6 +282,7 @@ namespace RBX_Alt_Manager.Nexus
             JobQueue Queue = QueueOf(Old.Queue);
 
             if (Old.Place != null) { Queue.Waiting.Remove(Old.Place); Old.Place = null; }
+            TakeFromLater(Old);
             RemoveTaken(Old);
 
             DropIfEmpty(Old.Queue);
@@ -241,9 +305,126 @@ namespace RBX_Alt_Manager.Nexus
                 return;
             }
 
-            Free.Place = First ? Queue.Waiting.AddFirst(Free) : Queue.Waiting.AddLast(Free);
+            PlaceInLine(Queue, Free, First);
 
             if (First) WriteDown(Free, false, true); // a new one is written down already, and stands at the end
+        }
+
+        // Call inside JobLock. Before or behind the others of the same priority.
+        private static void PlaceInLine(JobQueue Queue, Job Free, bool First)
+        {
+            LinkedListNode<Job> At;
+
+            if (First)
+            {
+                for (At = Queue.Waiting.First; At?.Value.Priority > Free.Priority; At = At.Next) { }
+
+                Free.Place = At == null ? Queue.Waiting.AddLast(Free) : Queue.Waiting.AddBefore(At, Free);
+            }
+            else
+            {
+                for (At = Queue.Waiting.Last; At?.Value.Priority < Free.Priority; At = At.Previous) { }
+
+                Free.Place = At == null ? Queue.Waiting.AddFirst(Free) : Queue.Waiting.AddAfter(At, Free);
+            }
+        }
+
+        // Call inside JobLock. False when it can be taken right away.
+        private static bool PutOff(Job Which)
+        {
+            if (Which.NotBefore == null && Which.After == null) return false;
+
+            QueueOf(Which.Queue).Later.Add(Which);
+
+            if (Which.NotBefore != null) TimedJobs.Add(Which);
+
+            foreach (long Id in Which.After ?? Enumerable.Empty<long>())
+            {
+                if (!WaitingFor.TryGetValue(Id, out HashSet<Job> Those)) WaitingFor[Id] = Those = new HashSet<Job>();
+
+                Those.Add(Which);
+            }
+
+            return true;
+        }
+
+        // Call inside JobLock.
+        private static void TakeFromLater(Job Which)
+        {
+            if (!QueueOf(Which.Queue).Later.Remove(Which)) return;
+
+            TimedJobs.Remove(Which);
+
+            foreach (long Id in Which.After ?? Enumerable.Empty<long>())
+                if (WaitingFor.TryGetValue(Id, out HashSet<Job> Those) && Those.Remove(Which) && Those.Count == 0) WaitingFor.Remove(Id);
+        }
+
+        // Call inside JobLock, once something it waited for is over.
+        private static void OfferIfReady(Job Which)
+        {
+            if (Which.NotBefore != null || Which.After != null) return;
+
+            TakeFromLater(Which);
+            WriteDown(Which, false);
+            Offer(Which, false);
+        }
+
+        // Call inside JobLock. This one is done: those that waited for it wait for one less.
+        private static void ReleaseAfter(long Id)
+        {
+            if (!WaitingFor.Remove(Id, out HashSet<Job> Those)) return;
+
+            foreach (Job Each in Those.OrderBy(Each => Each.Id))
+            {
+                Each.After.Remove(Id);
+
+                if (Each.After.Count == 0) Each.After = null;
+
+                if (Each.After == null && Each.NotBefore == null) OfferIfReady(Each);
+                else WriteDown(Each, false);
+            }
+        }
+
+        // Call inside JobLock. It repeats and this round is over, done or not: it waits for the next one.
+        private static bool NextRound(Job Which)
+        {
+            RemoveTaken(Which);
+
+            Which.TakenBy = null;
+            Which.Holder = null;
+            Which.Token = null;
+            Which.Gone = Which.Due = null;
+            Which.Tries = Which.TriesEach;
+            Which.NotBefore = DateTime.UtcNow.AddSeconds(Which.Every);
+
+            PutOff(Which);
+
+            return WriteDown(Which, false);
+        }
+
+        // Call inside JobLock. It will not be done, and so neither will those that wait for it. Returns how many of those there were.
+        // Not one inside the other: a chain of them can be thousands long.
+        private static int GiveUp(Job Lost, string Reason)
+        {
+            Queue<(Job Which, string Reason)> Over = new Queue<(Job, string)>();
+            int Others = -1;
+
+            Over.Enqueue((Lost, Reason));
+
+            while (Over.TryDequeue(out (Job Which, string Reason) Next))
+            {
+                if (!Jobs.ContainsKey(Next.Which.Id)) continue; // it waited for two of them
+
+                Others++;
+                WaitingFor.Remove(Next.Which.Id, out HashSet<Job> Those);
+                Forget(Next.Which);
+
+                if (Next.Reason != null) TellAdder(Next.Which, false, null, Next.Reason);
+
+                foreach (Job Each in Those ?? Enumerable.Empty<Job>()) Over.Enqueue((Each, "a job it waited for was not done"));
+            }
+
+            return Others;
         }
 
         // Call inside JobLock.
@@ -341,8 +522,9 @@ namespace RBX_Alt_Manager.Nexus
 
                 if (Done)
                 {
-                    Kept = Forget(Mine);
                     TellAdder(Mine, true, Result, null);
+                    Kept = Mine.Every > 0 ? NextRound(Mine) : Forget(Mine);
+                    ReleaseAfter(Id);
                 }
                 else GiveBack(Mine, Reason, true); // when that is not written, a crash gives it back as well
 
@@ -388,8 +570,25 @@ namespace RBX_Alt_Manager.Nexus
             {
                 JobQueues.TryGetValue(Queue, out JobQueue Found);
 
-                Reply(true, null, new Dictionary<string, object> { ["Waiting"] = Found?.Waiting.Count ?? 0, ["Taken"] = Found?.Taken ?? 0 });
+                Reply(true, null, new Dictionary<string, object> { ["Waiting"] = Found?.Waiting.Count ?? 0, ["Taken"] = Found?.Taken ?? 0, ["Later"] = Found?.Later.Count ?? 0 });
             }
+        }
+
+        /// <summary>Forgets one job, also while an account is at it, and those that wait for it. False when it was over already.</summary>
+        internal static bool RemoveJob(long Id)
+        {
+            lock (JobLock)
+            {
+                if (!Jobs.TryGetValue(Id, out Job Found)) return false;
+                if (Found.TakenBy != null) TellHolder(Found, "This job was removed.");
+
+                GiveUp(Found, null);
+                JobFile.Changed();
+            }
+
+            Touch();
+
+            return true;
         }
 
         /// <summary>Forgets the jobs of a list that nobody has taken yet; with null those of every list, and the taken ones too.</summary>
@@ -399,14 +598,19 @@ namespace RBX_Alt_Manager.Nexus
 
             lock (JobLock)
             {
-                List<Job> Old = Queue == null ? Jobs.Values.ToList() : JobQueues.TryGetValue(Queue, out JobQueue Found) ? Found.Waiting.ToList() : new List<Job>();
+                List<Job> Old = Queue == null ? Jobs.Values.ToList() : JobQueues.TryGetValue(Queue, out JobQueue Found) ? Found.Waiting.Concat(Found.Later).ToList() : new List<Job>();
 
                 foreach (Job Each in Old)
                 {
                     if (Each.TakenBy != null) TellHolder(Each, "The jobs were cleared in Account Control.");
 
-                    Forget(Each);
+                    GiveUp(Each, null); // those that wait for it in another list go too
                 }
+
+                // One that repeats and is being done now does not come back
+                if (Queue != null)
+                    foreach (Job Each in TakenJobs)
+                        if (Each.Queue == Queue && Each.Every > 0) { Each.Every = 0; WriteDown(Each, false); }
 
                 Cleared = Old.Count;
 
@@ -439,9 +643,16 @@ namespace RBX_Alt_Manager.Nexus
             if (Lost.Tries > 0) Offer(Lost, true);
             else
             {
-                Forget(Lost);
-                TellAdder(Lost, false, null, Reason);
-                Note(Flat($"A job in {Lost.Queue} was given up on after {Lost.Turn} {(Lost.Turn == 1 ? "try" : "tries")}: {Shorten(Reason)}"));
+                int Others = 0;
+
+                if (Lost.Every > 0)
+                {
+                    TellAdder(Lost, false, null, Reason);
+                    NextRound(Lost);
+                }
+                else Others = GiveUp(Lost, Reason);
+
+                Note(Flat($"A job in {Lost.Queue} was given up on: {Shorten(Reason)}{(Lost.Every > 0 ? ". It comes back later." : Others > 0 ? $". {Others} that waited for it went too." : "")}"));
             }
         }
         // One line in the activity list, whatever a script put in it: these characters start a new one there, which could look like Account Control's own
@@ -535,9 +746,15 @@ namespace RBX_Alt_Manager.Nexus
                     DropIfEmpty(Name);
                 }
 
-                if (TakenJobs.Count == 0) return;
+                foreach (Job Each in TimedJobs.Where(Each => Each.NotBefore <= Now).OrderBy(Each => Each.NotBefore).ToList())
+                {
+                    Each.NotBefore = null;
+                    TimedJobs.Remove(Each);
+                    OfferIfReady(Each);
+                    Changed = true;
+                }
 
-                Owners = All.GroupBy(Each => Each.Username).ToDictionary(Each => Each.Key, Each => Each.First());
+                if (TakenJobs.Count > 0) Owners = All.GroupBy(Each => Each.Username).ToDictionary(Each => Each.Key, Each => Each.First());
 
                 foreach (Job Each in TakenJobs.ToList())
                 {
@@ -612,14 +829,16 @@ namespace RBX_Alt_Manager.Nexus
             public Job New;
             public string TakenBy;
             public int Tries, Turn;
-            public double Seconds;
+            public double Seconds, Every;
+            public DateTime? NotBefore;
+            public List<long> After;
             public bool First, Gone; // First: back in front of its list
         }
 
         // Call inside JobLock, before anyone is told of it: what an account was told has to be so after a crash as well.
         private static bool WriteDown(Job Which, bool New, bool First = false) =>
             JobFile.Changes.Add(JsonConvert.SerializeObject(New ? new JobChange { Id = Which.Id, New = Which }
-                : new JobChange { Id = Which.Id, TakenBy = Which.TakenBy, Tries = Which.Tries, Turn = Which.Turn, Seconds = Which.Seconds, First = First }, ShortJson));
+                : new JobChange { Id = Which.Id, TakenBy = Which.TakenBy, Tries = Which.Tries, Turn = Which.Turn, Seconds = Which.Seconds, Every = Which.Every, NotBefore = Which.NotBefore, After = Which.After, First = First }, ShortJson));
 
         private static readonly JsonSerializerSettings ShortJson = new JsonSerializerSettings { DefaultValueHandling = DefaultValueHandling.Ignore };
 
@@ -650,7 +869,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 Job Now = Change.New ?? At.Value;
 
-                if (Change.New == null) (Now.TakenBy, Now.Tries, Now.Turn, Now.Seconds) = (Change.TakenBy, Change.Tries, Change.Turn, Change.Seconds);
+                if (Change.New == null) (Now.TakenBy, Now.Tries, Now.Turn, Now.Seconds, Now.Every, Now.NotBefore, Now.After) = (Change.TakenBy, Change.Tries, Change.Turn, Change.Seconds, Change.Every, Change.NotBefore, Change.After);
 
                 ById[Now.Id] = Change.First ? Order.AddFirst(Now) : Order.AddLast(Now);
             }
@@ -673,8 +892,8 @@ namespace RBX_Alt_Manager.Nexus
             lock (JobLock)
             {
                 UpTo = JobFile.Changes.Cut();
-                Now = TakenJobs.OrderBy(Each => Each.Id).Concat(JobQueues.Values.SelectMany(Each => Each.Waiting))
-                    .Select(Each => new Job { Id = Each.Id, Queue = Each.Queue, Data = Each.Data, Once = Each.Once, AddedBy = Each.AddedBy, Tries = Each.Tries, Turn = Each.Turn, TakenBy = Each.TakenBy, Seconds = Each.Seconds }).ToList();
+                Now = TakenJobs.OrderBy(Each => Each.Id).Concat(JobQueues.Values.SelectMany(Each => Each.Waiting.Concat(Each.Later.OrderBy(One => One.Id))))
+                    .Select(Each => new Job { Id = Each.Id, Queue = Each.Queue, Data = Each.Data, Once = Each.Once, AddedBy = Each.AddedBy, Tries = Each.Tries, Turn = Each.Turn, TakenBy = Each.TakenBy, Seconds = Each.Seconds, Priority = Each.Priority, NotBefore = Each.NotBefore, After = Each.After?.ToList(), Every = Each.Every, TriesEach = Each.TriesEach }).ToList();
             }
 
             Newtonsoft.Json.JsonSerializer.CreateDefault().Serialize(Target, Now);
@@ -694,13 +913,28 @@ namespace RBX_Alt_Manager.Nexus
                 {
                     if (Each == null || Each.Id <= 0 || NameProblem(Each.Queue, "") != null || (Each.Data != null && NexusJson.Problem(Each.Data) != null) || Jobs.ContainsKey(Each.Id)) continue;
                     if (!(Each.Seconds >= 0 && Each.Seconds <= MaxJobSeconds)) continue; // a time that cannot be added to a date would keep Account Control from starting
+                    if (!(Each.Every >= 0 && Each.Every <= MaxJobWait)) Each.Every = 0;
+                    if (Each.TriesEach < 1) Each.TriesEach = 3;
+
+                    Each.AfterSize = (Each.After?.Count ?? 0) * 100;
+
                     if (Jobs.Count >= MaxJobs || JobBytes + Each.Size() > MaxJobBytes) break;
 
                     Keep(Each);
                     LastJob = Math.Max(LastJob, Each.Id);
 
-                    if (Each.TakenBy == null) Each.Place = QueueOf(Each.Queue).Waiting.AddLast(Each);
-                    else AddTaken(Each);
+                }
+
+                // Now that all are known: whatever one waits for and is not there any more was done
+                foreach (Job Each in Jobs.Values)
+                {
+                    Each.After = Each.After?.Where(Id => Id != Each.Id && Jobs.ContainsKey(Id)).Distinct().ToList();
+
+                    if (Each.After?.Count == 0) Each.After = null;
+                    if (Each.NotBefore?.ToUniversalTime() is DateTime Until) Each.NotBefore = Earlier(Until, DateTime.UtcNow.AddSeconds(MaxJobWait));
+
+                    if (Each.TakenBy != null) AddTaken(Each);
+                    else if (!PutOff(Each)) PlaceInLine(QueueOf(Each.Queue), Each, false);
                 }
             }
         }

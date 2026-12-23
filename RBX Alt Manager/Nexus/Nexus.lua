@@ -1568,7 +1568,9 @@ do -- Jobs: work that accounts share out between them
     end
 
     -- Adds a job. Options: Tries (how often it may be handed out, 3 by default), Once (a name: while a job with that name is
-    -- in this queue no second one is added). Returns its id, or nil and why not.
+    -- in this queue no second one is added), Priority (the highest is handed out first, 0 by default), In (seconds until it can be
+    -- taken), Every (it comes back that many seconds after it is over), After (the id of a job that has to be done first, or a
+    -- list of them). Returns its id, or nil and why not.
     function Jobs:Add(Queue, Data, Options)
         local Json, Problem
 
@@ -1580,7 +1582,14 @@ do -- Jobs: work that accounts share out between them
 
         Options = Options or {}
 
-        local Answer = Nexus:Request('Hive.Jobs.Add', { Queue = Queue, Data = Json, Tries = Options.Tries, Once = Options.Once })
+        local After = Options.After
+
+        if type(After) == 'table' then After = table.concat(After, ',') end
+
+        local Answer = Nexus:Request('Hive.Jobs.Add', {
+            Queue = Queue, Data = Json, Tries = Options.Tries, Once = Options.Once,
+            Priority = Options.Priority, In = Options.In, Every = Options.Every, After = After
+        })
 
         return Answer.Job, Answer.Error
     end
@@ -1610,11 +1619,18 @@ do -- Jobs: work that accounts share out between them
         return List, Answer.Error
     end
 
-    -- How many jobs wait in the queue, and how many are being done
+    -- Forgets a job by its id, whoever has it, and those that wait for it. False when it was over already.
+    function Jobs:Remove(Id)
+        local Answer = Nexus:Request('Hive.Jobs.Remove', { Job = Id })
+
+        return Answer.Removed == true, Answer.Error
+    end
+
+    -- How many jobs can be taken now, how many are being done, what went wrong, and how many cannot be taken yet
     function Jobs:Count(Queue)
         local Answer = Nexus:Request('Hive.Jobs.Count', { Queue = Queue })
 
-        return Answer.Waiting or 0, Answer.Taken or 0, Answer.Error
+        return Answer.Waiting or 0, Answer.Taken or 0, Answer.Error, Answer.Later or 0
     end
 
     -- Forgets the jobs of the queue that nobody has taken yet. Returns how many.

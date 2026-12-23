@@ -539,10 +539,21 @@ have 100 jobs at a time, and wait for one 20 times at once.
 ### Adds a job and returns its id, or nil and the reason. Data is what the job needs to know: text, a number, true or false, or a table of those
 * `Tries` how many times it may be handed out before it is given up on (3, at most 100)
 * `Once` a name: while a job with that name is in the queue or being done, no second one is added. For a script that adds its jobs every time it starts
+* `Priority` a number from -1000 to 1000 (0). The highest is handed out first; those with the same one in the order they were added
+* `In` how many seconds from now it can be taken (at most 30 days). The time also passes while the account manager is closed
+* `Every` it comes back this many seconds after it was done or given up on (at most 30 days), until it is removed. Use it with Once, or every start of the script adds another one
+* `After` the id of a job that has to be done first, or a list of up to 50. When one of those is given up on or removed, so is this one. A job that is over already is not waited for
 ```lua
 for _, Area in ipairs({ 'Forest', 'Cave', 'Desert' }) do
 	Nexus.Jobs:Add('Farm', { Area = Area }, { Once = Area })
 end
+
+-- The boss is back an hour after it was beaten, and matters more than the areas
+Nexus.Jobs:Add('Farm', { Area = 'Boss' }, { Once = 'Boss', Every = 3600, Priority = 10 })
+
+-- One account gathers wood, and only then another one builds
+local Wood = Nexus.Jobs:Add('Gather', 'Wood')
+if Wood then Nexus.Jobs:Add('Build', 'House', { After = Wood }) end
 ```
 
 ## \<job\> Nexus.Jobs:Take(\<string\> Queue, \<table\> [optional] Options)
@@ -571,11 +582,14 @@ end
 ## \<table\> Nexus.Jobs:Mine()
 ### The jobs this account still has, also from before its script started again, for example after a teleport. Call it once Nexus is connected: otherwise the table is empty, and the second result is the reason. Without this they go back to the queue once the time in the Teamwork tab is over
 
-## \<number\>, \<number\> Nexus.Jobs:Count(\<string\> Queue)
-### How many jobs wait in the queue, and how many are being done
+## \<bool\> Nexus.Jobs:Remove(\<string\> Id)
+### Forgets a job, also one that repeats or is being done, and the jobs that wait for it. False when it was over already
+
+## \<number\>, \<number\>, \<string\>, \<number\> Nexus.Jobs:Count(\<string\> Queue)
+### How many jobs can be taken now, how many are being done, the reason when something went wrong, and how many cannot be taken yet (because of In, Every or After)
 
 ## \<number\> Nexus.Jobs:Clear(\<string\> Queue)
-### Forgets the jobs of the queue that nobody has taken yet. Returns how many
+### Forgets the jobs of the queue that nobody has taken yet, and those that wait for them. One that repeats and is being done does not come back. Returns how many
 
 ## Nexus.Jobs.Finished
 ### Fired with a table when a job this account added is over: `Id`, `Queue`, `Data`, `Ok`, and `By` and `Result`, or `Reason` when it was given up on. Only while this account is connected

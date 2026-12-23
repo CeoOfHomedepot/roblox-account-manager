@@ -77,6 +77,23 @@ eventually(function() return w2.IsConnected end, 25)
 task.wait(0.5)
 check('a job survives a short disconnect', not kept.Lost and w3.Jobs:Take('Keep') == nil and kept:Done(), kept.Lost)
 
+-- the options that decide when a job can be taken
+local gather = w1.Jobs:Add('Smart', 'gather')
+w1.Jobs:Add('Smart', 'build', { After = gather })
+w1.Jobs:Add('Smart', 'both', { After = { gather }, Priority = 5 })
+w1.Jobs:Add('Smart', 'tomorrow', { In = 86400 })
+local ready, taken, _, later = w1.Jobs:Count('Smart')
+check('those that wait are counted on their own', ready == 1 and taken == 0 and later == 3, ready .. ' ' .. taken .. ' ' .. tostring(later))
+local step = w2.Jobs:Take('Smart')
+check('only the first can be taken', step.Data == 'gather' and w3.Jobs:Take('Smart') == nil)
+step:Done()
+local next = w3.Jobs:Take('Smart')
+check('then the others, the highest priority first', next and next.Data == 'both' and next:Done() and w3.Jobs:Take('Smart'):Done())
+local round = w1.Jobs:Add('Rounds', 'boss', { Once = 'boss', Every = 1 })
+check('one that repeats comes back', w2.Jobs:Take('Rounds', { Wait = 10 }):Done() and w3.Jobs:Take('Rounds', { Wait = 10 }):Done())
+check('until it is removed', w1.Jobs:Remove(round) == true and w1.Jobs:Remove(round) == false and w2.Jobs:Take('Rounds', { Wait = 3 }) == nil)
+check('After that is no job is refused in words', select('#', w1.Jobs:Add('Smart', 1, { After = 'x' })) == 2 and select(2, w1.Jobs:Add('Smart', 1, { After = 'x' })) ~= nil)
+
 -- a teleport: the script starts anew
 w1.Jobs:Add('Far', 'y')
 w2.Jobs:Take('Far')
