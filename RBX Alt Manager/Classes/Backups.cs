@@ -40,10 +40,10 @@ namespace RBX_Alt_Manager.Classes
         private static readonly byte[] Entropy = Encoding.ASCII.GetBytes("Flam's Account Manager backup");
         private static int Overhead => Header.Length + SaltLength + NonceLength + TagLength;
 
-        private const string AccountsEntry = "Accounts.json", SettingsFile = "RAMSettings.ini", PerformanceFile = "PerformanceSettings.json";
+        private const string AccountsEntry = "Accounts.json", SettingsFile = "RAMSettings.ini", PerformanceFile = "PerformanceSettings.json", PlaytimeFile = "Playtime.json";
         private const string PlainWebhookKey = "WebhookAddress"; // only inside a backup: the saved one opens for this Windows user alone
 
-        private static readonly string[] SingleFiles = { "RecentGames.json", "FavoriteGames.json", "LaunchPresets.json", PerformanceFile, "Widgets.json", "AccountControlData.json" };
+        private static readonly string[] SingleFiles = { "RecentGames.json", "FavoriteGames.json", "LaunchPresets.json", PerformanceFile, "Widgets.json", "AccountControlData.json", PlaytimeFile };
         private static readonly (string Folder, string[] Types)[] Folders =
         {
             ("Themes", new[] { ".json" }),
@@ -459,10 +459,12 @@ namespace RBX_Alt_Manager.Classes
                     {
                         Directory.CreateDirectory(Path.GetDirectoryName(Old));
                         File.Copy(Target, Old, true);
+                        if (Each.Key == PlaytimeFile) AccountManager.RestrictToCurrentUser(Old); // who played when: for nobody else, as when the app writes it
                     }
 
                     Directory.CreateDirectory(Path.GetDirectoryName(Target));
                     File.WriteAllBytes(Part, Each.Key == SettingsFile ? Encoding.UTF8.GetBytes(MergeSettings(Each.Value)) : Each.Key == PerformanceFile ? MergePerformance(Each.Value) : Each.Value);
+                    if (Each.Key == PlaytimeFile) AccountManager.RestrictToCurrentUser(Part);
                     File.Move(Part, Target, true);
                 }
                 catch (Exception x) // whatever it was: the rest is still restored, and only once

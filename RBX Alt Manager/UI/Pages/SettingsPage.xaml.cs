@@ -143,6 +143,16 @@ namespace RBX_Alt_Manager.UI
             Toggle(Accounts, "Refresh cookies automatically", "Keeps accounts signed in: every few days each account asks Roblox for a fresh sign-in cookie, without signing it out anywhere else. If Roblox ever stops offering this, accounts unused for 20 days are refreshed the old way, which signs them out of their other sessions. New cookies Roblox sends are always saved, with this on or off, so a cookie you copied or exported earlier may stop working after a while.", General, "AutoCookieRefresh",
                 On => AccountManager.Instance.SetCookieRefresh(On));
 
+            Toggle(Accounts, "Count playtime", "How long each account has a game open that was launched from this app. To see it, right-click an account, More, Playtime. Kept only on this PC and in backups, also the automatic ones. Turning this off keeps what was counted.", General, Playtime.SettingKey, On => Playtime.SettingChanged());
+
+            Button ResetPlaytime = new Button { Content = "Reset..." };
+            ResetPlaytime.Click += (s, e) =>
+            {
+                if (MessageBox.Ask("The playtime of every account starts again from zero, and older copies of it in the app's folder are deleted. Backups keep theirs. This cannot be undone.", "Playtime", "Reset all playtime?", "Reset", "Cancel", MessageBoxIcon.Warning) && !Playtime.Reset())
+                    MessageBox.Show(Playtime.Problem ?? "Not everything could be reset: Playtime.json or an older copy of it could not be changed. Another program may be using it.", "Playtime", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            };
+            Row(Accounts, "Reset playtime", "Deletes what was counted for every account.", ResetPlaytime);
+
             Button Import = new Button { Content = "Transfer..." };
             Import.Click += async (s, e) => await LegacyImport.Run();
             Row(Accounts, "Transfer from the original Roblox Account Manager", "Copies every account with its cookie, so they are signed in straight away, along with aliases, descriptions, groups and saved passwords.", Import);

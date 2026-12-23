@@ -244,7 +244,8 @@ internal static partial class Runner
         Check("the test sees the save fail", Decoded("AccountData.json.backup").Contains("COOKIE-B"));
         Check("the account file is saved all the same", !Decoded("AccountData.json").Contains("COOKIE-B"));
         ((System.Threading.Timer)typeof(AccountManager).GetField("SaveTimer", Any).GetValue(null)).Change(20, Timeout.Infinite); // the retry, without its minute
-        SpinWait.SpinUntil(() => { try { return !Decoded("AccountData.json.backup").Contains("COOKIE-B"); } catch (IOException) { return false; } }, 3000);
+        SpinWait.SpinUntil(() => (int)typeof(AccountManager).GetField("SavePending", Any).GetValue(null) == 0, 3000);
+        AccountManager.FlushAccounts(); // waits for the save that has begun. Not by reading the file: it can't be replaced meanwhile
         Check("a removal that could not be saved leaves nothing after the next save", !OnDisk("COOKIE-B"));
         AccountManager.UndoRemove();
 

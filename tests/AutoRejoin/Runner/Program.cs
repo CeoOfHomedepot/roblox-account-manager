@@ -68,6 +68,7 @@ internal static class Runner
         try
         {
             AccountManager.LoadSettings();
+            T("Playtime").GetProperty("On", Any).SetValue(null, false); // it looks at the open games too
             Prepare();
 
             Saved();
@@ -530,7 +531,7 @@ internal static class Runner
             Game.GetField("Handle", Any).SetValue(Made, Call("ClientMonitor", "OpenProcess", 0x101000u, false, Each.Id));
             Game.GetField("Owner", Any).SetValue(Made, A);
             Games[Each.Id] = Made;
-            Call("ClientMonitor", "Look");
+            Call("ClientMonitor", "Look", true);
             Check("not Roblox after all: let go of", !Games.Contains(Each.Id));
             TerminateProcess(Each.Handle, Crash);
             Each.WaitForExit();

@@ -135,6 +135,8 @@ namespace RBX_Alt_Manager
 
             foreach (Account Each in LastRemoval.Gone) Each.ForgetSignIn();
 
+            Playtime.ForgetRemoved();
+
             LastRemoval = null;
         }
 

@@ -198,6 +198,7 @@ namespace RBX_Alt_Manager.UI
             Add("Action", "Add account", "Ctrl+N", "new login sign in", () => OnAccounts(Page => Page.AddAccount()));
             Add("Action", "Check Health / Sign In", "For the selected accounts", "cookie", () => OnAccounts(Page => Page.CheckHealth()));
             Add("Action", "Presets and schedules", "Right-click a preset to launch it by itself at a set time", "timer", () => OnAccounts(Page => Page.ShowPresets()));
+            Add("Action", "Playtime", "How long the selected accounts played, or every account", "hours stats time", () => OnAccounts(Page => Page.ShowPlaytime()));
             Add("Action", "Close all Roblox", "Every Roblox window", "kill exit quit", AccountsPage.CloseAllRoblox);
             Add("Action", "Panic stop", "Closes every Roblox and stops launches, scripts and Account Control", "emergency kill", PanicStop);
             Add("Action", "Update log", "What each version added or changed", "changes new", UpdateLogDialog.Open);

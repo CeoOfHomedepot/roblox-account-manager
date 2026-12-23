@@ -118,6 +118,7 @@ internal static class Runner
         Directory.CreateDirectory("Scripts"); Directory.CreateDirectory("Themes/Images");
         File.WriteAllText("Scripts/a.lua", "print(1)"); File.WriteAllText("Scripts/skip.exe", "x");
         File.WriteAllBytes("Themes/Images/p.png", new byte[] { 1, 2, 3 });
+        File.WriteAllText("Playtime.json", "{\"Accounts\":{}}");
         File.WriteAllText("Widgets.json", "[]");
         File.WriteAllText("PerformanceSettings.json", "{\"MainCoreShare\":70,\"FpsFlagWritten\":false,\"PlayerFlags\":{\"F\":\"other\"},\"NormalGraphics\":{}}");
         AccountManager.IniSettings.Section("AccountControl").Set("ConnectionSalt", "there");
@@ -161,6 +162,7 @@ internal static class Runner
         IniFile Now = new IniFile("RAMSettings.ini");
         Check("applied: " + Said, Said.StartsWith("Restored") && !Said.Contains("not restored") && File.ReadAllText("Scripts/a.lua") == "print(1)" && !File.Exists("Restore.pending"));
         Check("the old ones are kept", File.ReadAllText("BeforeRestore/Scripts/a.lua") == "changed" && File.ReadAllText("BeforeRestore/RAMSettings.ini").Contains("AccountJoinDelay=3"));
+        Check("playtime, and the one it replaced: only this Windows user can open them", new[] { "Playtime.json", "BeforeRestore/Playtime.json" }.All(Each => new FileInfo(Each).GetAccessControl().AreAccessRulesProtected));
         Check("settings came back", Now.Section("General").Get("AccountJoinDelay") == "17");
         Check("the web server and region address stay as they were here", Now.Section("WebServer").Get("Password") == "local" && Now.Section("WebServer").Get("AllowGetCookie") == "false" && Now.Section("Developer").Get("EnableWebServer") == "false" && Now.Section("General").Get("IPApiLink") == "https://mine");
         Check("the webhook is encrypted again and works", !File.ReadAllText("RAMSettings.ini").Contains("abcDEF") && ((Uri)App.GetType("RBX_Alt_Manager.Classes.ClientAlerts").GetMethod("ReadStored", Any).Invoke(null, new object[] { Now.Section("Alerts").Get("Webhook") })).AbsoluteUri == Hook);

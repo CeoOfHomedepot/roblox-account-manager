@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -68,6 +69,16 @@ namespace RBX_Alt_Manager.UI
         }
 
         internal void CheckHealth() => CheckHealth_Click(this, null);
+
+        private void Playtime_Click(object sender, RoutedEventArgs e) => ShowPlaytime();
+
+        /// <summary>The playtime of the selected accounts, or of every account on this tab that has played.</summary>
+        internal void ShowPlaytime()
+        {
+            List<Account> Picked = Selected.Where(OnThisTab).ToList();
+
+            PlaytimeDialog.Open(Picked.Count > 0 ? Picked : AccountManager.AccountsSnapshot().Where(OnThisTab), Picked.Count > 0, Window.GetWindow(this));
+        }
 
         /// <summary>The list of presets, where they are launched and given a schedule.</summary>
         internal void ShowPresets() => PresetsTab.IsChecked = true;

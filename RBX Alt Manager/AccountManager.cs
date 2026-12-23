@@ -180,6 +180,8 @@ namespace RBX_Alt_Manager
             if (!General.Exists("AutoUpdate")) General.Set("AutoUpdate", "true", "Download new versions in the background and install them when the app closes");
 
             if (!General.Exists(ClientMonitor.KeepAwakeKey)) General.Set(ClientMonitor.KeepAwakeKey, "false", "Keep the PC from going to sleep while a Roblox game is open");
+            if (!General.Exists(Playtime.SettingKey)) General.Set(Playtime.SettingKey, "true", "Count how long each account has a game open (kept in Playtime.json, and in backups)");
+            Playtime.LoadSetting();
 
             // Which Discord alerts are sent once a webhook has been set (Settings, Hotkeys & alerts). Without one, none are.
             foreach (string Alert in new[] { ClientAlerts.CrashKey, ClientAlerts.DisconnectKey, ClientAlerts.ClosedKey, ClientAlerts.SignedOutKey })
@@ -210,7 +212,7 @@ namespace RBX_Alt_Manager
         {
             Instance = new AccountManager();
 
-            AppDomain.CurrentDomain.ProcessExit += (s, e) => FlushAccounts(); // covers Environment.Exit paths that skip the normal shutdown
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => { FlushAccounts(); Playtime.Save(); }; // covers Environment.Exit paths that skip the normal shutdown
 
 
             PerformanceManager.Start();
@@ -395,6 +397,7 @@ namespace RBX_Alt_Manager
 
             Hotkeys.Stop();
             ClientMonitor.Stop();
+            Playtime.Save();
             Schedules.Stop();
             PhoneControl.Stop();
             Backups.Stop();
@@ -521,6 +524,8 @@ namespace RBX_Alt_Manager
 
             RaiseAccountsChanged();
             SaveAccounts(true, true);
+
+            if (Imported.Exists(Each => Each.AutoRejoin)) ClientMonitor.LoadSetting(); // from a backup: it may not be looking for crashes yet
         }
 
         /// <summary>Whether the account is still in the list. Safe from any thread.</summary>

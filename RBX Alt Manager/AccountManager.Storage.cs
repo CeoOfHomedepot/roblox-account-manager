@@ -365,28 +365,31 @@ namespace RBX_Alt_Manager
 
             // Accounts that were removed must not live on in the backup; with no accounts left there is nothing to back up.
             // After the account file: a backup that can't be written must not keep every later change from being saved.
-            if (Count > 0) WriteRestricted(Backup.FullName, Output);
-            else
+            AllowReplacing(Backup.FullName);
+
+            if (Count > 0)
             {
-                AllowReplacing(Backup.FullName);
-                Backup.Delete();
+                WriteRestricted(TempPath, Output); // swapped in as well: a kill halfway leaves the old backup, not half of one
+                File.Move(TempPath, Backup.FullName, true);
             }
+            else Backup.Delete();
         }
 
         /// <summary>Windows refuses to replace a read-only or hidden file (a copy from a CD or a backup is often read-only), and then nothing would be saved any more.</summary>
-        private static void AllowReplacing(string Path)
+        internal static void AllowReplacing(string Path)
         {
             if (File.Exists(Path) && (File.GetAttributes(Path) & (FileAttributes.ReadOnly | FileAttributes.Hidden)) != 0) File.SetAttributes(Path, FileAttributes.Normal);
         }
 
-        private static void WriteRestricted(string Path, byte[] Data)
+        internal static void WriteRestricted(string Path, byte[] Data)
         {
             AllowReplacing(Path);
 
             using (var Stream = new FileStream(Path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                RestrictToCurrentUser(Path); // while it is empty and nobody else can open it, so its contents are never there for others
                 Stream.Write(Data, 0, Data.Length);
-
-            RestrictToCurrentUser(Path);
+            }
         }
 
         private static bool IsPlainJson(string Path)
@@ -410,10 +413,11 @@ namespace RBX_Alt_Manager
         {
             try
             {
+                using WindowsIdentity Me = WindowsIdentity.GetCurrent(); // it holds a handle, one for every save
                 FileSecurity Security = new FileSecurity();
 
                 Security.SetAccessRuleProtection(true, false); // drop the permissions inherited from the folder
-                Security.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User, FileSystemRights.FullControl, AccessControlType.Allow));
+                Security.AddAccessRule(new FileSystemAccessRule(Me.User, FileSystemRights.FullControl, AccessControlType.Allow));
                 Security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
 
                 new FileInfo(Path).SetAccessControl(Security);
