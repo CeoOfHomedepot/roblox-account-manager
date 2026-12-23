@@ -133,15 +133,29 @@ namespace RBX_Alt_Manager.Classes
 
             if (AccountManager.General == null || (!string.IsNullOrEmpty(CustomFN) && File.Exists(CustomFN))) return; // copied in anew for every launch
 
-            string SettingsFN = FindVersionFolder() is DirectoryInfo Folder ? Path.Combine(Folder.FullName, "ClientSettings", "ClientAppSettings.json") : null;
+            if (!(FindVersionFolder() is DirectoryInfo Folder) || !TakeOutOwnFlags(Store, Folder, AccountManager.General.Get<bool>(UnlockWrittenKey))) return;
 
-            if (SettingsFN == null || !File.Exists(SettingsFN) || !File.ReadAllText(SettingsFN).TryParseJson(out JObject Settings)) return;
+            Store?.Save();
+            UI.Ui.Invoke(() => SetUnlockWritten(false));
+        }
+
+        /// <summary>The same for one version folder. False when there was nothing to take out.</summary>
+        public static bool TakeOutOwnFlags(PerformanceStore Store, DirectoryInfo VersionFolder, bool Fps)
+        {
+            string SettingsFN = Path.Combine(VersionFolder.FullName, "ClientSettings", "ClientAppSettings.json"), RecordFN = Path.Combine(VersionFolder.FullName, "ClientSettings", RecordName);
+
+            if (!File.Exists(SettingsFN) || !File.ReadAllText(SettingsFN).TryParseJson(out JObject Settings)) return false;
 
             lock ((object)Store ?? NoStore)
             {
-                bool Fps = Store?.FpsFlagWritten == true || AccountManager.General.Get<bool>(UnlockWrittenKey);
+                if (Store != null) LoadRecord(Store, VersionFolder);
 
-                if (!Fps && !(Store?.FlagsWritten.Count > 0)) return;
+                Fps |= Store?.FpsFlagWritten == true;
+
+                if (!Fps && !(Store?.FlagsWritten.Count > 0)) return false;
+
+                Dictionary<string, JToken> PlayerBefore = Store == null ? null : new Dictionary<string, JToken>(Store.PlayerFlags);
+                List<string> WrittenBefore = Store?.FlagsWritten;
 
                 if (Fps)
                 {
@@ -153,13 +167,21 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Store?.FlagsWritten.Count > 0) Merge(Settings, new Dictionary<string, string>(), Store, false);
 
-                File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None));
+                try { File.WriteAllText(SettingsFN, Settings.ToString(Newtonsoft.Json.Formatting.None)); }
+                catch when (Store != null) // the flags are still in the file, so what the player had must stay known
+                {
+                    Store.PlayerFlags = PlayerBefore;
+                    Store.FlagsWritten = WrittenBefore;
+                    throw;
+                }
 
                 if (Store != null) Store.FpsFlagWritten = false;
+
+                try { if (Store != null && File.Exists(RecordFN)) SaveRecord(RecordFN, Store); } // or back in this version, what you set there since would count as the app's
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Error($"Could not update {RecordFN}: {x.Message}"); }
             }
 
-            Store?.Save();
-            UI.Ui.Invoke(() => SetUnlockWritten(false));
+            return true;
         }
 
         /// <summary>

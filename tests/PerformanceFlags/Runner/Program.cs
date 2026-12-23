@@ -122,6 +122,26 @@ internal static class Runner
         Launch(Store, A, null);
         Check(Read(A).Count == 0, "and the first one is cleaned when it is used again");
 
+        // Another Roblox version is chosen: the flags go, and so does what the record says of them
+        A = Version("switched", "a", "{\"FIntDebugForceMSAASamples\":\"4\"}");
+        Store = new PerformanceStore();
+        Launch(Store, A, new PerformanceSettings());
+        Check(ClientSettingsPatcher.TakeOutOwnFlags(Store, A, false) && Read(A).Count == 1 && (string)Read(A)[Msaa] == "4", "switching versions puts the player's flags back");
+        Check(!ClientSettingsPatcher.TakeOutOwnFlags(Store, A, false), "once");
+        File.WriteAllText(FlagFile(A), "{\"FIntDebugForceMSAASamples\":\"2\"}"); // changed by the player before switching back
+        Launch(Store, A, new PerformanceSettings()); Launch(Store, A, null);
+        Check((string)Read(A)[Msaa] == "2", "back in that version, what the player set since is kept");
+        Launch(Store, A, new PerformanceSettings());
+        Check(ClientSettingsPatcher.TakeOutOwnFlags(new PerformanceStore(), A, false) && (string)Read(A)[Msaa] == "2", "also with the store lost");
+
+        Store = new PerformanceStore { FpsFlagWritten = true };
+        Launch(Store, A, new PerformanceSettings());
+        Store.PlayerFlags[Fps] = 144;
+        Check(Throws(() => ClientSettingsPatcher.TakeOutOwnFlags(Store, A, false), FlagFile(A)) && Store.FpsFlagWritten && (int)Store.PlayerFlags[Fps] == 144 && Store.FlagsWritten.Contains(Msaa), "a file in use: nothing is forgotten");
+        Check(ClientSettingsPatcher.TakeOutOwnFlags(Store, A, false) && (int)Read(A)[Fps] == 144 && (string)Read(A)[Msaa] == "2", "and the next try puts it all back");
+
+        Store = new PerformanceStore(); // the two used in turn
+        A = Version("two", "a", null);
         // Opting in, then out
         PerformanceSettings Paused = new PerformanceSettings { PauseLightingUpdates = true };
         Launch(Store, A, Paused);

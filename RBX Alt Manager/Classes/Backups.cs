@@ -508,7 +508,7 @@ namespace RBX_Alt_Manager.Classes
         }
 
         // What the app wrote into Roblox's own files on this PC, and what was there before. From another day or PC it would "put back" the wrong values.
-        private static readonly string[] AboutThisPC = { "FpsFlagWritten", "FlagsWritten", "PlayerFlags", "NormalGraphics", "WrittenGraphics", "FpsCapLeftToFlag", "MuteUsed" };
+        private static readonly string[] AboutThisPC = { "FpsFlagWritten", "FlagsWritten", "FlagsFolder", "PlayerFlags", "LeftoverFlagsCleaned", "NormalGraphics", "WrittenGraphics", "FpsCapLeftToFlag", "MuteUsed" };
 
         internal static byte[] MergePerformance(byte[] Saved)
         {

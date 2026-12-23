@@ -120,7 +120,7 @@ internal static class Runner
         File.WriteAllBytes("Themes/Images/p.png", new byte[] { 1, 2, 3 });
         File.WriteAllText("Playtime.json", "{\"Accounts\":{}}");
         File.WriteAllText("Widgets.json", "[]");
-        File.WriteAllText("PerformanceSettings.json", "{\"MainCoreShare\":70,\"FpsFlagWritten\":false,\"PlayerFlags\":{\"F\":\"other\"},\"NormalGraphics\":{}}");
+        File.WriteAllText("PerformanceSettings.json", "{\"MainCoreShare\":70,\"FpsFlagWritten\":false,\"PlayerFlags\":{\"F\":\"other\"},\"FlagsFolder\":\"other\",\"LeftoverFlagsCleaned\":true,\"NormalGraphics\":{}}");
         AccountManager.IniSettings.Section("AccountControl").Set("ConnectionSalt", "there");
         AccountManager.IniSettings.Section("AccountControl").Set("StartOnLaunch", "true");
 
@@ -168,7 +168,7 @@ internal static class Runner
         Check("the webhook is encrypted again and works", !File.ReadAllText("RAMSettings.ini").Contains("abcDEF") && ((Uri)App.GetType("RBX_Alt_Manager.Classes.ClientAlerts").GetMethod("ReadStored", Any).Invoke(null, new object[] { Now.Section("Alerts").Get("Webhook") })).AbsoluteUri == Hook);
         Check("Account Control's key and start switch stay as they were here", Now.Section("AccountControl").Get("ConnectionSalt") == "here" && Now.Section("AccountControl").Get("StartOnLaunch") == null);
         JObject Performance = JObject.Parse(File.ReadAllText("PerformanceSettings.json"));
-        Check("Performance Mode: the settings come back, not what was written into Roblox's files", (int)Performance["MainCoreShare"] == 70 && (bool)Performance["FpsFlagWritten"] && (string)Performance["PlayerFlags"]["F"] == "mine" && Performance["NormalGraphics"] == null);
+        Check("Performance Mode: the settings come back, not what was written into Roblox's files", (int)Performance["MainCoreShare"] == 70 && (bool)Performance["FpsFlagWritten"] && Performance["FlagsFolder"] == null && Performance["LeftoverFlagsCleaned"] == null && (string)Performance["PlayerFlags"]["F"] == "mine" && Performance["NormalGraphics"] == null);
         Check("nothing waits: nothing is done", Call("ApplyPending") == null);
         File.WriteAllText("Restore.pending", "junk");
         Check("a planted restore file is dropped", ((string)Call("ApplyFiles")).Contains("dropped") && !File.Exists("Restore.pending"));

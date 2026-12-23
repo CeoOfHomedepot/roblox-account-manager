@@ -86,6 +86,8 @@ namespace RBX_Alt_Manager.Classes
             Error = null;
 
             if (!IsWindow(Window) || !IsWindowVisible(Window)) { Error = "The Roblox window is not open."; return null; }
+            FrameThrottle.LetRun(Window, IsIconic(Window) ? 8 : 2); // one held to a few FPS would answer and draw too late
+
             if (!Responds(Window)) { Error = NotResponding; return null; }
 
             if (!IsIconic(Window))
