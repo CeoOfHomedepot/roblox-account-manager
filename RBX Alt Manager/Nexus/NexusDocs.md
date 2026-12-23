@@ -637,6 +637,36 @@ Nexus:SetStats({ Gold = 1500, Area = 'Forest', Boss = true })
 ```
 
 
+# Finding servers
+
+## \<table, string\> Nexus:GetServers([optional] \<table\> Options)
+### The public servers of a place that have room, emptiest first: a list of { JobId, Players, MaxPlayers, Ping }. nil and the reason when Roblox did not send them. The server the account is in is left out. No tick boxes are needed
+### Options: PlaceId (this place unless you say otherwise), MinPlayers, MaxPlayers, FreeSlots (1), MaxPing, Limit (25, at most 100), and Fullest = true for the fullest first
+### The app looks once for all accounts and keeps a list for 30 seconds, so many accounts can ask at once. It reads the first 300 servers, and at most 12 different places a minute
+```lua
+local Servers, Why = Nexus:GetServers({ MaxPlayers = 5 })
+
+if Servers and #Servers > 0 then
+	local Pick = Servers[math.random(#Servers)] -- not always the first: other accounts have the same list
+	game:GetService('TeleportService'):TeleportToPlaceInstance(game.PlaceId, Pick.JobId)
+end
+```
+
+# Waiting for each other
+
+## \<bool, number or string\> Nexus:Barrier(\<string\> Name, \<number\> Count, [optional] \<number\> Seconds)
+### Waits until that many accounts, this one included, are waiting at the same name, and then lets all of them go on together. Returns true and this account's place (1 came first), or false and the reason. It gives up after 600 seconds unless you say otherwise
+### Needs "Can use other accounts" or "Other accounts can use it". An account that disconnects no longer counts
+```lua
+local Together, Place = Nexus:Barrier('BossRoom', 5)
+
+if Together then
+	if Place == 1 then OpenTheDoor() end
+	FightTheBoss()
+end
+```
+
+
 # Scripts that run in the account manager
 ### The Scripts tab of Account Control runs Lua inside the account manager itself, not in Roblox. Use it to launch accounts, wait for their clients to connect, and tell them what to do, in whatever order and with whatever waiting you need
 ### Scripts are plain Lua 5.2: `local`, `if`, `for`, `while`, functions, tables, `string`, `table`, `math`, `os.time`, `os.clock`, `os.date`, `pcall` and `print` all work

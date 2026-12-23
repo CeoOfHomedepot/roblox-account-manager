@@ -28,7 +28,7 @@ namespace RBX_Alt_Manager.Nexus
                 {
                     if (!Enum.TryParse(Value("Kind"), out CommandCreateElement Kind) || Kind < CommandCreateElement.CreateToggle || Kind > CommandCreateElement.CreateProgress) { Reply(false, "There is no such control.", null); return true; }
 
-                    NexusElement Made = new NexusElement { Kind = Kind, Owner = this, Name = Control, Caption = NexusServer.CleanText(Value("Text"), NexusElement.MaxCaption), Width = Math.Clamp(Number("Width", 0), 0, 2000), Height = 0 };
+                    NexusElement Made = new NexusElement { Kind = Kind, Owner = this, Name = Control, Caption = NexusServer.CleanText(Value("Text"), NexusElement.MaxCaption), Width = Math.Clamp(Number("Width", 0), 0, 2000), Height = 0, Margin = new[] { 3, 3, 15, 5 } };
 
                     if (Kind == CommandCreateElement.CreateDropdown)
                     {

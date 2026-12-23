@@ -68,7 +68,7 @@ namespace RBX_Alt_Manager.Nexus
             public long Version;
         }
 
-        private const int SaveDelayMs = 1000;
+        private const int SaveDelayMs = 1000, SaveBytesPerMs = 256; // so a full store of 4 MB is written every 16 seconds at most, not every second
 
         private readonly string FilePath, What;
         private readonly int MaxKeys;
@@ -79,6 +79,7 @@ namespace RBX_Alt_Manager.Nexus
         private readonly Dictionary<string, Entry> Values = new Dictionary<string, Entry>(StringComparer.Ordinal);
         private long Bytes, LastVersion = DateTime.UtcNow.Ticks; // later than any version an earlier run gave out
         private bool Loaded, Unsaved, SavePlanned;
+        private long LastSave; // Environment.TickCount64
 
         public NexusStore(string FilePath, string What, int MaxKeys, long MaxBytes)
         {
@@ -235,7 +236,22 @@ namespace RBX_Alt_Manager.Nexus
 
             SavePlanned = true;
 
-            Task.Delay(SaveDelayMs).ContinueWith(_ => Save(), TaskScheduler.Default);
+            Task.Delay(SaveDelayMs).ContinueWith(_ => SaveWhenDue(), TaskScheduler.Default);
+        }
+
+        // The whole file is written each time, so a script that never stops changing values could keep the disk busy: the
+        // more there is to write, the longer after the last time. What changes after a quiet while is still saved at once.
+        private void SaveWhenDue()
+        {
+            lock (Sync)
+                if (Unsaved && LastSave != 0 && Environment.TickCount64 - LastSave < Bytes / SaveBytesPerMs)
+                {
+                    SavePlanned = false;
+                    PlanSave();
+                    return;
+                }
+
+            Save();
         }
 
         /// <summary>Writes what has changed since the last time. Called by itself after a change, and when Account Control stops.</summary>
@@ -252,6 +268,7 @@ namespace RBX_Alt_Manager.Nexus
                     if (!Unsaved) return;
 
                     Unsaved = false;
+                    LastSave = Environment.TickCount64;
                     Now = Values.Select(Each => new Saved { Key = Each.Key, Json = Each.Value.Json, By = Each.Value.By, Version = Each.Value.Version }).ToList(); // the texts themselves are not copied
                 }
 

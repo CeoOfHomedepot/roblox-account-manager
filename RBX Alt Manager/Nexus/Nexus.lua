@@ -1555,6 +1555,42 @@ do -- Stats: figures this account's script shows in the Stats tab
     end)
 end
 
+do -- Finding servers, and waiting for each other
+    -- The public servers of a place with room in them, emptiest first: a list of { JobId, Players, MaxPlayers, Ping }, or nil
+    -- and why not. Options, all of them optional: PlaceId (this place), MinPlayers, MaxPlayers, FreeSlots (1), MaxPing,
+    -- Limit (25, at most 100), Fullest (true: fullest first). The server this account is in is left out.
+    function Nexus:GetServers(Options)
+        Options = Options or {}
+
+        local Answer = self:Request('GetServers', {
+            PlaceId = ('%d'):format(tonumber(Options.PlaceId) or game.PlaceId),
+            MinPlayers = Options.MinPlayers,
+            MaxPlayers = Options.MaxPlayers,
+            FreeSlots = Options.FreeSlots,
+            MaxPing = Options.MaxPing,
+            Limit = Options.Limit,
+            Fullest = Options.Fullest and 'true' or nil,
+            Not = game.JobId,
+        }, 150) -- Roblox may have the app wait a minute before it answers
+
+        if Answer.Ok then return Answer.Servers end
+
+        return nil, Answer.Error
+    end
+
+    -- Waits until that many accounts, this one included, are waiting at the same name; then all of them go on together.
+    -- Returns true and this account's place (1 came first), or false and why. Gives up after so many seconds (600).
+    function Nexus:Barrier(Name, Count, Seconds)
+        Seconds = math.clamp(tonumber(Seconds) or 600, 1, 3600)
+
+        local Answer = self:Request('Hive.Barrier', { Name = Name, Count = Count, Seconds = Seconds }, Seconds + 10) -- Account Control gives up first
+
+        if Answer.Ok then return true, Answer.Place end
+
+        return false, Answer.Error
+    end
+end
+
 do -- Connections
     GuiService.ErrorMessageChanged:Connect(function()
         if NoShutdown then return end

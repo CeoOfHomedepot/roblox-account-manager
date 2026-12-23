@@ -38,6 +38,10 @@ async def main():
     r = alpha.answer(ask)
     check("an answer that is not JSON becomes an error, not a broken reply", r is not None and not r["Ok"], r)
 
+    await alpha.send("Hive.Ask", Id="i" * 200, To="beta", Name="Pet")
+    await asyncio.sleep(0.3)
+    check("a question with an endless id is refused, not kept", "too long" in (alpha.answer("i" * 200) or {}).get("Error", "") and asked(beta) == [])
+
     ids = [await alpha.ask("Hive.Ask", To="beta", Name="Pet", Seconds="1") for _ in range(120)]
     await asyncio.sleep(0.5)
     full = [r for r in map(alpha.answer, ids) if r]

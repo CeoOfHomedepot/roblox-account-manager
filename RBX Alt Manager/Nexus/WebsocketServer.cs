@@ -26,7 +26,7 @@ namespace RBX_Alt_Manager.Nexus
         private const int SendTimeoutMs = 10000;
 
         private readonly TcpClient Client;
-        private const int MaxQueued = 2000;
+        private const int MaxQueued = 8000; // more than one round of changed shared values (NexusServer.TellChanges)
         private const long MaxQueuedBytes = 48L * 1024 * 1024; // what waits for one slow client; the largest single answers are a few MB
 
         private struct Outbound
@@ -43,6 +43,9 @@ namespace RBX_Alt_Manager.Nexus
 
         /// <summary>The connection has ended or is ending: nothing sent on it arrives any more.</summary>
         public bool IsClosed => Volatile.Read(ref Closed) == 1;
+
+        /// <summary>Much of what was sent still waits for this client to take it in: what can wait should not be added yet.</summary>
+        internal bool IsBehind => Volatile.Read(ref QueuedBytes) > 4 * 1024 * 1024 || Outgoing.Reader.Count > 500;
 
         /// <summary>The values after the ? in the address the client connected to (name, id, jobId, password).</summary>
         public NameValueCollection QueryString { get; private set; } = new NameValueCollection();
@@ -192,6 +195,9 @@ namespace RBX_Alt_Manager.Nexus
                     Message.SetLength(0);
 
                     if (Message.Capacity > 64 * 1024) Message.Capacity = 0; // one large message does not keep its buffer for the whole connection
+
+                    // A small request can have an answer of several MB: the next one is read when this client has taken in most of its answers
+                    while (IsBehind && !IsClosed) await Task.Delay(15, Stopping);
                 }
             }
             catch (Exception x) when (x is WebSocketException || x is IOException || x is OperationCanceledException || x is ObjectDisposedException || x is SocketException) { } // the client went away

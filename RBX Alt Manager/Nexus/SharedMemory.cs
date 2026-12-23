@@ -131,16 +131,23 @@ namespace RBX_Alt_Manager.Nexus
         private const int MaxWatchesEach = 100;
         private const int TellDelayMs = 50;
 
-        private static readonly object WatchLock = new object(); // nothing else is locked or sent while it is held
-        private static readonly object Telling = new object();   // one round of telling at a time, so an older value never arrives after a newer one; taken before WatchLock
+        private const int MaxDue = 4000; // twice the most keys there can be
 
-        // What each connection watches: whole keys, and beginnings of keys (watched as "Boss*")
-        private static readonly Dictionary<NexusConnection, (HashSet<string> Keys, HashSet<string> Beginnings)> Watches = new Dictionary<NexusConnection, (HashSet<string>, HashSet<string>)>();
+        // Nothing is sent while it is held, and nothing else locked but the store, which never waits for this one
+        private static readonly object WatchLock = new object();
+
+        private sealed class Watch
+        {
+            public readonly HashSet<string> Keys = new HashSet<string>(), Beginnings = new HashSet<string>(); // whole keys, and beginnings of keys (watched as "Boss*")
+            public readonly HashSet<string> Due = new HashSet<string>(); // changed, and not told yet: the connection is behind
+            public Dictionary<string, long> Told = new Dictionary<string, long>(); // by key, which version it was told last time; only a round of telling uses it
+        }
+
+        private static readonly Dictionary<NexusConnection, Watch> Watches = new Dictionary<NexusConnection, Watch>();
 
         // Keys that changed and that nobody was told about yet
         private static HashSet<string> ToTell = new HashSet<string>();
         private static bool TellPlanned;
-        private static Dictionary<string, long> LastTold = new Dictionary<string, long>(); // by key, which version the last round told; under Telling
 
         internal static string WatchShared(NexusConnection Watcher, string Key)
         {
@@ -148,7 +155,7 @@ namespace RBX_Alt_Manager.Nexus
 
             lock (WatchLock)
             {
-                if (!Watches.TryGetValue(Watcher, out (HashSet<string> Keys, HashSet<string> Beginnings) Mine)) Watches[Watcher] = Mine = (new HashSet<string>(), new HashSet<string>());
+                if (!Watches.TryGetValue(Watcher, out Watch Mine)) Watches[Watcher] = Mine = new Watch();
 
                 HashSet<string> Which = Key.EndsWith('*') ? Mine.Beginnings : Mine.Keys;
                 string What = Key.TrimEnd('*');
@@ -169,7 +176,7 @@ namespace RBX_Alt_Manager.Nexus
 
             lock (WatchLock)
             {
-                if (!Watches.TryGetValue(Watcher, out (HashSet<string> Keys, HashSet<string> Beginnings) Mine)) return;
+                if (!Watches.TryGetValue(Watcher, out Watch Mine)) return;
 
                 if (Key != null) (Key.EndsWith('*') ? Mine.Beginnings : Mine.Keys).Remove(Key.TrimEnd('*'));
 
@@ -194,38 +201,49 @@ namespace RBX_Alt_Manager.Nexus
                 TellPlanned = true;
             }
 
-            Task.Delay(TellDelayMs).ContinueWith(_ => TellChanges(), TaskScheduler.Default);
+            PlanTelling();
         }
 
+        private static void PlanTelling() => Task.Delay(TellDelayMs).ContinueWith(_ => TellChanges(), TaskScheduler.Default);
+
+        // One round at a time: the next is planned when this one is done. A connection that is behind is told later, so
+        // however fast a script changes values, the others are not dropped for having too much waiting for them.
         private static void TellChanges()
         {
-            lock (Telling)
             try
             {
-                List<(NexusConnection Watcher, string Key)> Tell = new List<(NexusConnection, string)>();
+                List<(NexusConnection Watcher, Watch Mine, string Key)> Tell = new List<(NexusConnection, Watch, string)>();
 
                 lock (WatchLock)
                 {
                     HashSet<string> Keys = ToTell;
 
                     ToTell = new HashSet<string>();
-                    TellPlanned = false;
 
-                    foreach (string Key in Keys)
-                        foreach (KeyValuePair<NexusConnection, (HashSet<string> Keys, HashSet<string> Beginnings)> Each in Watches)
-                            if (Each.Value.Keys.Contains(Key) || Each.Value.Beginnings.Any(Beginning => Key.StartsWith(Beginning, StringComparison.Ordinal)))
-                                Tell.Add((Each.Key, Key));
+                    foreach ((NexusConnection Watcher, Watch Mine) in Watches)
+                    {
+                        foreach (string Key in Keys)
+                            if (Mine.Keys.Contains(Key) || Mine.Beginnings.Any(Beginning => Key.StartsWith(Beginning, StringComparison.Ordinal)))
+                                Mine.Due.Add(Key);
+
+                        // Only keys made and taken away again can be this many: those are not told, the ones that are there always are
+                        if (Mine.Due.Count > MaxDue) Mine.Due.RemoveWhere(Key => Shared.Get(Key) == null);
+
+                        if (Watcher.IsBehind) continue;
+
+                        foreach (string Key in Mine.Due) Tell.Add((Watcher, Mine, Key));
+
+                        Mine.Due.Clear();
+                    }
                 }
 
-                Dictionary<string, long> Told = new Dictionary<string, long>();
+                Dictionary<Watch, Dictionary<string, long>> Told = new Dictionary<Watch, Dictionary<string, long>>();
 
                 // Made once per key, whoever it goes to
-                foreach (IGrouping<string, NexusConnection> Each in Tell.GroupBy(Pair => Pair.Key, Pair => Pair.Watcher))
+                foreach (IGrouping<string, (NexusConnection Watcher, Watch Mine, string Key)> Each in Tell.GroupBy(One => One.Key))
                 {
                     NexusStore.Entry Now = Shared.Get(Each.Key);
-                    long Version = Told[Each.Key] = Now?.Version ?? 0;
-
-                    if (LastTold.TryGetValue(Each.Key, out long Before) && Before == Version) continue; // it changed just as the last round was telling it, which took it along
+                    long Version = Now?.Version ?? 0;
 
                     Dictionary<string, object> About = DescribeShared(Now);
 
@@ -233,14 +251,31 @@ namespace RBX_Alt_Manager.Nexus
 
                     string Message = "hive:shared " + JsonConvert.SerializeObject(About);
 
-                    foreach (NexusConnection Watcher in Each)
+                    foreach ((NexusConnection Watcher, Watch Mine, _) in Each)
+                    {
+                        if (!Told.TryGetValue(Mine, out Dictionary<string, long> Versions)) Told[Mine] = Versions = new Dictionary<string, long>();
+
+                        Versions[Each.Key] = Version;
+
+                        if (Mine.Told.TryGetValue(Each.Key, out long Before) && Before == Version) continue; // it changed just as it was being told last time, which took it along
+
                         if (ContextList.TryGetValue(Watcher, out ControlledAccount Account) && Account.InHive) // the switches may have been turned off since
                             Watcher.Send(Message);
+                    }
                 }
 
-                LastTold = Told;
+                foreach ((Watch Mine, Dictionary<string, long> Versions) in Told) Mine.Told = Versions;
             }
             catch (Exception x) { Program.Logger.Error($"Account Control: telling accounts about shared values failed: {x}"); }
+
+            lock (WatchLock)
+            {
+                TellPlanned = ToTell.Count > 0 || Watches.Values.Any(Each => Each.Due.Count > 0);
+
+                if (!TellPlanned) return;
+            }
+
+            PlanTelling();
         }
 
         #endregion
@@ -268,6 +303,7 @@ namespace RBX_Alt_Manager.Nexus
             UnwatchShared(Connection, null);
             LeaveChannel(Connection, null);
             JobsConnectionEnded(Connection);
+            LeaveBarriers(Each => Each.From == Connection, null);
             EndQuestions(Each => Each.Asker == Connection, false);
             EndQuestions(Each => Each.Asked == Connection, true);
         }

@@ -23,6 +23,8 @@ namespace RBX_Alt_Manager.Nexus
 
                     if (Value("Id")?.Length > NexusServer.MaxNameLength) Wrong ??= "The request's id is too long."; // it is kept until the answer comes
 
+                    if (Value("Id")?.Length > NexusServer.MaxNameLength) Wrong ??= "The id of the request is too long."; // it is kept until the answer comes
+
                     if (Wrong != null) { Reply(false, Wrong, null); return true; }
 
                     double Seconds = double.TryParse(Value("Seconds"), NumberStyles.Float, CultureInfo.InvariantCulture, out double Asked) && Asked > 0 ? Math.Min(Asked, NexusServer.MaxAskSeconds) : 15;

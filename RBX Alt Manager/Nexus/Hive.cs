@@ -278,7 +278,7 @@ namespace RBX_Alt_Manager.Nexus
                 }
 
                 default:
-                    if (HandleShared(command.Name, Value, From, Answer) || HandleTalking(command.Name, Value, From, Answer) || HandleJobs(command.Name, Value, From, Answer)) break;
+                    if (HandleShared(command.Name, Value, From, Answer) || HandleTalking(command.Name, Value, From, Answer) || HandleJobs(command.Name, Value, From, Answer) || HandleBarrier(command.Name, Value, From, Answer)) break;
 
                     Reply(false, $"Unknown command {command.Name}.");
                     break;
@@ -891,6 +891,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 SweepJobs(All);
                 SampleStats(All);
+                SweepBarriers();
 
                 DateTime Now = DateTime.Now;
                 int Grace = LockGraceSeconds, JoinTimeout = JoinTimeoutSeconds;
