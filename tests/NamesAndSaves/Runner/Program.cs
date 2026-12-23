@@ -81,6 +81,7 @@ internal static class Runner
             LogText();
             OnScreen(Ours);
             Saving(Picture);
+            Stores();
         }
         finally
         {
@@ -401,6 +402,114 @@ internal static class Runner
         try { Pump(500, () => Ended); } catch (InvalidOperationException) { } // no more frames once it has ended
         Check("signing out ends the app", Ended);
     }
+
+    #region What scripts store, when another program is in the way
+
+    private sealed class Store
+    {
+        private readonly object It;
+        private readonly Type Kind = typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager.Nexus.NexusStore");
+
+        public Store(string File, int MaxKeys = 100)
+        {
+            It = Kind.GetConstructors(Any)[0].Invoke(new object[] { Path.GetFullPath(File), "a test's values", MaxKeys, 1024L * 1024 });
+            Kind.GetMethod("Load", Any).Invoke(It, null);
+        }
+
+        /// <summary>Returns whether it was written down.</summary>
+        public bool Set(string Key, string Json)
+        {
+            object[] Args = { Key, Json, "me", null, null, null, null };
+
+            Check($"{Key} can be set", Kind.GetMethod("Set", Any).Invoke(It, Args) == null);
+            return (bool)Args[6];
+        }
+
+        public void Save() => Kind.GetMethod("Save", Any).Invoke(It, null);
+
+        public string All => string.Join(" ", ((IEnumerable)Kind.GetMethod("List", Any).Invoke(It, new object[] { null })).Cast<object>().Select(Each =>
+        {
+            object Entry = Each.GetType().GetProperty("Value").GetValue(Each);
+            return $"{Each.GetType().GetProperty("Key").GetValue(Each)}={Entry.GetType().GetField("Json").GetValue(Entry)}";
+        }).OrderBy(Each => Each, StringComparer.Ordinal));
+    }
+
+    private static FileStream Hold(string File) => new FileStream(File, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+    private static string Line(string Key, string Json, int Version) => Json == null ? $"{{\"Key\":\"{Key}\"}}\n" : $"{{\"Key\":\"{Key}\",\"Json\":\"{Json}\",\"Version\":{Version}}}\n";
+
+    // Each store that is made again on the same file is the app starting again after it was ended without a goodbye
+    private static void Stores()
+    {
+        // The file with all values is in use for a moment at the start
+        Store One = new Store("a.json");
+        One.Set("gold", "5");
+        One.Save();
+        using (FileStream Held = Hold("a.json")) { System.Threading.Tasks.Task.Delay(700).ContinueWith(_ => Held.Dispose()); One = new Store("a.json"); }
+        Check("a file that is in use for a moment is read once it is free", One.All == "gold=5");
+
+        // ... and for longer: it is not written over
+        using (FileStream Held = Hold("a.json"))
+        {
+            One = new Store("a.json");
+            Check("one that stays in use gives no values", One.All == "");
+            Check("a new value is written down all the same", One.Set("wood", "1"));
+            One.Save();
+        }
+        Check("while it is in use nothing takes its place", File.ReadAllText("a.json").Contains("gold"));
+        One.Save();
+        Check("afterwards it is put aside, with everything in it", Directory.GetFiles(".", "a.json.unread-*").Any(Each => File.ReadAllText(Each).Contains("gold")) && !File.ReadAllText("a.json").Contains("gold"));
+        Check("and what was new is saved", new Store("a.json").All == "wood=1");
+
+        // Changes that cannot be read at the start
+        File.WriteAllText("b.json", "[]");
+        File.WriteAllText("b.json.changes-1", Line("gold", "1", 1));
+        File.WriteAllText("b.json.changes-2", Line("gold", "2", 2) + Line("iron", "2", 3));
+        File.WriteAllText("b.json.changes-3", Line("wood", "3", 4));
+        using (FileStream Held = Hold("b.json.changes-2")) One = new Store("b.json");
+        Check("changes that cannot be read do not take the others along", One.All == "gold=1 wood=3");
+        One.Save();
+        Check("they are never thrown away unread", File.Exists("b.json.changes-2.unread") && File.ReadAllText("b.json.changes-2.unread").Contains("iron"));
+        Check("nor read as if they were new", new Store("b.json").All == "gold=1 wood=3");
+
+        // Changes that cannot be deleted after a save: an old one must not come back over what is newer
+        One = new Store("c.json");
+        One.Set("gold", "1");
+        One.Set("gone", "1");
+        FileStream Reader = new FileStream("c.json.changes-1", FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        One.Save();
+        One.Set("gold", "2");
+        One.Set("gone", null);
+        One.Save();
+        Reader.Dispose();
+        Check("an old change does not come back over a newer one", new Store("c.json").All == "gold=2");
+        One = new Store("c.json");
+        One.Set("gold", "3");
+        One.Save();
+        Check("what could not be deleted is deleted next time", Directory.GetFiles(".", "c.json.changes-*").Length == 0);
+
+        // Ended after the file was written and before its changes were deleted, with no room left
+        File.WriteAllText("d.json", "[{\"Key\":\"X\",\"Json\":\"1\",\"Version\":5},{\"Key\":\"Q\",\"Json\":\"1\",\"Version\":6}]");
+        File.WriteAllText("d.json.changes-1", Line("X", null, 0) + Line("P", null, 0) + Line("W", "1", 4) + Line("X", "1", 5) + Line("W", null, 0) + Line("Q", "1", 6));
+        Check("nothing is dropped on the way for want of room", new Store("d.json", 2).All == "Q=1 X=1");
+
+        // The disk refuses
+        One = new Store("e.json");
+        Directory.CreateDirectory("e.json.changes-1");
+        Check("a change that cannot be written is said to be so", !One.Set("gold", "1"));
+        Directory.Delete("e.json.changes-1");
+        One.Save();
+        Check("a removal is written down as well", One.Set("gold", null) && new Store("e.json").All == "");
+        One.Set("gold", "2");
+        Directory.CreateDirectory("e.json.new");
+        One.Save();
+        One.Set("gold", "3");
+        One.Save();
+        Check("while the whole file cannot be written, every change stays beside it", new Store("e.json").All == "gold=3");
+        Directory.Delete("e.json.new");
+    }
+
+    #endregion
 
     private static void Call2(string Name) => typeof(AccountManager).GetMethod(Name, Any).Invoke(null, null);
 

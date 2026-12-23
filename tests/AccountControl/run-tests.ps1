@@ -42,17 +42,21 @@ function Close-TestDialogs([int]$Id) {
     $AE = [System.Windows.Automation.AutomationElement]
     $Mine = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $Id)
     $Button = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-    foreach ($Window in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $Mine)) {
-        foreach ($Each in $Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $Button)) {
-            if ($Each.Current.Name -eq "OK") { try { $Each.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch {} }
+    # A window can close while it is looked at: the next try, a moment later, sees what is left
+    try {
+        foreach ($Window in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $Mine)) {
+            foreach ($Each in $Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $Button)) {
+                if ($Each.Current.Name -eq "OK") { $Each.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+            }
         }
-    }
+    } catch {}
 }
 
 function Start-TestApp([string]$Launch, [string]$Tab) {
     if ($Launch) { $env:RAM_TEST_FAKE_LAUNCH = $Launch } else { Remove-Item Env:RAM_TEST_FAKE_LAUNCH -ErrorAction SilentlyContinue }
     $Show = if ($Tab) { @{ ArgumentList = "-page Control -tab `"$Tab`"" } } else { @{} }
     $Process = Start-Process -FilePath $Exe -WorkingDirectory $App -PassThru @Show
+    $env:RAM_TEST_PID = "$($Process.Id)" # for tests that look at the window
     Remove-Item Env:RAM_TEST_FAKE_LAUNCH -ErrorAction SilentlyContinue
     foreach ($Try in 1..40) {
         Start-Sleep -Milliseconds 700
@@ -104,6 +108,8 @@ foreach ($Test in $Tests) {
     # A script for the app's own Scripts feature, run as soon as the test copy is up. What it prints lands next to it (.out)
     $RunScript = Join-Path $App "test_script.lua"
     Remove-Item "$RunScript*" -ErrorAction SilentlyContinue
+    $env:RAM_TEST_SWITCH = Join-Path $App "test_switch.txt" # see switch() in lib.py
+    Remove-Item $env:RAM_TEST_SWITCH -ErrorAction SilentlyContinue
     if ($ScriptLine) {
         Copy-Item (Join-Path $Here $ScriptLine.Matches.Groups[1].Value) $RunScript
         $env:RAM_TEST_SCRIPT = $RunScript

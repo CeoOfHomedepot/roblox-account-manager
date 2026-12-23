@@ -17,7 +17,8 @@ async def main():
 
     check("an account with both switches off may not read", "not allowed" in (await gamma.req(S + "Get", Key="x")).get("Error", ""))
     check("nor write", "not allowed" in (await gamma.req(S + "Set", Key="x", Value="1")).get("Error", ""))
-    check("nor watch", "not allowed" in (await gamma.req(S + "Watch", Key="x")).get("Error", ""))
+    r = await gamma.req(S + "Watch", Key="x", CanWait="true")
+    check("it may ask to watch, which waits for a switch and tells nothing of the value", r["Ok"] and "not allowed" in r.get("Waiting", "") and "Version" not in r and "Value" not in r, r)
 
     deep = "[" * 40 + "]" * 40
     for label, value in {"not JSON": "{a:1}", "single quotes": "'a'", "two values": "1 2", "a comment": "1 /*x*/", "NaN": "NaN", "a constructor": "new Date(1)", "half a character": '"\\ud800"',

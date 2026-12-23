@@ -235,7 +235,7 @@ namespace RBX_Alt_Manager
         {
             Instance = new AccountManager();
 
-            AppDomain.CurrentDomain.ProcessExit += (s, e) => { FlushAccounts(); Playtime.Save(); }; // covers Environment.Exit paths that skip the normal shutdown
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => { FlushAccounts(); Playtime.Save(); Nexus.NexusServer.SaveStores(); }; // covers Environment.Exit paths that skip the normal shutdown
 
 
             PerformanceManager.Start();

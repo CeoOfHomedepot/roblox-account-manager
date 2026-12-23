@@ -79,10 +79,33 @@ namespace RBX_Alt_Manager.Nexus
 
         // Guards Status, Context and this account's entry in ContextList, so a connection that is going away can never
         // take a newer one down with it, and two connections arriving together end with exactly one of them in place.
-        // Nothing else is locked while it is held.
+        // Nothing else is locked while it is held, except to put OnConnect and OnDisconnect in the queue of the scripts in the
+        // Scripts tab: they hear them in the order they happened, however quickly one follows the other.
         private readonly object ConnectLock = new object();
+        private volatile bool ConnectHeard; // those scripts were told about this connection
 
-        public void Connect(NexusConnection Context)
+        // Told at the first thing the client sends, not when the connection opens: only then does Nexus.lua listen, and what
+        // a script's OnConnect sends straight away arrives.
+        private void TellConnected(NexusConnection From)
+        {
+            lock (ConnectLock)
+            {
+                if (ConnectHeard || Status != AccountStatus.Online || !ReferenceEquals(Context, From)) return;
+
+                ConnectHeard = true;
+                AppScripts.Happened("OnConnect", this);
+            }
+        }
+
+        private void TellDisconnected() // under ConnectLock
+        {
+            if (ConnectHeard) AppScripts.Happened("OnDisconnect", this);
+
+            ConnectHeard = false;
+        }
+
+        /// <summary>The account's client connected. Returns null, or why this connection may not be the account's (empty: nothing worth telling).</summary>
+        public string Connect(NexusConnection Context, string JobId = null)
         {
             NexusConnection Old = null;
             bool Replaced;
@@ -91,11 +114,21 @@ namespace RBX_Alt_Manager.Nexus
             {
                 Replaced = Status == AccountStatus.Online;
 
+                // A client that connects again very quickly can have both let in at once: the newer one stays, whichever comes through first
+                if (this.Context != null && Context.Number < this.Context.Number) return "";
+
+                if (Replaced && this.Context?.IsCertain == true && !this.Context.IsClosed && !Context.IsCertain && (DateTime.Now - LastPing).TotalSeconds < NexusServer.SilentSeconds)
+                    return $"Refused a second connection for {Username}: its own Roblox is connected, and this one did not come from it. If it is another Roblox of {Username}'s, close the first one.";
+
+                if (JobId != null) InGameJobId = JobId;
+
                 if (Replaced)
                 {
                     Old = this.Context;
 
                     if (Old != null) NexusServer.ContextList.TryRemove(Old, out _);
+
+                    TellDisconnected();
                 }
 
                 Status = AccountStatus.Online;
@@ -138,6 +171,8 @@ namespace RBX_Alt_Manager.Nexus
 
                     if (ClientCanReceive) SendMessage("execute " + AutoExecute);
                 });
+
+            return null;
         }
 
         /// <summary>
@@ -156,6 +191,8 @@ namespace RBX_Alt_Manager.Nexus
                 ScriptAntiAfkState = AntiAfkUnknown;
 
                 if (Context != null) NexusServer.ContextList.TryRemove(Context, out _);
+
+                TellDisconnected();
             }
 
             Logger.Info($"{Username} has disconnected");
@@ -178,6 +215,8 @@ namespace RBX_Alt_Manager.Nexus
         public void HandleMessage(string Message, NexusConnection From = null)
         {
             if (string.IsNullOrEmpty(Message)) return;
+
+            if (!ConnectHeard && From != null) TellConnected(From);
 
             if (Message.TryParseJson(out Command command) && command?.Name != null)
             {
@@ -205,7 +244,11 @@ namespace RBX_Alt_Manager.Nexus
                 else if (command.Name == "Log")
                     NexusServer.LogMessage(Value("Content"));
                 else if (command.Name == "GetText")
-                    SendMessage($"ElementText:{NexusServer.GetTextFromElement(Value("Name"))}");
+                {
+                    NexusConnection Asker = From ?? Context;
+
+                    NexusServer.GetTextFromElement(this, Value("Name"), Text => Asker?.Send($"ElementText:{Text}"));
+                }
                 else if (command.Name == "SetRelaunch" && double.TryParse(Value("Seconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double Delay) && Delay >= 1 && !double.IsInfinity(Delay))
                 {
                     Logger.Info($"Relaunch Delay for {Username} has been set to {Delay} through Nexus");
@@ -236,30 +279,37 @@ namespace RBX_Alt_Manager.Nexus
 
                     if (command.Payload != null)
                     {
-                        if (command.Payload.TryGetValue("Name", out string ElementName)) Element.Name = ElementName;
-                        if (command.Payload.TryGetValue("Content", out string Content)) Element.Text = Content;
+                        if (elementType != CommandCreateElement.NewLine && command.Payload.TryGetValue("Name", out string ElementName)) Element.Name = ElementName;
+                        if (command.Payload.TryGetValue("Content", out string Content)) Element.Text = NexusElement.Shorten(Content);
+
+                        if (!string.IsNullOrEmpty(Element.Name) && NexusElement.NameProblem(Element.Name) != null) return;
 
                         try
                         {
                             if (command.Payload.TryGetValue("Margin", out string Margins) && Margins.Split(',').Select(int.Parse).ToArray() is int[] ParsedMargin && ParsedMargin.Length == 4)
-                                Element.Margin = ParsedMargin;
+                                Element.Margin = ParsedMargin.Select(Each => Math.Clamp(Each, -NexusElement.MaxSize, NexusElement.MaxSize)).ToArray(); // below 0 it can lie over other scripts' controls, but the page shows none outside their own place
 
                             if (command.Payload.TryGetValue("Size", out string Size) && Size.Split(',').Select(int.Parse).ToArray() is int[] ParsedSize && ParsedSize.Length == 2)
                             {
-                                Element.Width = ParsedSize[0];
-                                Element.Height = ParsedSize[1];
+                                Element.Width = Math.Clamp(ParsedSize[0], 0, NexusElement.MaxSize); // the page cannot show one below 0, nor anything after it
+                                Element.Height = Math.Clamp(ParsedSize[1], 0, NexusElement.MaxSize);
                             }
                         }
-                        catch (FormatException) { } // a script sent sizes that are not numbers; keep the defaults
+                        catch (Exception x) when (x is FormatException || x is OverflowException) { } // a script sent sizes that are not numbers; keep the defaults
                     }
 
                     if (elementType == CommandCreateElement.CreateNumeric)
                     {
-                        if (!(decimal.TryParse(Element.Text, out _) && command.Payload.TryGetValue("DecimalPlaces", out string Places) && int.TryParse(Places, out int Decimals) && command.Payload.TryGetValue("Increment", out string Step) && decimal.TryParse(Step, out decimal Increment)))
+                        // Scripts write numbers with a point, whatever this PC's language uses
+                        System.Globalization.CultureInfo Plain = System.Globalization.CultureInfo.InvariantCulture;
+
+                        if (!(decimal.TryParse(Element.Text, System.Globalization.NumberStyles.Number, Plain, out decimal Start) && command.Payload.TryGetValue("DecimalPlaces", out string Places) && int.TryParse(Places, out int Decimals) && command.Payload.TryGetValue("Increment", out string Step) && decimal.TryParse(Step, System.Globalization.NumberStyles.Number, Plain, out decimal Increment)))
                             return;
 
-                        Element.Decimals = Decimals;
-                        Element.Increment = Increment;
+                        Element.Text = Start.ToString(System.Globalization.CultureInfo.CurrentCulture);
+
+                        Element.Decimals = Math.Clamp(Decimals, 0, 10);
+                        Element.Increment = Math.Clamp(Increment, -NexusElement.MaxNumber, NexusElement.MaxNumber); // a step must not overflow
                     }
 
                     NexusServer.AddElement(Element);

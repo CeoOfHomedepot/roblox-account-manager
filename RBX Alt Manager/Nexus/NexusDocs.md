@@ -45,7 +45,7 @@ Nexus:Log('asd', workspace)
 
 ## \<void\> Nexus:Echo(\<string\> Message)
 ### Send a message to every client connected to the server. Only the one message is sent: join several values into one string yourself
-### Messages that start with `execute` are not passed on: only Account Control itself can make accounts run scripts
+### Messages that start with `execute` are not passed on: only Account Control itself can make accounts run scripts. Neither are those that start with `hive:` or `ElementChanged:`, which only it may send
 ### Example
 ```lua
 Nexus:Echo('hello to all accounts!')
@@ -55,6 +55,7 @@ Nexus:Echo('hello to all accounts!')
 ### Create an element of type into the control panel
 ### Name must be unique, you can not create an element that already exists with that name
 ### An account's elements are removed when it connects again (and when it leaves Account Control), so a script that makes them each time it starts does not pile up copies. The panel holds at most 200; past that new ones are ignored and the output says so
+### A name here has only letters and digits. A text can be 10,000 characters and 200 lines long (the rest is left out), a size 0 to 2000, and a margin -2000 to 2000
 ### Example
 ```lua
 Nexus:CreateButton('SendButton', 'Send', { 100, 20 }, { 10, 10, 10, 10 })
@@ -153,7 +154,7 @@ Nexus:OnButtonClick('SendButton', function() print('SendButton was pressed!') en
 
 These have a name (letters and digits only), a text, and a value that the user and your script can both change. They sit in the
 panel with the older ones, and go away with them. When several accounts run the same script, the first to make a control owns it:
-only that account's script can change or remove it, but every ticked account hears what the user does with it.
+only that account's script can change or remove it, but that account and every ticked one hear what the user does with it.
 
 ## \<void\> Nexus:CreateToggle(\<string\> Name, \<string\> Text, [optional] \<bool\> On)
 ### A switch
@@ -163,7 +164,7 @@ Nexus:OnChanged('Farm', function(On) _G.Farming = On end)
 ```
 
 ## \<void\> Nexus:CreateDropdown(\<string\> Name, \<string\> Text, \<table\> Options, [optional] \<string\> Selected)
-### A list to choose from, of at most 100 texts
+### A list to choose from, of at most 100 texts of 100 characters
 ```lua
 Nexus:CreateDropdown('Area', 'Area to farm', { 'Forest', 'Cave', 'Desert' }, 'Cave')
 ```
@@ -183,16 +184,16 @@ Nexus:SetValue('Quest', 0.4)
 ```
 
 ## \<void\> Nexus:OnChanged(\<string\> Name, \<function\> Function)
-### Calls the function with the new value when the user changes a control, also a text or number box. It is not called when a script changes it. Dragging a slider or typing calls it a moment later, with the newest value
+### Calls the function with the new value when the user changes a control, also a text or number box (as text, use `tonumber`). It is not called when a script changes it. Dragging a slider or typing calls it a moment later, with the newest value
 
 ## \<value, string\> Nexus:GetValue(\<string\> Name)
 ### The value now: true or false for a toggle, a number for a slider or progress bar, otherwise text. nil and the reason when there is no such control
 
 ## \<void\> Nexus:SetValue(\<string\> Name, \<value\> Value)
-### Changes the value. One that does not fit becomes the nearest that does
+### Changes the value, also what is in a text or number box. A number that does not fit becomes the nearest that does, and a text that is not in a list becomes its first. Texts are one line of at most 2000 characters
 
 ## \<void\> Nexus:SetText(\<string\> Name, \<string\> Text)
-### Changes what a control says, also a button or label. Call it as often as you like: only the newest is shown
+### Changes what a control says, also a button or label, or what is in a text or number box. It is one line of at most 200 characters. Call it as often as you like: only the newest is shown
 ```lua
 Nexus:CreateLabel('Status', 'Starting...')
 Nexus:SetText('Status', 'Farming in the Forest')
@@ -202,7 +203,7 @@ Nexus:SetText('Status', 'Farming in the Forest')
 ### Changes what a list has to choose from. What was chosen stays, if it is still there
 
 ## \<void\> Nexus:RemoveElement(\<string\> Name)
-### Takes one of this account's controls away
+### Takes one of this account's controls away, and ends what OnChanged and OnButtonClick do for it: use those again after you make one with the same name
 
 ## \<int\> Nexus.ShutdownTime
 ### The amount of time Nexus waits when disconnected before shutting down the game
@@ -443,6 +444,7 @@ together 4 MB and 2000 keys. Every account that takes part can read and change a
 
 ## \<bool\> Nexus.Shared:Set(\<string\> Key, \<value\> Value)
 ### Stores a value. nil takes it away, and so does `Nexus.Shared:Remove(Key)`. Returns true, or false and the reason
+### Everything stored here survives a crash of the account manager. Should the disk refuse it, true comes with a second result that says so
 ```lua
 Nexus.Shared:Set('Boss', { Alive = true, JobId = game.JobId })
 ```
@@ -474,6 +476,7 @@ end)
 
 ## \<connection\> Nexus.Shared:OnChange(\<string\> Key, \<function\> Callback)
 ### Calls Callback with (Value, Key, By) each time the value changes, also when this account changed it itself. Value is nil when it was taken away. A * at the end watches every key that starts like that. Changes within a twentieth of a second of each other are told once, with the newest value. Stop with `:Disconnect()`. An account can watch at most 100 keys, and one with a * counts as one; when it cannot watch it returns nil and the reason
+### While both switches are off for the account it returns the connection and why nothing comes yet. Once one is turned on it tells what changed meanwhile, and goes on from there
 ### After a lost connection it goes on by itself, and tells you when the value of a whole key (not one with a *) changed meanwhile
 ```lua
 Nexus.Shared:OnChange('Boss', function(Boss, Key, By)
@@ -507,7 +510,7 @@ if Answer then print(Answer.Gold) else print('No answer:', Why) end
 ## \<channel\> Nexus:Channel(\<string\> Name)
 ### A channel is a name accounts can listen to, so a message only reaches those it is meant for. Capital letters (A to Z) in the name do not matter. A name may have 100 characters and no *
 * `Channel:Send(Message)` sends text or a table to every other account that listens, and returns how many got it. The sender does not have to listen itself
-* `Channel:OnMessage(Function)` listens: Function gets (From, Message). It returns a connection, or nil and the reason; `:Disconnect()` stops it. An account can listen to at most 50 channels. It goes on by itself after a lost connection
+* `Channel:OnMessage(Function)` listens: Function gets (From, Message). It returns a connection, or nil and the reason; `:Disconnect()` stops it. While both switches are off for the account it returns the connection and why nothing comes yet, and starts by itself when one is turned on. An account can listen to at most 50 channels. It goes on by itself after a lost connection
 ```lua
 local Boss = Nexus:Channel('Boss')
 
@@ -590,6 +593,7 @@ crashes or the PC loses power, what was saved in that last second can be lost.
 
 ## \<bool\> Nexus:SaveState(\<value\> Value, \<string\> [optional] Name)
 ### Saves a value in place of the one before it. Name keeps several apart. Returns true, or false and the reason
+### After true it is written down: a crash of Roblox or of the account manager does not take it
 
 ## \<value\> Nexus:GetState(\<string\> [optional] Name)
 ### What was saved last, or nil. If there is a second result it could not be read right now, which is not the same as nothing saved
@@ -650,7 +654,8 @@ Nexus:SetStats({ Gold = 1500, Area = 'Forest', Boss = true })
 ## \<table, string\> Nexus:GetServers([optional] \<table\> Options)
 ### The public servers of a place that have room, emptiest first: a list of { JobId, Players, MaxPlayers, Ping }. nil and the reason when Roblox did not send them. The server the account is in is left out. No tick boxes are needed
 ### Options: PlaceId (this place unless you say otherwise), MinPlayers, MaxPlayers, FreeSlots (1), MaxPing, Limit (25, at most 100), and Fullest = true for the fullest first
-### The app looks once for all accounts and keeps a list for 30 seconds, so many accounts can ask at once. It reads the first 300 servers, and at most 12 different places a minute
+### The app looks once for all accounts and keeps a list for 30 seconds, so many accounts can ask at once. It reads the first 300 servers, and looks at most 12 times a minute, of which 6 for one account. An account can have 20 requests waiting at once
+### The options choose from those 300. In a popular game the 300 emptiest all have one or two players, so MinPlayers = 10 finds nothing there: add Fullest = true, which starts at the other end. When Roblox limits how often it may be asked, the answer can take two minutes
 ```lua
 local Servers, Why = Nexus:GetServers({ MaxPlayers = 5 })
 
@@ -663,8 +668,9 @@ end
 # Waiting for each other
 
 ## \<bool, number or string\> Nexus:Barrier(\<string\> Name, \<number\> Count, [optional] \<number\> Seconds)
-### Waits until that many accounts, this one included, are waiting at the same name, and then lets all of them go on together. Returns true and this account's place (1 came first), or false and the reason. It gives up after 600 seconds unless you say otherwise
-### Needs "Can use other accounts" or "Other accounts can use it". An account that disconnects no longer counts
+### Waits until that many accounts, this one included, are waiting at the same name, and then lets all of them go on together. Returns true and this account's place (1 came first), or false and the reason. It gives up after 600 seconds unless you say otherwise (at most 3600)
+### Needs "Can use other accounts" or "Other accounts can use it". An account that disconnects, or whose script is stopped while it waits, no longer counts
+### An account counts once: when it starts waiting at a name where it waits already, the older call returns false. Everyone has to give the same number (1 to 200): a call with another number than that of the accounts waiting there returns false at once. The same name can be used again and again, in a loop for example. An account can wait at 20 names at once
 ```lua
 local Together, Place = Nexus:Barrier('BossRoom', 5)
 
@@ -762,11 +768,13 @@ end
 ## OnMessage, OnConnect, OnDisconnect, OnReady(\<function\> Function)
 ### Calls your function when something happens, instead of you having to look again and again:
 * `OnMessage(function(Account, Message) ... end)`: an account's script used `Nexus:TellManager(Message)`; Message is the text or table it sent
-* `OnConnect(function(Account) ... end)`: its client connected to Account Control (after every join and teleport)
-* `OnDisconnect(function(Account) ... end)`: its client is gone
-* `OnReady(function(Account) ... end)`: its script called `Nexus:SetReady()`
-### Your functions are called one at a time, while your script waits in `Wait` and after it has come to its end. A script with such functions does not finish: it runs until you stop it. An error in one of them is printed, and the script goes on
+* `OnConnect(function(Account) ... end)`: its client connected to Account Control and its script is listening (after every join and teleport). Accounts that are connected already when your script starts are not told: look with `GetAccounts({ Connected = true })`
+* `OnDisconnect(function(Account) ... end)`: its client is gone. That is also so at the start of every teleport, after which it connects again, and for every account when you stop Account Control
+* `OnReady(function(Account) ... end)`: its script called `Nexus:SetReady()`. Only accounts that have "Can use other accounts" or "Other accounts can use it" ticked can do that
+### Your functions are called one at a time, while your script waits in `Wait` and after it has come to its end. What happens at another moment (during a Launch or a WaitForConnection, or while one of your functions is still busy) waits its turn, up to 5000 messages, of which 1000 (or about 1 MB) of one account. When there are more, `Nexus:TellManager` returns false
+### A script with such functions does not finish: it runs until you stop it, or it calls Stop. An error in one of them is printed, and the script goes on; an error in the script itself ends it, functions and all
 ### Each of these returns a function that ends it: `local Quit = OnConnect(...)`, and later `Quit()`
+### A message holds whatever the account's script put in it, and any script in that client can send one. Check it before you act on it, and never pass it on to `Execute`
 
 ## Every(\<number\> Seconds, \<function\> Function)
 ### Calls your function every so many seconds (0.1 or more), for the first time after that long. Works like the ones above
@@ -775,8 +783,11 @@ OnMessage(function(Account, Message)
 	print(Account.Username .. " says", Message)
 end)
 
+-- Launches an account again that is gone and is not back within a minute, as it is after a teleport
 OnDisconnect(function(Account)
-	Launch(Account, 4483381587)
+	if not WaitForConnection(Account, 60) then
+		Launch(Account, 4483381587)
+	end
 end)
 
 Every(60, function()

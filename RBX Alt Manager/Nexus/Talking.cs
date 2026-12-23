@@ -40,6 +40,8 @@ namespace RBX_Alt_Manager.Nexus
 
                     if (Data != null && NexusJson.Problem(Data) is string Wrong) { Ok = false; Data = null; Error = $"{Username}'s answer could not be sent: {Wrong}"; }
 
+                    if (!InHive) { Ok = false; Data = null; Error = $"{Username} is not allowed to work with other accounts any more."; } // its switches were turned off after it was asked
+
                     NexusServer.TakeAnswer(From, Value("Ticket"), Ok, Data, Error?.Length > 1000 ? Error.Substring(0, 1000) : Error);
                     return true;
                 }
@@ -52,7 +54,7 @@ namespace RBX_Alt_Manager.Nexus
                     string Wrong = NexusServer.NameProblem(Channel, "The channel's name");
 
                     if (Wrong != null) Reply(false, Wrong, null);
-                    else if (Name == "Hive.Channel.Join") { Wrong = NexusServer.JoinChannel(From, Channel); Reply(Wrong == null, Wrong, null); }
+                    else if (Name == "Hive.Channel.Join") { Wrong = NexusServer.JoinChannel(From, Channel); Reply(Wrong == null, Wrong, Wrong == null && !InHive ? new Dictionary<string, object> { ["Waiting"] = WaitsForSwitches } : null); }
                     else if (Name == "Hive.Channel.Leave") { NexusServer.LeaveChannel(From, Channel); Reply(true, null, null); }
                     else if (MessageContent(Value, out Wrong) is not object Content) Reply(false, Wrong, null);
                     else Reply(true, null, new Dictionary<string, object> { ["Delivered"] = NexusServer.SendToChannel(this, From, Channel, Content) });

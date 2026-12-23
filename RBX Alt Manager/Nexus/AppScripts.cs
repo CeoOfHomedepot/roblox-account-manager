@@ -130,19 +130,23 @@ namespace RBX_Alt_Manager.Nexus
             lock (Runs) return Runs.Keys.ToList();
         }
 
-        /// <summary>Starts a script under a name. One name runs once at a time: false when it is running already.</summary>
-        public static bool Start(string Name, string Code)
+        /// <summary>
+        /// Starts a script under a name. One name runs once at a time: false when it is running already. With EndsPanicStop off (a phone
+        /// asked for it) it is also false while the panic stop is on, and the panic stop stays on.
+        /// </summary>
+        public static bool Start(string Name, string Code, bool EndsPanicStop = true)
         {
             ScriptRun Run;
 
             lock (Runs)
             {
                 if (Runs.ContainsKey(Name)) return false;
+                if (!EndsPanicStop && AccountManager.Halted) return false; // under the lock: a panic stop from here on finds the script in Runs, and stops it
 
                 Runs[Name] = Run = new ScriptRun(Name, Code ?? string.Empty);
             }
 
-            AccountManager.Resume(); // the user runs it, so it may launch accounts again after a panic stop
+            if (EndsPanicStop) AccountManager.Resume(); // the user runs it, so it may launch accounts again after a panic stop
             Run.Begin();
             Changed();
 
@@ -199,7 +203,14 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>The newest lines of the output, for a phone. May be read on any thread.</summary>
         internal static volatile string[] LastLines = Array.Empty<string>();
 
-        /// <summary>Adds a line to the output. Safe from any thread. Lines printed faster than they can be shown are left out, unless <paramref name="Always"/> is set (how a script ended must not be one of them).</summary>
+        /// <summary>Empties the output, on phones too. Interface thread.</summary>
+        public static void ClearOutput()
+        {
+            Output.Clear();
+            LastLines = Array.Empty<string>();
+        }
+
+        /// <summary>Adds a line to the output. Safe from any thread. Lines printed faster than they can be shown are left out, unless <paramref name="Always"/> is set (how a script ended must not be one of them; of a long text its first lines).</summary>
         public static void Print(string Name, string Text, bool Always = false)
         {
             // Lines only carry their script's name while several scripts run at once, when it is needed to tell them apart
@@ -209,15 +220,19 @@ namespace RBX_Alt_Manager.Nexus
 
             string Stamp = Several ? $"{DateTime.Now:HH:mm:ss}  [{Name}] " : $"{DateTime.Now:HH:mm:ss}  ";
 
+            int Added = 0;
+
             lock (Waiting)
             {
                 foreach (string Line in (Text ?? string.Empty).Replace("\r\n", "\n").Split('\n'))
                 {
-                    if (Waiting.Count >= MaxWaitingLines && !Always)
+                    if (Waiting.Count >= MaxWaitingLines && !(Always && Added < 20))
                     {
                         Dropped++;
                         continue;
                     }
+
+                    Added++;
 
                     Waiting.Add(Stamp + (Line.Length > 4000 ? Line.Substring(0, 4000) + "..." : Line));
                 }
@@ -268,6 +283,8 @@ namespace RBX_Alt_Manager.Nexus
         /// </summary>
         public static void RunTestScript()
         {
+            if (Environment.GetEnvironmentVariable("RAM_TEST_SWITCH") is string Switches) Task.Run(() => FollowTestSwitches(Switches));
+
             string Source = Environment.GetEnvironmentVariable("RAM_TEST_SCRIPT");
 
             if (string.IsNullOrEmpty(Source) || !File.Exists(Source)) return;
@@ -289,6 +306,30 @@ namespace RBX_Alt_Manager.Nexus
 
                 Stop("test");
             });
+        }
+
+        // Tests only: RAM_TEST_SWITCH names a file that, once it is there, holds "gamma Shared true": what a click on that box
+        // does, which cannot be done from outside. The file is gone when it is done.
+        private static async Task FollowTestSwitches(string FileName)
+        {
+            while (true)
+            {
+                await Task.Delay(50);
+
+                try
+                {
+                    if (!File.Exists(FileName)) continue;
+
+                    string[] Words = File.ReadAllText(FileName).Split(' ');
+
+                    if (Words.Length != 3) continue; // still being written
+
+                    System.Windows.Application.Current.Dispatcher.Invoke(() => typeof(ControlledAccount).GetProperty(Words[1]).SetValue(NexusServer.Find(Words[0]), bool.Parse(Words[2])));
+                    NexusServer.SaveAccounts();
+                    File.Delete(FileName);
+                }
+                catch (IOException) { } // being written
+            }
         }
 #endif
     }

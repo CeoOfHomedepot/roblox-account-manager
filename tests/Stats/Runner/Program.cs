@@ -179,8 +179,26 @@ internal static class Runner
 
     private static void Send(ControlledAccount From, string Name, object Value) => Send(From, JsonConvert.SerializeObject(new Dictionary<string, object> { [Name] = Value }));
 
+    // Half a minute later: what was written down until now moves one place back
     private static void Sample()
     {
+        FieldInfo Stats = typeof(ControlledAccount).GetField("Stats", Any);
+
+        lock (typeof(NexusServer).GetField("StatLock", Any).GetValue(null))
+            foreach (ControlledAccount Each in NexusServer.Accounts.ToArray())
+                if (Stats.GetValue(Each) is System.Collections.IDictionary Mine)
+                    foreach (object Stat in Mine.Values)
+                    {
+                        MemberInfo Kept = Stat.GetType().GetMember("History", Any)[0];
+
+                        if ((Kept is FieldInfo Field ? Field.GetValue(Stat) : ((PropertyInfo)Kept).GetValue(Stat)) is double[] Points)
+                        {
+                            double Oldest = Points[0];
+                            Array.Copy(Points, 1, Points, 0, Points.Length - 1);
+                            Points[^1] = Oldest;
+                        }
+                    }
+
         typeof(NexusServer).GetField("StatTick", Any).SetValue(null, Environment.TickCount64 / 30000 - 1);
         typeof(NexusServer).GetMethod("SampleStats", Any).Invoke(null, new object[] { NexusServer.Accounts.ToArray() });
     }

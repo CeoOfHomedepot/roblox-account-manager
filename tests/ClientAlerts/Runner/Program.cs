@@ -540,6 +540,8 @@ internal static class Runner
         Call("ClientMonitor", "Start");
         Check("it runs while wanted", Until(() => Field("ClientMonitor", "Ticker") != null));
         AccountManager.General.Set("KeepAwake", "false");
+        AccountManager.General.Set("CountPlaytime", "false"); // it looks at open games as well: at your own, when one is open
+        Call("Playtime", "LoadSetting");
         Call("ClientAlerts", "SetWebhook", new object[] { null });
         Check("off: nothing is held", Until(() => !(bool)Field("ClientMonitor", "Busy") && Games.Count == 0 && !Awake()));
         Call("ClientMonitor", "Stop");

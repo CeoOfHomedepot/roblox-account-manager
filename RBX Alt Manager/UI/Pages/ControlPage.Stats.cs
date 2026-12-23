@@ -14,7 +14,7 @@ namespace RBX_Alt_Manager.UI
     // The Stats tab: what scripts show with Nexus:SetStat, a row for each account, and one number of it over the last hour.
     public partial class ControlPage
     {
-        private const double StatWidth = 100;
+        private const double StatWidth = 96;
         private const int MaxStatColumns = 30; // as many as one account can show
 
         private readonly ObservableCollection<StatRow> StatRows = new ObservableCollection<StatRow>();

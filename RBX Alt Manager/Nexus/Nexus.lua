@@ -140,6 +140,8 @@ do -- Nexus
         })
     end
 
+    local Kinds = {} -- of the controls this script made, by name: what OnChanged has to make of the text it gets
+
     function Nexus:CreateElement(ElementType, Name, Content, Size, Margins, Table)
         assert(typeof(Name) == 'string', 'string expected on argument #1, got ' .. typeof(Name))
         assert(typeof(Content) == 'string', 'string expected on argument #2, got ' .. typeof(Content))
@@ -161,6 +163,8 @@ do -- Nexus
                 Payload[Index] = Value
             end
         end
+
+        Kinds[Name] = ElementType
 
         self:Send(ElementType, Payload)
     end
@@ -196,8 +200,6 @@ do -- Nexus
 
         return Name
     end
-
-    local Kinds = {} -- of the controls below, by name: what OnChanged has to make of the text it gets
 
     local function CreateNew(Kind, Name, Payload)
         Payload.Kind, Payload.Name = Kind, PanelName(Name)
@@ -242,8 +244,13 @@ do -- Nexus
         self:Send('Panel.Set', { Name = PanelName(Name), Options = HttpService:JSONEncode(Options) })
     end
 
+    -- What OnChanged and OnButtonClick do for it goes too, or a script that keeps making new ones would hold on to them all
     function Nexus:RemoveElement(Name)
         self:Send('Panel.Remove', { Name = PanelName(Name) })
+
+        Kinds[Name] = nil
+        self:RemoveCommand('ElementChanged:' .. Name)
+        self:RemoveCommand('ButtonClicked:' .. Name)
     end
 
     -- The value a control has now: true or false for a toggle, a number for a slider or progress bar, otherwise text.
@@ -387,10 +394,14 @@ do -- Nexus
 
         if Timeout ~= math.huge then -- math.huge: a request that waits in line is answered whenever its turn comes
             Timer = task.delay(Timeout, function()
-                if Pending[Id] == Thread then
+                -- Not Thread itself: when the waiting script is stopped this timer stays, for up to an hour at a Barrier, and
+                -- would keep everything that script had in memory with it
+                local Waiting = Pending[Id]
+
+                if Waiting then
                     Pending[Id] = nil
 
-                    pcall(task.spawn, Thread, { Ok = false, TimedOut = true, Error = 'Account Control did not answer in time' })
+                    pcall(task.spawn, Waiting, { Ok = false, TimedOut = true, Error = 'Account Control did not answer in time' })
                 end
             end)
         end
@@ -747,10 +758,13 @@ do -- Nexus
     Nexus.MessageReceived:Connect(function(Message)
         local S = Message:find(' ')
 
-        if S then
+        -- A button can have spaces in its name. Other values of controls with spaces come as hive:changed
+        if S and not (Message:sub(1, 14) == 'ButtonClicked:' and Nexus.Commands[Message]) then
             -- The name as sent first, then in lower case: built-in commands are lower case, a script's own may not be.
             local Command, Message = Message:sub(1, S - 1), Message:sub(S + 1)
 
+            -- A click on "Farm x" is not one on "Farm": another account's script may have made that button
+            if Command:sub(1, 14) == 'ButtonClicked:' then return end
             if not Nexus.Commands[Command] then Command = Command:lower() end
 
             if Nexus.Commands[Command] then
@@ -771,6 +785,14 @@ do -- Nexus
 end
 
 do -- Default Commands
+    -- The user changed a control with spaces in its name: without this, nobody could tell where the name ends
+    Nexus:AddCommand('hive:changed', function(Message)
+        local Changed = HttpService:JSONDecode(Message)
+        local Command = Nexus.Commands['ElementChanged:' .. Changed.Name]
+
+        if Command then Command(Changed.Value) end
+    end)
+
     -- These (and hive:antiafk below) only ever come from Account Control itself; other accounts cannot send them
     local Pending = Nexus.PendingRequests
 
@@ -1052,7 +1074,7 @@ do -- Shared memory: values that all accounts working together can read, change 
     function Shared:Add(Key, Amount)
         local Answer = Ask('Add', { Key = Key, Amount = Amount or 1 })
 
-        if Answer.Ok then return Answer.Value end
+        if Answer.Ok then return Answer.Value, Answer.Error end
 
         return nil, Answer.Error
     end
@@ -1077,7 +1099,7 @@ do -- Shared memory: values that all accounts working together can read, change 
 
             Answer = Ask('Set', { Key = Key, Value = Json, IfVersion = Answer.Version })
 
-            if Answer.Ok then return Answer.Value end
+            if Answer.Ok then return Answer.Value, Answer.Error end
 
             if not Answer.Conflict then return nil, Answer.Error end
 
@@ -1096,11 +1118,13 @@ do -- Shared memory: values that all accounts working together can read, change 
     end
 
     local function Subscribe(Key, Watch)
-        local Answer = Ask('Watch', { Key = Key })
+        local Answer = Ask('Watch', { Key = Key, Version = Watch.Version, CanWait = 'true' })
 
         Watch.Accepted = Answer.Ok
+        Watch.Waiting = Answer.Waiting
 
         if not Answer.Ok then return false, Answer.Error end
+        if Answer.Waiting then return true, Answer.Waiting end -- both switches are off: it is told once one is on
 
         -- It changed while this account was not connected
         if Watch.Version and Answer.Version ~= Watch.Version and Key:sub(-1) ~= '*' then
@@ -1116,7 +1140,8 @@ do -- Shared memory: values that all accounts working together can read, change 
 
     -- Calls the function with (Value, Key, By) each time the value changes. 'Boss*' watches every key that starts with Boss.
     -- Changes that come within a twentieth of a second of each other are told once, with the newest value.
-    -- Returns a connection with Disconnect, or nil and why not.
+    -- Returns a connection with Disconnect, or nil and why not. While the account may not work with others yet, a second
+    -- result says so; it listens as soon as it may.
     function Shared:OnChange(Key, Callback)
         assert(typeof(Key) == 'string', 'string expected on argument #1, got ' .. typeof(Key))
         assert(typeof(Callback) == 'function', 'function expected on argument #2, got ' .. typeof(Callback))
@@ -1128,7 +1153,7 @@ do -- Shared memory: values that all accounts working together can read, change 
             Watching[Key] = Watch
         end
 
-        local Connection = {}
+        local Connection, Waiting = {}, nil
 
         Watch.Callbacks[Connection] = Callback
 
@@ -1144,7 +1169,7 @@ do -- Shared memory: values that all accounts working together can read, change 
             end
         end
 
-        if not Watch.Accepted and Nexus.IsConnected then -- otherwise as soon as it is connected
+        if (not Watch.Accepted or Watch.Waiting) and Nexus.IsConnected then -- otherwise as soon as it is connected
             local Success, Error = Subscribe(Key, Watch)
 
             if not Success and Nexus.IsConnected then
@@ -1152,9 +1177,11 @@ do -- Shared memory: values that all accounts working together can read, change 
 
                 return nil, Error
             end
+
+            Waiting = Error
         end
 
-        return Connection
+        return Connection, Waiting
     end
 
     Nexus:AddCommand('hive:shared', function(Message)
@@ -1272,6 +1299,7 @@ do -- Questions between accounts, and channels
         end
 
         -- Calls the function with (From, Message) for each message. Returns a connection with Disconnect, or nil and why not.
+        -- While the account may not work with others yet, a second result says so; it listens as soon as it may.
         function Channel:OnMessage(Callback)
             assert(typeof(Callback) == 'function', 'function expected on argument #1, got ' .. typeof(Callback))
 
@@ -1282,7 +1310,7 @@ do -- Questions between accounts, and channels
                 Channels[Key] = Listened
             end
 
-            local Connection = {}
+            local Connection, Waiting = {}, nil
 
             Listened.Callbacks[Connection] = Callback
 
@@ -1307,9 +1335,11 @@ do -- Questions between accounts, and channels
 
                     return nil, Answer.Error
                 end
+
+                Waiting = Answer.Waiting
             end
 
-            return Connection
+            return Connection, Waiting
         end
 
         return Channel
@@ -1664,8 +1694,12 @@ do -- Finding servers, and waiting for each other
     function Nexus:GetServers(Options)
         Options = Options or {}
 
+        local PlaceId = Options.PlaceId
+
+        if PlaceId == nil then PlaceId = game.PlaceId end
+
         local Answer = self:Request('GetServers', {
-            PlaceId = ('%d'):format(tonumber(Options.PlaceId) or game.PlaceId),
+            PlaceId = tonumber(PlaceId) and ('%d'):format(tonumber(PlaceId)) or tostring(PlaceId), -- not a number: the answer says so
             MinPlayers = Options.MinPlayers,
             MaxPlayers = Options.MaxPlayers,
             FreeSlots = Options.FreeSlots,
@@ -1681,11 +1715,27 @@ do -- Finding servers, and waiting for each other
     end
 
     -- Waits until that many accounts, this one included, are waiting at the same name; then all of them go on together.
-    -- Returns true and this account's place (1 came first), or false and why. Gives up after so many seconds (600).
+    -- Returns true and this account's place (1 came first), or false and why. Gives up after so many seconds (600, at most 3600).
     function Nexus:Barrier(Name, Count, Seconds)
         Seconds = math.clamp(tonumber(Seconds) or 600, 1, 3600)
 
-        local Answer = self:Request('Hive.Barrier', { Name = Name, Count = Count, Seconds = Seconds }, Seconds + 10) -- Account Control gives up first
+        local Payload, Thread, Done = { Name = Name, Count = Count, Seconds = Seconds }, coroutine.running(), false
+
+        -- A script that is stopped while it waits must not be counted on: the others would go on without it
+        task.delay(0.5, function()
+            while not Done do
+                if coroutine.status(Thread) == 'dead' then
+                    pcall(self.Send, self, 'Hive.Barrier.Leave', { Name = Name, Waiting = Payload.Id })
+                    return
+                end
+
+                task.wait(0.5)
+            end
+        end)
+
+        local Answer = self:Request('Hive.Barrier', Payload, Seconds + 10) -- Account Control gives up first
+
+        Done = true
 
         if Answer.Ok then return true, Answer.Place end
 

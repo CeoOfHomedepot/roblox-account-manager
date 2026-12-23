@@ -21,8 +21,8 @@ namespace RBX_Alt_Manager.Classes
     // The text of a saved script is never sent: a phone can start it, not read or change it.
     internal static partial class PhoneApi
     {
-        internal const int CodeBodyLimit = 32 * 1024; // of /api/run; everything else keeps PhoneServer's own, smaller limit
-        private const int MostCode = 20000, MostOutput = 15, RemoteEveryMs = 1000;
+        internal const int CodeBodyLimit = 64 * 1024; // of /api/run: MostCode characters of up to 3 bytes, and the accounts; everything else keeps PhoneServer's own, smaller limit
+        private const int MostCode = 20000, MostOutput = 15, MostNotes = 6, RemoteEveryMs = 1000;
 
         internal const string ScriptsKey = "PhoneScripts";
 
@@ -30,16 +30,27 @@ namespace RBX_Alt_Manager.Classes
 
         internal static Func<bool> ScriptsAllowed = () => AccountManager.General?.Get<bool>(ScriptsKey) == true;
 
-        internal static Action<bool> SwitchControl = On => UI.Ui.Post(() => { if (On) NexusServer.Start(); else NexusServer.Stop(); });
+        internal static Action<bool> SwitchControl = On => UI.Ui.Post(() => SwitchControlNow(On));
+
+        // On the interface thread, so a while after the phone asked: the panic stop may have been used since, and stays the last word
+        private static void SwitchControlNow(bool On)
+        {
+            if (On && AccountManager.Halted) return;
+
+            if (On) NexusServer.Start(true);
+
+            if (!On || AccountManager.Halted) NexusServer.Stop(); // also a panic stop that came while it was starting, and did not find it running yet
+        }
 
         /// <summary>Sends code to those of these accounts that are connected, and returns how many that were.</summary>
         internal static Func<List<Account>, string, int> RunCode = (Accounts, Code) =>
         {
             int Sent = 0;
+            byte[] Message = Encoding.UTF8.GetBytes("execute " + Code); // one for all of them: it may wait for each
 
             foreach (ControlledAccount Each in NexusServer.Everyone())
                 if (Each.IsOnline && Accounts.Contains(Each.LinkedAccount))
-                    try { Each.SendMessage("execute " + Code); Sent++; }
+                    try { Each.Context?.Send(Message); Sent++; }
                     catch (Exception x) { Program.Logger.Error($"Phone control: could not send code to {Each.Username}: {x.Message}"); }
 
             return Sent;
@@ -55,7 +66,7 @@ namespace RBX_Alt_Manager.Classes
             try { Code = AppScripts.Read(Name); }
             catch (Exception x) when (x is System.IO.IOException || x is UnauthorizedAccessException) { return "That script could not be read."; }
 
-            return AppScripts.Start(Name, Code) ? null : "It is running already.";
+            return AppScripts.Start(Name, Code, false) ? null : AccountManager.Halted ? PanicOn : "It is running already.";
         };
 
         internal static Func<List<string>> SavedScripts = () => AppScripts.Saved();
@@ -67,6 +78,7 @@ namespace RBX_Alt_Manager.Classes
         private static byte[] Remote, RemoteBr;
         private static ulong RemoteMark;
         private static long RemoteAt;
+        private static bool RemoteAllowed; // whether scripts were allowed when it was made
 
         private static void ForgetRemote()
         {
@@ -87,13 +99,15 @@ namespace RBX_Alt_Manager.Classes
             lock (RemoteSync)
             {
                 long Now = Environment.TickCount64;
+                bool Allowed = ScriptsAllowed();
 
-                if (Remote == null || Now - RemoteAt >= RemoteEveryMs)
+                if (Remote == null || Allowed != RemoteAllowed || Now - RemoteAt >= RemoteEveryMs)
                 {
-                    byte[] Made = MakeRemote();
+                    byte[] Made = MakeRemote(Allowed);
                     ulong Mark = MarkOf(Made);
 
                     RemoteAt = Now;
+                    RemoteAllowed = Allowed;
 
                     if (Remote == null || Mark != RemoteMark)
                     {
@@ -119,15 +133,33 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        // {"on":running,"i":[[id,name,connected,note]],"x":scripts allowed,"s":[[id,name,running]],"o":[lines]}
-        private static byte[] MakeRemote()
+        // As the Scripts tab lists them: one that is running can be stopped, also when its file is gone or was never written
+        private static List<string> Scripts()
+        {
+            List<string> All = SavedScripts();
+
+            foreach (string Each in AppScripts.Running())
+                if (!All.Contains(Each, StringComparer.OrdinalIgnoreCase)) All.Insert(0, Each);
+
+            return All;
+        }
+
+        // {"on":running,"w":why it is not, or why nobody can connect,"i":[[id,name,connected,note]],"x":scripts allowed,"s":[[id,name,running]],"o":[lines]}
+        private static byte[] MakeRemote(bool Allowed)
         {
             ArrayBufferWriter<byte> Into = new ArrayBufferWriter<byte>(1024);
 
             using (Utf8JsonWriter Json = new Utf8JsonWriter(Into))
             {
+                Dictionary<ControlledAccount, List<string>> Shown = NexusServer.FirstStats(MostNotes);
+
                 Json.WriteStartObject();
                 Json.WriteBoolean("on"u8, NexusServer.Running);
+
+                string Why = !NexusServer.Running ? NexusServer.StartProblem : NexusServer.HasPassword ? null : "No client can connect until a web server password of at least 6 characters is set on the PC: Settings, Web server.";
+
+                if (Why != null) Json.WriteString("w"u8, Short(Why, 300));
+
                 Json.WriteStartArray("i"u8);
 
                 foreach (ControlledAccount Each in NexusServer.Everyone())
@@ -139,7 +171,8 @@ namespace RBX_Alt_Manager.Classes
                     if (Each.IsOnline && Each.Ready) Notes.Add("Ready");
                     if (Each.LockedBy is string Owner) Notes.Add("Used by " + HiddenNames.Hide(Owner));
 
-                    foreach (string Figure in NexusServer.StatsOf(Each, 4)) Notes.Add(Short(HiddenNames.Hide(Figure), 40));
+                    if (Shown.TryGetValue(Each, out List<string> Figures))
+                        foreach (string Figure in Figures.Take(MostNotes - Notes.Count)) Notes.Add(Short(HiddenNames.Hide(Figure), 40));
 
                     Json.WriteStartArray();
                     WriteId(Json, AccountId(Each.LinkedAccount));
@@ -151,8 +184,6 @@ namespace RBX_Alt_Manager.Classes
 
                 Json.WriteEndArray();
 
-                bool Allowed = ScriptsAllowed();
-
                 Json.WriteBoolean("x"u8, Allowed);
 
                 if (Allowed)
@@ -161,11 +192,11 @@ namespace RBX_Alt_Manager.Classes
 
                     Json.WriteStartArray("s"u8);
 
-                    foreach (string Name in SavedScripts().Take(200))
+                    foreach (string Name in Scripts().Take(200))
                     {
                         Json.WriteStartArray();
                         WriteId(Json, ScriptId(Name));
-                        Json.WriteStringValue(Short(Name));
+                        Json.WriteStringValue(Short(HiddenNames.Hide(Name)));
                         Json.WriteBooleanValue(Running.Contains(Name));
                         Json.WriteEndArray();
                     }
@@ -240,7 +271,7 @@ namespace RBX_Alt_Manager.Classes
                 if (Code.Length > MostCode) return Message(409, "e", $"That is too long. A phone can send {MostCode} characters.");
                 if (AccountManager.Halted) return Message(409, "e", PanicOn);
 
-                List<Account> Accounts = AccountManager.AccountsSnapshot().Where(Each => Each != null && Wanted.Contains(AccountId(Each))).ToList();
+                List<Account> Accounts = NexusServer.Everyone().Select(Each => Each.LinkedAccount).Where(Each => Each != null && Wanted.Contains(AccountId(Each))).ToList(); // those the phone was shown: one may be removed from the app and still be connected
 
                 if (Accounts.Count != Wanted.Count) return Message(409, "e", "The account list has changed. Try again.");
 
@@ -257,7 +288,7 @@ namespace RBX_Alt_Manager.Classes
             if (On == null || Script == null || Code != null || Wanted != null || !TextId(Script, out ulong Which)) return Bad;
             if (On.Value && AccountManager.Halted) return Message(409, "e", PanicOn); // starting one at the PC ends the panic stop; a phone may not
 
-            string Name = SavedScripts().Find(Each => ScriptId(Each) == Which);
+            string Name = Scripts().Find(Each => ScriptId(Each) == Which);
 
             if (Name == null) return Message(409, "e", "That script is not there any more.");
 
@@ -267,7 +298,7 @@ namespace RBX_Alt_Manager.Classes
 
             Program.Logger.Info($"Phone control: \"{Phone.Name}\" {(On.Value ? "started" : "stopped")} the script {Name}");
 
-            return Told((On.Value ? "Started " : "Stopping ") + Short(Name));
+            return Told((On.Value ? "Started " : "Stopping ") + Short(HiddenNames.Hide(Name)));
         }
 
         private const string PanicOn = "The panic stop is on. Launch an account at the PC first.";

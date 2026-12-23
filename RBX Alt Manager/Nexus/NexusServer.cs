@@ -105,8 +105,14 @@ namespace RBX_Alt_Manager.Nexus
 
         #region Server
 
+        /// <summary>Why it could not be started the last time, or null.</summary>
+        internal static volatile string StartProblem;
+
+        private static bool TellingWhyNot; // on the interface thread: the message that it could not start is open
+
         /// <summary>Loads the controlled accounts and starts listening. Does nothing if it is already running.</summary>
-        public static void Start()
+        /// <param name="Quiet">Started from a phone, which shows <see cref="StartProblem"/> itself: no message box is left on the PC for each try.</param>
+        public static void Start(bool Quiet = false)
         {
             if (Running) return;
 
@@ -128,14 +134,27 @@ namespace RBX_Alt_Manager.Nexus
 
                 Program.Logger.Error($"Failed to start Account Control: {x}");
 
+                StartProblem = $"Account Control could not start listening on port {ListenPort}. {x.Message}";
+
+                if (Quiet) return;
+
                 // Posted: at start-up the update checks come after this, and with the window hidden an answer can take days
-                Ui.Post(() => MessageBox.Show($"Account Control could not start listening on port {ListenPort}.\n\n{x.Message}", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                Ui.Post(() =>
+                {
+                    if (TellingWhyNot) return; // a phone can ask again and again: one message at a time
+
+                    TellingWhyNot = true;
+
+                    try { MessageBox.Show($"Account Control could not start listening on port {ListenPort}.\n\n{x.Message}", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                    finally { TellingWhyNot = false; }
+                });
 
                 return;
             }
 
             ListeningPort = ListenPort;
             ListeningExternally = External;
+            StartProblem = null;
             Running = true;
 
             EnsureLoaded();
@@ -332,7 +351,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 try
                 {
-                    File.WriteAllText(ACFile, Json);
+                    WholeFile.Write(ACFile, Target => Target.Write(Json));
                     SaveProblems.Saved("the Account Control list");
                 }
                 catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
@@ -503,12 +522,44 @@ namespace RBX_Alt_Manager.Nexus
 
             string Shown = Message.Length > MaxOutputLineLength ? Message.Substring(0, MaxOutputLineLength) + "..." : Message; // the output file above keeps all of it
 
-            Ui.Post(() =>
+            lock (WaitingOutput)
             {
+                if (WaitingOutput.Count >= MaxOutputLines) WaitingOutput.Dequeue(); // the newer lines would have pushed it out anyway
+
+                WaitingOutput.Enqueue(Shown);
+
+                if (OutputPlanned) return;
+
+                OutputPlanned = true;
+            }
+
+            PlanOutput();
+        }
+
+        // Lines the output does not show yet. The window takes some at a time, after what the user does: a script that logs
+        // without end neither freezes it nor fills the memory.
+        private static readonly Queue<string> WaitingOutput = new Queue<string>();
+        private static bool OutputPlanned;
+
+        private static void PlanOutput() => Ui.Dispatcher?.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(ShowOutput));
+
+        private static void ShowOutput()
+        {
+            System.Diagnostics.Stopwatch Busy = System.Diagnostics.Stopwatch.StartNew();
+
+            while (Busy.ElapsedMilliseconds < 8)
+            {
+                string Line;
+
+                lock (WaitingOutput)
+                    if (!WaitingOutput.TryDequeue(out Line)) { OutputPlanned = false; return; }
+
                 while (Output.Count >= MaxOutputLines) Output.RemoveAt(0);
 
-                Output.Add(Shown);
-            });
+                Output.Add(Line);
+            }
+
+            PlanOutput();
         }
 
         /// <summary>Adds a control a script asked for, unless one with that name already exists. Safe from any thread.</summary>
@@ -534,10 +585,20 @@ namespace RBX_Alt_Manager.Nexus
                 if (Element.Kind != CommandCreateElement.NewLine && Elements.Any(Existing => Existing.Name == Element.Name)) return;
 
                 Elements.Add(Element);
-            });
+            }, Element.Owner);
         }
 
         private static bool ElementsFullLogged; // only touched on the interface thread
+
+        // Also takes away a new line that has nothing to separate any more. A script can't remove those itself, so one that
+        // makes its rows again and again would fill the panel with them. Only on the interface thread.
+        private static void RemoveElementAt(int Index)
+        {
+            Elements.RemoveAt(Index);
+
+            while (Index < Elements.Count && Elements[Index].Kind == CommandCreateElement.NewLine && (Index == 0 || Elements[Index - 1].Kind == CommandCreateElement.NewLine))
+                Elements.RemoveAt(Index);
+        }
 
         /// <summary>Takes away the controls the account's script made (it connected again, or left Account Control). Safe from any thread.</summary>
         public static void RemoveElementsOf(ControlledAccount Account)
@@ -546,20 +607,15 @@ namespace RBX_Alt_Manager.Nexus
             {
                 for (int i = Elements.Count - 1; i >= 0; i--)
                     if (ReferenceEquals(Elements[i].Owner, Account))
-                        Elements.RemoveAt(i);
+                        RemoveElementAt(i);
 
                 if (Elements.Count < MaxElements) ElementsFullLogged = false;
             });
         }
 
-        public static string GetTextFromElement(string Name)
-        {
-            string Text = string.Empty;
-
-            Ui.Invoke(() => Text = Elements.FirstOrDefault(Existing => Existing.Name == Name)?.Text ?? string.Empty);
-
-            return Text;
-        }
+        /// <summary>Reads what a control holds, after everything scripts asked for before this, and passes it on.</summary>
+        internal static void GetTextFromElement(ControlledAccount By, string Name, Action<string> Then) =>
+            AfterChanges(() => Then(Elements.FirstOrDefault(Existing => Existing.Name == Name)?.Text ?? string.Empty), By);
 
         #endregion
 

@@ -57,7 +57,8 @@ namespace RBX_Alt_Manager.Nexus
     }
 
     /// <summary>
-    /// Named values kept in memory and saved to one file a moment after they change, never on the thread that changed them.
+    /// Named values kept in memory. Each change is written down before it counts as made (<see cref="ChangeLog"/>), so a crash
+    /// loses none; the file with all of them is written a moment later, never on the thread that changed them.
     /// Safe from any thread. Each change of a value gives it a new version, so "change it only if nobody else did" is possible.
     /// </summary>
     internal sealed class NexusStore
@@ -66,6 +67,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             public string Json, By;
             public long Version;
+            public bool Kept = true; // on the disk, one way or the other: a crash does not take it
         }
 
         private const int SaveDelayMs = 1000, SaveBytesPerMs = 256; // so a full store of 4 MB is written every 16 seconds at most, not every second
@@ -79,7 +81,12 @@ namespace RBX_Alt_Manager.Nexus
         private readonly Dictionary<string, Entry> Values = new Dictionary<string, Entry>(StringComparer.Ordinal);
         private long Bytes, LastVersion = DateTime.UtcNow.Ticks; // later than any version an earlier run gave out
         private bool Loaded, Unsaved, SavePlanned;
+        private bool NotRead; // the file is still the one that could not be read
         private long LastSave; // Environment.TickCount64
+        private readonly ChangeLog Changes;
+
+        private const long MostChanges = 16 * 1024 * 1024; // then the whole file is written sooner, or a script that never stops could fill the disk
+        private const int TryAgainMs = 10000;
 
         public NexusStore(string FilePath, string What, int MaxKeys, long MaxBytes)
         {
@@ -87,6 +94,7 @@ namespace RBX_Alt_Manager.Nexus
             this.What = What;
             this.MaxKeys = MaxKeys;
             this.MaxBytes = MaxBytes;
+            Changes = new ChangeLog(FilePath, What);
         }
 
         private static long SizeOf(string Key, string Json) => Encoding.UTF8.GetByteCount(Key) + (long)Encoding.UTF8.GetByteCount(Json); // counted as the limit of one value is
@@ -106,9 +114,10 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>
         /// Puts a value (already checked with <see cref="NexusJson.Problem"/>) under a key; null takes the key away. With
         /// <paramref name="IfVersion"/> only when that is still its version (0: only when there is none). Returns why not, or null;
-        /// <paramref name="Now"/> is what the key holds afterwards, whatever happened.
+        /// <paramref name="Now"/> is what the key holds afterwards, whatever happened. <paramref name="Kept"/> is false when it was
+        /// done but could not be written yet: a crash would take it.
         /// </summary>
-        public string Set(string Key, string Json, string By, long? IfVersion, out Entry Now, out bool Conflict)
+        public string Set(string Key, string Json, string By, long? IfVersion, out Entry Now, out bool Conflict, out bool Kept)
         {
             lock (Sync)
             {
@@ -116,13 +125,17 @@ namespace RBX_Alt_Manager.Nexus
 
                 Conflict = IfVersion != null && IfVersion.Value != (Now?.Version ?? 0);
 
-                return Conflict ? "The value was changed by someone else." : Put(Key, Json, By, ref Now);
+                Kept = true;
+
+                return Conflict ? "The value was changed by someone else." : Put(Key, Json, By, ref Now, ref Kept);
             }
         }
 
         /// <summary>Adds to a number (one that is not there counts as 0), in one step, so two at once both count.</summary>
-        public string Add(string Key, double Amount, string By, out Entry Now)
+        public string Add(string Key, double Amount, string By, out Entry Now, out bool Kept)
         {
+            Kept = true;
+
             lock (Sync)
             {
                 Values.TryGetValue(Key, out Now);
@@ -133,12 +146,12 @@ namespace RBX_Alt_Manager.Nexus
 
                 Sum += Amount;
 
-                return double.IsFinite(Sum) ? Put(Key, NexusJson.FromNumber(Sum), By, ref Now) : "The number would be too large.";
+                return double.IsFinite(Sum) ? Put(Key, NexusJson.FromNumber(Sum), By, ref Now, ref Kept) : "The number would be too large.";
             }
         }
 
         // Call inside Sync, with what the key holds now.
-        private string Put(string Key, string Json, string By, ref Entry Now)
+        private string Put(string Key, string Json, string By, ref Entry Now, ref bool Kept)
         {
             if (Json == null)
             {
@@ -159,9 +172,22 @@ namespace RBX_Alt_Manager.Nexus
                 Bytes += Change;
             }
 
+            Kept = WriteDown(Key, Now);
             PlanSave();
 
             return null;
+        }
+
+        // Call inside Sync, once the value is changed. Now: null when it was taken away.
+        private bool WriteDown(string Key, Entry Now)
+        {
+            if (Changes.Add(JsonConvert.SerializeObject(new Saved { Key = Key, Json = Now?.Json, By = Now?.By, Version = Now?.Version ?? 0 }))) return true;
+
+            if (Now != null) Now.Kept = false;
+
+            SaveProblems.Failed(What, "The newest changes could not be written to the disk.", Save);
+
+            return false;
         }
 
         /// <summary>Takes away every value whose key fits. Returns the keys that went.</summary>
@@ -175,6 +201,7 @@ namespace RBX_Alt_Manager.Nexus
                 {
                     Bytes -= SizeOf(Key, Values[Key].Json);
                     Values.Remove(Key);
+                    WriteDown(Key, null);
                 }
 
                 if (Gone.Count > 0) PlanSave();
@@ -202,21 +229,15 @@ namespace RBX_Alt_Manager.Nexus
 
                 try
                 {
-                    if (!File.Exists(FilePath)) return;
+                    if (WholeFile.Read(FilePath) is string Text)
+                        foreach (Saved Each in JsonConvert.DeserializeObject<List<Saved>>(Text) ?? new List<Saved>())
+                            if (Each == null || !Values.ContainsKey(Each.Key ?? "")) TakeIn(Each, true);
+                }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+                {
+                    Program.Logger.Error($"Account Control: could not read {What}, so its file is put aside as \"{Path.GetFileName(FilePath)}.unread\" and not written over: {x.Message}");
 
-                    foreach (Saved Each in JsonConvert.DeserializeObject<List<Saved>>(File.ReadAllText(FilePath)) ?? new List<Saved>())
-                    {
-                        if (string.IsNullOrEmpty(Each?.Key) || NexusJson.Problem(Each.Json) != null || Values.ContainsKey(Each.Key)) continue;
-                        if (Values.Count >= MaxKeys || Bytes + SizeOf(Each.Key, Each.Json) > MaxBytes) break;
-
-                        // As it was, so a client that comes back after a restart is only told of what really changed
-                        bool Known = Each.Version > 0 && Each.Version < long.MaxValue / 2;
-
-                        if (Known) LastVersion = Math.Max(LastVersion, Each.Version);
-
-                        Values[Each.Key] = new Entry { Json = Each.Json, By = Each.By, Version = Known ? Each.Version : ++LastVersion };
-                        Bytes += SizeOf(Each.Key, Each.Json);
-                    }
+                    NotRead = true;
                 }
                 catch (Exception x)
                 {
@@ -224,7 +245,44 @@ namespace RBX_Alt_Manager.Nexus
 
                     try { File.Copy(FilePath, FilePath + ".damaged", true); } catch { } // the next save would take its place
                 }
+
+                // What changed after that file was written: the app crashed, or was ended, before it could write another
+                int Found = 0, Unreadable = 0;
+
+                foreach (string Line in Changes.Read())
+                {
+                    Found++;
+
+                    Saved Each = null;
+
+                    try { Each = JsonConvert.DeserializeObject<Saved>(Line); } catch (Newtonsoft.Json.JsonException) { } // cut off: the PC went off while it was written
+
+                    if (string.IsNullOrEmpty(Each?.Key)) { Unreadable++; continue; }
+
+                    if (Values.Remove(Each.Key, out Entry Old)) Bytes -= SizeOf(Each.Key, Old.Json);
+                    if (Each.Json != null) TakeIn(Each, false); // it fitted when it was made; on the way there it may not, when the file is from after that
+                }
+
+                if (Found == 0) return;
+
+                Program.Logger.Info($"Account Control: {Found - Unreadable} change(s) of {What} were not in its file yet and were put back{(Unreadable > 0 ? $"; {Unreadable} could not be read" : "")}");
+                PlanSave();
             }
+        }
+
+        // Call inside Sync, for a key that is not there.
+        private void TakeIn(Saved Each, bool Limited)
+        {
+            if (string.IsNullOrEmpty(Each?.Key) || NexusJson.Problem(Each.Json) != null) return;
+            if (Limited && (Values.Count >= MaxKeys || Bytes + SizeOf(Each.Key, Each.Json) > MaxBytes)) return;
+
+            // As it was, so a client that comes back after a restart is only told of what really changed
+            bool Known = Each.Version > 0 && Each.Version < long.MaxValue / 2;
+
+            if (Known) LastVersion = Math.Max(LastVersion, Each.Version);
+
+            Values[Each.Key] = new Entry { Json = Each.Json, By = Each.By, Version = Known ? Each.Version : ++LastVersion };
+            Bytes += SizeOf(Each.Key, Each.Json);
         }
 
         // Call inside Sync. One save covers everything that changes within its delay, however fast scripts write.
@@ -244,7 +302,7 @@ namespace RBX_Alt_Manager.Nexus
         private void SaveWhenDue()
         {
             lock (Sync)
-                if (Unsaved && LastSave != 0 && Environment.TickCount64 - LastSave < Bytes / SaveBytesPerMs)
+                if (Unsaved && Changes.Length < MostChanges && LastSave != 0 && Environment.TickCount64 - LastSave < Bytes / SaveBytesPerMs)
                 {
                     SavePlanned = false;
                     PlanSave();
@@ -260,6 +318,7 @@ namespace RBX_Alt_Manager.Nexus
             lock (Writing)
             {
                 List<Saved> Now;
+                long UpTo;
 
                 lock (Sync)
                 {
@@ -269,17 +328,18 @@ namespace RBX_Alt_Manager.Nexus
 
                     Unsaved = false;
                     LastSave = Environment.TickCount64;
+                    UpTo = Changes.Cut();
                     Now = Values.Select(Each => new Saved { Key = Each.Key, Json = Each.Value.Json, By = Each.Value.By, Version = Each.Value.Version }).ToList(); // the texts themselves are not copied
                 }
 
                 try
                 {
-                    string Fresh = FilePath + ".new";
+                    if (NotRead) { WholeFile.SetAside(FilePath); NotRead = false; }
 
-                    using (StreamWriter Target = new StreamWriter(Fresh, false, new UTF8Encoding(false)))
-                        Newtonsoft.Json.JsonSerializer.CreateDefault().Serialize(Target, Now);
+                    WholeFile.Write(FilePath, Target => Newtonsoft.Json.JsonSerializer.CreateDefault().Serialize(Target, Now));
 
-                    File.Move(Fresh, FilePath, true); // never half a file, also when the PC goes off in the middle
+                    lock (Sync) Changes.Drop(UpTo);
+
                     SaveProblems.Saved(What);
                 }
                 catch (Exception x)
@@ -287,6 +347,9 @@ namespace RBX_Alt_Manager.Nexus
                     Program.Logger.Error($"Account Control: could not save {What}: {x.Message}");
 
                     lock (Sync) Unsaved = true;
+
+                    // By itself too: a virus scanner or a backup may only have had the file open for a moment
+                    Task.Delay(TryAgainMs).ContinueWith(_ => { lock (Sync) if (Unsaved) PlanSave(); }, TaskScheduler.Default);
 
                     SaveProblems.Failed(What, x.Message, Save);
                 }

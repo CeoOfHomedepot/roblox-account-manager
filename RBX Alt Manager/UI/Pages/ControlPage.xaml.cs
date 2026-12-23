@@ -30,7 +30,7 @@ namespace RBX_Alt_Manager.UI
         private const string DefaultScript = "print(\"Hello World!\")\n\n-- This is not a built-in executor, only a proxy.\n-- Your own executor must be connected to this\n-- with Nexus (see the Help tab).";
 
         // A number box a script creates has no range, but stepping must not overflow.
-        private const decimal ElementLimit = 1000000000000000000000000m;
+        private const decimal ElementLimit = NexusElement.MaxNumber;
 
         private readonly ObservableCollection<ControlledAccount> Rows = new ObservableCollection<ControlledAccount>();
 
@@ -40,7 +40,8 @@ namespace RBX_Alt_Manager.UI
         private string LoadedPlaceId = string.Empty, LoadedJobId = string.Empty, LoadedAutoExecute = string.Empty;
 
         private WrapPanel ElementRow;
-        private int ShownElements;
+        private readonly List<(NexusElement Element, FrameworkElement Made)> ShownElements = new List<(NexusElement, FrameworkElement)>(); // Made: null for a new line
+        private bool ElementsPlanned;
 
         private ScrollViewer OutputScroller, ActivityScroller;
         private bool Listening, LoadingSettings, FillingBoxes;
@@ -573,39 +574,94 @@ namespace RBX_Alt_Manager.UI
 
         #region Controls made by scripts
 
-        private void Elements_Changed(object sender, NotifyCollectionChangedEventArgs e) => SyncElements(e.Action != NotifyCollectionChangedAction.Add);
-
-        // Scripts add controls one at a time, so normally this appends the new ones. Anything else (an account's controls
-        // taken away when it connects again, or changes made while the page was not listening) starts over.
-        private void SyncElements(bool Rebuild = true)
+        // Scripts add and remove controls one at a time: the page takes in many of those at once
+        private void Elements_Changed(object sender, NotifyCollectionChangedEventArgs e)
         {
-            ObservableCollection<NexusElement> Elements = NexusServer.Elements;
+            if (ElementsPlanned) return;
 
-            if (Rebuild || Elements.Count < ShownElements)
+            ElementsPlanned = true;
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
+                ElementsPlanned = false;
+
+                if (Listening) SyncElements();
+            }));
+        }
+
+        // Takes away what is gone and adds what is new (that is always at the end). The others stay as they are: made again,
+        // the box the user is typing in would lose what is typed, and an open list would close.
+        private void SyncElements()
+        {
+            HashSet<NexusElement> Now = new HashSet<NexusElement>(NexusServer.Elements);
+
+            ShownElements.RemoveAll(Each =>
+            {
+                if (Now.Contains(Each.Element)) return false;
+
+                if (Each.Made?.Parent is Panel Row)
+                {
+                    Row.Children.Remove(Each.Made);
+
+                    if (Row.Children.Count == 0)
+                    {
+                        ElementsHost.Children.Remove(Row);
+
+                        if (Row == ElementRow) ElementRow = null;
+                    }
+                }
+
+                return true;
+            });
+
+            if (RowsCameTogether())
+            {
+                foreach (Panel Row in ElementsHost.Children.OfType<Panel>()) Row.Children.Clear();
+
                 ElementsHost.Children.Clear();
                 ElementRow = null;
-                ShownElements = 0;
+                ShownElements.Clear();
             }
 
-            for (; ShownElements < Elements.Count; ShownElements++)
-                AppendElement(Elements[ShownElements]);
+            for (int i = ShownElements.Count; i < NexusServer.Elements.Count; i++)
+                ShownElements.Add((NexusServer.Elements[i], AppendElement(NexusServer.Elements[i])));
 
             ElementsHint.Visibility = ElementsHost.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        private void AppendElement(NexusElement Element)
+        // Whether two rows on the page have no new line between them any more
+        private bool RowsCameTogether()
+        {
+            object Row = null;
+            bool NewLine = false;
+
+            foreach ((NexusElement Element, FrameworkElement Made) in ShownElements)
+            {
+                if (Element.Kind == CommandCreateElement.NewLine) NewLine = true;
+                else if (Made != null)
+                {
+                    if (Row != null && Made.Parent != Row && !NewLine) return true;
+
+                    Row = Made.Parent;
+                    NewLine = false;
+                }
+            }
+
+            return false;
+        }
+
+        private FrameworkElement AppendElement(NexusElement Element)
         {
             if (Element.Kind == CommandCreateElement.NewLine)
             {
                 ElementRow = null; // whatever comes next starts a new row
 
-                return;
+                return null;
             }
 
             FrameworkElement Made = CreateElement(Element);
 
-            if (Made == null) return;
+            if (Made == null) return null;
 
             int[] Edges = Element.Margin;
 
@@ -619,6 +675,8 @@ namespace RBX_Alt_Manager.UI
             }
 
             ElementRow.Children.Add(Made);
+
+            return Made;
         }
 
         // Sizes come from scripts written for the old window, whose controls were smaller: they are treated as minimums so text is never clipped.
@@ -628,7 +686,7 @@ namespace RBX_Alt_Manager.UI
             {
                 case CommandCreateElement.CreateButton:
                     {
-                        Button Made = new Button { Tag = Element, MinWidth = Element.Width, MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
+                        Button Made = new Button { Tag = Element, ContentTemplate = OptionTemplate(), MinWidth = Element.Width, MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
 
                         Made.SetBinding(ContentControl.ContentProperty, Shown(Element, nameof(NexusElement.Text)));
                         Made.Click += ElementButton_Click;
@@ -678,7 +736,12 @@ namespace RBX_Alt_Manager.UI
                     {
                         CheckBox Made = new CheckBox { MinWidth = Element.Width, VerticalAlignment = VerticalAlignment.Center };
 
-                        Made.SetBinding(ContentControl.ContentProperty, Shown(Element, nameof(NexusElement.Caption)));
+                        // Text of its own: as plain content the _ in a username would be taken for a shortcut key and not shown
+                        TextBlock Caption = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 340 };
+
+                        Caption.SetBinding(TextBlock.TextProperty, Shown(Element, nameof(NexusElement.Caption)));
+                        Made.Content = Caption;
+                        Made.SetBinding(System.Windows.Automation.AutomationProperties.NameProperty, Shown(Element, nameof(NexusElement.Caption))); // for screen readers
                         Made.SetBinding(CheckBox.IsCheckedProperty, new Binding(nameof(NexusElement.IsOn)) { Source = Element, Mode = BindingMode.TwoWay });
 
                         return Made;
@@ -730,10 +793,13 @@ namespace RBX_Alt_Manager.UI
                 List.ItemTemplate = Same;
             }
 
+            if (Made is CheckBox { Content: FrameworkElement Says }) ShowNamesAgain(Says);
+
             if (Made is Panel Parts)
                 foreach (FrameworkElement Part in Parts.Children.OfType<FrameworkElement>()) ShowNamesAgain(Part);
         }
 
+        // Plain text. Without it a _ in the text of a button would make the letter after it (or Enter) a key that presses it
         private static DataTemplate OptionTemplate()
         {
             FrameworkElementFactory Text = new FrameworkElementFactory(typeof(TextBlock));

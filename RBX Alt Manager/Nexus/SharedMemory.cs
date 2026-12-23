@@ -36,7 +36,7 @@ namespace RBX_Alt_Manager.Nexus
 
             NexusStore.Entry Now = null;
             string Error = null;
-            bool Conflict = false, Changed = false;
+            bool Conflict = false, Changed = false, Kept = true;
 
             switch (Name)
             {
@@ -59,7 +59,7 @@ namespace RBX_Alt_Manager.Nexus
                     if (Json != null) Error = NexusJson.Problem(Json);
 
                     Changed = Error == null && !(Json == null && NexusServer.Shared.Get(Key) == null); // taking away what is not there changes nothing
-                    Error ??= NexusServer.Shared.Set(Key, Json, Username, IfVersion, out Now, out Conflict);
+                    Error ??= NexusServer.Shared.Set(Key, Json, Username, IfVersion, out Now, out Conflict, out Kept);
                     Changed &= Error == null;
                     break;
                 }
@@ -67,12 +67,23 @@ namespace RBX_Alt_Manager.Nexus
                 case "Hive.Shared.Add":
                     if (!double.TryParse(Value("Amount"), NumberStyles.Float, CultureInfo.InvariantCulture, out double Amount) || !double.IsFinite(Amount)) { Error = "The amount must be a number."; break; }
 
-                    Error = NexusServer.Shared.Add(Key, Amount, Username, out Now);
+                    Error = NexusServer.Shared.Add(Key, Amount, Username, out Now, out Kept);
                     Changed = Error == null;
                     break;
 
                 case "Hive.Shared.Watch":
+                    if (!InHive && Value("CanWait") != "true") { Error = WaitsForSwitches; break; } // a Nexus.lua that would take the answer without a value for "it was taken away"
+
                     Error = NexusServer.WatchShared(From, Key); // before looking the value up, so no change falls in between
+
+                    if (Error == null && !InHive) // nothing of the value until it may read it
+                    {
+                        if (Value("Version") is string Had && Had != (NexusServer.Shared.Get(Key)?.Version ?? 0).ToString(CultureInfo.InvariantCulture)) NexusServer.TellLater(From, Key); // it changed while this client was away
+                        if (InHive) NexusServer.TellWhatWaited(this); // turned on just now
+
+                        Reply(true, null, new Dictionary<string, object> { ["Waiting"] = WaitsForSwitches });
+                        return true;
+                    }
 
                     if (Error == null && !Key.EndsWith('*')) Now = NexusServer.Shared.Get(Key);
                     break;
@@ -89,7 +100,7 @@ namespace RBX_Alt_Manager.Nexus
             if (Conflict) More["Conflict"] = true;
             if (Changed && Name == "Hive.Shared.Set" && Value("IfVersion") == null) More.Remove("Value"); // the script has it: a large one is not sent back
 
-            Reply(Error == null, Error, More);
+            Reply(Error == null, Error ?? (Kept ? null : NexusServer.NotKept), More); // done for everyone, so it is no failure: the script hears that a crash could still take it
 
             return true;
         }
@@ -98,6 +109,7 @@ namespace RBX_Alt_Manager.Nexus
     public static partial class NexusServer
     {
         internal const int MaxNameLength = 100;
+        internal const string NotKept = "It could not be written to the disk. The account manager keeps trying.";
 
         /// <summary>The shared values. They stay in memory while Account Control is stopped.</summary>
         internal static readonly NexusStore Shared = new NexusStore(Path.Combine(Program.DataFolder, "AccountControlShared.json"), "the Account Control shared memory", 2000, 4 * 1024 * 1024);
@@ -205,6 +217,30 @@ namespace RBX_Alt_Manager.Nexus
             PlanTelling();
         }
 
+        private static bool MayHear(NexusConnection Watcher) => ContextList.TryGetValue(Watcher, out ControlledAccount Account) && Account.InHive;
+
+        /// <summary>One of its switches was turned on: it hears what changed while both were off.</summary>
+        internal static void TellWhatWaited(ControlledAccount Account)
+        {
+            if (Account.Context is not NexusConnection Watcher) return;
+
+            lock (WatchLock)
+            {
+                if (TellPlanned || !Watches.TryGetValue(Watcher, out Watch Mine) || Mine.Due.Count == 0) return;
+
+                TellPlanned = true;
+            }
+
+            PlanTelling();
+        }
+
+        /// <summary>It is told of this value once it may hear it.</summary>
+        internal static void TellLater(NexusConnection Watcher, string Key)
+        {
+            lock (WatchLock)
+                if (Watches.TryGetValue(Watcher, out Watch Mine)) Mine.Due.Add(Key);
+        }
+
         private static void PlanTelling() => Task.Delay(TellDelayMs).ContinueWith(_ => TellChanges(), TaskScheduler.Default);
 
         // One round at a time: the next is planned when this one is done. A connection that is behind is told later, so
@@ -230,7 +266,7 @@ namespace RBX_Alt_Manager.Nexus
                         // Only keys made and taken away again can be this many: those are not told, the ones that are there always are
                         if (Mine.Due.Count > MaxDue) Mine.Due.RemoveWhere(Key => Shared.Get(Key) == null);
 
-                        if (Watcher.IsBehind) continue;
+                        if (Watcher.IsBehind || !MayHear(Watcher)) continue; // kept until it may
 
                         foreach (string Key in Mine.Due) Tell.Add((Watcher, Mine, Key));
 
@@ -260,8 +296,12 @@ namespace RBX_Alt_Manager.Nexus
 
                         if (Mine.Told.TryGetValue(Each.Key, out long Before) && Before == Version) continue; // it changed just as it was being told last time, which took it along
 
-                        if (ContextList.TryGetValue(Watcher, out ControlledAccount Account) && Account.InHive) // the switches may have been turned off since
-                            Watcher.Send(Message);
+                        if (MayHear(Watcher)) Watcher.Send(Message);
+                        else // the switches were turned off since: it hears it once one is on
+                        {
+                            Versions.Remove(Each.Key);
+                            TellLater(Watcher, Each.Key);
+                        }
                     }
                 }
 
@@ -271,7 +311,7 @@ namespace RBX_Alt_Manager.Nexus
 
             lock (WatchLock)
             {
-                TellPlanned = ToTell.Count > 0 || Watches.Values.Any(Each => Each.Due.Count > 0);
+                TellPlanned = ToTell.Count > 0 || Watches.Any(Each => Each.Value.Due.Count > 0 && MayHear(Each.Key));
 
                 if (!TellPlanned) return;
             }

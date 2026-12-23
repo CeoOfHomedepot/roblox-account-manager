@@ -53,3 +53,53 @@ gamma:OnChanged('Farm', function(v) got[2] = v end)
 gamma.MessageReceived:Fire('ElementChanged:Speed 0.5')
 gamma.MessageReceived:Fire('ElementChanged:Farm true')
 check('OnChanged gives a number and a true', eventually(function() return got[1] == 0.5 and got[2] == true end), got)
+
+-- Quick calls of different kinds, one after the other
+gamma:CreateDropdown('Pick', 'Pick', { 'a', 'b' }, 'b')
+gamma:SetValue('Pick', 'a')
+gamma:SetOptions('Pick', { 'c', 'd' })
+gamma:SetValue('Pick', 'd')
+check('a new list and then a value from it', gamma:GetValue('Pick') == 'd', gamma:GetValue('Pick'))
+gamma:SetOptions('Pick', { 'x', ' two words ' })
+gamma:SetValue('Pick', ' two words ')
+check('an option is found as the script wrote it', gamma:GetValue('Pick') == 'two words', gamma:GetValue('Pick'))
+
+gamma:CreateTextBox('Box', 'old')
+check('GetText right after making it', gamma:GetText('Box') == 'old')
+gamma:SetValue('Box', 'new')
+check('GetText right after SetValue', gamma:GetText('Box') == 'new')
+gamma:SetText('Box', 'newer')
+check('SetText on a text box', gamma:GetText('Box') == 'newer' and gamma:GetValue('Box') == 'newer')
+
+gamma:SetText('Box', 'one')
+gamma:SetValue('Box', 'two')
+gamma:SetText('Box', 'three')
+check('SetValue and SetText: the last call counts', gamma:GetText('Box') == 'three', gamma:GetText('Box'))
+
+gamma:CreateNumeric('Num', 2.5, 2, 1)
+check('a number box', tonumber(gamma:GetValue('Num')) == 2.5, gamma:GetValue('Num'))
+gamma:SetValue('Num', 7)
+check('is written as the box writes it', gamma:GetText('Num'):match('^7.00$') ~= nil, gamma:GetText('Num'))
+
+gamma:CreateSlider('Tilt', 'Tilt', -0.9, 0.9, 0, 0.3)
+check('0 is not -0', tostring(gamma:GetValue('Tilt')) == '0', gamma:GetValue('Tilt'))
+
+gamma:RemoveElement('Speed')
+gamma:CreateTextBox('Speed', 'fast')
+gamma:OnChanged('Speed', function(v) got[1] = v end)
+gamma.MessageReceived:Fire('ElementChanged:Speed very fast')
+check('another kind of control with a used name', eventually(function() return got[1] == 'very fast' end), got)
+
+do
+-- Many made and removed, each with a function: nothing of them stays behind
+local function held() local n = 0 for _ in pairs(gamma.Commands) do n = n + 1 end return n end
+local before = held()
+for i = 1, 2000 do
+	gamma:CreateToggle('T' .. i, 'T')
+	gamma:OnChanged('T' .. i, print)
+	gamma:RemoveElement('T' .. i)
+	if i % 100 == 0 then gamma:GetValue('T' .. i) end
+end
+check('2000 made and removed: their functions are gone too', held() == before, held() - before)
+check('and so are they', gamma:GetValue('T2000') == nil)
+end

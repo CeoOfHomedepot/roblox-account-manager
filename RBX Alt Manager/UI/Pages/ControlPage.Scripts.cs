@@ -460,7 +460,7 @@ namespace RBX_Alt_Manager.UI
 
         private void ShowScriptOutputHint() => ScriptOutputHint.Visibility = AppScripts.Output.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        private void ClearScriptOutput_Click(object sender, RoutedEventArgs e) => AppScripts.Output.Clear();
+        private void ClearScriptOutput_Click(object sender, RoutedEventArgs e) => AppScripts.ClearOutput();
 
         private void CopyScriptOutput_Click(object sender, RoutedEventArgs e) => Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, AppScripts.Output)));
 

@@ -25,10 +25,10 @@ namespace RBX_Alt_Manager.Nexus
         private string _LockedBy;
 
         /// <summary>May list, lock, launch and close the accounts that are <see cref="Shared"/>.</summary>
-        public bool CanUseOthers { get => _CanUseOthers; set { _CanUseOthers = value; Changed(nameof(CanUseOthers)); NexusServer.Touch(); } }
+        public bool CanUseOthers { get => _CanUseOthers; set { bool Before = InHive; _CanUseOthers = value; if (!Before && value) NexusServer.TellWhatWaited(this); Changed(nameof(CanUseOthers)); NexusServer.Touch(); } }
 
         /// <summary>May be locked, launched and closed by accounts that have <see cref="CanUseOthers"/>.</summary>
-        public bool Shared { get => _Shared; set { _Shared = value; Changed(nameof(Shared)); NexusServer.Touch(); } }
+        public bool Shared { get => _Shared; set { bool Before = InHive; _Shared = value; if (!Before && value) NexusServer.TellWhatWaited(this); Changed(nameof(Shared)); NexusServer.Touch(); } }
 
         /// <summary>The account that holds this one's lock, or null. Change it only through <see cref="NexusServer"/>.</summary>
         [JsonIgnore] public string LockedBy { get => _LockedBy; internal set { _LockedBy = value; Changed(nameof(LockedBy)); } }
@@ -91,7 +91,7 @@ namespace RBX_Alt_Manager.Nexus
 
             void Reply(bool Ok, string Error = null) => Answer(Ok, Error, null);
 
-            if (!InHive)
+            if (!InHive && !MayWaitForSwitches(command.Name))
             {
                 Reply(false, $"{Username} is not allowed to work with other accounts. Turn that on for it in Account Control.");
                 return true;
@@ -107,6 +107,13 @@ namespace RBX_Alt_Manager.Nexus
 
             return true;
         }
+
+        // Starting or stopping to listen is remembered while both switches are off, and nothing is told until one is on: a script asks
+        // only once, and would otherwise hear nothing until it connects again. An answer it owes ends the other's waiting.
+        private static bool MayWaitForSwitches(string Name) =>
+            Name is "Hive.Shared.Watch" or "Hive.Shared.Unwatch" or "Hive.Channel.Join" or "Hive.Channel.Leave" or "Hive.Answer";
+
+        private static readonly string WaitsForSwitches = "This account is not allowed to work with other accounts yet. It listens as soon as that is turned on for it in Account Control.";
 
         /// <summary>What answers a request (its Id is in Value) with "hive:reply {json}": whether it worked, why not, and anything more.</summary>
         private Action<bool, string, Dictionary<string, object>> Answering(Func<string, string> Value, NexusConnection From)
@@ -304,8 +311,8 @@ namespace RBX_Alt_Manager.Nexus
             catch (Exception x) { Program.Logger.Error($"Failed to tell {Username} about {Event}: {x.Message}"); }
         }
 
-        /// <summary>Whether a message's first word is one of the names only Account Control itself may send ("hive:...").</summary>
-        private static bool IsReserved(string Message) => Message.TrimStart().StartsWith("hive:", StringComparison.OrdinalIgnoreCase);
+        /// <summary>Whether a message's first word is one of the names only Account Control itself may send ("hive:...", and what the user did with a control).</summary>
+        private static bool IsReserved(string Message) => Message.TrimStart() is string Start && (Start.StartsWith("hive:", StringComparison.OrdinalIgnoreCase) || Start.StartsWith("ElementChanged:", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -461,7 +468,7 @@ namespace RBX_Alt_Manager.Nexus
         private const int MaxActivityLines = 500;
 
         /// <summary>Nexus.lua pings every second. An owner that is still connected but has been silent this long has frozen or crashed without closing its connection.</summary>
-        private const int SilentSeconds = 15;
+        internal const int SilentSeconds = 15;
 
         /// <summary>A lock, the waiting line or a switch changed. May be raised on any thread, and often: listeners should only note it and refresh later.</summary>
         public static event Action HiveChanged;
@@ -642,7 +649,7 @@ namespace RBX_Alt_Manager.Nexus
 
                     try
                     {
-                        File.WriteAllText(LocksFile, Json);
+                        WholeFile.Write(LocksFile, Target => Target.Write(Json));
                         SaveProblems.Saved(What);
                     }
                     catch (Exception x)
@@ -999,7 +1006,6 @@ namespace RBX_Alt_Manager.Nexus
             }
 
             TellOwner(Account, "AccountConnected");
-            AppScripts.Happened("OnConnect", Account);
             Touch();
         }
 
@@ -1010,7 +1016,6 @@ namespace RBX_Alt_Manager.Nexus
 
             LeaveLine(Account, null, null, false);
             TellOwner(Account, "AccountDisconnected");
-            AppScripts.Happened("OnDisconnect", Account);
             Touch();
         }
 

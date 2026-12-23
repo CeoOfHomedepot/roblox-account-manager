@@ -93,7 +93,7 @@ class Client:
         for message in self.inbox:
             if message.startswith("hive:reply "):
                 reply = json.loads(message[11:])
-                if reply["Id"] == rid:
+                if reply["Id"] == rid[:100]:  # the app keeps no more of an id
                     self.inbox.remove(message)
                     reply.pop("Id")
                     return reply
@@ -170,6 +170,22 @@ def api(method, password=PASSWORD, **query):
             return response.status, response.read().decode()
     except urllib.error.HTTPError as error:
         return error.code, error.read().decode()
+
+
+async def window(do, what=""):
+    """Works the test copy's window from outside, not needing it in front (window.ps1 says what it can do)."""
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "window.ps1")
+    process = await asyncio.create_subprocess_exec("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", here, "-Port", str(PORT), "-Do", do, "-With", what, stdout=-1)
+    return (await process.communicate())[0].decode(errors="replace").splitlines()
+
+
+async def switch(name, which, on):
+    """Turns "Shared" (Other accounts can use it) or "CanUseOthers" on or off for an account, as a click on its box does."""
+    path = os.environ["RAM_TEST_SWITCH"]
+    with open(path, "w") as file:
+        file.write(f"{name} {which} {on}")
+    while os.path.exists(path):
+        await asyncio.sleep(0.02)
 
 
 def log():

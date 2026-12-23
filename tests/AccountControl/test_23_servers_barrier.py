@@ -69,5 +69,28 @@ async def main():
     check("an account that disconnected is not counted", not waiting.done())
     waiting.cancel()
 
+    # The old client hangs and does not say goodbye when the same account connects again
+    alpha = await Client("alpha").open()
+    await asyncio.sleep(0.3)
+    hung = asyncio.create_task(alpha.req(B, timeout=20, Name="Hung", Count=2))
+    await asyncio.sleep(0.3)
+    alpha.pinging = False
+    alpha.ws.transport.pause_reading()
+    for _ in range(400):
+        await beta.send("Hive.Send", To="alpha", Content="x" * 50000)  # more than the PC keeps for it: the goodbye cannot reach it
+    newer = await Client("alpha").open()
+    await asyncio.sleep(0.5)
+    waiting = asyncio.create_task(beta.req(B, timeout=20, Name="Hung", Count=2))
+    await asyncio.sleep(1)
+    check("nor is a client that hangs, once the account has connected again", not waiting.done())
+    r = await newer.req(B, Name="Hung", Count=2)
+    check("the newer client is", r["Ok"] and (await waiting)["Ok"], r)
+    hung.cancel()
+    alpha.ws.transport.abort()
+
+    await beta.send(B, Id="y" * 5000, Name="Long", Count=2)
+    await asyncio.sleep(0.5)
+    check("an endless id is not kept", any(m.startswith("hive:reply ") and "too long" in m for m in beta.inbox))
+
 
 run(main)

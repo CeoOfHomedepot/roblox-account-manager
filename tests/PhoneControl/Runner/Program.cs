@@ -169,7 +169,7 @@ internal static class Runner
             if (Part <= 1) { Addresses(); Codes(); OffByDefault(); Pairing(); Allowing(); Limits(); }
             else TurnOn(48000 + Part * 100);
 
-            if (Part == 0 || Part == 2) { Shown(); Commands(); Remote(); }
+            if (Part == 0 || Part == 2) { Shown(); Commands(); Remote(); RemoteAttacks(); OneMessage(); ManyFigures(); LastPrinted(); }
             if (Part == 0 || Part == 3) { Requests(); AsAnApp(); Restart(); Firewall(); Backup(); }
         }
         finally
@@ -377,6 +377,8 @@ internal static class Runner
     // Account Control with Alpha connected and Bravo not, and two saved scripts
     private static readonly List<string> RanCode = new List<string>(), Switched = new List<string>();
     private static bool MayRun = true;
+    private static Func<string, bool, string> RealSwitchScript; // the app's own
+    private static Func<List<Account>, string, int> RealRunCode;
 
     private static void MadeUpControl()
     {
@@ -398,8 +400,10 @@ internal static class Runner
 
         Fill();
 
+        RealSwitchScript ??= (Func<string, bool, string>)Value("PhoneApi", "SwitchScript");
         Hook("ScriptsAllowed", new Func<bool>(() => MayRun));
         Hook("SwitchControl", new Action<bool>(On => { lock (Switched) Switched.Add("control " + On); }));
+        RealRunCode ??= (Func<List<Account>, string, int>)Value("PhoneApi", "RunCode");
         Hook("RunCode", new Func<List<Account>, string, int>((Accounts, Code) =>
         {
             int Online = Accounts.Count(Each => Each.Username == "Alpha");
@@ -1356,6 +1360,8 @@ internal static class Runner
 
         Check("and can run none", Early.Status == 403 && Early.Text.Contains("Phone control") && Say("/api/script", $"{{\"s\":\"{Alpha}\",\"on\":true}}").Status == 403);
 
+        Func<string, bool, string> RealSwitch = (Func<string, bool, string>)Value("PhoneApi", "SwitchScript");
+
         MadeUpControl();
 
         Answer News = Ask("/api/n", Key: Key);
@@ -1383,9 +1389,19 @@ internal static class Runner
 
         Check("a long script arrives whole", Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"{Long}\"}}").Status == 200 && RanCode.Last() == "Alpha>" + Long);
 
+        string Wide = new string('\u6f22', 20000);
+
+        Check("also one in letters that take more room", Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"{Wide}\"}}").Status == 200 && RanCode.Last() == "Alpha>" + Wide);
+
+        Account Gone = AccountManager.AccountsList[0];
+
+        AccountManager.AccountsList.RemoveAt(0);
+        Check("an account that was removed from the app but is still shown and connected can be chosen", Say("/api/run", $"{{\"a\":[\"{Alpha}\",\"{Bravo}\"],\"x\":\"a()\"}}").Status == 200);
+        AccountManager.AccountsList.Insert(0, Gone);
+
         int Before = RanCode.Count;
 
-        Check("one that is too long does not", Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"{new string('a', 20001)}\"}}").Status == 409 && Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"{new string('a', 40000)}\"}}").Status is 413 or 0);
+        Check("one that is too long does not", Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"{new string('a', 20001)}\"}}").Status == 409 && Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"{new string('a', 70000)}\"}}").Status is 413 or 0);
         Pardon();
         Check("only that request may be long", Ask("/api/script", $"{{\"s\":\"{new string('a', 3000)}\"}}", Key: Key).Status is 413 or 0);
         Pardon();
@@ -1421,6 +1437,47 @@ internal static class Runner
         Check("taking the permission back works at once", Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\"}}").Status == 403 && Say("/api/script", $"{{\"s\":\"{Farm}\",\"on\":true}}").Status == 403 && RanCode.Count == Before);
         MayRun = true;
 
+        Type Scripts = App.GetType("RBX_Alt_Manager.Nexus.AppScripts", true), Nexus = App.GetType("RBX_Alt_Manager.Nexus.NexusServer", true);
+        IDictionary Runs = (IDictionary)Scripts.GetField("Runs", Any).GetValue(null);
+        JsonElement Now() { Thread.Sleep(1100); return Ask("/api/n", Key: Key).Json; }
+
+        lock (Runs) Runs["Renamed since"] = null;
+        JsonElement[] All = Now().GetProperty("s").EnumerateArray().ToArray();
+        Switched.Clear();
+        Check("a running script whose file is gone can be stopped", All.Length == 3 && All.FirstOrDefault(Each => Each[1].GetString() == "Renamed since") is { ValueKind: JsonValueKind.Array } Left && Left[2].GetBoolean()
+            && Say("/api/script", $"{{\"s\":\"{Left[0].GetString()}\",\"on\":false}}").Status == 200 && Switched.SequenceEqual(new[] { "Renamed since False" }));
+        lock (Runs) Runs.Clear();
+
+        Scripts.GetField("LastLines", Any).SetValue(null, new[] { "half \ud83d of one", "\0\u0007 <b>" });
+        Hook("SavedScripts", new Func<List<string>>(() => new List<string> { "\ud800 odd", "it's #1 & <b>\u6f22</b> 100%" }));
+        Check("odd characters break nothing", Now() is var Odd && Odd.GetProperty("s")[1][1].GetString() == "it's #1 & <b>\u6f22</b> 100%" && Odd.GetProperty("o").GetArrayLength() == 2
+            && Say("/api/script", $"{{\"s\":\"{Odd.GetProperty("s")[0][0].GetString()}\",\"on\":true}}").Status == 200 && Switched.Last() == "\ud800 odd True");
+
+        Scripts.GetMethod("ClearOutput", Any).Invoke(null, null);
+        Check("output cleared at the PC is gone from the phone", Now().GetProperty("o").GetArrayLength() == 0);
+
+        FieldInfo Halted = typeof(AccountManager).GetField("halted", Any);
+
+        Scripts.GetMethod("Save", Any).Invoke(null, new object[] { "Late", "while true do wait(1) end" });
+        Halted.SetValue(null, true);
+        Check("a script that a phone starts in the moment of the panic stop is stopped, and does not end the panic stop", RealSwitch("Late", true)?.Contains("panic stop") == true && AccountManager.Halted && WaitFor(() => { lock (Runs) return Runs.Count == 0; }, 5000));
+        Halted.SetValue(null, false);
+        Check("without one it starts", RealSwitch("Late", true) == null && Runs.Contains("Late") && RealSwitch("Late", true).Contains("already") && RealSwitch("Late", false) == null && WaitFor(() => { lock (Runs) return Runs.Count == 0; }, 5000));
+
+        TcpListener Other = new TcpListener(IPAddress.Loopback, 0);
+
+        Other.Start();
+        AccountManager.AccountControl.Set("NexusPort", ((IPEndPoint)Other.LocalEndpoint).Port.ToString());
+        Check("no reason is given while there is none", !Now().TryGetProperty("w", out _));
+        Nexus.GetMethod("Start", Any).Invoke(null, new object[] { true });
+        Check("the phone is told why Account Control could not start", Now() is var Not && !Not.GetProperty("on").GetBoolean() && Not.GetProperty("w").GetString().Contains(((IPEndPoint)Other.LocalEndpoint).Port.ToString()));
+        Other.Stop();
+        AccountManager.AccountControl.Set("PasswordNoticeShown", "true");
+        Nexus.GetMethod("Start", Any).Invoke(null, new object[] { true });
+        Check("and that nobody can connect without a password", Now() is var Open && Open.GetProperty("on").GetBoolean() && Open.GetProperty("w").GetString().Contains("password"));
+        Nexus.GetMethod("Stop", Any).Invoke(null, null);
+        Check("stopped, there is nothing to explain", Now() is var Off2 && !Off2.GetProperty("on").GetBoolean() && !Off2.TryGetProperty("w", out _));
+
         AccountManager.State.HideUsernames = true;
         Thread.Sleep(1100);
         Check("hidden usernames stay hidden", !Ask("/api/n", Key: Key).Json.GetProperty("i").GetRawText().Contains("Alpha"));
@@ -1428,6 +1485,277 @@ internal static class Runner
 
         Pardon();
         Rested();
+    }
+
+    // The same, from someone who means harm, and at bad moments
+    private static void RemoteAttacks()
+    {
+        Pardon();
+
+        string Key = NewPhone(), Alpha = Ask("/api/s", Key: Key).Json.GetProperty("f").GetProperty("i")[0].GetString();
+        string Run = $"{{\"a\":[\"{Alpha}\"],\"x\":\"MARKER()\"}}", Large = $"{{\"a\":[\"{Alpha}\"],\"x\":\"{new string('b', 19000)}\"}}";
+        string Farm = Ask("/api/n", Key: Key).Json.GetProperty("s")[0][0].GetString();
+        int Before = RanCode.Count;
+
+        void Rest() { Pardon(); Rested(); }
+
+        // A phone that waits to be allowed, and none at all
+        Switched.Clear();
+        AllowAll = false;
+        Rest();
+        Pair(out string Code);
+
+        string Waiting = KeyOf(Ask("/api/pair", $"{{\"c\":\"{Code}\"}}"));
+
+        Check("a phone that waits to be allowed sees and runs nothing", new[] { Ask("/api/n", Waiting: Waiting), Ask("/api/run", Run, Waiting: Waiting), Ask("/api/run", Large, Waiting: Waiting), Ask("/api/script", $"{{\"s\":\"{Farm}\",\"on\":true}}", Waiting: Waiting), Ask("/api/control", "{\"on\":true}", Waiting: Waiting) }.All(Each => Each.Status == 202 && !Each.Text.Contains("Alpha")));
+        Control("Refuse");
+        AllowAll = true;
+        Rest();
+        Check("nor does one without a key, with a large request", Ask("/api/run", Large).Status == 401 && Ask("/api/run", Large, Key: new string('C', 43)).Status == 401);
+        Rest();
+
+        // Another website, with the phone's own key
+        Check("another website can't run anything", Ask("/api/run", Run, Key: Key, Origin: "https://evil.example").Status == 403 && Ask("/api/run", Run, Key: Key, Site: "cross-site").Status == 403 && Ask("/api/run", Run, Key: Key, Mark: false).Status == 403 && Ask("/api/run", Run, Key: Key, Type: "text/plain").Status == 403 && Ask("/api/run", Run, Key: Key, Origin: null).Status == 403 && Ask("/api/run", Run, Key: Key, Host: "evil.example:" + Port).Status == 400 && Ask("/api/n", Key: Key, Site: "same-site").Status == 403);
+        Rest();
+        Check("none of those did anything", RanCode.Count == Before && Switched.Count == 0);
+
+        // Permission taken back, or the phone removed, while its script is still on its way
+        string Halfway(string From, Action Meanwhile)
+        {
+            using TcpClient Client = new TcpClient();
+
+            Client.Connect(IPAddress.Loopback, Port);
+            Client.ReceiveTimeout = 15000;
+
+            using SslStream Line = new SslStream(Client.GetStream(), false, (a, b, c, d) => true);
+
+            Line.AuthenticateAsClient("127.0.0.1");
+            Line.Write(Encoding.ASCII.GetBytes($"POST /api/run HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\nX-Phone: 1\r\nOrigin: {Root}\r\nContent-Type: application/json\r\nCookie: __Host-ram={From}\r\nContent-Length: {Large.Length}\r\n\r\n{Large.Substring(0, 15000)}"));
+            Line.Flush();
+            Thread.Sleep(200);
+            Meanwhile?.Invoke();
+
+            if (Meanwhile != null) Line.Write(Encoding.ASCII.GetBytes(Large.Substring(15000)));
+
+            byte[] Got = new byte[4096];
+
+            try { return Encoding.Latin1.GetString(Got, 0, Line.Read(Got, 0, Got.Length)); }
+            catch (IOException) { return string.Empty; }
+        }
+
+        Check("a script sent in two parts runs", Halfway(Key, () => { }).StartsWith("HTTP/1.1 200") && RanCode.Count == Before + 1);
+        Before = RanCode.Count;
+        Check("not when the permission is taken back in between", Halfway(Key, () => MayRun = false).StartsWith("HTTP/1.1 403") && RanCode.Count == Before);
+        MayRun = true;
+
+        string Second = NewPhone();
+
+        Check("nor when the phone is removed in between", Halfway(Second, () => Control("Remove", PhoneId(Phones.Count - 1))).StartsWith("HTTP/1.1 401") && RanCode.Count == Before);
+        Rest();
+
+        Stopwatch Slow = Stopwatch.StartNew();
+
+        Check("a phone that never sends the rest is cut off", Halfway(Key, null) == string.Empty && Slow.ElapsedMilliseconds < 14000 && RanCode.Count == Before);
+
+        // What a phone is shown right after the permission is taken back
+        using TcpClient Other = new TcpClient(); // while any phone is connected, what was made for it is kept for a second
+
+        Other.Connect(IPAddress.Loopback, Port);
+
+        bool Had = Ask("/api/n", Key: Key).Json.TryGetProperty("o", out _);
+
+        MayRun = false;
+
+        Answer After = Ask("/api/n", Key: Key);
+
+        Check("taking the permission back also takes the scripts and their output away at once", Had && After.Status == 200 && !After.Json.GetProperty("x").GetBoolean() && !After.Text.Contains("\"s\"") && !After.Text.Contains("\"o\""));
+        MayRun = true;
+
+        // Hidden usernames, everywhere a name can be; and text that is broken or looks like code
+        FieldInfo Lines = App.GetType("RBX_Alt_Manager.Nexus.AppScripts", true).GetField("LastLines", Any);
+        IList Listed = (IList)App.GetType("RBX_Alt_Manager.Nexus.NexusServer", true).GetField("Accounts", Any).GetValue(null);
+        Type Figures = App.GetType("RBX_Alt_Manager.Nexus.NexusServer", true);
+        object Names = Value("PhoneApi", "SavedScripts");
+
+        MethodInfo SetStats = Figures.GetMethod("SetStats", Any);
+        SetStats.Invoke(null, new[] { Listed[0], SetStats.GetParameters()[1].ParameterType.GetMethod("Parse", new[] { typeof(string) }).Invoke(null, new object[] { "{\"Trading with bravo\":\"ALPHA first\",\"</script><b>\":\"\\\"],x\\ud83d\"}" }) });
+        Lines.SetValue(null, new[] { "12:01  alpha gave Bravo 5", "half \ud83d", "\udc00</script><img src=x onerror=alert(1)>\0" });
+        Hook("SavedScripts", new Func<List<string>>(() => new List<string> { "Farm all", "Give to Bravo" }));
+        Listed[0].GetType().GetProperty("LockedBy", Any).SetValue(Listed[0], "Bravo");
+        AccountManager.State.HideUsernames = true;
+        T("HiddenNames").GetMethod("ListChanged", Any).Invoke(null, null);
+        Put("HiddenNames", "On", true);
+        Thread.Sleep(1100);
+
+        Answer Hidden = Ask("/api/n", Key: Key);
+
+        Check("broken text does not keep the rest from the phone", Hidden.Status == 200 && Hidden.Json.GetProperty("o").GetArrayLength() == 3 && !Hidden.Text.Contains("<"));
+
+        string Give = Hidden.Status == 200 ? Hidden.Json.GetProperty("s")[1][0].GetString() : Farm;
+        Answer Begun = Ask("/api/script", $"{{\"s\":\"{Give}\",\"on\":true}}", Key: Key);
+
+        Check("hidden usernames are nowhere in it, nor in what a command answers", Begun.Status == 200 && !new[] { "alpha", "bravo" }.Any(Each => (Hidden.Text + Begun.Text).Contains(Each, StringComparison.OrdinalIgnoreCase)));
+        Put("HiddenNames", "On", false);
+        AccountManager.State.HideUsernames = false;
+        Listed[0].GetType().GetProperty("LockedBy", Any).SetValue(Listed[0], null);
+        Hook("SavedScripts", (Delegate)Names);
+
+        // The panic stop, used at the moment a phone's command is being done
+        FieldInfo Halted = typeof(AccountManager).GetField("halted", Any);
+        Type Scripts = App.GetType("RBX_Alt_Manager.Nexus.AppScripts", true);
+        bool IsRunning() => (bool)Scripts.GetMethod("IsRunning", Any).Invoke(null, new object[] { "Endless" });
+        bool Until(Func<bool> True) => SpinWait.SpinUntil(True, 3000);
+
+        Scripts.GetMethod("Save", Any).Invoke(null, new object[] { "Endless", "while true do end" });
+
+        Check("a phone can really start a saved script", RealSwitchScript("Endless", true) == null && IsRunning());
+        Check("and stop it", RealSwitchScript("Endless", false) == null && Until(() => !IsRunning()));
+
+        Halted.SetValue(null, true);
+
+        string Told = RealSwitchScript("Endless", true);
+
+        Check("a script a phone asked for just before the panic stop does not end it", Told != null && Told.Contains("panic") && AccountManager.Halted && !IsRunning());
+
+        int Ended = 0, Left = 0;
+
+        for (int i = 0; i < 200; i++)
+        {
+            Halted.SetValue(null, false);
+
+            using Barrier Both = new Barrier(2);
+            Task Phone = Task.Run(() => { Both.SignalAndWait(); RealSwitchScript("Endless", true); });
+
+            Both.SignalAndWait();
+            Halted.SetValue(null, true); // as PanicStop does it
+            Scripts.GetMethod("StopAll", Any).Invoke(null, null);
+            Phone.Wait();
+
+            if (!AccountManager.Halted) Ended++;
+            if (!Until(() => !IsRunning())) { Left++; Scripts.GetMethod("StopAll", Any).Invoke(null, null); break; }
+        }
+
+        Check($"nor at the same moment, 200 times ({Ended} ended it, {Left} kept running)", Ended == 0 && Left == 0);
+
+        Halted.SetValue(null, true);
+        T("PhoneApi").GetMethod("SwitchControlNow", Any).Invoke(null, new object[] { true });
+        Check("Account Control stays off when the panic stop came before it was switched on", !(bool)Figures.GetProperty("Running", Any).GetValue(null));
+        Halted.SetValue(null, false);
+
+        // What is written down
+        string Log = string.Join("\n", ((MemoryAppender)LogManager.GetRepository(App).GetAppenders()[0]).GetEvents().Select(Each => Each.RenderedMessage));
+
+        Rest();
+        Check("a phone's script is logged by its length only", Ask("/api/run", Run, Key: Key).Status == 200 && Log.Contains("ran a script of 19000 characters") && !Log.Contains("bbbbbbbb") && !Log.Contains(Key));
+
+        // Many at once
+        Rest();
+
+        long Memory = GC.GetTotalMemory(true);
+
+        Parallel.For(0, 200, new ParallelOptions { MaxDegreeOfParallelism = 6 }, i => { if (i % 20 == 0) Pardon(); Ask("/api/run", Large); });
+        Pardon();
+        Check("large requests without a key leave no memory behind", GC.GetTotalMemory(true) - Memory < 5_000_000 && Ask("/api/n", Key: Key).Status == 200);
+
+        Pardon();
+        Rested();
+    }
+
+    private static Type Nexus(string Name) => App.GetType("RBX_Alt_Manager.Nexus." + Name, true);
+
+    /// <summary>Account Control with this many made-up accounts, all connected.</summary>
+    private static IList Crowd(int Many)
+    {
+        IList Listed = (IList)Nexus("NexusServer").GetField("Accounts", Any).GetValue(null);
+        PropertyInfo Status = Nexus("ControlledAccount").GetProperty("Status", Any);
+
+        Listed.Clear();
+
+        for (int i = 1; i <= Many; i++)
+        {
+            object Made = Activator.CreateInstance(Nexus("ControlledAccount"), Any, null, new object[] { new Account { Username = "Player" + i, UserID = i } }, null);
+
+            Status.SetValue(Made, Enum.Parse(Status.PropertyType, "Online"));
+            Listed.Add(Made);
+        }
+
+        return Listed;
+    }
+
+    // A script for many accounts waits for each of them, but is kept only once
+    private static void OneMessage()
+    {
+        IList Listed = Crowd(3);
+        FieldInfo Context = Nexus("ControlledAccount").GetField("Context", Any), Linked = Nexus("ControlledAccount").GetField("LinkedAccount", Any), Outgoing = Nexus("NexusConnection").GetField("Outgoing", Any);
+
+        foreach (object Each in Listed) Context.SetValue(Each, Activator.CreateInstance(Nexus("NexusConnection"), Any, null, new object[] { new TcpClient() }, null));
+
+        int Sent = RealRunCode(Listed.Cast<object>().Take(2).Select(Each => (Account)Linked.GetValue(Each)).ToList(), "print('hé')");
+
+        byte[] Waiting(object Of)
+        {
+            object Reader = Outgoing.GetValue(Context.GetValue(Of)).GetType().GetProperty("Reader").GetValue(Outgoing.GetValue(Context.GetValue(Of)));
+            object[] Args = { null };
+
+            return (bool)Reader.GetType().GetMethod("TryRead").Invoke(Reader, Args) ? (byte[])Args[0].GetType().GetField("Data", Any).GetValue(Args[0]) : null;
+        }
+
+        byte[] First = Waiting(Listed[0]), Second = Waiting(Listed[1]);
+
+        Check("a script reaches the chosen accounts and no other", Sent == 2 && First != null && Encoding.UTF8.GetString(First) == "execute print('hé')" && Second != null && Waiting(Listed[2]) == null);
+        Check("and is kept once for all of them", ReferenceEquals(First, Second));
+
+        Listed.Clear();
+    }
+
+    // 200 accounts that each name their 30 figures differently: the answer is made every second, so it may not need a table of all of them
+    private static void ManyFigures()
+    {
+        IList Listed = Crowd(200);
+        MethodInfo Set = Nexus("NexusServer").GetMethod("SetStats", Any), Make = T("PhoneApi").GetMethod("MakeRemote", Any);
+        MethodInfo Read = Set.GetParameters()[1].ParameterType.GetMethod("Parse", new[] { typeof(string) });
+
+        void Figures(int Of, string Json) => Set.Invoke(null, new[] { Listed[Of], Read.Invoke(null, new object[] { Json }) });
+        string Note(int Of) => JsonDocument.Parse((byte[])Make.Invoke(null, new object[] { true })).RootElement.GetProperty("i")[Of][3].GetString();
+
+        Figures(0, "{\"Cash\":1500,\"Level\":7}");
+        Figures(1, "{\"Level\":8,\"Zone\":\"Desert\",\"Cash\":5}");
+
+        Check("figures are shown in the same order for every account", Note(0).EndsWith($"Cash {1500.ToString("#,0")}  ·  Level 7") && Note(1).EndsWith("Cash 5  ·  Level 8  ·  Zone Desert"));
+
+        for (int i = 0; i < 200; i++) Figures(i, "{" + string.Join(",", Enumerable.Range(0, 28).Select(Each => $"\"{i}-{Each}\":{Each}")) + "}");
+
+        Make.Invoke(null, new object[] { true });
+
+        long Before = GC.GetAllocatedBytesForCurrentThread();
+
+        Make.Invoke(null, new object[] { true });
+
+        long Used = (GC.GetAllocatedBytesForCurrentThread() - Before) / 1024;
+
+        Check($"many different figures cost little memory ({Used} KB)", Used < 3000);
+        Check("six of them are shown", Note(5).Split("  ·  ").Count(Each => Each.StartsWith("5-")) == 6);
+
+        Listed.Clear();
+    }
+
+    private static void LastPrinted()
+    {
+        MethodInfo Print = Nexus("AppScripts").GetMethod("Print", Any), Flush = Nexus("AppScripts").GetMethod("Flush", Any);
+        string[] Last() => (string[])Nexus("AppScripts").GetField("LastLines", Any).GetValue(null);
+
+        for (int i = 0; i < 100; i++)
+        {
+            for (int Line = 0; Line < 50; Line++) Print.Invoke(null, new object[] { "Farm", $"line {i * 50 + Line}", false });
+
+            Flush.Invoke(null, null);
+        }
+
+        Check("of a script that prints without end only the newest lines are kept for a phone", Last().Length == 15 && Last()[14].EndsWith("line 4999") && Last()[0].EndsWith("line 4985"));
+
+        Nexus("AppScripts").GetMethod("ClearOutput", Any)?.Invoke(null, null);
+
+        Check("output that was cleared at the PC is gone from the phone too", Last().Length == 0);
     }
 
     private static void Requests()
@@ -2024,6 +2352,10 @@ internal static class Runner
         MethodInfo Allowed = Backups.GetMethods(Any).FirstOrDefault(Each => Each.ReturnType == typeof(bool) && Each.GetParameters().Length == 1 && Each.GetParameters()[0].ParameterType == typeof(string) && Each.Name.Contains("Allow", StringComparison.OrdinalIgnoreCase));
 
         if (Allowed != null) Check("and a backup can't bring one in", !(bool)Allowed.Invoke(null, new object[] { "PhoneControl.dat" }));
+
+        string Merged = (string)Backups.GetMethod("MergeSettings", Any).Invoke(null, new object[] { Encoding.UTF8.GetBytes("[General]\nPhoneScripts=true\nHideUsernames=true\n") });
+
+        Check("a backup can't allow phones to run scripts", Merged.Contains("HideUsernames=true") && !Merged.Contains("PhoneScripts=true"));
 
         Check("its switch is not in the settings file", !File.Exists(Path.Combine(Work, "RAMSettings.ini")) || !File.ReadAllText(Path.Combine(Work, "RAMSettings.ini")).Contains("Phone", StringComparison.OrdinalIgnoreCase));
     }

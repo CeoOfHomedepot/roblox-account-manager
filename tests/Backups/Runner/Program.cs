@@ -123,6 +123,7 @@ internal static class Runner
         File.WriteAllText("PerformanceSettings.json", "{\"MainCoreShare\":70,\"FpsFlagWritten\":false,\"PlayerFlags\":{\"F\":\"other\"},\"FlagsFolder\":\"other\",\"LeftoverFlagsCleaned\":true,\"NormalGraphics\":{}}");
         AccountManager.IniSettings.Section("AccountControl").Set("ConnectionSalt", "there");
         AccountManager.IniSettings.Section("AccountControl").Set("StartOnLaunch", "true");
+        AccountManager.General.Set("PhoneScripts", "true");
 
         long Before = Process.GetCurrentProcess().PrivateMemorySize64;
         Stopwatch Took = Stopwatch.StartNew();
@@ -167,6 +168,7 @@ internal static class Runner
         Check("the web server and region address stay as they were here", Now.Section("WebServer").Get("Password") == "local" && Now.Section("WebServer").Get("AllowGetCookie") == "false" && Now.Section("Developer").Get("EnableWebServer") == "false" && Now.Section("General").Get("IPApiLink") == "https://mine");
         Check("the webhook is encrypted again and works", !File.ReadAllText("RAMSettings.ini").Contains("abcDEF") && ((Uri)App.GetType("RBX_Alt_Manager.Classes.ClientAlerts").GetMethod("ReadStored", Any).Invoke(null, new object[] { Now.Section("Alerts").Get("Webhook") })).AbsoluteUri == Hook);
         Check("Account Control's key and start switch stay as they were here", Now.Section("AccountControl").Get("ConnectionSalt") == "here" && Now.Section("AccountControl").Get("StartOnLaunch") == null);
+        Check("a backup never lets phones run scripts here", Now.Section("General").Get("PhoneScripts") == null);
         JObject Performance = JObject.Parse(File.ReadAllText("PerformanceSettings.json"));
         Check("Performance Mode: the settings come back, not what was written into Roblox's files", (int)Performance["MainCoreShare"] == 70 && (bool)Performance["FpsFlagWritten"] && Performance["FlagsFolder"] == null && Performance["LeftoverFlagsCleaned"] == null && (string)Performance["PlayerFlags"]["F"] == "mine" && Performance["NormalGraphics"] == null);
         Check("nothing waits: nothing is done", Call("ApplyPending") == null);

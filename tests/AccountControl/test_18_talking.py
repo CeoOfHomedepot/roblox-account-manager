@@ -16,7 +16,9 @@ async def main():
 
     check("an account with both switches off may not ask", "not allowed" in (await gamma.req("Hive.Ask", To="alpha", Name="x")).get("Error", ""))
     check("nor be asked", (await alpha.req("Hive.Ask", To="gamma", Name="x"))["Ok"] is False)
-    check("nor use a channel", "not allowed" in (await gamma.req("Hive.Channel.Join", Channel="c")).get("Error", ""))
+    check("nor use a channel", "not allowed" in (await gamma.req("Hive.Channel.Send", Channel="c", Content="x")).get("Error", ""))
+    r = await gamma.req("Hive.Channel.Join", Channel="c")
+    check("listening waits for a switch", r["Ok"] and "not allowed" in r.get("Waiting", ""), r)
 
     ask = await alpha.ask("Hive.Ask", To="beta", Name="Pet", Data='{"a":1}')
     await asyncio.sleep(0.3)

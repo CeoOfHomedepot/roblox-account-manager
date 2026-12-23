@@ -39,8 +39,8 @@ namespace RBX_Alt_Manager.Nexus
 
     internal sealed partial class ScriptRun
     {
-        private const int MaxHandlers = 100, MaxQueued = 5000;
-        private const long MaxQueuedChars = 8 * 1024 * 1024;
+        private const int MaxHandlers = 100, MaxQueued = 5000, MaxQueuedEach = 1000; // messages; twice as much may wait when it is not a message, so messages cannot hide that an account left
+        private const long MaxQueuedChars = 8 * 1024 * 1024, MaxQueuedCharsEach = 1024 * 1024; // Each: of one account, so it cannot take the place of the others
 
         private sealed class Handler
         {
@@ -63,24 +63,35 @@ namespace RBX_Alt_Manager.Nexus
 
         // Under itself
         private readonly Queue<Happening> Happenings = new Queue<Happening>();
+        private readonly Dictionary<Account, (int Count, long Chars)> QueuedOf = new Dictionary<Account, (int Count, long Chars)>(ReferenceEqualityComparer.Instance);
         private long QueuedChars;
         private bool Overfull;
 
         private readonly AutoResetEvent Woken = new AutoResetEvent(false);
         private bool InHandler;
 
+        // The handlers are all called in one coroutine: the interpreter sets aside 2 MB for each one that is made
+        private const string CallerCode = "local pcall = pcall return function(idle, ended) local function call(work, ...) return pcall(work, ...) end while true do ended(call(idle())) end end";
+        private DynValue CallerFunction;
+        private string Called;
+        private Coroutine Caller; // waits in idle for the next function to call; null: none yet, or an error pcall does not catch ended it
+
         internal bool Listens(string Event) => Array.IndexOf(Heard, Event) >= 0;
 
         internal bool Queue(string Event, Account Who, string Content, bool IsJson)
         {
             bool First;
+            int Length = Content?.Length ?? 0, Times = Content != null ? 1 : 2;
 
             lock (Happenings)
             {
-                if (Happenings.Count < MaxQueued && QueuedChars + (Content?.Length ?? 0) <= MaxQueuedChars)
+                QueuedOf.TryGetValue(Who, out (int Count, long Chars) Its);
+
+                if (Happenings.Count < MaxQueued * Times && Its.Count < MaxQueuedEach * Times && QueuedChars + Length <= MaxQueuedChars && Its.Chars + Length <= MaxQueuedCharsEach)
                 {
                     Happenings.Enqueue(new Happening { Event = Event, Who = Who, Content = Content, IsJson = IsJson });
-                    QueuedChars += Content?.Length ?? 0;
+                    QueuedOf[Who] = (Its.Count + 1, Its.Chars + Length);
+                    QueuedChars += Length;
                     Woken.Set();
 
                     return true;
@@ -90,13 +101,15 @@ namespace RBX_Alt_Manager.Nexus
                 Overfull = true;
             }
 
-            if (First) Tell("Too much is waiting for this script's functions; what happens now is not told to it until it has caught up.");
+            if (First) Tell("Too much is waiting for this script's functions; some of what happens now is not told to it until it has caught up.");
 
             return false;
         }
 
         private void RegisterEvents(Action<string, Func<CallbackArguments, DynValue>, bool> Add)
         {
+            CallerFunction = Lua.DoString(CallerCode, null, "built in");
+
             foreach (string Event in new[] { "OnMessage", "OnConnect", "OnDisconnect", "OnReady" })
                 Add(Event, Arguments => Listen(new Handler { Event = Event, Function = Function(Arguments, 0, Event) }), false);
 
@@ -143,7 +156,7 @@ namespace RBX_Alt_Manager.Nexus
 
             while (Time != null || Handlers.Count > 0)
             {
-                if (Stopping.IsCancellationRequested) throw Halt();
+                CheckStopped(); // and its memory: functions this short are never paused to look at it, but may keep what they are sent
 
                 long Now = Environment.TickCount64;
 
@@ -188,7 +201,13 @@ namespace RBX_Alt_Manager.Nexus
             {
                 if (!Happenings.TryDequeue(out Happening First)) { Overfull = false; return null; }
 
-                QueuedChars -= First.Content?.Length ?? 0;
+                int Length = First.Content?.Length ?? 0;
+                (int Count, long Chars) Its = QueuedOf[First.Who];
+
+                QueuedChars -= Length;
+
+                if (Its.Count == 1) QueuedOf.Remove(First.Who);
+                else QueuedOf[First.Who] = (Its.Count - 1, Its.Chars - Length);
 
                 return First;
             }
@@ -197,23 +216,52 @@ namespace RBX_Alt_Manager.Nexus
         // An error in one ends only that call: a script that watches over accounts for days should not end over one bad message
         private void Call(Handler What, params DynValue[] With)
         {
+            Coroutine Work = Caller;
+
+            Caller = null;
+            Called = What.Event ?? "Every";
             InHandler = true;
 
-            try { Drive(Lua.CreateCoroutine(What.Function).Coroutine, With); }
-            catch (InterpreterException x) when (!Stopping.IsCancellationRequested) { Tell($"Error in {(What.Event ?? "Every")}'s function: {x.DecoratedMessage ?? x.Message}"); }
-            catch (IndexOutOfRangeException) when (!Stopping.IsCancellationRequested) { Tell($"Error in {(What.Event ?? "Every")}'s function: a function called itself too many times (stack overflow)."); }
+            try
+            {
+                if (Work == null)
+                {
+                    Work = Lua.CreateCoroutine(CallerFunction).Coroutine;
+                    Work.AutoYieldCounter = StepsBetweenChecks;
+                    Drive(Work, DynValue.NewCallback((Context, Arguments) => DynValue.NewYieldReq(Array.Empty<DynValue>())), DynValue.NewCallback(CallEnded));
+                }
+
+                Drive(Work, With.Prepend(What.Function).ToArray());
+                Caller = Work;
+            }
+            catch (IndexOutOfRangeException) when (!Stopping.IsCancellationRequested) { Say($"Error in {Called}'s function: a function called itself too many times (stack overflow)."); }
+            catch (Exception x) when (!Stopping.IsCancellationRequested && x is not OutOfMemoryException) { Say($"Error in {Called}'s function: {(x as InterpreterException)?.DecoratedMessage ?? x.Message}"); } // such as os.date with a number no date has
             finally { InHandler = false; }
 
-            if (Stopping.IsCancellationRequested) throw Halt();
+            CheckStopped(); // also looks at the memory: a short function that keeps what it is given never gets to the look in Drive
         }
 
-        // Runs Lua to its end, looking every few hundred steps whether it has to stop
-        private void Drive(Coroutine Work, DynValue[] With)
+        // Gets what pcall answered for a handler
+        private DynValue CallEnded(ScriptExecutionContext Context, CallbackArguments Arguments)
         {
-            Work.AutoYieldCounter = StepsBetweenChecks;
+            if (!Arguments[0].CastToBool())
+            {
+                string Problem = Arguments[1].CastToString();
+
+                if (Stopping.IsCancellationRequested) throw new ScriptRuntimeException(Problem) { DoNotDecorateMessage = true }; // it says why
+
+                Say($"Error in {Called}'s function: {Problem}");
+            }
+
+            return DynValue.Nil;
+        }
+
+        // Runs the coroutine until it waits in idle, looking every few hundred steps whether it has to stop
+        private void Drive(Coroutine Work, params DynValue[] With)
+        {
             Work.Resume(With);
 
-            while (Work.State != CoroutineState.Dead)
+            while (Work.State == CoroutineState.ForceSuspended)
             {
                 CheckStopped();
                 Work.Resume();

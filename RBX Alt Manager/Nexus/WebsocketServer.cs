@@ -55,6 +55,17 @@ namespace RBX_Alt_Manager.Nexus
 
         public IPAddress Address { get; }
 
+        private static long LastNumber;
+
+        /// <summary>Later connections have a higher one, whichever is accepted first: the handshakes run side by side.</summary>
+        internal readonly long Number = Interlocked.Increment(ref LastNumber);
+
+        /// <summary>It comes from the Roblox the manager started for its account (<see cref="ConnectionOwner"/>), not only from a client that says so.</summary>
+        internal bool IsCertain;
+
+        /// <summary>The account whose Roblox opened it, or null when that cannot be told.</summary>
+        internal Account FindOwner() => ConnectionOwner.Of(Client);
+
         internal NexusConnection(TcpClient Client)
         {
             this.Client = Client;
@@ -206,7 +217,7 @@ namespace RBX_Alt_Manager.Nexus
                     if (Message.Capacity > 64 * 1024) Message.Capacity = 0; // one large message does not keep its buffer for the whole connection
 
                     // A small request can have an answer of several MB: the next one is read when this client has taken in most of its answers
-                    while (IsBehind && !IsClosed) await Task.Delay(15, Stopping);
+                    while ((IsBehind || Account.PanelIsBehind) && !IsClosed) await Task.Delay(15, Stopping);
                 }
             }
             catch (Exception x) when (x is WebSocketException || x is IOException || x is OperationCanceledException || x is ObjectDisposedException || x is SocketException) { } // the client went away
@@ -394,6 +405,16 @@ namespace RBX_Alt_Manager.Nexus
                 Refusal = $"Refused a connection from {Connection.Address} for {Account.Username}: the user id it sent is not that account's.";
                 Account = null;
             }
+            else if (Connection.FindOwner() is Account Real)
+            {
+                if (Real == Account.LinkedAccount || (Account.LinkedAccount?.UserID > 0 && Real.UserID == Account.LinkedAccount.UserID)) // never by the id the client sent
+                    Connection.IsCertain = true;
+                else
+                {
+                    Refusal = $"Refused a connection for {Account.Username}: it came from {UI.Notifier.NameOf(Real)}'s Roblox. If you switched accounts inside Roblox, launch {Account.Username} from the account manager instead.";
+                    Account = null;
+                }
+            }
 
             if (Account == null)
             {
@@ -403,10 +424,15 @@ namespace RBX_Alt_Manager.Nexus
                 return null;
             }
 
-            Account.InGameJobId = JobId;
-            Account.Connect(Connection);
+            Refusal = Account.Connect(Connection, JobId);
 
-            return Account;
+            if (Refusal == null) return Account;
+
+            if (Refusal.Length > 0) LogRefusal(Refusal);
+
+            Connection.Close();
+
+            return null;
         }
 
         /// <summary>

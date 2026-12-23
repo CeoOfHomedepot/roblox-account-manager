@@ -158,12 +158,6 @@ namespace RBX_Alt_Manager.Nexus
             StatsChanged();
         }
 
-        /// <summary>The first few figures one account shows, as "Name text".</summary>
-        internal static string[] StatsOf(ControlledAccount Of, int Most)
-        {
-            lock (StatLock) return Of.Stats == null ? Array.Empty<string>() : Of.Stats.Take(Most).Select(Pair => $"{Pair.Key} {Pair.Value.Text}").ToArray();
-        }
-
         /// <param name="Columns">Of how many names the rows hold a cell. Every account may have names of its own, so all of them would be far too many.</param>
         /// <param name="Before">The names that were shown until now: those that are still there keep their place, in front of new ones.</param>
         public static StatTable StatsNow(int Columns, List<string> Before)
@@ -198,6 +192,27 @@ namespace RBX_Alt_Manager.Nexus
             }
 
             return Table;
+        }
+
+        /// <summary>The first few figures of every account that has any, as "Name value", in the order of <see cref="StatsNow"/>. Without its table, which gets huge when every account names its figures differently.</summary>
+        internal static Dictionary<ControlledAccount, List<string>> FirstStats(int Most)
+        {
+            Dictionary<ControlledAccount, List<string>> Found = new Dictionary<ControlledAccount, List<string>>();
+            ControlledAccount[] All = Everyone();
+
+            lock (StatLock)
+            {
+                Dictionary<string, int> Order = new Dictionary<string, int>(StringComparer.Ordinal);
+
+                foreach (ControlledAccount Each in All)
+                    if (Each.Stats != null)
+                        foreach (string Name in Each.Stats.Keys) Order.TryAdd(Name, Order.Count);
+
+                foreach (ControlledAccount Each in All)
+                    if (Each.Stats != null) Found[Each] = Each.Stats.OrderBy(Pair => Order[Pair.Key]).Take(Most).Select(Pair => $"{Pair.Key} {Pair.Value.Text}").ToList();
+            }
+
+            return Found;
         }
 
         /// <summary>

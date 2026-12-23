@@ -62,6 +62,8 @@ label.row{cursor:pointer}
 #output{padding:10px 12px;font:13px/1.45 ui-monospace,Consolas,monospace;color:#c3cad3;white-space:pre-wrap;overflow-wrap:anywhere}
 .small{min-height:32px;padding:0 10px;font-size:13px;float:right;margin:-10px 0 0;text-transform:none;letter-spacing:0}
 .none{padding:14px 12px;color:#9aa4b1}
+#clients .sub{white-space:normal;overflow-wrap:anywhere}
+#controlWhy{padding-top:0;color:#ffd27a}
 #install{width:100%;min-height:50px;margin-top:20px}
 #bye{background:none;color:#9aa4b1;font-weight:400;text-decoration:underline;margin:22px auto 0;display:block}
 </style>
@@ -76,12 +78,12 @@ label.row{cursor:pointer}
 <div id="stops"><button id="closeAll">Close all Roblox</button><button id="panic" class="stop">Panic stop</button></div>
 <div id="tabs"><button id="tabGames" aria-pressed="true">Games</button><button id="tabControl" aria-pressed="false">Account Control</button></div>
 <section id="control" hidden>
-<div class="card"><div class="row"><div class="grow"><div class="name">Account Control</div><div class="sub" id="controlSub"></div></div><button id="controlSwitch"></button></div></div>
+<div class="card"><div class="row"><div class="grow"><div class="name">Account Control</div><div class="sub" id="controlSub">Loading…</div></div><button id="controlSwitch" hidden></button></div><p id="controlWhy" class="none" hidden></p></div>
 <h2>Its accounts<button id="everyone" class="small" hidden></button></h2>
 <div id="clients" class="card"></div>
 <div id="scriptParts" hidden>
 <h2>Run a script</h2>
-<div id="runBox" class="card"><textarea id="code" aria-label="Script" placeholder="print('Hello')" maxlength="20000" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false"></textarea><button id="runCode" class="go"></button></div>
+<div id="runBox" class="card"><textarea id="code" aria-label="Script" placeholder="print('Hello')" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false"></textarea><button id="runCode" class="go"></button></div>
 <h2>Saved scripts</h2>
 <div id="scripts" class="card"></div>
 <h2>Output of saved scripts</h2>
@@ -105,8 +107,8 @@ label.row{cursor:pointer}
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var lists = null, choices = null, live = null, marks = { a: "", c: "", l: "" }, picked = new Set(), turn = 0, stopper = null, timer = 0, wait = 0, saidTimer = 0, ended = false, pairing = false;
+  var shown = "games", remote = null, chosen = new Set(), remoteTurn = 0, remoteTimer = 0, remoteStopper = null, sending = new Set(), drawn = {};
   var edition = "0000000000000000"; // which page this is: the app writes it in here
-  var shown = "games", remote = null, chosen = new Set(), remoteTurn = 0, remoteTimer = 0;
   var unpaired = ["This phone is not paired", "Open the app's settings on the PC, choose Phone control, and scan the QR code."], refused = unpaired;
 
   function make(tag, cls, text) {
@@ -267,7 +269,7 @@ label.row{cursor:pointer}
     var again = false;
     try {
       again = sessionStorage.getItem("renewed") !== to;
-      if (again) sessionStorage.setItem("renewed", to);
+      if (again) { sessionStorage.setItem("renewed", to); sessionStorage.setItem("typed", $("code").value); } // a script being written is not lost
     } catch (e) { again = false; }
     if (again) { location.reload(); return; }
     edition = "";
@@ -338,15 +340,25 @@ label.row{cursor:pointer}
   function look() {
     var mine = ++remoteTurn;
     clearTimeout(remoteTimer);
+    if (remoteStopper) remoteStopper.abort();
     if (ended || pairing || document.hidden || shown !== "control") return;
-    fetch("/api/n" + (remote ? "?m=" + remote.m : ""), { headers: { "X-Phone": "1" }, cache: "no-store", credentials: "same-origin" })
+    var stop = remoteStopper = new AbortController(), late = setTimeout(function () { stop.abort(); }, 10000); // on a lost connection an answer may never come
+    fetch("/api/n" + (remote ? "?m=" + remote.m : ""), { headers: { "X-Phone": "1" }, signal: stop.signal, cache: "no-store", credentials: "same-origin" })
       .then(function (r) { return r.status === 200 ? r.json() : null; })
       .then(function (j) {
         if (mine !== remoteTurn) return;
         if (j) { remote = j; drawRemote(); }
       })
       .catch(function () {}) // the other questions show that the PC can't be reached
-      .then(function () { if (mine === remoteTurn) remoteTimer = setTimeout(look, 2000); });
+      .then(function () { clearTimeout(late); if (mine === remoteTurn) remoteTimer = setTimeout(look, 2000); });
+  }
+
+  // Whether a part of the page has to be made again. Figures and output change all the time, and a row that is replaced under a finger loses the tap.
+  function changed(part, now) {
+    now = JSON.stringify(now);
+    if (drawn[part] === now) return false;
+    drawn[part] = now;
+    return true;
   }
 
   function drawRemote() {
@@ -355,45 +367,55 @@ label.row{cursor:pointer}
     $("controlSub").textContent = remote.on ? online.length + " of " + remote.i.length + " connected" : "Off";
     $("controlSwitch").textContent = remote.on ? "Turn off" : "Turn on";
     $("controlSwitch").className = remote.on ? "" : "go";
-    $("controlSwitch").disabled = false;
+    $("controlSwitch").disabled = sending.has("control");
+    $("controlSwitch").hidden = false;
+    $("controlWhy").textContent = remote.w || "";
+    $("controlWhy").hidden = !remote.w;
 
     chosen.forEach(function (id) { if (!online.some(function (a) { return a[0] === id; })) chosen.delete(id); });
 
-    clients.textContent = "";
-    if (remote.i.length === 0) clients.appendChild(make("div", "none", "No accounts yet. Add them to Account Control on the PC."));
-    remote.i.forEach(function (a) {
-      var row = make(remote.x ? "label" : "div", "row" + (a[2] ? " in" : "")), text = make("div", "grow");
-      if (remote.x) {
-        var box = make("input");
-        box.type = "checkbox";
-        box.disabled = !a[2];
-        box.checked = chosen.has(a[0]);
-        box.addEventListener("change", function () { if (box.checked) chosen.add(a[0]); else chosen.delete(a[0]); drawRun(); });
-        row.appendChild(box);
-      }
-      text.appendChild(make("div", "name", a[1]));
-      text.appendChild(make("div", "sub", (a[2] ? "Connected" : "Not connected") + (a[3] ? "  ·  " + a[3] : "")));
-      row.appendChild(text);
-      clients.appendChild(row);
+    if (changed("clients", [remote.on, remote.x, remote.i.map(function (a) { return a.slice(0, 3); })])) {
+      clients.textContent = "";
+      if (remote.i.length === 0) clients.appendChild(make("div", "none", remote.on ? "No accounts yet. Add them to Account Control on the PC." : "Its accounts are shown once it is on."));
+      remote.i.forEach(function (a) {
+        var row = make(remote.x ? "label" : "div", "row" + (a[2] ? " in" : "")), text = make("div", "grow");
+        if (remote.x) {
+          var box = make("input");
+          box.type = "checkbox";
+          box.disabled = !a[2];
+          box.addEventListener("change", function () { if (box.checked) chosen.add(a[0]); else chosen.delete(a[0]); drawRun(); });
+          row.appendChild(box);
+        }
+        text.appendChild(make("div", "name", a[1]));
+        text.appendChild(make("div", "sub"));
+        row.appendChild(text);
+        clients.appendChild(row);
+      });
+    }
+    remote.i.forEach(function (a, index) {
+      var row = clients.children[index], sub = row.lastChild.lastChild, text = (a[2] ? "Connected" : "Not connected") + (a[3] ? "  ·  " + a[3] : "");
+      if (remote.x) row.firstChild.checked = chosen.has(a[0]);
+      if (sub.textContent !== text) sub.textContent = text;
     });
 
     $("scriptParts").hidden = !remote.x;
     $("scriptHint").hidden = remote.x;
 
-    if (remote.x) {
+    if (remote.x && changed("scripts", remote.s.map(function (s) { return s.concat(sending.has(s[0])); }))) {
       scripts.textContent = "";
       if (remote.s.length === 0) scripts.appendChild(make("div", "none", "No saved scripts. Write one in Account Control's Scripts tab on the PC."));
       remote.s.forEach(function (s) {
         var row = make("div", "row" + (s[2] ? " in" : "")), text = make("div", "grow"), go = make("button", s[2] ? "" : "go", s[2] ? "Stop" : "Start");
         text.appendChild(make("div", "name", s[1]));
         if (s[2]) text.appendChild(make("div", "sub", "Running"));
-        go.addEventListener("click", function () { remoteCommand("/api/script", { s: s[0], on: !s[2] }, go); });
+        go.disabled = sending.has(s[0]);
+        go.addEventListener("click", function () { remoteCommand("/api/script", { s: s[0], on: !s[2] }, go, s[0]); });
         row.appendChild(text);
         row.appendChild(go);
         scripts.appendChild(row);
       });
-      $("output").textContent = remote.o.length ? remote.o.join("\n") : "Nothing yet.";
     }
+    if (remote.x && changed("output", remote.o)) $("output").textContent = remote.o.length ? remote.o.join("\n") : "Nothing yet.";
 
     drawRun();
   }
@@ -402,17 +424,20 @@ label.row{cursor:pointer}
     var online = remote.i.filter(function (a) { return a[2]; });
     $("everyone").hidden = !remote.x || online.length < 2;
     $("everyone").textContent = chosen.size === online.length ? "Choose none" : "Choose all";
-    $("runCode").textContent = chosen.size === 0 ? "Choose accounts above" : "Run on " + chosen.size + (chosen.size === 1 ? " account" : " accounts");
-    $("runCode").disabled = chosen.size === 0 || $("code").value.trim() === "";
+    $("runCode").textContent = sending.has("run") ? "Sending…" : chosen.size === 0 ? "Choose accounts above" : "Run on " + chosen.size + (chosen.size === 1 ? " account" : " accounts");
+    $("runCode").disabled = sending.has("run") || chosen.size === 0 || $("code").value.trim() === "";
   }
 
-  function remoteCommand(path, body, button) {
+  // What is on its way is remembered by name: the lists, with their buttons, are drawn again meanwhile, and a second tap must not run a script twice
+  function remoteCommand(path, body, button, name) {
+    if (sending.has(name)) return;
+    sending.add(name);
     button.disabled = true;
-    return send(path, body).then(function (ok) {
-      button.disabled = false;
-      if (remote) drawRun();
+    drawRun();
+    send(path, body).then(function () {
+      sending.delete(name);
+      drawRemote();
       if (!ended) { clearTimeout(remoteTimer); remoteTurn++; remoteTimer = setTimeout(look, 300); } // the PC needs a moment to do it
-      return ok;
     });
   }
 
@@ -428,7 +453,8 @@ label.row{cursor:pointer}
 
   $("tabGames").addEventListener("click", function () { show("games"); });
   $("tabControl").addEventListener("click", function () { show("control"); });
-  $("controlSwitch").addEventListener("click", function () { if (remote) remoteCommand("/api/control", { on: !remote.on }, $("controlSwitch")); });
+  $("controlSwitch").addEventListener("click", function () { if (remote) remoteCommand("/api/control", { on: !remote.on }, $("controlSwitch"), "control"); });
+  try { $("code").value = sessionStorage.getItem("typed") || ""; sessionStorage.removeItem("typed"); } catch (e) { } // from before the page loaded itself again
   $("code").addEventListener("input", function () { if (remote) drawRun(); });
   $("everyone").addEventListener("click", function () {
     var online = remote.i.filter(function (a) { return a[2]; }), all = chosen.size === online.length;
@@ -438,7 +464,8 @@ label.row{cursor:pointer}
   });
   $("runCode").addEventListener("click", function () {
     if (chosen.size > 140) { say("Choose 140 accounts or fewer at a time.", true); return; }
-    remoteCommand("/api/run", { a: Array.from(chosen), x: $("code").value }, $("runCode"));
+    if ($("code").value.length > 20000) { say("That is too long. A phone can send 20,000 characters.", true); return; }
+    remoteCommand("/api/run", { a: Array.from(chosen), x: $("code").value }, $("runCode"), "run");
   });
 
   twice($("closeAll"), "Close all Roblox", function (b) { command("/api/close", { all: true }, b); });

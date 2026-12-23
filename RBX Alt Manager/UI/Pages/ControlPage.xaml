@@ -239,7 +239,10 @@
                         <Border Style="{StaticResource Divider}" Margin="0,16,0,12" />
 
                         <TextBlock Text="Script controls" Style="{StaticResource SectionTitle}" />
-                        <StackPanel x:Name="ElementsHost" />
+                        <!-- A script's margins can be below 0: whatever it makes stays in here, off the page's own buttons -->
+                        <Border ClipToBounds="True" Margin="-8,-4" Padding="8,4">
+                            <StackPanel x:Name="ElementsHost" />
+                        </Border>
                         <TextBlock x:Name="ElementsHint" Style="{StaticResource Hint}" Text="Buttons, text boxes and labels that your scripts create show up here." />
                     </StackPanel>
                 </ScrollViewer>
@@ -641,7 +644,7 @@
                                       ScrollViewer.HorizontalScrollBarVisibility="Auto">
                                 <ListView.View>
                                     <GridView AllowsColumnReorder="False">
-                                        <GridViewColumn Header="Account" Width="130">
+                                        <GridViewColumn Header="Account" Width="124">
                                             <GridViewColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <StackPanel Orientation="Horizontal">

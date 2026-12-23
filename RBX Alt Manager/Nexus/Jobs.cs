@@ -168,9 +168,10 @@ namespace RBX_Alt_Manager.Nexus
 
                 LastJob++;
                 Keep(New);
+                bool Kept = WriteDown(New, true);
                 Offer(New, false);
 
-                Reply(true, null, new Dictionary<string, object> { ["Job"] = IdText(New.Id) });
+                Reply(true, Kept ? null : NotKept, new Dictionary<string, object> { ["Job"] = IdText(New.Id) });
                 JobFile.Changed();
             }
 
@@ -205,9 +206,11 @@ namespace RBX_Alt_Manager.Nexus
         }
 
         // Call inside JobLock. The job is over, whichever way.
-        private static void Forget(Job Old)
+        private static bool Forget(Job Old)
         {
-            if (!Jobs.Remove(Old.Id)) return;
+            if (!Jobs.Remove(Old.Id)) return true;
+
+            bool Kept = JobFile.Changes.Add(JsonConvert.SerializeObject(new JobChange { Id = Old.Id, Gone = true }));
 
             JobBytes -= Old.Size();
 
@@ -219,6 +222,8 @@ namespace RBX_Alt_Manager.Nexus
             RemoveTaken(Old);
 
             DropIfEmpty(Old.Queue);
+
+            return Kept;
         }
 
         // Call inside JobLock. To whoever has waited longest, or into the list.
@@ -237,6 +242,8 @@ namespace RBX_Alt_Manager.Nexus
             }
 
             Free.Place = First ? Queue.Waiting.AddFirst(Free) : Queue.Waiting.AddLast(Free);
+
+            if (First) WriteDown(Free, false, true); // a new one is written down already, and stands at the end
         }
 
         // Call inside JobLock.
@@ -252,6 +259,7 @@ namespace RBX_Alt_Manager.Nexus
             Free.Tries--;
 
             AddTaken(Free);
+            WriteDown(Free, false);
 
             Dictionary<string, object> About = DescribeJob(Free);
 
@@ -329,14 +337,16 @@ namespace RBX_Alt_Manager.Nexus
 
                 if (Mine == null) return;
 
+                bool Kept = true;
+
                 if (Done)
                 {
-                    Forget(Mine);
+                    Kept = Forget(Mine);
                     TellAdder(Mine, true, Result, null);
                 }
-                else GiveBack(Mine, Reason, true);
+                else GiveBack(Mine, Reason, true); // when that is not written, a crash gives it back as well
 
-                Reply(true, null, null);
+                Reply(true, Kept ? null : NotKept, null);
                 JobFile.Changed();
             }
 
@@ -595,16 +605,81 @@ namespace RBX_Alt_Manager.Nexus
 
         #region The file
 
+        // What became of a job, for the changes beside the file (see ChangeLog): a new one whole, otherwise only what changes
+        private sealed class JobChange
+        {
+            public long Id;
+            public Job New;
+            public string TakenBy;
+            public int Tries, Turn;
+            public double Seconds;
+            public bool First, Gone; // First: back in front of its list
+        }
+
+        // Call inside JobLock, before anyone is told of it: what an account was told has to be so after a crash as well.
+        private static bool WriteDown(Job Which, bool New, bool First = false) =>
+            JobFile.Changes.Add(JsonConvert.SerializeObject(New ? new JobChange { Id = Which.Id, New = Which }
+                : new JobChange { Id = Which.Id, TakenBy = Which.TakenBy, Tries = Which.Tries, Turn = Which.Turn, Seconds = Which.Seconds, First = First }, ShortJson));
+
+        private static readonly JsonSerializerSettings ShortJson = new JsonSerializerSettings { DefaultValueHandling = DefaultValueHandling.Ignore };
+
+        // The jobs of the file with every later change made to them, those that wait in the order they are handed out.
+        private static List<Job> SavedJobs()
+        {
+            LinkedList<Job> Order = new LinkedList<Job>();
+            Dictionary<long, LinkedListNode<Job>> ById = new Dictionary<long, LinkedListNode<Job>>();
+
+            foreach (Job Each in JobFile.Read<List<Job>>() ?? new List<Job>())
+                if (Each != null) ById.TryAdd(Each.Id, Order.AddLast(Each));
+
+            int Found = 0;
+
+            foreach (string Line in JobFile.Changes.Read())
+            {
+                JobChange Change = null;
+
+                try { Change = JsonConvert.DeserializeObject<JobChange>(Line); } catch (JsonException) { } // cut off: the PC went off while it was written
+
+                if (Change == null) continue;
+
+                Found++;
+                ById.Remove(Change.Id, out LinkedListNode<Job> At);
+
+                if (At != null) Order.Remove(At);
+                if (Change.Gone || (Change.New == null && At == null)) continue; // over: the file is from after that, or the last change says so
+
+                Job Now = Change.New ?? At.Value;
+
+                if (Change.New == null) (Now.TakenBy, Now.Tries, Now.Turn, Now.Seconds) = (Change.TakenBy, Change.Tries, Change.Turn, Change.Seconds);
+
+                ById[Now.Id] = Change.First ? Order.AddFirst(Now) : Order.AddLast(Now);
+            }
+
+            if (Found > 0)
+            {
+                Program.Logger.Info($"Account Control: {Found} change(s) of the jobs were not in their file yet and were made again");
+                JobFile.Changed();
+            }
+
+            return Order.ToList();
+        }
+
         private static readonly LateFile JobFile = new LateFile(Path.Combine(Program.DataFolder, "AccountControlJobs.json"), "the Account Control jobs", Target =>
         {
             List<Job> Now;
+            long UpTo;
 
             // In the order they are handed out. The copies are of the few fields only; the data's text is shared.
             lock (JobLock)
+            {
+                UpTo = JobFile.Changes.Cut();
                 Now = TakenJobs.OrderBy(Each => Each.Id).Concat(JobQueues.Values.SelectMany(Each => Each.Waiting))
                     .Select(Each => new Job { Id = Each.Id, Queue = Each.Queue, Data = Each.Data, Once = Each.Once, AddedBy = Each.AddedBy, Tries = Each.Tries, Turn = Each.Turn, TakenBy = Each.TakenBy, Seconds = Each.Seconds }).ToList();
+            }
 
             Newtonsoft.Json.JsonSerializer.CreateDefault().Serialize(Target, Now);
+
+            return () => { lock (JobLock) JobFile.Changes.Drop(UpTo); };
         }, () => JobBytes);
 
         private static void LoadJobs()
@@ -615,7 +690,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 JobsLoaded = true;
 
-                foreach (Job Each in JobFile.Read<List<Job>>() ?? new List<Job>())
+                foreach (Job Each in SavedJobs())
                 {
                     if (Each == null || Each.Id <= 0 || NameProblem(Each.Queue, "") != null || (Each.Data != null && NexusJson.Problem(Each.Data) != null) || Jobs.ContainsKey(Each.Id)) continue;
                     if (!(Each.Seconds >= 0 && Each.Seconds <= MaxJobSeconds)) continue; // a time that cannot be added to a date would keep Account Control from starting
@@ -633,22 +708,28 @@ namespace RBX_Alt_Manager.Nexus
         #endregion
     }
 
-    /// <summary>A file that is written a moment after what is in it changed, off the thread that changed it, and never half.</summary>
+    /// <summary>A file that is written a moment after what is in it changed, off the thread that changed it, and never half. What changes until then is in <see cref="Changes"/>.</summary>
     internal sealed class LateFile
     {
-        private const int DelayMs = 1000, MaxDelayMs = 20000;
+        private const int DelayMs = 1000, MaxDelayMs = 20000, TryAgainMs = 10000;
         private const long BytesPerSecond = 512 * 1024; // a large file written every second would wear the disk out
 
         private readonly string FilePath, What;
-        private readonly Action<TextWriter> Write;
+        private readonly Func<TextWriter, Action> Write;
         private readonly object Writing = new object(); // Write may take other locks inside it; Changed never waits for it
         private readonly Func<long> Size;
         private int Unsaved;
+        private bool NotRead; // the file is still the one that could not be read
         private long Planned = long.MaxValue; // when the next save is, on TickCount64
 
+        /// <summary>For whoever changes something to write that down at once, under the lock that Write takes too.</summary>
+        public readonly ChangeLog Changes;
+
+        /// <param name="Write">Writes everything there is, and returns what to do once that is on the disk.</param>
         /// <param name="Size">About how many bytes there are to write now. Asked in Changed, on the thread that calls it.</param>
-        public LateFile(string FilePath, string What, Action<TextWriter> Write, Func<long> Size = null)
+        public LateFile(string FilePath, string What, Func<TextWriter, Action> Write, Func<long> Size = null)
         {
+            Changes = new ChangeLog(FilePath, What);
             this.Size = Size;
             this.FilePath = FilePath;
             this.What = What;
@@ -681,17 +762,12 @@ namespace RBX_Alt_Manager.Nexus
 
                 try
                 {
-                    string Fresh = FilePath + ".new";
+                    Action Written = null;
 
-                    using (FileStream Disk = new FileStream(Fresh, FileMode.Create, FileAccess.Write, FileShare.None))
-                    using (StreamWriter Target = new StreamWriter(Disk, new UTF8Encoding(false)))
-                    {
-                        Write(Target);
-                        Target.Flush();
-                        Disk.Flush(true); // really on the disk before it takes the old one's place, or the PC going off could leave an empty file
-                    }
+                    if (NotRead) { WholeFile.SetAside(FilePath); NotRead = false; }
 
-                    File.Move(Fresh, FilePath, true);
+                    WholeFile.Write(FilePath, Target => Written = Write(Target));
+                    Written();
                     SaveProblems.Saved(What);
                 }
                 catch (Exception x)
@@ -700,13 +776,23 @@ namespace RBX_Alt_Manager.Nexus
 
                     Program.Logger.Error($"Account Control: could not save {What}: {x.Message}");
                     SaveProblems.Failed(What, x.Message, Save);
+
+                    Task.Delay(TryAgainMs).ContinueWith(_ => { if (System.Threading.Volatile.Read(ref Unsaved) == 1) Save(); }, TaskScheduler.Default); // a virus scanner or a backup may only have had it open for a moment
                 }
             }
         }
 
         public T Read<T>() where T : class
         {
-            try { return File.Exists(FilePath) ? JsonConvert.DeserializeObject<T>(File.ReadAllText(FilePath)) : null; }
+            try { return WholeFile.Read(FilePath) is string Text ? JsonConvert.DeserializeObject<T>(Text) : null; }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+            {
+                Program.Logger.Error($"Account Control: could not read {What}, so the file is put aside as \"{Path.GetFileName(FilePath)}.unread\" and not written over: {x.Message}");
+
+                NotRead = true;
+
+                return null;
+            }
             catch (Exception x)
             {
                 Program.Logger.Error($"Account Control: could not read {What}: {x.Message}");

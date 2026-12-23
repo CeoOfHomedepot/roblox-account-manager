@@ -53,7 +53,7 @@ namespace RBX_Alt_Manager.Nexus
             }
 
             // The same again (a script that saves every second while nothing happens): nothing to write to the disk
-            if (Command == "State.Save" && NexusServer.States.Get(Key)?.Json == Json) { Reply(true, null, null); return true; }
+            if (Command == "State.Save" && NexusServer.States.Get(Key) is NexusStore.Entry Before && Before.Json == Json && Before.Kept) { Reply(true, null, null); return true; }
 
             if (Command == "State.Save")
             {
@@ -63,7 +63,13 @@ namespace RBX_Alt_Manager.Nexus
                 else if (Others.Sum(Each => Each.Value.Json.Length) + Json.Length > NexusServer.MaxStateLengthEach) Wrong = $"An account can save at most {NexusServer.MaxStateLengthEach / 1024} KB in all. Clear something first."; // or a few accounts could fill it for everyone
             }
 
-            Wrong ??= NexusServer.States.Set(Key, Command == "State.Save" ? Json : null, null, null, out _, out _);
+            bool Kept = true;
+
+            Wrong ??= NexusServer.States.Set(Key, Command == "State.Save" ? Json : null, null, null, out _, out _, out Kept);
+
+            // It is in memory, and tried again by itself: but "saved" is only said of what a crash would not take
+            if (Wrong == null && !Kept) Wrong = NexusServer.NotKept;
+
             Reply(Wrong == null, Wrong, null);
 
             return true;
