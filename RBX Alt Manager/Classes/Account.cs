@@ -656,18 +656,17 @@ namespace RBX_Alt_Manager
             if (!CheckPin()) throw new Exception("Pin is Locked!");
             if (!AccountManager.GetUserID(Username, out long BlockeeID, out _)) throw new Exception($"Failed to obtain UserId of {Username}!");
 
-            RestResponse BlockedResponse = GetBlockedList();
+            RestResponse BlockedResponse = GetBlockedList(out List<string> Blocked);
 
-            if (!BlockedResponse.IsSuccessful) throw new Exception("Failed to obtain blocked users list!");
+            if (!BlockedResponse.IsSuccessful) throw new Exception(RobloxRefusal(BlockedResponse, $"Roblox did not give the list of blocked users ({(int)BlockedResponse.StatusCode} {BlockedResponse.StatusDescription})."));
 
-            string BlockedUsers = BlockedResponse.Content;
+            Unblocked = Blocked.Contains($"{BlockeeID}");
 
-            if (!Regex.IsMatch(BlockedUsers, $"\\b{BlockeeID}\\b"))
-                return BlockUserId($"{BlockeeID}").IsSuccessful;
+            RestResponse Changed = BlockUserId($"{BlockeeID}", Unblock: Unblocked);
 
-            Unblocked = true;
+            if (!Changed.IsSuccessful) throw new Exception(RobloxRefusal(Changed, $"Roblox refused it ({(int)Changed.StatusCode} {Changed.StatusDescription})."));
 
-            return BlockUserId($"{BlockeeID}", Unblock: true).IsSuccessful;
+            return true;
         }
 
         public RestResponse BlockUserId(string UserID, bool SkipPinCheck = false, HttpListenerContext Context = null, bool Unblock = false)
@@ -696,13 +695,13 @@ namespace RBX_Alt_Manager
         {
             if (!CheckPin(true)) { Response = "Pin is Locked"; return false; }
 
-            RestResponse response = GetBlockedList();
+            RestResponse response = GetBlockedList(out List<string> Everyone);
 
             if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK)
             {
                 Task.Run(async () =>
                 {
-                    foreach (string Blocked in BlockedIds(response.Content))
+                    foreach (string Blocked in Everyone)
                     {
                         if (!UnblockUserId(Blocked, true).IsSuccessful)
                         {
@@ -726,15 +725,39 @@ namespace RBX_Alt_Manager
             return false;
         }
 
-        public RestResponse GetBlockedList(HttpListenerContext Context = null)
+        /// <summary>
+        /// Everyone this account has blocked. Roblox gives them in pages and refuses a request that does not say which one.
+        /// Gives Roblox's last answer; when a page fails that is the failure, and the list is not complete.
+        /// </summary>
+        public RestResponse GetBlockedList(out List<string> Ids, HttpListenerContext Context = null)
         {
             if (Context != null) Context.Response.StatusCode = 401;
 
             if (!CheckPin(true)) throw new Exception("Pin is Locked");
 
-            RestRequest request = MakeTrackedRequest("user-blocking-api/v1/users/get-blocked-users", Method.Get);
+            Ids = new List<string>();
 
-            RestResponse response = AccountManager.ApisClient.Execute(request);
+            HashSet<string> Seen = new HashSet<string>();
+            string Cursor = string.Empty;
+            RestResponse response;
+
+            do
+            {
+                response = AccountManager.ApisClient.Execute(MakeTrackedRequest("user-blocking-api/v1/users/get-blocked-users").AddQueryParameter("cursor", Cursor).AddQueryParameter("count", "50"));
+
+                if (!response.IsSuccessful)
+                {
+                    Program.Logger.Warn($"{Username}'s blocked users could not be read: {(int)response.StatusCode} {response.Content}");
+                    break;
+                }
+
+                foreach (string Id in BlockedIds(response.Content))
+                    if (!Ids.Contains(Id)) Ids.Add(Id);
+
+                Seen.Add(Cursor);
+                Cursor = Utilities.TryParseJson(response.Content ?? string.Empty, out JToken Page) && Page is JObject { } Top && Top["data"] is JObject Data ? Data["cursor"]?.ToString() ?? string.Empty : string.Empty;
+            }
+            while (!Seen.Contains(Cursor)); // the first page's is empty, so an empty one ends it, and so does one that comes again
 
             if (Context != null) Context.Response.StatusCode = (int)response.StatusCode;
 
@@ -743,7 +766,7 @@ namespace RBX_Alt_Manager
 
         /// <summary>
         /// The user ids in a blocked-users answer. Roblox's new list isn't documented, so each shape it has used is read:
-        /// a list of ids ("blockedUserIds"), or of users ("blockedUsers" / "data", each with "userId" or "id").
+        /// a list of ids ("blockedUserIds"), or of users ("blockedUsers" / "data", each with "blockedUserId", "userId" or "id").
         /// </summary>
         internal static List<string> BlockedIds(string Content)
         {
@@ -758,7 +781,7 @@ namespace RBX_Alt_Manager
 
                 foreach (JToken Item in Items)
                 {
-                    JToken Id = Item is JObject User ? User["userId"] ?? User["id"] : Item;
+                    JToken Id = Item is JObject User ? User["blockedUserId"] ?? User["userId"] ?? User["id"] : Item;
 
                     // a number, or a number written as text; anything else is not an id
                     if (Id != null && (Id.Type == JTokenType.Integer || Id.Type == JTokenType.String) && long.TryParse(Id.ToString(), out long Parsed) && Parsed > 0)

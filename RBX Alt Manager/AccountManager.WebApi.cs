@@ -185,11 +185,11 @@ namespace RBX_Alt_Manager
                 catch (Exception x) { return Reply(x.Message, false, 500); }
             if (Method == "GetBlockedList") try
                 {
-                    var Res = account.GetBlockedList(Context);
+                    var Res = account.GetBlockedList(out List<string> Blocked, Context);
 
                     // Roblox's new block list has another shape: scripts keep getting the old { "blockedUsers": [{ "userId" }] }
                     if (Res.IsSuccessful)
-                        return Reply(JsonConvert.SerializeObject(new { blockedUsers = RBX_Alt_Manager.Account.BlockedIds(Res.Content).Select(Id => new { userId = long.Parse(Id) }) }), true, (int)Res.StatusCode);
+                        return Reply(JsonConvert.SerializeObject(new { blockedUsers = Blocked.Select(Id => new { userId = long.Parse(Id) }) }), true, (int)Res.StatusCode);
 
                     return Reply(Res.Content, Res.IsSuccessful, (int)Res.StatusCode);
                 }

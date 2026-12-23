@@ -289,7 +289,10 @@ internal static class Runner
         string Join = null, Seen = null;
         bool Applies = true, Readable = true, OnlineApplies = true, DropReads = false;
         int PostStatus = 200, PinStatus = 404;
-        bool WantsTracker = true;
+        bool WantsTracker = true, LaterPagesFail = false, CursorRepeats = false;
+        int BlockStatus = 200;
+        List<long> BlockedNow = new List<long>();
+        List<string> Pages = new List<string>();
         List<string> Trackers = new List<string>();
         string Need = "SelfUpdateSetting", OnlineNeed = "SelfUpdateSetting", Refusal = "{\"errors\":[{\"message\":\"Nope\"}]}";
         List<string> Posts = new List<string>();
@@ -306,8 +309,24 @@ internal static class Runner
                 lock (Trackers) Trackers.Add(Tracker);
                 if (Tracker == "" || !WantsTracker) return Reply(400, "\"Request Context BrowserTrackerID is missing or invalid. (Parameter 'BrowserTrackerID')\"");
             }
-            if (Path.EndsWith("/block-user") || Path.EndsWith("/unblock-user")) return Reply(200, "{}");
-            if (Path.EndsWith("/get-blocked-users")) return Reply(200, "{\"data\":{\"blockedUserIds\":[]}}");
+            if (Path.EndsWith("/block-user") || Path.EndsWith("/unblock-user"))
+            {
+                long Who = long.Parse(Path.Split('/')[^2]);
+                if (BlockStatus != 200) return Reply(BlockStatus, "16");
+                lock (BlockedNow) { if (Path.EndsWith("/unblock-user")) BlockedNow.Remove(Who); else BlockedNow.Add(Who); }
+                return Reply(200, "{}");
+            }
+            if (Path.EndsWith("/get-blocked-users"))
+            {
+                // In pages of "count", as Roblox does; without the two it refuses
+                var Asked = System.Web.HttpUtility.ParseQueryString(Request.RequestUri.Query);
+                if (Asked["count"] == null || Asked["cursor"] == null) return Reply(400, "\"count and cursor are required\"");
+                lock (Pages) Pages.Add(Asked["cursor"]);
+                int From = Asked["cursor"] == "" ? 0 : int.Parse(Asked["cursor"]), Size = int.Parse(Asked["count"]);
+                if (From > 0 && LaterPagesFail) return Reply(500, "{\"errors\":[{\"message\":\"Later\"}]}");
+                lock (BlockedNow) return Reply(200, $"{{\"data\":{{\"cursor\":\"{(CursorRepeats ? "0" : From + Size < BlockedNow.Count ? $"{From + Size}" : "")}\",\"blockedUsers\":[{string.Join(",", BlockedNow.Skip(From).Take(Size).Select(Id => $"{{\"blockedUserId\":{Id},\"blockManagerType\":\"Blocker\"}}"))}]}},\"error\":\"\"}}");
+            }
+            if (Path == "/v1/usernames/users") return Reply(200, "{\"data\":[{\"id\":7000000,\"name\":\"Someone\"}]}");
             if (Path == "/user-settings-api/v1/user-settings/settings-and-options")
                 return Readable ? Reply(200, $"{{\"whoCanJoinMeInExperiences\":{{\"currentValue\":\"{Join}\",\"options\":[{{\"option\":{{\"optionValue\":\"Friends\"}}}},{{\"option\":{{\"optionValue\":\"All\"}},\"requirement\":\"{Need}\"}}]}},\"whoCanSeeMyOnlineStatus\":{{\"currentValue\":\"{Seen}\",\"options\":[{{\"option\":{{\"optionValue\":\"AllUsers\"}},\"requirement\":\"{OnlineNeed}\"}}]}}}}") : Reply(503, "{}");
             if (Path == "/user-settings-api/v1/user-settings" && Request.Method == HttpMethod.Post)
@@ -391,6 +410,30 @@ internal static class Runner
         WantsTracker = false;
         Case("13s an answer that is only a sentence is shown", "Friends", "AllUsers", 0, -1, "Roblox said: Request Context BrowserTrackerID is missing");
         WantsTracker = true;
+
+        // Block / unblock
+        string Toggle()
+        {
+            bool Un = false;
+            try { return $"{A.TogglePlayerBlocked("Someone", ref Un)}, unblocked={Un}"; } catch (Exception x) { return x.Message.Replace("\n", " "); }
+        }
+        string Did = Toggle();
+        Check("13t blocks someone who isn't blocked", Did == "True, unblocked=False" && BlockedNow.SequenceEqual(new[] { 7000000L }), Did);
+        Did = Toggle();
+        Check("13t and unblocks them the second time", Did == "True, unblocked=True" && BlockedNow.Count == 0, Did);
+        BlockedNow.AddRange(Enumerable.Range(1, 120).Select(Each => (long)Each)); BlockedNow.Add(7000000);
+        Pages.Clear(); Did = Toggle();
+        Check("13u someone on the third page is found", Did == "True, unblocked=True" && !BlockedNow.Contains(7000000) && string.Join(",", Pages) == ",50,100", $"{Did}; pages asked: {string.Join(",", Pages)}");
+        LaterPagesFail = true; BlockedNow.Add(7000000); Did = Toggle();
+        Check("13u a page that fails: nothing is changed, and Roblox's reason is shown", Did.Contains("did not give the list") && Did.Contains("Roblox said: Later") && BlockedNow.Contains(7000000), Did);
+        LaterPagesFail = false; CursorRepeats = true;
+        RestResponse Listed = A.GetBlockedList(out List<string> Found);
+        Check("13u a cursor that repeats ends it", Listed.IsSuccessful && Found.Count == 50, $"{Found.Count} found");
+        CursorRepeats = false; A.GetBlockedList(out Found);
+        Check("13u everyone is listed once", Found.Count == 121 && Found.Distinct().Count() == 121, $"{Found.Count} found");
+        BlockedNow.Clear(); BlockStatus = 400; Did = Toggle();
+        Check("13v a refused block says so", Did.Contains("Roblox refused it (400"), Did);
+        BlockStatus = 200;
         Check("13i odd answers are not read as a setting", JoinPrivacy.Parse("") == null && JoinPrivacy.Parse("[]") == null && JoinPrivacy.Parse("{}") == null && JoinPrivacy.Parse("{\"whoCanJoinMeInExperiences\":{\"currentValue\":null,\"options\":null}}")?.Join == -1, "null, null, null, -1");
     }
 
