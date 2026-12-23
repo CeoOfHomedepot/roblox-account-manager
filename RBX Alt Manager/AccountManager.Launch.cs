@@ -73,12 +73,25 @@ namespace RBX_Alt_Manager
             return VIPServer ? JobText.Substring(4) : JobText;
         }
 
-        /// <summary>Launches for a schedule and ends when every account has been started. Unlike the user's own launches it does not end a panic stop, and shows no message when it fails.</summary>
-        internal Task LaunchScheduled(List<Account> Accounts, long PlaceId, string JobText, string Destination)
+        /// <summary>Launches for a schedule and ends when every account has been started. Unlike the user's own launches it does not end a panic stop, and asks and shows nothing. Returns the accounts it started, or null when another launch is running: it never ends one.</summary>
+        internal async Task<List<Account>> LaunchScheduled(List<Account> Accounts, long PlaceId, string JobText, string Destination, DateTime Asked)
         {
             string JobId = ReadJobText(JobText, out bool VIPServer);
 
-            return RunLaunch(Accounts, PlaceId, JobId, false, VIPServer, false, Destination, DateTime.UtcNow, true);
+            List<Account> Started = new List<Account>();
+
+            return await RunLaunch(Accounts, PlaceId, JobId, false, VIPServer, false, Destination, Asked, Started) ? Started : null;
+        }
+
+        /// <summary>Waits out the launch delay after the last Roblox that was started, by anything.</summary>
+        internal static async Task WaitForLaunchDelay()
+        {
+            int Delay = Math.Max(0, Math.Min(60, General.Get("AccountJoinDelay", 8)));
+            TimeSpan Wait;
+
+            lock (JoinGapLock) Wait = LastRobloxStart == DateTime.MinValue ? TimeSpan.Zero : LastRobloxStart.AddSeconds(Delay) - DateTime.UtcNow;
+
+            if (Wait > TimeSpan.Zero && Wait.TotalSeconds <= 60) await Task.Delay(Wait);
         }
 
         /// <summary>Sends accounts after a user, into whatever game that user is in.</summary>
@@ -314,13 +327,18 @@ namespace RBX_Alt_Manager
             return MaskedName(Named.Username, Named.Alias);
         }
 
-        private async Task RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked, bool Quiet = false)
+        // Scheduled: only for a scheduled launch, which adds the accounts it started to it. Returns false when that gave way to a running launch.
+        private async Task<bool> RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked, List<Account> Scheduled = null)
         {
+            bool Quiet = Scheduled != null;
             CancellationTokenSource Token = new CancellationTokenSource(), Previous;
 
             lock (LaunchLock)
             {
                 Previous = LauncherToken;
+
+                if (Quiet && Previous != null && !Previous.IsCancellationRequested) return false; // cancelled as soon as a launch is over
+
                 LauncherToken = Token;
             }
 
@@ -330,7 +348,7 @@ namespace RBX_Alt_Manager
             if (WhyStopped(Asked) != null) Token.Cancel(); // closed or panicked after the click, before there was a token to cancel
 
             int Count = Accounts.Count, Started = 0;
-            int Delay = General.Exists("AccountJoinDelay") ? Math.Max(0, General.Get<int>("AccountJoinDelay")) : 8;
+            int Delay = Math.Max(0, General.Get("AccountJoinDelay", 8));
             bool AsyncJoin = General.Get<bool>("AsyncJoin");
 
             // Batches: start BatchSize accounts, then let them load for BatchPause before the next ones start.
@@ -390,7 +408,11 @@ namespace RBX_Alt_Manager
                     LaunchNext = false;
                     Interlocked.Increment(ref LaunchTurn);
 
-                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true) ?? string.Empty; }
+                    DateTime StartedBefore = account.LaunchedByScheduleAt;
+
+                    if (Quiet) account.LaunchedByScheduleAt = DateTime.UtcNow; // from here on: another schedule's closing may fall due while Roblox starts
+
+                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true, Quiet: Quiet) ?? string.Empty; }
                     catch (Exception x)
                     {
                         Program.Logger.Error($"Failed to launch {account.Username}: {x}");
@@ -400,7 +422,9 @@ namespace RBX_Alt_Manager
 
                     bool Succeeded = Result.Contains("Success");
 
-                    if (Succeeded) { Started++; StartedInBatch++; }
+                    if (Quiet && !Succeeded) account.LaunchedByScheduleAt = StartedBefore;
+
+                    if (Succeeded) { Started++; StartedInBatch++; Scheduled?.Add(account); }
                     else
                     {
                         string Reason = Result.StartsWith("ERROR: ", StringComparison.Ordinal) ? Result.Substring(7) : Result;
@@ -463,6 +487,8 @@ namespace RBX_Alt_Manager
             // One account failing is worth a message of its own, as it always was; several are listed on the progress card.
             if (Count == 1 && FailedInFull.Count == 1 && !Quiet)
                 MessageBox.Show(FailedInFull[0].Substring(FailedInFull[0].IndexOf('\n') + 1), "Could not start " + Who, MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+            return true;
         }
 
         /// <summary>The longest a launch waits for Roblox to finish updating before it starts the next account anyway.</summary>

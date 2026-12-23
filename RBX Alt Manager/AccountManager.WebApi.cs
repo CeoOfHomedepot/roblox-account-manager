@@ -390,6 +390,8 @@ namespace RBX_Alt_Manager
         {
             string Result;
 
+            account.LaunchedByUserAt = DateTime.UtcNow;
+
             try { Result = account.JoinServer(PlaceId, JobId, FollowUser, JoinVIP).GetAwaiter().GetResult() ?? string.Empty; }
             catch (Exception x)
             {

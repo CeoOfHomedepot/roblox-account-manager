@@ -249,7 +249,7 @@ namespace RBX_Alt_Manager.UI
 
                         if (!MessageBox.Ask("Missing accounts are added, and accounts that are signed out here are signed in again. Nothing you have is replaced.\n\nOnly restore a backup you made yourself.", Caption, $"This backup has {Count} account{(Count == 1 ? "" : "s")}", "Restore", "Cancel")) return;
 
-                        bool Files = Found.Files.Count > 0 && MessageBox.Ask("They replace the ones you have now, the next time the app starts. Settings of the local web server stay as they are.", Caption, "Also bring back the settings, themes and scripts?", "Bring them back", "Accounts only") && await Task.Run(() => Backups.RestoreFilesNextStart(Found)) > 0;
+                        bool Files = Found.Files.Count > 0 && MessageBox.Ask("They replace the ones you have now, the next time the app starts. That includes scheduled launches, your Discord alerts, and Account Control scripts that run by themselves. Settings of the local web server stay as they are.", Caption, "Also bring back the settings, themes and scripts?", "Bring them back", "Accounts only") && await Task.Run(() => Backups.RestoreFilesNextStart(Found)) > 0;
                         var (Added, SignedIn) = Backups.RestoreAccounts(Found);
 
                         MessageBox.Show($"Added {Added} account{(Added == 1 ? "" : "s")}" + (SignedIn > 0 ? $" and signed in {SignedIn} you already had" : "") + "." + (Files ? "\n\nClose the app and open it again to get your settings, themes and scripts back." : ""), Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -465,6 +465,85 @@ namespace RBX_Alt_Manager.UI
             ShowGallery();
         }
 
+        private void BuildVersions(StackPanel Rows)
+        {
+            const string Caption = "Roblox versions";
+
+            async void Fill()
+            {
+                Button Again = new Button { Content = "Check again", IsEnabled = false };
+
+                Rows.Children.Clear();
+                TextBlock State = Row(Rows, "Newest version", "Looking...", Again);
+                Again.Click += (s, e) => Fill();
+
+                try
+                {
+                    System.Threading.Tasks.Task<Version> Asking = RobloxChannel.LatestAsync();
+                    RobloxVersions.Found Found = await System.Threading.Tasks.Task.Run(RobloxVersions.Look);
+                    Version Newest = await Asking;
+                    RobloxVersions.Installed Used = Found.Versions.Find(Each => Each.Used);
+
+                    State.Text = (Newest == null ? "Roblox could not be asked." : Used?.Number == null ? $"{Newest}." : Used.Number >= Newest ? $"{Newest}. You are up to date." : $"{Newest}. Roblox installs it by itself at the next launch.")
+                        + (Found.OtherLauncher == null ? string.Empty : $" {Found.OtherLauncher} opens Roblox on this PC, so it decides which version is used.");
+
+                    foreach (RobloxVersions.Installed Each in Found.Versions)
+                    {
+                        StackPanel Buttons = new StackPanel { Orientation = Orientation.Horizontal };
+                        string Title = Each.Number == null ? Each.Name : $"Roblox {Each.Number}";
+
+                        if (!Each.Used && Found.OtherLauncher == null)
+                            Buttons.Children.Add(Action("Use", $"Use {Title}", () => MessageBox.Ask("Launches from this app and from the Roblox site will use it. If it is older than the version Roblox wants, Roblox updates again at the next launch.", Caption, $"Use {Title}?", "Use it", "Cancel"), () => RobloxVersions.Use(Each.Name)));
+
+                        if (!Each.Used)
+                            Buttons.Children.Add(Action("Delete", $"Delete {Title}", () => MessageBox.Ask($"This frees {Megabytes(Each.Size)} and can't be undone." + (Found.OtherLauncher == null ? " Launches use another version, so nothing changes for you." : string.Empty), Caption, $"Delete {Title}?", "Delete", "Cancel", MessageBoxIcon.Warning), () => RobloxVersions.Delete(Each.Name)));
+
+                        Row(Rows, Title, (Each.Used ? "Used for launches  ·  " : string.Empty) + $"{Megabytes(Each.Size)}  ·  {Each.At:d}", Buttons);
+                    }
+
+                    if (Found.Leftovers > 0)
+                        Row(Rows, "Unfinished updates", $"{Megabytes(Found.LeftoverSize)}  ·  not used by anything",
+                            Action("Delete", "Delete unfinished updates", () => MessageBox.Ask($"This frees {Megabytes(Found.LeftoverSize)} and can't be undone. Roblox does not use these files.", Caption, "Delete what unfinished updates left behind?", "Delete", "Cancel", MessageBoxIcon.Warning), RobloxVersions.DeleteLeftovers));
+                }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Could not list the Roblox versions: {x}");
+                    State.Text = $"The Roblox versions could not be listed: {x.Message}";
+                }
+
+                Again.IsEnabled = true;
+            }
+
+            Button Action(string Text, string Name, Func<bool> Ask, Action Work)
+            {
+                Button Made = new Button { Content = Text, Margin = new Thickness(8, 0, 0, 0) };
+
+                System.Windows.Automation.AutomationProperties.SetName(Made, Name);
+                Made.Click += async (s, e) =>
+                {
+                    if (!Ask()) return;
+
+                    Rows.IsEnabled = false; // one thing at a time
+
+                    try { await System.Threading.Tasks.Task.Run(Work); }
+                    catch (Exception x)
+                    {
+                        Program.Logger.Warn($"{Name} failed: {x.Message}");
+                        MessageBox.Show(x.Message, Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+
+                    Rows.IsEnabled = true;
+                    Fill();
+                };
+
+                return Made;
+            }
+
+            string Megabytes(long Size) => $"{Math.Max(1, Size / 1024 / 1024):N0} MB";
+
+            Fill();
+        }
+
         private void BuildLaunching(StackPanel Body)
         {
             StackPanel Launch = Section(Body, "Launching accounts");
@@ -496,6 +575,8 @@ namespace RBX_Alt_Manager.UI
             Toggle(Launch, "Close the account's old client first", "Launching an account that is already in a game closes its running Roblox client before the new one opens.", General, "AutoCloseLastProcess");
 
             Toggle(Launch, "Keep Roblox from running in the background", "Roblox can keep running next to the clock after its window closes, and start when Windows starts. It then takes over the next launch, so the manager can lose track of which window is which account. With this on, Roblox's own \"run in the background\" and \"start with Windows\" options are turned off whenever an account is launched, and a hidden Roblox left running is closed first when no other Roblox is open. Turning this off doesn't turn Roblox's options back on: change them in Roblox's own settings.", General, RobloxBackground.SettingKey);
+
+            BuildVersions(Section(Body, "Roblox versions", "The versions of Roblox on this PC. Roblox leaves old ones behind when it updates, about 500 MB each."));
 
             BuildWindowLayout(Section(Body, "Window layout", "Where each account's Roblox window goes when it opens."));
 
@@ -545,7 +626,7 @@ namespace RBX_Alt_Manager.UI
                         return;
                     }
 
-                    string Copy = Path.Combine(Environment.CurrentDirectory, "CustomClientAppSettings.json");
+                    string Copy = Path.Combine(Program.DataFolder, "CustomClientAppSettings.json");
 
                     if (!string.Equals(Path.GetFullPath(Picker.FileName), Copy, StringComparison.OrdinalIgnoreCase))
                         File.Copy(Picker.FileName, Copy, true);

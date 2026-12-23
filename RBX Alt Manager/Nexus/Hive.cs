@@ -414,7 +414,7 @@ namespace RBX_Alt_Manager.Nexus
         /// </summary>
         private static readonly object HiveLock = new object();
 
-        private static readonly string LocksFile = Path.Combine(Environment.CurrentDirectory, "AccountControlLocks.json");
+        private static readonly string LocksFile = Path.Combine(Program.DataFolder, "AccountControlLocks.json");
 
         private static System.Timers.Timer LockTimer;
         private static DateTime LastSweep = DateTime.MaxValue; // guarded by HiveLock
@@ -512,7 +512,7 @@ namespace RBX_Alt_Manager.Nexus
 
             try
             {
-                int Pause = AccountManager.General.Exists("AccountJoinDelay") ? Math.Max(0, Math.Min(30, AccountManager.General.Get<int>("AccountJoinDelay"))) : 8;
+                int Pause = Math.Max(0, Math.Min(30, AccountManager.General.Get("AccountJoinDelay", 8)));
                 TimeSpan Wait = LastLaunch.AddSeconds(Pause) - DateTime.Now;
 
                 if (Wait > TimeSpan.Zero && Wait.TotalSeconds <= 30) await Task.Delay(Wait);
@@ -1125,6 +1125,8 @@ namespace RBX_Alt_Manager.Nexus
         {
             DateTime Begun = DateTime.UtcNow;
             bool Counted = true;
+
+            Target.LinkedAccount.LaunchedByUserAt = Begun;
 
             while (true)
             {

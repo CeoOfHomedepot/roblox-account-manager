@@ -271,12 +271,12 @@ namespace RBX_Alt_Manager.UI
 
         private void OpenFile_Click(object sender, RoutedEventArgs e)
         {
-            string LogFile = Path.Combine(Environment.CurrentDirectory, "log.txt");
+            string LogFile = Path.Combine(Program.DataFolder, "log.txt");
 
             try
             {
                 if (File.Exists(LogFile)) Process.Start(new ProcessStartInfo(LogFile) { UseShellExecute = true });
-                else Process.Start(new ProcessStartInfo(Environment.CurrentDirectory) { UseShellExecute = true });
+                else Process.Start(new ProcessStartInfo(Program.DataFolder) { UseShellExecute = true });
             }
             catch (Exception x) { Program.Logger.Warn($"Could not open log.txt: {x.Message}"); }
         }

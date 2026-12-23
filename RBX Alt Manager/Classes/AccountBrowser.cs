@@ -156,7 +156,7 @@ namespace RBX_Alt_Manager.Classes
             try
             {
                 string ConfigPath = Path.Combine(LocalFiles.AppDataFolder, "BrowserConfig.json");
-                string NextToApp = Path.Combine(Environment.CurrentDirectory, "BrowserConfig.json");
+                string NextToApp = Path.Combine(Program.DataFolder, "BrowserConfig.json");
 
                 if (File.Exists(NextToApp) && !File.Exists(ConfigPath))
                 {
@@ -510,7 +510,7 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         private async Task<string> PickProxy()
         {
-            string ProxiesPath = Path.Combine(Environment.CurrentDirectory, "proxies.txt");
+            string ProxiesPath = Path.Combine(Program.DataFolder, "proxies.txt");
 
             if (!AccountManager.General.Get<bool>("UseProxies") || !File.Exists(ProxiesPath)) return null;
 

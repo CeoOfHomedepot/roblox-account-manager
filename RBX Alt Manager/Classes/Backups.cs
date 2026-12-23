@@ -1,4 +1,5 @@
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager.UI;
 using Sodium;
 using System;
@@ -39,10 +40,10 @@ namespace RBX_Alt_Manager.Classes
         private static readonly byte[] Entropy = Encoding.ASCII.GetBytes("Flam's Account Manager backup");
         private static int Overhead => Header.Length + SaltLength + NonceLength + TagLength;
 
-        private const string AccountsEntry = "Accounts.json", SettingsFile = "RAMSettings.ini";
+        private const string AccountsEntry = "Accounts.json", SettingsFile = "RAMSettings.ini", PerformanceFile = "PerformanceSettings.json";
         private const string PlainWebhookKey = "WebhookAddress"; // only inside a backup: the saved one opens for this Windows user alone
 
-        private static readonly string[] SingleFiles = { "RecentGames.json", "FavoriteGames.json", "LaunchPresets.json", "PerformanceSettings.json", "Widgets.json", "AccountControlData.json" };
+        private static readonly string[] SingleFiles = { "RecentGames.json", "FavoriteGames.json", "LaunchPresets.json", PerformanceFile, "Widgets.json", "AccountControlData.json" };
         private static readonly (string Folder, string[] Types)[] Folders =
         {
             ("Themes", new[] { ".json" }),
@@ -50,7 +51,7 @@ namespace RBX_Alt_Manager.Classes
             ("Scripts", new[] { ".lua" }),
         };
 
-        private static string Here(string Name) => Path.Combine(Environment.CurrentDirectory, Name);
+        private static string Here(string Name) => Path.Combine(Program.DataFolder, Name);
         private static string PendingFile => Here("Restore.pending");
 
         #region Making one
@@ -74,6 +75,8 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Saves a backup. Returns how many accounts are in it and how many other files were too large to add. Any thread but the interface's.</summary>
         public static (int Accounts, int LeftOut) Create(string Target, string Password)
         {
+            if (AccountManager.SavingIsBlocked) throw new InvalidOperationException("Your accounts could not be read when the app started, so the backup would be without them.");
+
             (byte[] Salt, byte[] Key) = NewKey(Password);
 
             try { return Write(Target, Salt, Key); }
@@ -118,10 +121,15 @@ namespace RBX_Alt_Manager.Classes
         private static (int Accounts, int LeftOut) Pack(MemoryStream Buffer)
         {
             byte[] Accounts = AccountManager.AccountsAsJson(out int Count);
-            int LeftOut = 0;
+            int LeftOut = 0, Entries = 2; // the accounts and the settings
 
             try
             {
+                List<string> Names = SingleFiles.Concat(Folders.SelectMany(Each => FilesIn(Each.Folder, ref LeftOut))).ToList();
+
+                // Sized once: growing would copy everything several times and leave the copies in memory
+                Buffer.Capacity = (int)Math.Min(MaxFile, Buffer.Length + Accounts.Length + 256 * 1024 + Math.Min(MaxExtras, Names.Sum(Each => new FileInfo(Here(Each)) is { Exists: true } Info ? Info.Length + 256 : 0)));
+
                 using ZipArchive Zip = new ZipArchive(Buffer, ZipArchiveMode.Create, true);
 
                 void Add(string Name, ReadOnlySpan<byte> Data)
@@ -135,32 +143,36 @@ namespace RBX_Alt_Manager.Classes
 
                 string Settings = null;
 
-                Ui.Invoke(() => Settings = PortableSettings()); // settings are only changed there
+                NeedsInterface = true;
 
-                if (Settings != null) Add(SettingsFile, Encoding.UTF8.GetBytes(Settings));
+                try { Ui.Invoke(() => Settings = PortableSettings()); } // settings are only changed there
+                finally { NeedsInterface = false; }
+
+                if (Settings == null) throw new InvalidOperationException("The app is closing."); // never a backup that quietly lacks them
+
+                Add(SettingsFile, Encoding.UTF8.GetBytes(Settings));
 
                 long Extras = 0;
 
-                foreach (string Name in SingleFiles.Concat(Folders.SelectMany(Each => FilesIn(Each.Folder))))
+                foreach (string Name in Names)
                 {
                     try
                     {
                         FileInfo Info = new FileInfo(Here(Name));
 
                         if (!Info.Exists) continue;
-                        if (Extras + Info.Length > MaxExtras) { LeftOut++; continue; }
+                        if (Extras + Info.Length > MaxExtras || Entries >= MaxEntries) { LeftOut++; continue; } // more could not be opened again
 
                         Extras += Info.Length;
 
-                        byte[] Data;
+                        byte[] Data = new byte[Info.Length];
+                        int Length;
 
                         using (FileStream From = new FileStream(Info.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                        {
-                            Data = new byte[Info.Length];
-                            Data = Data.AsSpan(0, From.ReadAtLeast(Data, Data.Length, false)).ToArray();
-                        }
+                            Length = From.ReadAtLeast(Data, Data.Length, false);
 
-                        Add(Name, Data);
+                        Add(Name, Data.AsSpan(0, Length));
+                        Entries++;
                     }
                     catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
                     {
@@ -174,11 +186,20 @@ namespace RBX_Alt_Manager.Classes
             return (Count, LeftOut);
         }
 
-        private static IEnumerable<string> FilesIn(string Folder)
+        private static List<string> FilesIn(string Folder, ref int LeftOut)
         {
             string Full = Here(Folder);
+            List<string> Found = new List<string>();
 
-            return Directory.Exists(Full) ? Directory.EnumerateFiles(Full).Select(Each => $"{Folder}/{Path.GetFileName(Each)}").Where(Allowed) : Enumerable.Empty<string>();
+            if (!Directory.Exists(Full)) return Found;
+
+            string[] Types = Folders.First(Each => Each.Folder == Folder).Types;
+
+            foreach (string Each in Directory.EnumerateFiles(Full))
+                if (Allowed($"{Folder}/{Path.GetFileName(Each)}")) Found.Add($"{Folder}/{Path.GetFileName(Each)}");
+                else if (Types.Contains(Path.GetExtension(Each).ToLowerInvariant())) LeftOut++; // one of ours by type, with a name a restore would refuse
+
+            return Found;
         }
 
         /// <summary>The settings as text, without the backup's own, and with the Discord webhook in a form another PC can read.</summary>
@@ -429,10 +450,11 @@ namespace RBX_Alt_Manager.Classes
             List<string> Failed = new List<string>();
 
             foreach (KeyValuePair<string, byte[]> Each in From.Files)
+            {
+                string Target = Here(Each.Key), Old = Path.Combine(Kept, Each.Key), Part = Target + ".part";
+
                 try
                 {
-                    string Target = Here(Each.Key), Old = Path.Combine(Kept, Each.Key), Part = Target + ".part";
-
                     if (File.Exists(Target))
                     {
                         Directory.CreateDirectory(Path.GetDirectoryName(Old));
@@ -440,10 +462,15 @@ namespace RBX_Alt_Manager.Classes
                     }
 
                     Directory.CreateDirectory(Path.GetDirectoryName(Target));
-                    File.WriteAllBytes(Part, Each.Key == SettingsFile ? Encoding.UTF8.GetBytes(MergeSettings(Each.Value)) : Each.Value);
+                    File.WriteAllBytes(Part, Each.Key == SettingsFile ? Encoding.UTF8.GetBytes(MergeSettings(Each.Value)) : Each.Key == PerformanceFile ? MergePerformance(Each.Value) : Each.Value);
                     File.Move(Part, Target, true);
                 }
-                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Failed.Add($"{Each.Key} ({x.Message})"); }
+                catch (Exception x) // whatever it was: the rest is still restored, and only once
+                {
+                    Failed.Add($"{Each.Key} ({x.Message})");
+                    try { File.Delete(Part); } catch (Exception y) when (y is IOException || y is UnauthorizedAccessException) { }
+                }
+            }
 
             File.Delete(PendingFile); // also when a file failed: trying the rest again at every start would undo later changes
 
@@ -467,7 +494,7 @@ namespace RBX_Alt_Manager.Classes
                 foreach (IniProperty Each in Now.Section(Section).Properties) Merged.Section(Section).Set(Each.Name, Each.Value, Each.Comment);
             }
 
-            foreach ((string Section, string Key) in new[] { ("AccountControl", "AllowExternalConnections"), ("General", "CustomClientSettings"), ("General", "UseProxies"), ("General", "IPApiLink") })
+            foreach ((string Section, string Key) in new[] { ("AccountControl", "AllowExternalConnections"), ("AccountControl", "ConnectionSalt"), ("AccountControl", "StartOnLaunch"), ("General", "CustomClientSettings"), ("General", "UseProxies"), ("General", "IPApiLink") })
                 Merged.Section(Section).Set(Key, Now.Section(Section).Get(Key));
 
             IniSection Alerts = Merged.Section("Alerts");
@@ -476,6 +503,25 @@ namespace RBX_Alt_Manager.Classes
             Alerts.RemoveProperty(PlainWebhookKey);
 
             return Merged.ToString();
+        }
+
+        // What the app wrote into Roblox's own files on this PC, and what was there before. From another day or PC it would "put back" the wrong values.
+        private static readonly string[] AboutThisPC = { "FpsFlagWritten", "FlagsWritten", "PlayerFlags", "NormalGraphics", "WrittenGraphics", "FpsCapLeftToFlag", "MuteUsed" };
+
+        internal static byte[] MergePerformance(byte[] Saved)
+        {
+            JObject Merged = JObject.Parse(Encoding.UTF8.GetString(Saved).TrimStart('\uFEFF')), Now = null;
+
+            try { if (File.Exists(Here(PerformanceFile))) Now = JObject.Parse(File.ReadAllText(Here(PerformanceFile))); }
+            catch (JsonException) { }
+
+            foreach (string Name in AboutThisPC)
+            {
+                Merged.Remove(Name);
+                if (Now?[Name] is JToken Here) Merged[Name] = Here;
+            }
+
+            return Encoding.UTF8.GetBytes(Merged.ToString());
         }
 
         #endregion
@@ -487,9 +533,13 @@ namespace RBX_Alt_Manager.Classes
         private static readonly object Sync = new object();
         private static Timer Due;                   // only while automatic backups are on
         private static int Working;
+        private static volatile bool NeedsInterface; // the backup being made waits for the interface thread
         private static string Folder, StoredKey, Trouble;
         private static DateTime Last;               // UTC
-        private static readonly Regex OwnName = new Regex(@"^Automatic backup \d{4}-\d\d-\d\d \d{6}\.fambackup$");
+        private static readonly Regex OwnName = new Regex(@"^Automatic backup \d{4}-\d\d-\d\d \d{6} ([0-9A-F]{6})\.fambackup(\.part)?$");
+
+        /// <summary>Tells apart the backups of two PCs, or two copies of the app, that share a folder.</summary>
+        private static string OwnId => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{Environment.MachineName}|{Environment.UserName}|{Program.DataFolder}".ToUpperInvariant())), 0, 3);
 
         /// <summary>Raised from any thread when <see cref="Status"/> may have changed.</summary>
         public static event Action Changed;
@@ -590,13 +640,26 @@ namespace RBX_Alt_Manager.Classes
 
                 DateTime Now = DateTime.UtcNow;
 
-                Write(Path.Combine(Into, $"Automatic backup {Now.ToLocalTime():yyyy-MM-dd HHmmss}{Extension}"), Both.AsSpan(0, SaltLength).ToArray(), Key);
-                Prune(Into);
+                string Target = Path.Combine(Into, FormattableString.Invariant($"Automatic backup {Now.ToLocalTime():yyyy-MM-dd HHmmss} {OwnId}{Extension}"));
 
-                lock (Sync) { Last = Now; Trouble = null; }
+                Write(Target, Both.AsSpan(0, SaltLength).ToArray(), Key);
+                Prune(Into, Target);
+
+                bool Changed;
+
+                lock (Sync)
+                {
+                    Changed = Into != Folder || Stored != StoredKey; // set up anew meanwhile: that one still needs its first backup
+                    Trouble = null;
+                    if (!Changed) Last = Now;
+                }
+
+                NeedsInterface = true;
 
                 Ui.Invoke(() =>
                 {
+                    if (Changed || Every == Pace.Off || Saved.Get(KeyKey) != Stored) return;
+
                     Saved.Set(LastKey, Now.ToString("o", CultureInfo.InvariantCulture));
                     AccountManager.SaveSettings();
                 });
@@ -614,16 +677,22 @@ namespace RBX_Alt_Manager.Classes
                 if (Both != null) CryptographicOperations.ZeroMemory(Both);
                 if (Key != null) CryptographicOperations.ZeroMemory(Key);
 
+                NeedsInterface = false;
                 Volatile.Write(ref Working, 0);
             }
 
             Changed?.Invoke();
         }
 
-        /// <summary>Deletes the oldest automatic backups. Only files with exactly the name this app gives them; never one the user saved.</summary>
-        private static void Prune(string Into)
+        /// <summary>
+        /// Deletes the oldest automatic backups, and what an interrupted one left. Only files with exactly the name this copy of the
+        /// app gives them; never one the user saved, nor the newest, whatever its date says (the clock may have been wrong before).
+        /// </summary>
+        private static void Prune(string Into, string Newest)
         {
-            foreach (string Old in Directory.EnumerateFiles(Into, "Automatic backup *" + Extension).Where(Each => OwnName.IsMatch(Path.GetFileName(Each))).OrderByDescending(Each => Path.GetFileName(Each), StringComparer.Ordinal).Skip(KeepAutomatic).ToList())
+            List<string> Own = Directory.EnumerateFiles(Into, "Automatic backup *").Where(Each => OwnName.Match(Path.GetFileName(Each)) is { Success: true } Name && Name.Groups[1].Value == OwnId && Path.GetFileName(Each) != Path.GetFileName(Newest)).ToList();
+
+            foreach (string Old in Own.Where(Each => !Each.EndsWith(Extension)).Concat(Own.Where(Each => Each.EndsWith(Extension)).OrderByDescending(Each => Path.GetFileName(Each), StringComparer.Ordinal).Skip(KeepAutomatic - 1)))
                 try { File.Delete(Old); }
                 catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Warn($"An old automatic backup could not be deleted: {x.Message}"); }
         }
@@ -632,7 +701,7 @@ namespace RBX_Alt_Manager.Classes
         {
             lock (Sync) { Due?.Dispose(); Due = null; }
 
-            SpinWait.SpinUntil(() => Volatile.Read(ref Working) == 0, 3000); // the last step needs the interface's thread, so this can run out: the file is complete by then
+            SpinWait.SpinUntil(() => Volatile.Read(ref Working) == 0 || NeedsInterface, 3000); // this is the interface thread: a backup that needs it can't go on and ends without a file
         }
 
         #endregion

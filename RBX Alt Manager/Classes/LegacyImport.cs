@@ -189,7 +189,7 @@ namespace RBX_Alt_Manager.Classes
         private static List<string> FindInstalls()
         {
             HashSet<string> Found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            string Own = Normalize(Environment.CurrentDirectory);
+            string Own = Normalize(Program.DataFolder);
 
             void Consider(string Folder)
             {
@@ -287,7 +287,7 @@ namespace RBX_Alt_Manager.Classes
 
             while (Dialog.ShowDialog(Ui.ActiveWindow) == true)
             {
-                if (string.Equals(Normalize(Dialog.FolderName), Normalize(Environment.CurrentDirectory), StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(Normalize(Dialog.FolderName), Normalize(Program.DataFolder), StringComparison.OrdinalIgnoreCase))
                     MessageBox.Show("That is this app's own folder. Choose the folder of the original Roblox Account Manager.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 else if (File.Exists(Path.Combine(Dialog.FolderName, DataFile)))
                     return Dialog.FolderName;

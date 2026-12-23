@@ -80,7 +80,7 @@ namespace RBX_Alt_Manager
         public System.Timers.Timer AutoCookieRefresh { get; private set; }
 
         private readonly static DateTime startTime = DateTime.Now;
-        private readonly static string RecentGamesFilePath = Path.Combine(Environment.CurrentDirectory, "RecentGames.json"); // i shouldve combined everything that isnt accountdata into one file but oh well im too lazy : |
+        private readonly static string RecentGamesFilePath = Path.Combine(Program.DataFolder, "RecentGames.json"); // i shouldve combined everything that isnt accountdata into one file but oh well im too lazy : |
         private readonly static object rgSaveLock = new object();
         private readonly static object ListLock = new object(); // held while the account list is added to, removed from or replaced
 
@@ -113,7 +113,7 @@ namespace RBX_Alt_Manager
         /// <summary>Reads RAMSettings.ini and fills in any setting that is missing. Shows nothing, so it can run before the interface exists.</summary>
         public static void LoadSettings()
         {
-            bool HadSettings = File.Exists(Path.Combine(Environment.CurrentDirectory, "RAMSettings.ini"));
+            bool HadSettings = File.Exists(Path.Combine(Program.DataFolder, "RAMSettings.ini"));
 
             IniSettings = HadSettings ? new IniFile("RAMSettings.ini") : new IniFile();
 
@@ -130,7 +130,7 @@ namespace RBX_Alt_Manager
             // Account Control is for people who run scripts in game, and its page means nothing to someone new: a new install
             // starts with it hidden. Someone who already used the app (settings or Account Control's own file next to it) keeps
             // seeing it, so nobody loses a page they use.
-            if (!General.Exists(ShowAccountControlKey)) General.Set(ShowAccountControlKey, HadSettings || File.Exists(Path.Combine(Environment.CurrentDirectory, "AccountControlData.json")) ? "true" : "false", "Show the Account Control page in the sidebar");
+            if (!General.Exists(ShowAccountControlKey)) General.Set(ShowAccountControlKey, HadSettings || File.Exists(Path.Combine(Program.DataFolder, "AccountControlData.json")) ? "true" : "false", "Show the Account Control page in the sidebar");
             // Settings' Watcher and Developer tabs are hidden on a new install for the same reason; existing users keep them.
             if (!General.Exists(ShowAdvancedSettingsKey)) General.Set(ShowAdvancedSettingsKey, HadSettings ? "true" : "false", "Show the Watcher and Developer tabs in Settings");
             // On unless turned off: playing several accounts at once is what most people get an account manager for, and a
@@ -723,7 +723,7 @@ namespace RBX_Alt_Manager
         /// <summary>Writes a text file with everything known about each account into AccountDumps and opens it.</summary>
         public static void DumpDetails(IEnumerable<Account> Accounts)
         {
-            string Folder = Path.Combine(Environment.CurrentDirectory, "AccountDumps");
+            string Folder = Path.Combine(Program.DataFolder, "AccountDumps");
 
             Directory.CreateDirectory(Folder);
 
@@ -749,7 +749,7 @@ namespace RBX_Alt_Manager
                         builder.AppendLine($"User Info: {UserInfo}");
                         builder.AppendLine($"Fields: {JsonConvert.SerializeObject(Account.Fields)}");
 
-                        string FileName = Path.Combine(Folder, Account.Username + ".txt");
+                        string FileName = Path.Combine(Folder, string.Join("_", Account.Username.Split(Path.GetInvalidFileNameChars())) + ".txt");
 
                         File.WriteAllText(FileName, builder.ToString());
 

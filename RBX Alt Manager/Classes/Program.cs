@@ -28,6 +28,14 @@ namespace RBX_Alt_Manager
         private static Mutex mutex; // created in Main, not here: a copy that was only started to install an update must never hold it
 #endif
 
+        private static string StartFolder;
+
+        /// <summary>
+        /// Where the accounts, settings and other data files are: the folder the app was started in. Not Environment.CurrentDirectory,
+        /// which Windows' file dialogs change to whatever folder the user picks a file in.
+        /// </summary>
+        public static string DataFolder => StartFolder ?? Environment.CurrentDirectory;
+
         /// <summary>Passed by the Windows start-up entry (Settings, "Run when Windows starts").</summary>
         public const string StartupFlag = "-startup";
 
@@ -56,6 +64,8 @@ namespace RBX_Alt_Manager
             // Windows starts the uninstaller and the start-up entry from anywhere (usually System32): the data files are the ones next to the exe.
             if (Array.IndexOf(Arguments, SelfInstall.UninstallFlag) >= 0 || Array.IndexOf(Arguments, StartupFlag) >= 0 || InSystemFolder())
                 try { Environment.CurrentDirectory = Path.GetDirectoryName(Environment.ProcessPath); } catch { }
+
+            StartFolder = Environment.CurrentDirectory;
 
             // A fresh download puts itself in its own folder, adds shortcuts and opens from there: no setup, no questions.
             if (SelfInstall.InstallAndStart(Arguments)) return;

@@ -23,9 +23,9 @@ internal static class Runner
     private static Assembly App;
     private static readonly List<string> Launched = new List<string>(), Closed = new List<string>();
     private static TaskCompletionSource Hold;
+    private static string Fails;
+    private static int Refuse;
     private static DateTime Now = new DateTime(2026, 6, 1, 12, 0, 0); // a Monday
-    private static readonly DateTime UtcStart = DateTime.UtcNow;
-    private static DateTime Origin;
 
     private static int Main(string[] Args)
     {
@@ -57,7 +57,6 @@ internal static class Runner
             AccountManager.LoadSettings();
             AccountManager.AccountsList = new List<Account> { new Account { Username = "A", UserID = 1, SecurityToken = "x", BrowserTrackerID = "111" }, new Account { Username = "B", UserID = 2, SecurityToken = "x", BrowserTrackerID = "222" } };
 
-            Origin = Now;
             Times();
             Running();
         }
@@ -96,12 +95,12 @@ internal static class Runner
 
         foreach (PresetSchedule Bad in new[] { new PresetSchedule { On = true, Minute = -1 }, new PresetSchedule { On = true, Minute = 1440 } }) Check("a broken time is dropped", Call("Clean", Bad) == null);
         PresetSchedule Odd = (PresetSchedule)Call("Clean", new PresetSchedule { On = true, Minute = 5, Days = new List<DayOfWeek> { (DayOfWeek)9, DayOfWeek.Friday, DayOfWeek.Friday }, CloseAfter = 999999 });
-        Check("odd values are put right", Odd.Days.SequenceEqual(new[] { DayOfWeek.Friday }) && Odd.CloseAfter == 1440);
+        Check("odd values are put right", Odd.Days.SequenceEqual(new[] { DayOfWeek.Friday }) && Odd.CloseAfter == 1380);
         Check("no days at all in the file", ((PresetSchedule)Call("Clean", new PresetSchedule { Minute = 5, Days = null })).Days.Count == 0);
     }
 
     /// <summary>Moves the clock and looks, as the timer would. What starts, starts on another thread.</summary>
-    private static void At(DateTime Time) { Now = Time; Call("Look", Now, UtcStart + (Now - Origin)); Thread.Sleep(150); }
+    private static void At(DateTime Time) { Now = Time; Call("Look", Now, DateTime.UtcNow); Thread.Sleep(150); }
 
     private static bool Went(params string[] Names) { lock (Launched) { bool Same = Launched.SequenceEqual(Names); Launched.Clear(); return Same; } }
 
@@ -114,8 +113,8 @@ internal static class Runner
 
     private static void Running()
     {
-        Set("StartNow", (Func<LaunchPreset, PresetSchedule, List<Account>, Task>)((Preset, When, Accounts) => { lock (Launched) Launched.Add(Preset.Name); return Hold?.Task ?? Task.CompletedTask; }));
-        Set("CloseNow", (Action<List<Account>, DateTime>)((Accounts, Since) => { lock (Closed) Closed.Add(string.Join("+", Accounts.Select(Each => Each.Username))); }));
+        Set("StartNow", (Func<LaunchPreset, List<Account>, DateTime, Task<List<Account>>>)(async (Preset, Accounts, Asked) => { if (Refuse-- > 0) return null; lock (Launched) Launched.Add(Preset.Name); if (Hold != null) await Hold.Task; return Accounts.Where(Each => Each.Username != Fails).ToList(); }));
+        Set("CloseNow", (Action<List<Account>, DateTime, DateTime>)((Accounts, Since, Until) => { lock (Closed) Closed.Add(string.Join("+", Accounts.Select(Each => Each.Username))); }));
         Set("Started", true);
         Set("LookedAt", Now);
 
@@ -167,6 +166,57 @@ internal static class Runner
         Call("Look", Now, DateTime.UtcNow.AddMinutes(31)); Thread.Sleep(100); Still();
         Call("Look", Now, DateTime.UtcNow.AddMinutes(32)); Thread.Sleep(100); Still();
         Check("closed once: " + string.Join(",", Closed), Closed.SequenceEqual(new[] { "A" }));
+
+        // Set up just after its time: that time was not missed
+        int Waiting() => ((ICollection)Get("ToClose")).Count;
+        At(Now.Date.AddDays(1).AddHours(12)); Still();
+        PresetSchedule Late = Daily(12, 3); Late.Since = Now.Date.AddHours(12).AddMinutes(5);
+        LaunchPreset Fresh = Add("fresh", Late, 1);
+        At(Now.Date.AddHours(12).AddMinutes(6)); Still();
+        Check("set up after its time: tomorrow", Went());
+        At(Now.Date.AddDays(1).AddHours(12)); Still(); At(Now.Date.AddHours(12).AddMinutes(3)); Still();
+        Check("and then it starts", Went("fresh"));
+
+        // Only what a schedule started is closed, by the last one that started it
+        PresetSchedule Short = Daily(13); Short.CloseAfter = 30; Fails = "B"; Closed.Clear();
+        Fresh.Accounts.Add(new PresetAccount { UserId = 2 }); Fresh.Schedule = Short;
+        At(Now.Date.AddHours(12).AddMinutes(59)); Still(); At(Now.Date.AddHours(13)); Still(); Went();
+        Check("one that could not be started is not closed later", Waiting() == 1);
+        LaunchPreset Next = Add("next", Daily(14), 1);
+        At(Now.Date.AddHours(13).AddMinutes(59)); Still(); At(Now.Date.AddHours(14)); Still();
+        Check("a later start takes the account over", Went("next") && Waiting() == 0);
+        Fails = null; Next.Schedule = null;
+
+        At(Now.Date.AddDays(1).AddHours(12).AddMinutes(59)); Still(); At(Now.Date.AddHours(13)); Still(); Went();
+        Check("both started: one closing", Waiting() == 1);
+        Call("Forget", Fresh);
+        Check("turned off: nothing is closed any more", Waiting() == 0);
+
+        // The user's own launch goes first; then the schedule tries again
+        Refuse = 1;
+        At(Now.Date.AddDays(1).AddHours(12).AddMinutes(59)); Still(); At(Now.Date.AddHours(13)); Still();
+        bool Gave = Went(); Thread.Sleep(1300); Still();
+        Check("gives way to a running launch, then starts", Gave && Went("fresh"));
+        LaunchPresets.Remove(Fresh);
+        At(Now.AddMinutes(1)); Still();
+        Check("a removed preset closes nothing", Waiting() == 0 && Closed.Count == 0);
+
+        // Launched by hand a moment ago: left alone
+        AccountManager.AccountsList[0].LaunchedByUserAt = DateTime.UtcNow;
+        Next.Schedule = Daily(15);
+        At(Now.Date.AddHours(14).AddMinutes(59)); Still(); At(Now.Date.AddHours(15)); Still();
+        Check("an account the user is just launching is left alone", Went());
+        AccountManager.AccountsList[0].LaunchedByUserAt = default;
+        Next.Schedule = null;
+
+        // Turned off while it waits its turn
+        Hold = new TaskCompletionSource(); Next.Schedule = Daily(16); LaunchPreset After = Add("after", Daily(16), 2);
+        At(Now.Date.AddHours(15).AddMinutes(59)); Still(); At(Now.Date.AddHours(16)); Still();
+        string Running; lock (Launched) Running = Launched.Single();
+        (Running == "next" ? After : Next).Schedule = null;
+        Hold.SetResult(); Thread.Sleep(300);
+        Check("turned off while waiting: not started", Went(Running));
+        Next.Schedule = After.Schedule = null;
 
         // Two at the same time go one after the other
         Hold = new TaskCompletionSource();

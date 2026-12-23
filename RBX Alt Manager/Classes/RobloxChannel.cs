@@ -68,6 +68,23 @@ namespace RBX_Alt_Manager.Classes
             return string.Empty;
         }
 
+        /// <summary>The newest Roblox for this PC's channel, or null when Roblox can't be asked.</summary>
+        public static async Task<Version> LatestAsync()
+        {
+            try
+            {
+                string Channel = await ForLaunchAsync();
+                string Json = await Http.GetStringAsync("https://clientsettingscdn.roblox.com/v2/client-version/WindowsPlayer" + (Channel.Length == 0 ? string.Empty : "/channel/" + Uri.EscapeDataString(Channel)));
+
+                return RobloxVersions.ReadLatest(Json);
+            }
+            catch (Exception x) when (x is HttpRequestException || x is TaskCanceledException)
+            {
+                Program.Logger.Warn($"Could not ask Roblox for its newest version: {x.Message}");
+                return null;
+            }
+        }
+
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
         private static readonly Dictionary<string, (bool Served, DateTime At)> Checked = new Dictionary<string, (bool, DateTime)>(StringComparer.OrdinalIgnoreCase);
         private static readonly TimeSpan CheckAgainAfter = TimeSpan.FromMinutes(30);
