@@ -80,7 +80,7 @@ Below the list are the adjustments most people want: dark or light mode, the acc
 
 | Part | What can be changed |
 |---|---|
-| Window, Sidebar, Page area, Cards, Widgets, Dialogs | Background as a colour, a gradient, or a picture (with strength, blur and fit), plus borders, roundness and fonts where they apply |
+| Window, Sidebar, Page area, Cards, Widgets, Dialogs | Background as a colour, a gradient, or a picture or animated GIF (with strength, blur and fit), plus borders, roundness and fonts where they apply |
 | Sidebar buttons, Buttons, Highlighted buttons, Text and drop-down boxes, Lists, Tabs, Menus and pop-ups | Fill, text, border and marker colours, fonts |
 | Page titles, Section headings, Body text, Secondary text | Colour, font, size and weight |
 | Scroll bars, Divider lines | Colour |
@@ -90,6 +90,7 @@ Things worth knowing:
 - Your themes are JSON files in the `Themes` folder next to the exe. Pictures you choose are copied to `Themes\Images`, so a theme keeps working if the original picture is moved or deleted.
 - **Export...** writes a theme and its pictures into a single `.ramtheme` file to share; **Import...** adds one.
 - A picture behind the window shows through the page area only if the page area is see-through. Give Page area or Cards a colour with some transparency (the colour picker's lower strip), or lower the picture's strength, to keep text readable.
+- An animated GIF works anywhere a picture does, including the Picture widget. By default it only moves while the account manager is the window in use, so it takes nothing from your Roblox clients; **Settings > Appearance > Play GIFs** changes that to always or never.
 - Colours are `#RRGGBB`, or `#AARRGGBB` for a see-through colour.
 
 ## Widgets

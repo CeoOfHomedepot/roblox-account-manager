@@ -536,7 +536,11 @@ namespace RBX_Alt_Manager.UI.Widgets
                     // Plenty for a tile (half that in the narrow sidebar), and a fraction of a photo's full size in memory. A smaller picture is not enlarged.
                     BitmapImage Loaded = ThemeEngine.Decode(File, Compact ? 360 : 720);
 
-                    return new Image { Source = Loaded, Stretch = Config.Get("Fit") == "Fit" ? Stretch.Uniform : Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                    Image Shown = new Image { Source = Loaded, Stretch = Config.Get("Fit") == "Fit" ? Stretch.Uniform : Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+
+                    PlayWhileShown(Shown, File, Compact ? 500_000 : 1_000_000);
+
+                    return Shown;
                 }
                 catch (Exception x) when (x is IOException || x is NotSupportedException || x is UnauthorizedAccessException || x is ArgumentException || x is FormatException) // FormatException: not a picture it can read
                 {
@@ -544,7 +548,7 @@ namespace RBX_Alt_Manager.UI.Widgets
                 }
 
             StackPanel Empty = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-            Button Choose = new Button { Content = "Choose a picture...", HorizontalAlignment = HorizontalAlignment.Center };
+            Button Choose = new Button { Content = "Choose a picture or GIF...", HorizontalAlignment = HorizontalAlignment.Center };
 
             Choose.Click += (s, e) => Pick(Choose);
 
@@ -554,9 +558,33 @@ namespace RBX_Alt_Manager.UI.Widgets
             return Empty;
         }
 
+        /// <summary>If the file is an animated GIF, plays it for as long as the picture is on screen. The picture's own source (its first frame) is what is left behind.</summary>
+        private static void PlayWhileShown(Image Shown, string File, long MostPixels)
+        {
+            ImageSource Still = Shown.Source;
+            GifPlayer Moving = null;
+
+            Shown.Loaded += (s, e) =>
+            {
+                if (Moving != null) return; // Loaded can be raised more than once in a row
+
+                try { Moving = GifPlayer.Open(File, MostPixels: MostPixels); }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Error($"Could not play the widget picture '{File}': {x.Message}"); }
+
+                if (Moving != null) Shown.Source = Moving.Picture;
+            };
+
+            Shown.Unloaded += (s, e) =>
+            {
+                Moving?.Dispose();
+                Moving = null;
+                Shown.Source = Still;
+            };
+        }
+
         private void Pick(FrameworkElement From)
         {
-            OpenFileDialog Dialog = new OpenFileDialog { Title = "Choose a picture", Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff|All files (*.*)|*.*" };
+            OpenFileDialog Dialog = new OpenFileDialog { Title = "Choose a picture or GIF", Filter = "Pictures and GIFs|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff|All files (*.*)|*.*" };
 
             if (Dialog.ShowDialog(Window.GetWindow(From)) != true) return;
 
@@ -574,7 +602,7 @@ namespace RBX_Alt_Manager.UI.Widgets
 
         public override void BuildSettings(StackPanel Rows)
         {
-            Button Choose = new Button { Content = "Choose a picture..." };
+            Button Choose = new Button { Content = "Choose a picture or GIF..." };
 
             Choose.Click += (s, e) => Pick(Choose);
 

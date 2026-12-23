@@ -249,13 +249,13 @@ namespace RBX_Alt_Manager.UI.Theming
             AngleRow = Line(Rows, "Direction", Slide(0, 360, 15, Now.Angle, 90, Value => Value.ToString("0", CultureInfo.CurrentCulture) + "°", Value => { Fill().Angle = Value ?? 90; ThemeStore.Touch(); }, false));
 
             StackPanel Picker = new StackPanel { Orientation = Orientation.Horizontal };
-            Button Choose = new Button { Content = "Choose picture..." };
+            Button Choose = new Button { Content = "Choose picture or GIF..." };
 
             FileName.Text = string.IsNullOrEmpty(Now.Image) ? "No picture chosen" : ThemeStore.ResolveImage(Now.Image) == null ? "Picture is missing" : Path.GetFileName(Now.Image);
 
             Choose.Click += (s, e) =>
             {
-                OpenFileDialog Dialog = new OpenFileDialog { Title = "Choose a background picture", Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff|All files (*.*)|*.*" };
+                OpenFileDialog Dialog = new OpenFileDialog { Title = "Choose a background picture or GIF", Filter = "Pictures and GIFs|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff|All files (*.*)|*.*" };
 
                 if (Dialog.ShowDialog(Window.GetWindow(Choose)) != true) return;
 

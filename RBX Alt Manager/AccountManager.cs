@@ -3,6 +3,7 @@ using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.Nexus;
 using RBX_Alt_Manager.UI;
+using RBX_Alt_Manager.UI.Theming;
 using RestSharp;
 using System;
 using System.Collections.Generic;
@@ -196,6 +197,8 @@ namespace RBX_Alt_Manager
             if (!General.Exists("BrowserLowMemory")) General.Set("BrowserLowMemory", "true", "Run browser windows without GPU acceleration, which uses roughly 20% less memory");
             if (!General.Exists("HardwareRendering")) General.Set("HardwareRendering", "false", "Draw the interface with the graphics card: smoother, but uses roughly 25 MB more memory");
             if (!General.Exists("Theme")) General.Set("Theme", "Dark", "Dark, Light or System (follow Windows)");
+            if (!General.Exists(GifPlayer.SettingKey)) General.Set(GifPlayer.SettingKey, GifPlayer.InUse, "When GIFs in themes and widgets move: InUse (while the account manager is the window in use), Always or Never");
+            GifPlayer.LoadSetting();
             if (!General.Exists("LaunchSameServer")) General.Set("LaunchSameServer", "true", "When several accounts are launched without a Job ID, send them all to one server that has room for them");
             if (!General.Exists("AutoUpdate")) General.Set("AutoUpdate", "true", "Download new versions in the background and install them when the app closes");
 

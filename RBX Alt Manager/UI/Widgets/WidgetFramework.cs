@@ -93,7 +93,7 @@ namespace RBX_Alt_Manager.UI.Widgets
             new WidgetKind { Type = "Launch", Title = "Quick launch", Glyph = "", About = "Join the current place with the selected accounts", DefaultSize = WidgetConfig.Wide, Create = () => new LaunchWidget() },
             new WidgetKind { Type = "RecentGames", Title = "Recent games", Glyph = "", About = "Your recent games: click one to make it the place to join", DefaultSize = WidgetConfig.Tall, Create = () => new RecentGamesWidget() },
             new WidgetKind { Type = "Notes", Title = "Notes", Glyph = "", About = "A place to jot things down", DefaultSize = WidgetConfig.Wide, Create = () => new NotesWidget() },
-            new WidgetKind { Type = "Picture", Title = "Picture", Glyph = "", About = "A picture of your choice", Create = () => new PictureWidget() }
+            new WidgetKind { Type = "Picture", Title = "Picture", Glyph = "", About = "A picture or GIF of your choice", Create = () => new PictureWidget() }
         };
 
         public static WidgetKind Find(string Type) => Array.Find(Kinds, Kind => string.Equals(Kind.Type, Type, StringComparison.OrdinalIgnoreCase));

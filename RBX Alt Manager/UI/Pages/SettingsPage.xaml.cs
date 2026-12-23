@@ -491,7 +491,24 @@ namespace RBX_Alt_Manager.UI
                 Content = "Customize..." };
 
             Advanced.Click += (s, e) => ThemeEditorWindow.Open(Window.GetWindow(this));
-            Row(Section(Body, "Adjust this theme"), "Customize this theme", "Light or dark, colours, fonts, size, the window background and every part of the interface.", Advanced);
+            StackPanel Adjust = Section(Body, "Adjust this theme");
+
+            Row(Adjust, "Customize this theme", "Light or dark, colours, fonts, size, the window background and every part of the interface.", Advanced);
+
+            string[] Modes = { GifPlayer.InUse, GifPlayer.Always, GifPlayer.Never };
+            ComboBox Gifs = new ComboBox { Width = 210, ItemsSource = new[] { "While this app is in use", "Always", "Never" }, SelectedIndex = Math.Max(0, Array.IndexOf(Modes, General.Get(GifPlayer.SettingKey))) };
+
+            Gifs.SelectionChanged += (s, e) =>
+            {
+                if (Gifs.SelectedIndex < 0) return;
+
+                General.Set(GifPlayer.SettingKey, Modes[Gifs.SelectedIndex]);
+                AccountManager.SaveSettings();
+                GifPlayer.LoadSetting();
+            };
+
+            System.Windows.Automation.AutomationProperties.SetName(Gifs, "Play GIFs");
+            Row(Adjust, "Play GIFs", "For GIFs in your theme or in a Picture widget. Playing one uses some processor time, so by default it pauses while you are in another window.", Gifs);
 
             StackPanel Board = Section(Body, "Dashboard");
 

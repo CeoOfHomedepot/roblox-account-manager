@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
@@ -601,6 +602,7 @@ namespace RBX_Alt_Manager.UI.Theming
         #region Fills and pictures
 
         private static readonly Dictionary<string, ImageSource> Pictures = new Dictionary<string, ImageSource>();
+        private static readonly Dictionary<string, GifPlayer> Playing = new Dictionary<string, GifPlayer>(); // those of Pictures that are GIFs
         private static readonly HashSet<string> PicturesUsed = new HashSet<string>();
 
         private const int PreviewWidth = 240; // theme list tiles are about 112 wide; twice that stays sharp on high-DPI screens
@@ -639,7 +641,11 @@ namespace RBX_Alt_Manager.UI.Theming
                         try
                         {
                             ImageSource Source = Compose(File, First, Math.Max(0, Math.Min(1, Fill.ImageOpacity)), Math.Max(0, Fill.Blur), Preview);
-                            ImageBrush Painted = new ImageBrush(Source) { AlignmentX = AlignmentX.Center, AlignmentY = AlignmentY.Center };
+                            ImageBrush Painted = new ImageBrush { AlignmentX = AlignmentX.Center, AlignmentY = AlignmentY.Center };
+
+                            // The app's resources freeze every brush put in them that can be frozen, and a frozen GIF would stand still. One with a binding cannot be.
+                            if (Source is WriteableBitmap) BindingOperations.SetBinding(Painted, ImageBrush.ImageSourceProperty, new Binding { Source = Source });
+                            else Painted.ImageSource = Source;
 
                             switch (Fill.Stretch)
                             {
@@ -655,7 +661,7 @@ namespace RBX_Alt_Manager.UI.Theming
                                 default: Painted.Stretch = Stretch.UniformToFill; break;
                             }
 
-                            Painted.Freeze();
+                            if (Painted.CanFreeze) Painted.Freeze();
 
                             return Painted;
                         }
@@ -680,6 +686,7 @@ namespace RBX_Alt_Manager.UI.Theming
         /// Loads a picture and bakes the colour behind it, its fade and its blur into one bitmap, so any surface can use it as a plain brush.
         /// Large pictures are loaded at screen size rather than full size to keep memory down. Results are kept until a theme stops using them;
         /// a preview (<paramref name="Preview"/> = the width to load at) is loaded small and never kept.
+        /// An animated GIF comes back as a bitmap that keeps changing (see <see cref="GifPlayer"/>), except in a preview, which shows its first frame.
         /// </summary>
         private static ImageSource Compose(string File, Color? Under, double Opacity, double Blur, int Preview = 0)
         {
@@ -690,6 +697,13 @@ namespace RBX_Alt_Manager.UI.Theming
                 PicturesUsed.Add(Key);
 
                 if (Pictures.TryGetValue(Key, out ImageSource Cached)) return Cached;
+
+                if (GifPlayer.Open(File, Under, Opacity, Blur) is GifPlayer Moving)
+                {
+                    Playing[Key] = Moving;
+
+                    return Pictures[Key] = Moving.Picture;
+                }
             }
 
             int MaxWidth = Preview > 0 ? Preview : Blur >= 10 ? 960 : 1920; // a blurred picture has no detail worth the memory
@@ -774,7 +788,12 @@ namespace RBX_Alt_Manager.UI.Theming
 
         private static void ForgetUnusedPictures()
         {
-            foreach (string Key in Pictures.Keys.Where(Key => !PicturesUsed.Contains(Key)).ToList()) Pictures.Remove(Key);
+            foreach (string Key in Pictures.Keys.Where(Key => !PicturesUsed.Contains(Key)).ToList())
+            {
+                Pictures.Remove(Key);
+
+                if (Playing.Remove(Key, out GifPlayer Moving)) Moving.Dispose();
+            }
 
             PicturesUsed.Clear();
         }
