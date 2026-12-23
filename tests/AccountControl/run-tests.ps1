@@ -37,19 +37,27 @@ function Test-Port([int]$Port) {
     try { $Client.Connect("127.0.0.1", $Port); return $true } catch { return $false } finally { $Client.Close() }
 }
 
+# The windows of one process. Not by looking through the whole desktop: that waits for every window that is busy or hangs, whose ever it is
+Add-Type -Namespace Test -Name Windows -MemberDefinition @'
+    private delegate bool Each(System.IntPtr Window, System.IntPtr Extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool EnumWindows(Each Call, System.IntPtr Extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(System.IntPtr Window, out uint Id);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowVisible(System.IntPtr Window);
+    public static System.IntPtr[] Of(uint Id) {
+        var Found = new System.Collections.Generic.List<System.IntPtr>();
+        EnumWindows((Window, Extra) => { uint Owner; GetWindowThreadProcessId(Window, out Owner); if (Owner == Id && IsWindowVisible(Window)) Found.Add(Window); return true; }, System.IntPtr.Zero);
+        return Found.ToArray();
+    }
+'@
+
 # Presses OK on the test copy's own message boxes (it warns about its plain test account file), found by its process id
 function Close-TestDialogs([int]$Id) {
     $AE = [System.Windows.Automation.AutomationElement]
-    $Mine = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $Id)
-    $Button = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-    # A window can close while it is looked at: the next try, a moment later, sees what is left
-    try {
-        foreach ($Window in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $Mine)) {
-            foreach ($Each in $Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $Button)) {
-                if ($Each.Current.Name -eq "OK") { $Each.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
-            }
-        }
-    } catch {}
+    $Ok = New-Object System.Windows.Automation.AndCondition((New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)), (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, "OK")))
+    foreach ($Window in [Test.Windows]::Of($Id)) {
+        # A window can close while it is looked at: the next try, a moment later, sees what is left
+        try { foreach ($Each in $AE::FromHandle($Window).FindAll([System.Windows.Automation.TreeScope]::Descendants, $Ok)) { $Each.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } } catch {}
+    }
 }
 
 function Start-TestApp([string]$Launch, [string]$Tab) {

@@ -140,6 +140,17 @@ do -- Nexus
         })
     end
 
+    -- The same as Log, as a warning: it has its own colour and can be filtered
+    function Nexus:Warn(...)
+        local T = {}
+
+        for Index, Value in pairs{ ... } do
+            table.insert(T, tostring(Value))
+        end
+
+        self:Send('Log', { Content = table.concat(T, ' '), Kind = 'Warning' })
+    end
+
     -- Cut between two characters: a message that is too long would end this account's connection
     function Nexus.Shorten(Text, Most)
         if #Text <= Most then return Text end
@@ -820,14 +831,14 @@ do -- Nexus
                 local Success, Error = pcall(Nexus.Commands[Command], Message)
 
                 if not Success and Error then
-                    Nexus:Log(('Error with command `%s`: %s'):format(Command, Error))
+                    Nexus:ReportError(('Error with command `%s`: %s'):format(Command, Error))
                 end
             end
         elseif Nexus.Commands[Message] then
             local Success, Error = pcall(Nexus.Commands[Message], Message)
 
             if not Success and Error then
-                Nexus:Log(('Error with command `%s`: %s'):format(Message, Error))
+                Nexus:ReportError(('Error with command `%s`: %s'):format(Message, Error))
             end
         end
     end)
@@ -917,7 +928,7 @@ do -- Default Commands
         Nexus:Send('AntiAfk', { Content = On and 'on' or 'off' })
     end)
 
-    -- Makes a script from its text; what it prints goes to the Output tab. Returns nil and why, when it has a mistake in it.
+    -- Makes a script from its text; what it prints and warns goes to the Output tab. Returns nil and why, when it has a mistake in it.
     local function Compile(Code, Name)
         local Function, Error = loadstring(Code, Name)
 
@@ -936,7 +947,9 @@ do -- Default Commands
             Nexus:Log(table.concat(T, ' '))
         end
 
-        if newcclosure then Env.print = newcclosure(Env.print) end
+        Env.warn = function(...) Nexus:Warn(...) end
+
+        if newcclosure then Env.print, Env.warn = newcclosure(Env.print), newcclosure(Env.warn) end
 
         return Function
     end
@@ -948,11 +961,9 @@ do -- Default Commands
             local S, E = pcall(Function)
 
             if not S then
-                Nexus:Log(E)
                 Nexus:ReportError(E)
             end
         else
-            Nexus:Log(Error)
             Nexus:ReportError(Error)
         end
     end)

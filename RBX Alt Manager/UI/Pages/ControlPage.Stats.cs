@@ -174,6 +174,8 @@ namespace RBX_Alt_Manager.UI
 
         private void ShowAllStats_Click(object sender, RoutedEventArgs e) => StatsView.SelectedItem = null;
 
+        private void Rules_Click(object sender, RoutedEventArgs e) => new RulesDialog(SettingScopes()) { Owner = Window.GetWindow(this) }.ShowDialog();
+
         private void ClearStats_Click(object sender, RoutedEventArgs e)
         {
             NexusServer.ClearStats();

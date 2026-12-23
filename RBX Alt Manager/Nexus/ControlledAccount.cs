@@ -242,7 +242,7 @@ namespace RBX_Alt_Manager.Nexus
                     Logger.Info($"{Username}'s script turned its anti-AFK {(ScriptAntiAfk ? "on" : "off")}");
                 }
                 else if (command.Name == "Log")
-                    NexusServer.LogMessage(Value("Content"));
+                    NexusServer.LogMessage(Value("Kind") == "Warning" ? OutputKind.Warning : OutputKind.Information, Value("Content"));
                 else if (command.Name == "GetText")
                 {
                     NexusConnection Asker = From ?? Context;

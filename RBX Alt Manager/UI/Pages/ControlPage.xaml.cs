@@ -125,7 +125,6 @@ namespace RBX_Alt_Manager.UI
                 LineView.Items.Refresh();
                 StatsView.Items.Refresh();
                 RefreshStatNames();
-                ErrorsView.Items.Refresh();
 
                 foreach (FrameworkElement Each in ElementsHost.Children.OfType<Panel>().SelectMany(Row => Row.Children.OfType<FrameworkElement>())) // what scripts made
                     ShowNamesAgain(Each);
@@ -135,7 +134,7 @@ namespace RBX_Alt_Manager.UI
 
             SyncElements();
             ShowStatus();
-            ShowOutputHint();
+            FilterOutput();
             ShowActivityHint();
             RefreshTeam();
             RefreshStats(true);
@@ -285,12 +284,6 @@ namespace RBX_Alt_Manager.UI
 
             if (Wanted) Columns.Columns.Insert(At, Column);
             else Columns.Columns.Remove(Column);
-        }
-
-        private void ErrorsView_SizeChanged(object sender, SizeChangedEventArgs e)
-        {
-            // The error itself gets what the others leave
-            if (e.WidthChanged) ErrorColumn.Width = Math.Max(120, ErrorsView.ActualWidth - 16 - ((GridView)ErrorsView.View).Columns.Where(Each => Each != ErrorColumn).Sum(Each => Each.ActualWidth > 0 ? Each.ActualWidth : Each.Width));
         }
 
         // The columns share the width there is
@@ -862,39 +855,6 @@ namespace RBX_Alt_Manager.UI
             NumberBox Box = (NumberBox)sender;
 
             if (Box.Tag is NexusElement Element) Element.Typed = Box.Text;
-        }
-
-        #endregion
-
-        #region Output
-
-        private ScrollViewer FindOutputScroller() => OutputScroller ?? (OutputScroller = Ui.Descendants<ScrollViewer>(OutputList).FirstOrDefault());
-
-        private void Output_Changed(object sender, NotifyCollectionChangedEventArgs e)
-        {
-            ShowOutputHint();
-
-            if (e.Action != NotifyCollectionChangedAction.Add) return;
-
-            ScrollViewer Scroller = FindOutputScroller(); // null until the Output tab has been opened
-
-            // Follow new lines only while the view is already at the bottom, so reading older lines is not interrupted.
-            if (Scroller != null && Scroller.VerticalOffset >= Scroller.ScrollableHeight - 24)
-                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(Scroller.ScrollToEnd));
-        }
-
-        private void ShowOutputHint() => OutputHint.Visibility = NexusServer.Output.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        private void ClearOutput_Click(object sender, RoutedEventArgs e) => NexusServer.Output.Clear();
-
-        private void CopyOutput_Click(object sender, RoutedEventArgs e) => Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, NexusServer.Output)));
-
-        private void CopyOutputLines_Click(object sender, RoutedEventArgs e)
-        {
-            // SelectedItems is in click order; copy the lines in the order they were logged.
-            HashSet<string> Picked = new HashSet<string>(OutputList.SelectedItems.Cast<string>());
-
-            Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, NexusServer.Output.Where(Picked.Contains))));
         }
 
         #endregion

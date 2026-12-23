@@ -13,7 +13,7 @@ namespace RBX_Alt_Manager.UI
     // The Control tab's script settings: what scripts listed with Nexus:Settings, set for everyone, a group or one account.
     public partial class ControlPage
     {
-        private sealed record SettingScope(string Key, string Group, string Title)
+        internal sealed record SettingScope(string Key, string Group, string Title)
         {
             public override string ToString() => Title;
         }

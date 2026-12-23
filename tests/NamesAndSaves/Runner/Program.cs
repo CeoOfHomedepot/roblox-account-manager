@@ -217,7 +217,7 @@ internal static class Runner
         ControlledAccount Leader = new ControlledAccount(Alpha), Helper = new ControlledAccount(Bravo);
         lock (NexusServer.Accounts) { NexusServer.Accounts.Add(Leader); NexusServer.Accounts.Add(Helper); }
         typeof(ControlledAccount).GetProperty("LockedBy", Any).SetValue(Helper, "Alpha_real");
-        NexusServer.Output.Add("Alpha_real says hi");
+        NexusServer.Output.Add(new OutputLine("Alpha_real says hi"));
         NexusServer.Activity.Add("Alpha_real locked Bravo_real.");
         ((IList)typeof(NexusServer).Assembly.GetType("RBX_Alt_Manager.Nexus.AppScripts", true).GetProperty("Output", Any)?.GetValue(null) ?? (IList)typeof(NexusServer).Assembly.GetType("RBX_Alt_Manager.Nexus.AppScripts", true).GetField("Output", Any).GetValue(null)).Add("print Bravo_real");
         Logger.Info("Alpha_real was launched");

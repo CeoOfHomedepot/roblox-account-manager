@@ -10,11 +10,23 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $AE = [System.Windows.Automation.AutomationElement]
 $Id = (Get-NetTCPConnection -LocalPort $Port -State Listen)[0].OwningProcess
-$Mine = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, [int]$Id)
-$Windows = @($AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $Mine))
-$Main = $Windows | Where-Object { $_.FindFirst("Descendants", (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, "NavControl"))) } | Select-Object -First 1
+# By its handle: looking through all windows of the desktop waits for every one that is busy, also those of other programs
+$Main = foreach ($Try in 1..20) {
+    $Handle = (Get-Process -Id $Id).MainWindowHandle
+    if ($Handle -ne [IntPtr]::Zero) { $AE::FromHandle($Handle); break }
+    Start-Sleep -Milliseconds 250
+}
 
 function By([string]$Property, $Is) { ,@($Main.FindAll("Descendants", (New-Object System.Windows.Automation.PropertyCondition($AE::$Property, $Is)))) }
+# Everything on the page, asked for in one go: one by one takes half a minute when the list is long and the PC busy
+function Names {
+    $Ask = New-Object System.Windows.Automation.CacheRequest
+    foreach ($Each in $AE::ControlTypeProperty, $AE::AutomationIdProperty, $AE::NameProperty) { $Ask.Add($Each) }
+    $Ask.AutomationElementMode = "None"
+    $Asking = $Ask.Activate()
+    try { foreach ($Each in $Main.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)) { "$($Each.Cached.ControlType.ProgrammaticName)|$($Each.Cached.AutomationId)|$($Each.Cached.Name)" } }
+    finally { $Asking.Dispose() }
+}
 
 switch ($Do) {
     "open" { (By AutomationIdProperty $With)[0].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
@@ -27,12 +39,29 @@ switch ($Do) {
     }
     "pick" { # the row that holds this text, of any list
         $Row = (By NameProperty $With)[0]
-        while ($Row -and $Row.Current.ControlType -ne [System.Windows.Automation.ControlType]::DataItem) { $Row = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($Row) }
+        while ($Row -and $Row.Current.ControlType -notin [System.Windows.Automation.ControlType]::DataItem, [System.Windows.Automation.ControlType]::ListItem) { $Row = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($Row) }
         $Row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     }
     "toggle" { (By NameProperty $With)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
     "press" { (By NameProperty $With)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
-    "names" { foreach ($Each in $Main.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)) { "$($Each.Current.ControlType.ProgrammaticName)|$($Each.Current.AutomationId)|$($Each.Current.Name)" } }
+    "names" { Names }
+    "rules" { # opens the rules from the Stats tab and says what that window shows
+        (By NameProperty "Rules$([char]0x2026)")[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep -Seconds 1
+        Names
+    }
+    "drop" { # ticks a box in a dropdown (With: "what opens it|the box") and says what the page shows then. At once: a dropdown closes when another window comes in front
+        $Opens, $Box = $With -split "\|"
+        foreach ($Try in 1..10) {
+            try {
+                (By NameProperty $Opens)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                (By NameProperty $Box)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+                break
+            } catch { if ($Try -eq 10) { "drop: $_" }; Start-Sleep -Milliseconds 400 }
+        }
+        Start-Sleep -Milliseconds 300
+        Names
+    }
     "keys" { foreach ($Each in $Main.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)) { if ($Each.Current.AccessKey) { "$($Each.Current.Name)=$($Each.Current.AccessKey)" } } }
     "stall" {
         Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr SendMessageTimeout(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l, uint f, uint t, out System.IntPtr r);'

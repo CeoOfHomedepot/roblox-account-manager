@@ -42,6 +42,9 @@ Nexus:Log('asd', workspace)
 ```
 -\> asd workspace
 
+## \<void\> Nexus:Warn(\<variant\> ...)
+### The same as Nexus:Log, as a warning: yellow in the Output tab, where you can filter for information, warnings and errors. In scripts you run from the Executor tab, `print` and `warn` do the same as these two
+
 
 ## \<void\> Nexus:Echo(\<string\> Message)
 ### Send a message to every client connected to the server. Only the one message is sent: join several values into one string yourself
@@ -667,10 +670,10 @@ end
 
 # Script errors
 
-The Output tab has a list of the errors of all accounts' scripts. The same error is one line, with how often it happened and on
-which accounts: one that comes from every account is a mistake in the script, one from a single account has to do with that account.
+The errors of all accounts' scripts are red lines in the Output tab; tick Errors in its filter to see only those. The same error is
+one line, with how often it happened. Click it to see on which accounts, when, and what called it: one that comes from every account is a mistake in the script, one from a single account has to do with that account.
 Errors of scripts you run from the Executor tab, of Auto Execute and of Nexus:Load get there by themselves, and so do those no
-script caught. Errors in the game's own scripts are left out. The list is empty again after the app is closed.
+script caught. Errors in the game's own scripts are left out. They are gone after the app is closed.
 
 ## \<void\> Nexus:ReportError(\<string\> Error, [optional] \<string\> Trace)
 ### Adds an error your script caught itself. Up to 20 different ones a second for each account; the same one is counted
@@ -679,6 +682,16 @@ local Ok, Why = pcall(SellEverything)
 if not Ok then Nexus:ReportError('Selling: ' .. Why) end
 ```
 
+
+# Rules
+
+In the Stats tab, the button "Rules…" lets you say what should happen when a figure your scripts show with Nexus:SetStat does something, without
+writing code: it goes above or below a number, is a certain text, or has not gone up or changed for some minutes. The app can then tell you
+(in Discord when alerts are set up, and as a Windows notification), launch the account again, close its Roblox, or run a saved script on it.
+
+A rule acts once and then waits until it no longer applies. It looks at each account on its own, while that account is connected, and acts
+at most once a minute for each (launching and closing: once every five minutes). Launching again goes to the Place ID in the Control tab, or
+without one to where the app last launched the account. The panic stop also stops rules, except for telling you.
 
 # Script settings
 

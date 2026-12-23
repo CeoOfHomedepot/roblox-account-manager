@@ -56,7 +56,7 @@ namespace RBX_Alt_Manager.Nexus
         public static readonly ConcurrentDictionary<NexusConnection, ControlledAccount> ContextList = new ConcurrentDictionary<NexusConnection, ControlledAccount>();
 
         /// <summary>Lines logged by scripts, newest last. Only changed on the interface thread, so a list can bind to it directly.</summary>
-        public static readonly ObservableCollection<string> Output = new ObservableCollection<string>();
+        public static readonly ObservableCollection<OutputLine> Output = new ObservableCollection<OutputLine>();
 
         /// <summary>Buttons, text boxes and labels that scripts asked for. Only changed on the interface thread.</summary>
         public static readonly ObservableCollection<NexusElement> Elements = new ObservableCollection<NexusElement>();
@@ -188,7 +188,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (HasPassword) return;
 
-            LogMessage("Account Control is locked: no Roblox client can connect until you set a web server password of at least 6 characters (Settings page, Web server). Then click \"Get Nexus.lua\" on the Help tab and put the new file in your executor's autoexec folder.");
+            LogMessage(OutputKind.Warning, "Account Control is locked: no Roblox client can connect until you set a web server password of at least 6 characters (Settings page, Web server). Then click \"Get Nexus.lua\" on the Help tab and put the new file in your executor's autoexec folder.");
 
             bool Uses;
 
@@ -329,7 +329,7 @@ namespace RBX_Alt_Manager.Nexus
             LastRefusalLogged = DateTime.Now;
 
             Program.Logger.Warn($"Account Control: {Message}");
-            LogMessage(Message);
+            LogMessage(OutputKind.Warning, Message);
         }
 
         public static ControlledAccount Find(string Username)
@@ -498,10 +498,18 @@ namespace RBX_Alt_Manager.Nexus
         #region Output and script-made controls
 
         /// <summary>Adds a line to the output (and to the output file when that is turned on). Safe from any thread.</summary>
-        public static void LogMessage(string Message)
+        public static void LogMessage(string Message) => LogMessage(OutputKind.Information, Message);
+
+        public static void LogMessage(OutputKind Kind, string Message)
         {
             if (Message == null) return;
 
+            WriteOutput(Message);
+            ShowLine(new OutputLine(Message.Length > MaxOutputLineLength ? Message.Substring(0, MaxOutputLineLength) + "..." : Message, Kind)); // the output file keeps all of it
+        }
+
+        private static void WriteOutput(string Message)
+        {
             if (Settings.Get<bool>("SaveOutput"))
                 try
                 {
@@ -520,13 +528,16 @@ namespace RBX_Alt_Manager.Nexus
                 }
                 catch (Exception x) { Program.Logger.Error($"Failed to write Nexus output: {x.Message}"); }
 
-            string Shown = Message.Length > MaxOutputLineLength ? Message.Substring(0, MaxOutputLineLength) + "..." : Message; // the output file above keeps all of it
+        }
 
+        // One that is shown already comes to the end again
+        private static void ShowLine(OutputLine Line)
+        {
             lock (WaitingOutput)
             {
                 if (WaitingOutput.Count >= MaxOutputLines) WaitingOutput.Dequeue(); // the newer lines would have pushed it out anyway
 
-                WaitingOutput.Enqueue(Shown);
+                WaitingOutput.Enqueue(Line);
 
                 if (OutputPlanned) return;
 
@@ -538,7 +549,7 @@ namespace RBX_Alt_Manager.Nexus
 
         // Lines the output does not show yet. The window takes some at a time, after what the user does: a script that logs
         // without end neither freezes it nor fills the memory.
-        private static readonly Queue<string> WaitingOutput = new Queue<string>();
+        private static readonly Queue<OutputLine> WaitingOutput = new Queue<OutputLine>();
         private static bool OutputPlanned;
 
         private static void PlanOutput() => Ui.Dispatcher?.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(ShowOutput));
@@ -549,10 +560,14 @@ namespace RBX_Alt_Manager.Nexus
 
             while (Busy.ElapsedMilliseconds < 8)
             {
-                string Line;
+                OutputLine Line;
 
                 lock (WaitingOutput)
                     if (!WaitingOutput.TryDequeue(out Line)) { OutputPlanned = false; return; }
+
+                int Shown = Line.Error == null ? -1 : Output.IndexOf(Line);
+
+                if (Shown >= 0) { Output.Move(Shown, Output.Count - 1); continue; }
 
                 while (Output.Count >= MaxOutputLines) Output.RemoveAt(0);
 
@@ -560,6 +575,15 @@ namespace RBX_Alt_Manager.Nexus
             }
 
             PlanOutput();
+        }
+
+        /// <summary>Empties the output and forgets the errors in it. On the interface thread.</summary>
+        public static void ClearOutput()
+        {
+            lock (WaitingOutput) WaitingOutput.Clear();
+
+            ClearErrors();
+            Output.Clear();
         }
 
         /// <summary>Adds a control a script asked for, unless one with that name already exists. Safe from any thread.</summary>
@@ -576,7 +600,7 @@ namespace RBX_Alt_Manager.Nexus
 
                         string From = Element.Owner?.Username ?? "A script";
                         Program.Logger.Warn($"Account Control: the panel already holds {MaxElements} script-made controls; more are ignored");
-                        LogMessage($"{From} tried to add a control, but the panel already holds {MaxElements}; it and any more are ignored until some are removed (an account's controls are removed when it connects again or leaves Account Control).");
+                        LogMessage(OutputKind.Warning, $"{From} tried to add a control, but the panel already holds {MaxElements}; it and any more are ignored until some are removed (an account's controls are removed when it connects again or leaves Account Control).");
                     }
 
                     return;

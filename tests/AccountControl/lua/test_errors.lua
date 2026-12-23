@@ -3,10 +3,11 @@
 Ids = { alpha = 101 }
 
 local A = Client('alpha')
-local alpha, sent = A.Nexus, {}
+local alpha, sent, logged = A.Nexus, {}, {}
 local send = alpha.Send
 function alpha:Send(command, payload)
 	if command == 'Error' then sent[#sent + 1] = payload end
+	if command == 'Log' then logged[#logged + 1] = (payload.Kind or 'Information') .. ' ' .. payload.Content end
 	return send(self, command, payload)
 end
 local function got(part)
@@ -18,11 +19,13 @@ A.ScriptError:Fire('Farm:3: oops', 'the trace', nil)
 A.ScriptError:Fire('Game:1: not ours', 'x', {})
 alpha.Commands.execute('local x\nreturn x.y')
 alpha.Commands.execute('return return')
+alpha.Commands.execute('print(1, 2) warn("careful")')
 
 check('500 of the same in one go are one message', (got('the same') or {}).Count == 500, sent)
 check('what no script caught, with its trace', (got('Farm:3') or {}).Trace == 'the trace', sent)
 check('an error of a script that was sent, with its line', got('Executor') ~= nil, sent)
 check('and a mistake in one', #sent == 4, sent)
+check('print is information, warn a warning', #logged == 2 and logged[1] == 'Information 1 2' and logged[2] == 'Warning careful', logged)
 check("nothing of the game's own scripts", not eventually(function() for _, e in ipairs(sent) do if e.Text:find('not ours') then return true end end end, 0.2), sent)
 
 sent = {}

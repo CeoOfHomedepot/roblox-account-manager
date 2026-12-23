@@ -6,7 +6,7 @@ import json, os, sys
 folder, kind, extra = sys.argv[1], sys.argv[2], dict(a.split("=", 1) for a in sys.argv[3:])
 
 for name in os.listdir(folder):
-    if name.startswith("AccountData.json") or ".json.changes-" in name or name in ("AccountControlData.json", "AccountControlLocks.json", "AccountControlShared.json", "AccountControlState.json", "AccountControlJobs.json", "log.txt", "RAMSettings.ini", "ScriptSettings.json", "ids.json", "Nexus.lua", "NexusDocs.html", "test_discord.txt"):
+    if name.startswith("AccountData.json") or ".json.changes-" in name or name in ("AccountControlData.json", "AccountControlLocks.json", "AccountControlShared.json", "AccountControlState.json", "AccountControlJobs.json", "log.txt", "RAMSettings.ini", "ScriptSettings.json", "StatRules.json", "ids.json", "Nexus.lua", "NexusDocs.html", "test_discord.txt"):
         os.remove(os.path.join(folder, name))
 
 # Launch ids of this run only, so two runs side by side (-Slot) never close each other's stand-ins
@@ -58,6 +58,15 @@ if "Scripts" in extra:  # what test_library loads
     os.makedirs(os.path.join(folder, "Roblox Scripts"), exist_ok=True)
     for name, code in {"Adds": "local a, b = ...\nreturn a + b, Player.Name", "Breaks": "local x\nreturn x.y", "Mistake": "return return", "Too Large": "--" + "x" * 1024 * 1024}.items():
         open(os.path.join(folder, "Roblox Scripts", name + ".lua"), "w").write(code)
+
+if "StatRules" in extra:  # what test_35_rules starts with
+    os.makedirs(os.path.join(folder, "Roblox Scripts"), exist_ok=True)
+    open(os.path.join(folder, "Roblox Scripts", "Sell.lua"), "w").write("print('from the rule')")
+    json.dump([{"Stat": "Gold", "When": 0, "Value": "1000", "Then": 3, "Script": "Sell", "For": "a:101/"},
+               {"Stat": "State", "When": 2, "Value": "stuck", "Then": 1, "For": "a:102/"},
+               {"Stat": "Gold", "When": 0, "Value": "1", "Then": 1, "For": "*", "On": False},
+               {"Stat": "Level", "When": 0, "Value": "0", "Then": 2, "For": "g:nobody"},
+               {"Stat": "Gold", "When": 77, "Value": "1", "Then": 1}, "x", {"Stat": "", "When": 0}, {"When": {}}, None], open(os.path.join(folder, "StatRules.json"), "w"))
 
 if "ScriptSettings" in extra:  # what test_34_settings starts with
     values = {"*": {"At": 60, "Area": "Nowhere", "Gone": 1}, "g:Farmers": {"At": 70, "On": "yes"}, "a:102/": {"At": 8000}, "a:999/": None}

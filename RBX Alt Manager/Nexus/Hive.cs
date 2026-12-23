@@ -900,6 +900,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 SweepJobs(All);
                 SampleStats(All);
+                Rules.Sweep(All);
                 SweepBarriers();
                 SweepTurns();
                 ScriptSettings.Sweep();

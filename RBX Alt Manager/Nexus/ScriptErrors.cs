@@ -5,7 +5,7 @@ using System.Linq;
 
 namespace RBX_Alt_Manager.Nexus
 {
-    // The errors of all accounts' scripts in one list: the same error is one line, with how often and on which accounts.
+    // The errors of all accounts' scripts, in the Output tab: the same error is one line, with how often and on which accounts.
     public partial class ControlledAccount
     {
         private bool HandleError(string Command, Func<string, string> Value, Action<bool, string, Dictionary<string, object>> Reply)
@@ -30,7 +30,8 @@ namespace RBX_Alt_Manager.Nexus
         {
             public long Number;
             public string Text, Trace;
-            public DateTime First, Last;
+            public DateTime First, Last, Shown;
+            public OutputLine Line;
             public readonly Dictionary<ControlledAccount, long> Counts = new Dictionary<ControlledAccount, long>();
         }
 
@@ -49,6 +50,8 @@ namespace RBX_Alt_Manager.Nexus
             if (Text.Length == 0) return;
 
             Trace = Cut(Trace?.Trim() ?? "", MaxTraceLength);
+
+            OutputLine Show = null;
 
             lock (ErrorList)
             {
@@ -69,15 +72,28 @@ namespace RBX_Alt_Manager.Nexus
                 if (Trace.Length > 0) Entry.Trace = Trace;
                 Entry.Counts[Account] = Entry.Counts.GetValueOrDefault(Account) + Count;
                 ErrorVersion++;
+
+                // One that goes on and on counts up where it is, or it would keep pushing the other lines away
+                if (Count == 1 || Entry.Last - Entry.Shown >= TimeSpan.FromSeconds(10) || Entry.Last < Entry.Shown)
+                {
+                    Entry.Shown = Entry.Last;
+                    Show = Entry.Line ??= new OutputLine(Now(Entry));
+                }
             }
+
+            if (Show == null) return;
+
+            WriteOutput($"{Account.Username}: {Text}{(Count > 1 ? $"  (×{Count:N0})" : "")}");
+            ShowLine(Show);
         }
+
+        private static ScriptError Now(ErrorEntry Each) => new ScriptError(Each.Number, Each.Text, Each.Trace, Each.Counts.Values.Sum(), Each.First, Each.Last, Each.Counts.OrderByDescending(One => One.Value).Select(One => (One.Key, One.Value)).ToList());
 
         /// <summary>Every error, the one that came last first.</summary>
         public static List<ScriptError> Errors()
         {
             lock (ErrorList)
-                return ErrorList.Values.OrderByDescending(Each => Each.Last).Select(Each => new ScriptError(Each.Number, Each.Text, Each.Trace, Each.Counts.Values.Sum(), Each.First, Each.Last,
-                    Each.Counts.OrderByDescending(One => One.Value).Select(One => (One.Key, One.Value)).ToList())).ToList();
+                return ErrorList.Values.OrderByDescending(Each => Each.Last).Select(Now).ToList();
         }
 
         public static void ClearErrors()
