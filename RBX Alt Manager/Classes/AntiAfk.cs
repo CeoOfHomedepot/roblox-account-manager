@@ -223,6 +223,13 @@ namespace RBX_Alt_Manager.Classes
 
             Covered.IntersectWith(Windows.Keys); // only windows that are tracked count (and are shown)
 
+            // A screenshot (WindowCapture) may have one of these windows open for a moment. Waited for before looking at what you
+            // are doing, and kept until the window you were using is back in front. Never waited for long: keeping an account
+            // from being kicked matters more.
+            using WindowTurn Turn = Windows.Values.Any(Each => !Each.Elevated && (NudgeAllSoon || Now >= Each.Due)) ? new WindowTurn(5000) : default;
+
+            if (Stopping) return;
+
             IntPtr Front = GetForegroundWindow();
             uint Idle = IdleMs();
 
@@ -563,6 +570,16 @@ namespace RBX_Alt_Manager.Classes
 
             if (Interrupted && Done == 0) SetStatus("Waiting: you used the keyboard or mouse");
             else SetStatus($"Pressed {Done} window{(Done == 1 ? "" : "s")} at {DateTime.Now:HH:mm}{(Failed > 0 ? $", {Failed} could not be pressed (frozen or run as administrator?)" : "")}{Script}");
+        }
+
+        /// <summary>Holds <see cref="WindowCapture.WindowGate"/> until disposed, or nothing when it was not free in time.</summary>
+        private readonly struct WindowTurn : IDisposable
+        {
+            private readonly bool Held;
+
+            public WindowTurn(int WaitMs) => Held = Monitor.TryEnter(WindowCapture.WindowGate, WaitMs);
+
+            public void Dispose() { if (Held) Monitor.Exit(WindowCapture.WindowGate); }
         }
 
         /// <summary>Gives one window focus while it is see-through, presses the key, and puts it back as it was.</summary>

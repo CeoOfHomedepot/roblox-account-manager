@@ -189,6 +189,7 @@ namespace RBX_Alt_Manager.Nexus
                     ClientCanReceive = true;
                 }
                 else if (HandleHive(command, Value, From)) { }
+                else if (command.Name == "Screenshot") TakeScreenshot(Value, From ?? Context, Answering(Value, From));
                 else if (command.Name == "AntiAfk")
                 {
                     ScriptAntiAfkState = Value("Content") == "on" ? AntiAfkOn : AntiAfkOff;

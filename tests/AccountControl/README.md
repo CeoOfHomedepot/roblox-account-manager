@@ -10,7 +10,7 @@ moment (the runner presses OK on them).
 .\run-tests.ps1 -Only queue   # the files whose name contains "queue"
 ```
 
-Needs Python 3.10 or newer with `pip install websockets`.
+Needs Python 3.10 or newer with `pip install websockets pillow`.
 
 What they cannot check: a real Roblox launch and join (the accounts are not signed in; a Debug-only switch,
 `RAM_TEST_FAKE_LAUNCH`, decides how launches end), and Nexus.lua itself, which only runs inside an executor.

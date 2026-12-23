@@ -80,6 +80,30 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (!command.Name.StartsWith("Hive.", StringComparison.Ordinal)) return false;
 
+            Action<bool, string, Dictionary<string, object>> Answer = Answering(Value, From);
+
+            void Reply(bool Ok, string Error = null) => Answer(Ok, Error, null);
+
+            if (!InHive)
+            {
+                Reply(false, $"{Username} is not allowed to work with other accounts. Turn that on for it in Account Control.");
+                return true;
+            }
+
+            try { HandleHive(command, Value, Answer); }
+            catch (Exception x)
+            {
+                // Whatever went wrong, the script must get an answer: a request that waits has no time limit of its own
+                Program.Logger.Error($"Account Control: {Username}'s {command.Name} failed: {x}");
+                Reply(false, "Account Control could not handle that request.");
+            }
+
+            return true;
+        }
+
+        /// <summary>What answers a request (its Id is in Value) with "hive:reply {json}": whether it worked, why not, and anything more.</summary>
+        private Action<bool, string, Dictionary<string, object>> Answering(Func<string, string> Value, NexusConnection From)
+        {
             string Id = Value("Id");
 
             // The answer goes back on the connection that asked, and nowhere else. An answer that comes late (a launch can
@@ -87,7 +111,7 @@ namespace RBX_Alt_Manager.Nexus
             // over, counts its requests from 1 again, and would take the old answer for one of its own.
             NexusConnection Asker = From ?? Context;
 
-            void Reply(bool Ok, string Error = null, Dictionary<string, object> More = null)
+            return (Ok, Error, More) =>
             {
                 if (string.IsNullOrEmpty(Id)) return; // the script did not ask for an answer
 
@@ -100,23 +124,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 try { Asker?.Send("hive:reply " + JsonConvert.SerializeObject(Answer)); }
                 catch (Exception x) { Program.Logger.Error($"Failed to answer {Username}: {x.Message}"); }
-            }
-
-            if (!InHive)
-            {
-                Reply(false, $"{Username} is not allowed to work with other accounts. Turn that on for it in Account Control.");
-                return true;
-            }
-
-            try { HandleHive(command, Value, Reply); }
-            catch (Exception x)
-            {
-                // Whatever went wrong, the script must get an answer: a request that waits has no time limit of its own
-                Program.Logger.Error($"Account Control: {Username}'s {command.Name} failed: {x}");
-                Reply(false, "Account Control could not handle that request.");
-            }
-
-            return true;
+            };
         }
 
         private void HandleHive(Command command, Func<string, string> Value, Action<bool, string, Dictionary<string, object>> Answer)

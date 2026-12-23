@@ -39,6 +39,9 @@ namespace RBX_Alt_Manager.Nexus
         private volatile bool Pumping;
         private int Closed;
 
+        /// <summary>The connection has ended or is ending: nothing sent on it arrives any more.</summary>
+        public bool IsClosed => Volatile.Read(ref Closed) == 1;
+
         /// <summary>The values after the ? in the address the client connected to (name, id, jobId, password).</summary>
         public NameValueCollection QueryString { get; private set; } = new NameValueCollection();
 

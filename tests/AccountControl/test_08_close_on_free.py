@@ -21,7 +21,7 @@ async def main():
     os.makedirs(os.path.dirname(FAKE), exist_ok=True)
     shutil.copy(os.environ["ComSpec"], FAKE)
 
-    beta, epsilon, other = stand_in("990000000001"), stand_in("990000000002"), stand_in("990000000777")
+    beta, epsilon, other = stand_in(TRACKER + "001"), stand_in(TRACKER + "002"), stand_in(TRACKER + "777")
     await asyncio.sleep(1)
     before = roblox_count()
 

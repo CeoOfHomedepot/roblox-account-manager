@@ -19,6 +19,7 @@ if not game:IsLoaded() then
 end
 
 local Nexus = {}
+local Render
 local WSConnect = syn and syn.websocket.connect or
     (Krnl and (function() repeat task.wait() until Krnl.WebSocket and Krnl.WebSocket.connect return Krnl.WebSocket.connect end)()) or
     WebSocket and WebSocket.connect
@@ -187,6 +188,47 @@ do -- Nexus
 
     function Nexus:SetRelaunch(Seconds)
         self:Send('SetRelaunch', { Seconds = Seconds })
+    end
+
+    -- Whether the performance command stopped the game from being drawn (Off), and the screenshots being taken (it stays
+    -- drawn meanwhile). Kept outside Nexus, as the game stays that way when this script is run again.
+    Render = getgenv()._NEXUS_RENDER or { Off = false, Captures = {} }
+    getgenv()._NEXUS_RENDER = Render
+
+    -- Takes a picture of this account's own Roblox window. Returns { Data, MediaType, Width, Height }, where Data is the
+    -- picture as base64 text, or nil and why not. Options may hold MaxSize (longest side, 1280 by default),
+    -- Format ('jpeg' or 'png') and Quality (1 to 100, jpeg only).
+    function Nexus:Screenshot(Options)
+        Options = Options or {}
+
+        assert(typeof(Options) == 'table', 'Options must be a table, got ' .. typeof(Options))
+
+        -- The performance command stops the game from being drawn while its window is not in front: draw it for the picture
+        local Capture = {}
+
+        local function Finish()
+            if not Render.Captures[Capture] then return end
+
+            Render.Captures[Capture] = nil
+
+            if Render.Off and next(Render.Captures) == nil then RunService:Set3dRenderingEnabled(false) end
+        end
+
+        Render.Captures[Capture] = true
+        task.delay(50, Finish) -- in case the thread that called this is cancelled meanwhile
+
+        if Render.Off then
+            RunService:Set3dRenderingEnabled(true)
+            task.wait(0.5)
+        end
+
+        local Answer = self:Request('Screenshot', { MaxSize = Options.MaxSize, Format = Options.Format, Quality = Options.Quality }, 45)
+
+        Finish()
+
+        if not Answer.Ok then return nil, Answer.Error end
+
+        return { Data = Answer.Data, MediaType = Answer.MediaType, Width = Answer.Width, Height = Answer.Height }
     end
 
     -- Working with other accounts. An account needs "Can use other accounts" or "Other accounts can use it"
@@ -735,10 +777,12 @@ do -- Default Commands
 
         local OldLevel = settings().Rendering.QualityLevel
 
-        RunService:Set3dRenderingEnabled(false)
+        Render.Off = true -- Nexus:Screenshot turns it on for a moment
+        if next(Render.Captures) == nil then RunService:Set3dRenderingEnabled(false) end
         settings().Rendering.QualityLevel = 1
 
         InputService.WindowFocused:Connect(function()
+            Render.Off = false
             RunService:Set3dRenderingEnabled(true)
             settings().Rendering.QualityLevel = OldLevel
             setfpscap(60)
@@ -747,7 +791,8 @@ do -- Default Commands
         InputService.WindowFocusReleased:Connect(function()
             OldLevel = settings().Rendering.QualityLevel
 
-            RunService:Set3dRenderingEnabled(false)
+            Render.Off = true
+            if next(Render.Captures) == nil then RunService:Set3dRenderingEnabled(false) end -- else Nexus:Screenshot does it when it is done
             settings().Rendering.QualityLevel = 1
             setfpscap(_TARGETFPS)
         end)

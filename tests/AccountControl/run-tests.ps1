@@ -4,20 +4,24 @@ Runs the Account Control tests against a Debug build of the app.
   .\run-tests.ps1                 every test
   .\run-tests.ps1 -Only queue     only tests whose file name contains "queue"
   .\run-tests.ps1 -NoBuild        skip the build
+  .\run-tests.ps1 -NoBuild -Slot 1 -Only queue   its own folder and ports, so it can run next to another run
 
 Each test gets a fresh data folder under .run\app (made-up accounts, its own ports), so a real install and its accounts
-are never touched. The app is a window: it shows up while a test runs. Needs Python 3.10+ with `pip install websockets`.
+are never touched. The app is a window: it shows up while a test runs. Needs Python 3.10+ with `pip install websockets pillow`.
 #>
-param([string]$Only = "", [switch]$NoBuild)
+param([string]$Only = "", [switch]$NoBuild, [int]$Slot = 0)
 
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Repo = (Resolve-Path (Join-Path $Here "..\..")).Path
-$App = Join-Path $Here ".run\app"
+$App = Join-Path $Here $(if ($Slot) { ".run\app$Slot" } else { ".run\app" })
 $Exe = Join-Path $App "Roblox Account Manager.exe"
-$env:RAM_TEST_PORT = "5299"
-$env:RAM_TEST_WEB = "7999"
+$Port = 5299 + $Slot
+$env:RAM_TEST_PORT = "$Port"
+$env:RAM_TEST_WEB = "$(7999 - $Slot)"
 $env:RAM_TEST_DIR = $App
+# Nexus:Screenshot in the test copy takes its windows from this file (test_13 writes it), never a real Roblox
+$env:RAM_TEST_WINDOWS = Join-Path $App "test_windows.txt"
 # Anti-AFK in the test copy only looks for this stand-in (test_10 makes one), never a real Roblox that is open on the PC
 $env:RAM_TEST_ROBLOX_PROCESS = (python -c "import os, sys; print(os.path.splitext(os.path.basename(sys.executable))[0])").Trim()
 
@@ -47,14 +51,14 @@ function Start-TestApp([string]$Launch) {
     foreach ($Try in 1..40) {
         Start-Sleep -Milliseconds 700
         Close-TestDialogs $Process.Id
-        if (Test-Port 5299) { return $Process }
+        if (Test-Port $Port) { return $Process }
         if ($Process.HasExited) { break }
     }
     if (-not $Process.HasExited) { Stop-Process -Id $Process.Id -Force }
-    throw "The test copy of the app did not start listening on port 5299."
+    throw "The test copy of the app did not start listening on port $Port."
 }
 
-if (Test-Port 5299) { throw "Port 5299 is already in use: another test run (or app) is listening there." }
+if (Test-Port $Port) { throw "Port $Port is already in use: another test run (or app) is listening there." }
 
 if (-not $NoBuild) {
     dotnet build (Join-Path $Repo "RBX Alt Manager\RBX Alt Manager.csproj") -c Debug -v q -nologo | Out-Null
@@ -105,7 +109,7 @@ foreach ($Test in $Tests) {
         finally {
             if (-not $Process.HasExited) { Stop-Process -Id $Process.Id -Force }
             $Process.WaitForExit(5000) | Out-Null
-            foreach ($Try in 1..20) { if (-not (Test-Port 5299)) { break }; Start-Sleep -Milliseconds 250 }
+            foreach ($Try in 1..20) { if (-not (Test-Port $Port)) { break }; Start-Sleep -Milliseconds 250 }
         }
         if (-not $Ok) { break }
     }

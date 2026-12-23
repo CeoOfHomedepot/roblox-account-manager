@@ -93,6 +93,31 @@ print(Nexus:GetText('Test'))
 ```
 -> Hello
 
+## \<table?\> Nexus:Screenshot(\<table\> [optional] Options)
+### Takes a picture of the Roblox window of the account that calls it and returns it, for example to send to an AI that looks at pictures. Returns nil and the reason when it could not
+### The result has `Data` (the picture as base64 text), `MediaType` (`image/jpeg` or `image/png`), `Width` and `Height`
+### `MaxSize` is the longest side in pixels (1280 unless you change it, 64 to 3840): a larger window is scaled down, a smaller one is left as it is. `Format` is `'jpeg'` (the default) or `'png'` (exact, but several times larger). `Quality` is 1 to 100 for jpeg (80 by default)
+### Only that one window is in the picture, never the rest of your screen, and an account can only take its own. The window does not have to be in front: other windows may cover it. A minimized one is opened behind your other windows for a moment and minimized again
+### The account has to be launched from the account manager, so that it knows which window is whose. The call waits for the picture: usually well under a second, a few seconds for a minimized window, longer when many accounts ask at once, as they take turns. It fails when its turn has not come after 25 seconds, or when this account is already having one taken: wait a moment and ask again
+### A large png can be several megabytes, which may be more than your executor or AI service takes in one go. Keep to jpeg, or a smaller `MaxSize`, if it fails
+### Example
+```lua
+local Shot, Why = Nexus:Screenshot({ MaxSize = 1024 })
+
+if not Shot then return Nexus:Log('No screenshot:', Why) end
+
+-- Most AI services take the base64 text and the media type, or both in one address like this
+local Address = 'data:' .. Shot.MediaType .. ';base64,' .. Shot.Data
+
+-- request is your executor's own function for web requests. Fill in the address, headers and body your AI service asks for
+local Answer = request({
+	Url = 'https://your-ai-service/...',
+	Method = 'POST',
+	Headers = { ['Content-Type'] = 'application/json' },
+	Body = game:GetService('HttpService'):JSONEncode({ image = Address, question = 'What is happening in this game?' })
+})
+```
+
 ## \<void\> Nexus:SetRelaunch(\<number\> Seconds)
 ### Sets how long the executing account may go without pinging Account Control before Auto Relaunch launches it again. It is a timeout, not a timer: an account that stays connected keeps pinging and is never relaunched by it
 ### Without it the "Relaunch delay" setting (Account Control's Settings tab) is used. It lasts until the account connects again or is relaunched, so call it each time your script starts. Values under 1 second are ignored. Not used while "Use the presence API" is on

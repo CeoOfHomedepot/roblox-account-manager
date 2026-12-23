@@ -53,8 +53,13 @@ async def main():
 
         check("with the mouse in use non-stop, the window is not pressed at the normal interval", pressed_at is None or pressed_at > 90, pressed_at)
         check("but it is pressed once it is close to being kicked", pressed_at is not None, [l for l in log().splitlines() if "Anti-AFK" in l][-3:])
-        check("the log says why", "while the keyboard or mouse is in use" in log())
-        check("it is not left in front", user32.GetForegroundWindow() != hwnd)
+        check("the log says why", "while the keyboard or mouse is in use" in log(), [l for l in log().splitlines() if "Anti-AFK" in l][-3:])
+        # The key-up is seen a moment before the app gives the front back, so it gets a second to do that
+        for _ in range(20):
+            if user32.GetForegroundWindow() != hwnd:
+                break
+            await asyncio.sleep(0.05)
+        check("it is not left in front", user32.GetForegroundWindow() != hwnd, [l for l in log().splitlines() if "Anti-AFK" in l][-3:])
     finally:
         window.kill()
 

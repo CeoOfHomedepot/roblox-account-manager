@@ -11,6 +11,7 @@ WEB = int(os.environ.get("RAM_TEST_WEB", "7999"))
 DIR = os.environ.get("RAM_TEST_DIR", ".")
 PHASE = int(os.environ.get("RAM_TEST_PHASE", "1"))
 PASSWORD = "test pass 99"
+TRACKER = "9900" + str(PORT).zfill(5)  # how the launch ids of this run begin (see seed.py)
 
 SALT = "000102030405060708090a0b0c0d0e0f"  # this test install's ConnectionSalt, written into its settings by seed.py
 

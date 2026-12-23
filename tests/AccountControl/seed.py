@@ -9,16 +9,19 @@ for name in os.listdir(folder):
     if name.startswith("AccountData.json") or name in ("AccountControlData.json", "AccountControlLocks.json", "log.txt", "RAMSettings.ini", "ids.json", "Nexus.lua", "NexusDocs.html"):
         os.remove(os.path.join(folder, name))
 
+# Launch ids of this run only, so two runs side by side (-Slot) never close each other's stand-ins
+TRACKER = "9900" + os.environ.get("RAM_TEST_PORT", "5299").zfill(5)
+
 relaunch = kind == "team-relaunch"  # the same team, with auto relaunch ticked for beta (shared) and gamma (not shared)
 
 if kind in ("team", "team-relaunch", "team-loose"):
     # alpha and delta may use others; beta and epsilon are shared; gamma takes no part
     accounts = [
         {"Username": "alpha", "UserID": 101, "Group": "Mains"},
-        {"Username": "beta", "UserID": 102, "Group": "Farmers", "Alias": "Bee", "Description": "gold farmer", "BrowserTrackerID": "990000000001"},
-        {"Username": "gamma", "UserID": 103, "Group": "Farmers", "BrowserTrackerID": "990000000003"},
+        {"Username": "beta", "UserID": 102, "Group": "Farmers", "Alias": "Bee", "Description": "gold farmer", "BrowserTrackerID": TRACKER + "001"},
+        {"Username": "gamma", "UserID": 103, "Group": "Farmers", "BrowserTrackerID": TRACKER + "003"},
         {"Username": "delta", "UserID": 104, "Group": "Mains"},
-        {"Username": "epsilon", "UserID": 105, "Group": "2 Farmers", "Alias": "Eps", "Description": "wood farmer", "BrowserTrackerID": "990000000002"},
+        {"Username": "epsilon", "UserID": 105, "Group": "2 Farmers", "Alias": "Eps", "Description": "wood farmer", "BrowserTrackerID": TRACKER + "002"},
     ]
     control = [
         {"Username": "alpha", "CanUseOthers": True},
