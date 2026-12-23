@@ -103,7 +103,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Asks Roblox for the current settings. Null when it could not say.</summary>
         public static State Read(Account Target)
         {
-            RestResponse Response = AccountManager.ApisClient.Execute(Target.MakeRequest("user-settings-api/v1/user-settings/settings-and-options").AddHeader("Referer", "https://www.roblox.com/my/account"));
+            RestResponse Response = AccountManager.ApisClient.Execute(Target.MakeTrackedRequest("user-settings-api/v1/user-settings/settings-and-options").AddHeader("Referer", "https://www.roblox.com/my/account"));
 
             return Response.IsSuccessful ? Parse(Response.Content) : null;
         }
@@ -126,7 +126,7 @@ namespace RBX_Alt_Manager.Classes
         }
 
         public static RestResponse Send(Account Target, string Token, string Setting, string Value) =>
-            AccountManager.ApisClient.Execute(Target.MakeRequest("user-settings-api/v1/user-settings", Method.Post)
+            AccountManager.ApisClient.Execute(Target.MakeTrackedRequest("user-settings-api/v1/user-settings", Method.Post)
                 .AddHeader("Referer", "https://www.roblox.com/my/account")
                 .AddHeader("X-CSRF-TOKEN", Token)
                 .AddJsonBody(new Dictionary<string, string> { [Setting] = Value }));

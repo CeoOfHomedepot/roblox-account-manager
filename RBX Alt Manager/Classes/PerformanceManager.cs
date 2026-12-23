@@ -1055,7 +1055,7 @@ namespace RBX_Alt_Manager.Classes
 
                     if (AccountManager.WhyStopped(Asked) != null) return; // everything was closed meanwhile: don't bring this one back
 
-                    string Result = await Owner.JoinServer(Join.PlaceID, Join.JobID, Join.FollowUser, Join.JoinVIP);
+                    string Result = await Owner.JoinServer(Join.PlaceID, Join.JobID, Join.FollowUser, Join.JoinVIP, Quiet: true); // nobody may be there to answer a question
 
                     Program.Logger.Info($"Rejoin for {Owner.Username} after restart: {Result}");
                 }

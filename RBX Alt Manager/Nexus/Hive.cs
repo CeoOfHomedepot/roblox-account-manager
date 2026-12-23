@@ -532,7 +532,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 LastLaunch = DateTime.Now;
 
-                return await Who.JoinServer(Place, Job, Follow);
+                return await Who.JoinServer(Place, Job, Follow, Quiet: true); // a question nobody answers would hold up every launch after it
             }
             finally { LaunchGate.Release(); }
         }

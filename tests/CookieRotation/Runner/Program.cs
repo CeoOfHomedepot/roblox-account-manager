@@ -289,6 +289,8 @@ internal static class Runner
         string Join = null, Seen = null;
         bool Applies = true, Readable = true, OnlineApplies = true, DropReads = false;
         int PostStatus = 200, PinStatus = 404;
+        bool WantsTracker = true;
+        List<string> Trackers = new List<string>();
         string Need = "SelfUpdateSetting", OnlineNeed = "SelfUpdateSetting", Refusal = "{\"errors\":[{\"message\":\"Nope\"}]}";
         List<string> Posts = new List<string>();
 
@@ -297,6 +299,15 @@ internal static class Runner
             string Path = Request.RequestUri.AbsolutePath;
             if (Path == "/v1/authentication-ticket/") return CsrfReply();
             if (Path == "/v1/account/pin/") return Reply(PinStatus, PinStatus == 200 ? "{\"isEnabled\":true,\"unlockedUntil\":null}" : "{}");
+            if (Path.StartsWith("/user-settings-api/") || Path.StartsWith("/user-blocking-api/"))
+            {
+                // What Roblox answers to a request without a browser's id
+                string Tracker = Regex.Match(Request.Headers.TryGetValues("Cookie", out var Cookies) ? string.Join("; ", Cookies) : "", @"RBXEventTrackerV2=browserid=(\d+)(;|$)").Groups[1].Value;
+                lock (Trackers) Trackers.Add(Tracker);
+                if (Tracker == "" || !WantsTracker) return Reply(400, "\"Request Context BrowserTrackerID is missing or invalid. (Parameter 'BrowserTrackerID')\"");
+            }
+            if (Path.EndsWith("/block-user") || Path.EndsWith("/unblock-user")) return Reply(200, "{}");
+            if (Path.EndsWith("/get-blocked-users")) return Reply(200, "{\"data\":{\"blockedUserIds\":[]}}");
             if (Path == "/user-settings-api/v1/user-settings/settings-and-options")
                 return Readable ? Reply(200, $"{{\"whoCanJoinMeInExperiences\":{{\"currentValue\":\"{Join}\",\"options\":[{{\"option\":{{\"optionValue\":\"Friends\"}}}},{{\"option\":{{\"optionValue\":\"All\"}},\"requirement\":\"{Need}\"}}]}},\"whoCanSeeMyOnlineStatus\":{{\"currentValue\":\"{Seen}\",\"options\":[{{\"option\":{{\"optionValue\":\"AllUsers\"}},\"requirement\":\"{OnlineNeed}\"}}]}}}}") : Reply(503, "{}");
             if (Path == "/user-settings-api/v1/user-settings" && Request.Method == HttpMethod.Post)
@@ -373,6 +384,13 @@ internal static class Runner
         Case("13q marked but Roblox applies it anyway: saved", "Friends", "AllUsers", 0, 0, "Information: Saved", "\"All\"");
         Check("13q no warning", !Said.Last().Contains("age check"), Said.Last());
         Need = "SelfUpdateSetting";
+        Check("13r every request carried the account's own launch id", !string.IsNullOrEmpty(A.BrowserTrackerID) && Trackers.Count > 0 && Trackers.All(Each => Each == A.BrowserTrackerID), $"{Trackers.Count} requests, id {A.BrowserTrackerID}, others: {string.Join(",", Trackers.Where(Each => Each != A.BrowserTrackerID))}");
+        A.BrowserTrackerID = "123456654321";
+        Case("13r an id it already has is kept", "Friends", "AllUsers", 0, 0, "Information: Saved", "\"All\"");
+        Check("13r kept and sent", A.BrowserTrackerID == "123456654321" && Trackers.Last() == "123456654321", Trackers.Last());
+        WantsTracker = false;
+        Case("13s an answer that is only a sentence is shown", "Friends", "AllUsers", 0, -1, "Roblox said: Request Context BrowserTrackerID is missing");
+        WantsTracker = true;
         Check("13i odd answers are not read as a setting", JoinPrivacy.Parse("") == null && JoinPrivacy.Parse("[]") == null && JoinPrivacy.Parse("{}") == null && JoinPrivacy.Parse("{\"whoCanJoinMeInExperiences\":{\"currentValue\":null,\"options\":null}}")?.Join == -1, "null, null, null, -1");
     }
 

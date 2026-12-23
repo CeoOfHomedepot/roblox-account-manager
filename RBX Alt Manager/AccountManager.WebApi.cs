@@ -392,7 +392,7 @@ namespace RBX_Alt_Manager
 
             account.LaunchedByUserAt = DateTime.UtcNow;
 
-            try { Result = account.JoinServer(PlaceId, JobId, FollowUser, JoinVIP).GetAwaiter().GetResult() ?? string.Empty; }
+            try { Result = account.JoinServer(PlaceId, JobId, FollowUser, JoinVIP, Quiet: true).GetAwaiter().GetResult() ?? string.Empty; }
             catch (Exception x)
             {
                 Program.Logger.Error($"Web API: failed to launch {account.Username}: {x}");

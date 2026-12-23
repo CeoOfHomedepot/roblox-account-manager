@@ -163,6 +163,19 @@ namespace RBX_Alt_Manager
         public RestRequest MakeRequest(string url, Method method = Method.Get) => NeedsLogin ? new RestRequest(url, method) : new RestRequest(url, method).AddCookie(".ROBLOSECURITY", SecurityToken, "/", ".roblox.com");
 
         /// <summary>
+        /// A request for the parts of apis.roblox.com that also want the browser id every web browser has as a cookie
+        /// (user settings, blocking): without it they answer 400 "BrowserTrackerID is missing or invalid". It is the id the
+        /// account's games are launched with.
+        /// </summary>
+        public RestRequest MakeTrackedRequest(string url, Method method = Method.Get)
+        {
+            if (NeedsLogin) return MakeRequest(url, method);
+            if (string.IsNullOrEmpty(BrowserTrackerID)) EnsureOwnTrackerID(); // a shared one is left to the next launch: its open games are known by it
+
+            return MakeRequest(url, method).AddCookie("RBXEventTrackerV2", $"browserid={BrowserTrackerID}", "/", ".roblox.com");
+        }
+
+        /// <summary>
         /// Sends an authentication request, and sends it again when Roblox says "too many requests" (429), has a
         /// server error (5xx) or cannot be reached. Launching many accounts in a row asks for a token and a ticket for
         /// each, and Roblox's rate limit used to fail some of them with an HTTP error. Off the interface thread it waits
@@ -665,7 +678,7 @@ namespace RBX_Alt_Manager
             if (!GetCSRFToken(out string Token)) throw new Exception("Invalid X-CSRF-Token");
 
             // Roblox moved blocking from accountsettings.roblox.com (404 now) to apis.roblox.com's user-blocking-api
-            RestRequest blockReq = MakeRequest($"user-blocking-api/v1/users/{UserID}/{(Unblock ? "unblock-user" : "block-user")}", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { });
+            RestRequest blockReq = MakeTrackedRequest($"user-blocking-api/v1/users/{UserID}/{(Unblock ? "unblock-user" : "block-user")}", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { });
 
             RestResponse blockRes = AccountManager.ApisClient.Execute(blockReq);
 
@@ -719,7 +732,7 @@ namespace RBX_Alt_Manager
 
             if (!CheckPin(true)) throw new Exception("Pin is Locked");
 
-            RestRequest request = MakeRequest("user-blocking-api/v1/users/get-blocked-users", Method.Get);
+            RestRequest request = MakeTrackedRequest("user-blocking-api/v1/users/get-blocked-users", Method.Get);
 
             RestResponse response = AccountManager.ApisClient.Execute(request);
 
@@ -921,7 +934,7 @@ namespace RBX_Alt_Manager
                 {
                     // Roblox retired www.roblox.com/account/settings/private-server-invite-privacy (404); it is now the
                     // privateServerPrivacy user setting on apis.roblox.com
-                    var request = MakeRequest("user-settings-api/v1/user-settings").AddHeader("X-CSRF-TOKEN", Token).AddHeader("Referer", "https://www.roblox.com/my/account");
+                    var request = MakeTrackedRequest("user-settings-api/v1/user-settings").AddHeader("X-CSRF-TOKEN", Token).AddHeader("Referer", "https://www.roblox.com/my/account");
 
                     RestResponse result = await AccountManager.ApisClient.ExecuteAsync(request);
                     string Current = result.IsSuccessful && Utilities.TryParseJson(result.Content ?? string.Empty, out JToken Settings) ? Settings?["privateServerPrivacy"]?.Value<string>() : null;
@@ -930,14 +943,14 @@ namespace RBX_Alt_Manager
 
                     if (Current != null && Current != "AllUsers")
                     {
-                        if (Quiet) Program.Logger.Warn($"{Username}'s privacy settings may not let it join private servers; nobody is asked during a scheduled launch");
+                        if (Quiet) Program.Logger.Warn($"{Username}'s privacy settings may not let it join private servers; nobody is asked during an unattended launch");
                         else Ui.Invoke(() =>
                         {
                             if (Utilities.YesNoPrompt("Flam's Account Manager", "Account Manager has detected your account's privacy settings do not allow you to join private servers.", "Would you like to change this setting to Everyone now?"))
                             {
                                 if (!CheckPin(true)) return;
 
-                                var setRequest = MakeRequest("user-settings-api/v1/user-settings", Method.Post)
+                                var setRequest = MakeTrackedRequest("user-settings-api/v1/user-settings", Method.Post)
                                     .AddHeader("X-CSRF-TOKEN", Token)
                                     .AddHeader("Referer", "https://www.roblox.com/my/account")
                                     .AddJsonBody(new Dictionary<string, string> { ["privateServerPrivacy"] = "AllUsers" });
@@ -1050,6 +1063,13 @@ namespace RBX_Alt_Manager
         /// "close last process" mixed up.
         /// </summary>
         private void EnsureOwnTrackerID()
+        {
+            lock (TrackerIDs) ChooseTrackerID();
+        }
+
+        private static readonly object TrackerIDs = new object(); // a launch and a settings request at once must not give it two
+
+        private void ChooseTrackerID()
         {
             List<Account> Others;
 
@@ -1293,6 +1313,10 @@ namespace RBX_Alt_Manager
                 }
             }
             catch (Exception) { } // not the usual error shape; the fallback says enough
+
+            // Some addresses answer with just a sentence in quotes
+            if (Utilities.TryParseJson(Response?.Content ?? string.Empty, out JToken Plain) && Plain?.Type == JTokenType.String && Plain.ToString().Trim() is { Length: > 0 and <= 300 } Said)
+                return $"{Fallback}\n\nRoblox said: {Said}";
 
             return Response?.ErrorException != null && Response.StatusCode == 0 ? $"{Fallback}\n\n{Response.ErrorException.Message}" : Fallback;
         }
