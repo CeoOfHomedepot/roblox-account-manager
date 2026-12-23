@@ -35,12 +35,12 @@ Nexus:Send('Log', { Content = 'Hello World!' }) -- This will print out 'Hello Wo
 ```
 
 ## \<void\> Nexus:Log(\<variant\> ...)
-### Print out ... in the account control panel
+### Print out ... in the Output tab, after the name of the account
 ### Example
 ```lua
 Nexus:Log('asd', workspace)
 ```
--\> asd workspace
+-\> Username: asd workspace
 
 ## \<void\> Nexus:Warn(\<variant\> ...)
 ### The same as Nexus:Log, as a warning: yellow in the Output tab, where you can filter for information, warnings and errors. In scripts you run from the Executor tab, `print` and `warn` do the same as these two

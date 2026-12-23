@@ -45,7 +45,7 @@ namespace RBX_Alt_Manager.Nexus
             }
         }
 
-        public string Text => _Error == null ? Said
+        public string Text => _Error == null ? (By == null ? Said : $"{By.ShownName}: {Said}")
             : (_Error.Accounts.Count == 1 ? _Error.Accounts[0].Account.ShownName : $"{_Error.Accounts.Count} accounts") + ": " + _Error.Text + (_Error.Count > 1 ? $"  (×{_Error.Count:N0})" : "");
 
         public override string ToString() => Classes.HiddenNames.Hide(Text); // what a screen reader says

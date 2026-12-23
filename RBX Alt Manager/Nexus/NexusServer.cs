@@ -509,7 +509,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (Message == null) return;
 
-            WriteOutput(Message);
+            WriteOutput(By == null ? Message : $"{By.Username}: {Message}");
             ShowLine(new OutputLine(CleanLines(Message, MaxOutputLineLength) + (Message.Length > MaxOutputLineLength ? "..." : ""), Kind, By)); // the output file keeps all of it
         }
 
