@@ -9,8 +9,8 @@ namespace RBX_Alt_Manager.Classes
 {
     /// <summary>
     /// "Rejoin if Roblox Crashes", a tick per account: launches the account again, into the server it was in, a few seconds
-    /// after its Roblox crashed (ClientMonitor sees that, the same way as for the Discord alert) or was closed by the Watcher
-    /// because it had lost its game. Any other closing, by the user or the app, never brings it back.
+    /// after its Roblox crashed (ClientMonitor sees that, the same way as for the Discord alert) or, when
+    /// "Rejoin after that" is on in the Watcher's settings (off by default), was closed by the Watcher because it had lost its game. Any other closing, by the user or the app, never brings it back.
     ///
     /// Nothing runs here until that happens. The rejoin then goes through the launch queue, like a schedule's launch: one at
     /// a time, after a running launch and a Roblox update. <see cref="WhyNot"/> is asked again right before Roblox starts.
@@ -53,7 +53,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>The account's Roblox crashed at this time (UTC).</summary>
         public static void Crashed(Account Owner, uint ExitCode, DateTime EndedAt) => Consider(Owner, EndedAt, $"crashed (0x{ExitCode:X8})");
 
-        /// <summary>The Watcher closed the account's Roblox because it had lost its game. True when the user is notified of that here.</summary>
+        /// <summary>The Watcher closed the account's Roblox because it had lost its game, and is set to have it rejoin. True when the user is notified of that here.</summary>
         public static bool LostGame(Account Owner) => Consider(Owner, DateTime.UtcNow, "lost its game and was closed by the Watcher");
 
         private static bool Consider(Account Owner, DateTime EndedAt, string What)

@@ -82,6 +82,7 @@ namespace RBX_Alt_Manager.UI
             AccountManager.Instance.OnWindowShown();
 
             ShowUpdateNotice();
+            Ui.Post(OfferToDeleteOldCopies);
 
             // The cache is measured shortly after start-up, then every half hour while the app is open.
             System.Windows.Threading.DispatcherTimer CacheTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
@@ -246,6 +247,8 @@ namespace RBX_Alt_Manager.UI
                 Updater.RestartToInstall();
         }
 
+        private void OfferToDeleteOldCopies() { if (IsVisible && !ComponentDispatcher.IsThreadModal) AccountManager.OfferToDeleteOldCopies(); }
+
         private async void UpdateNoticeAction_Click(object sender, RoutedEventArgs e)
         {
             if (Updater.NextStepLabel != null) await Updater.RunNextStepAsync();
@@ -350,6 +353,7 @@ namespace RBX_Alt_Manager.UI
                 {
                     Show();
                     Ui.Post(OfferRestartForUpdate); // an update may have been downloaded while nobody could be asked
+                    Ui.Post(OfferToDeleteOldCopies);
                 }
 
                 if (WindowState == WindowState.Minimized) WindowState = OpenState;

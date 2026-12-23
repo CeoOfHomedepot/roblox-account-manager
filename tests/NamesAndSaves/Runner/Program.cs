@@ -359,6 +359,40 @@ internal static class Runner
         Call2("AllowSaving"); AccountManager.SaveAccounts(true); AccountManager.FlushAccounts(); Pump(100);
         Check("a backup was restored: gone", Says == null);
 
+        // Old copies of the account file: asked about once, after a good start
+        FieldInfo Now = typeof(AccountManager).GetField("KeptCopyNow", Any), Blocked = typeof(AccountManager).GetField("SavingBlocked", Any);
+        string[] Copies = { "AccountData.json.password-locked", "AccountData.json.bak", "AccountData.json.old" };
+        string[] Offer(bool Yes) { Asked.Clear(); AnswerYes = Yes; Now.SetValue(null, false); Call2("OfferToDeleteOldCopies"); return Asked.ToArray(); } // as at the next start
+        int There() => Copies.Count(File.Exists);
+
+        Check("no old copies: nothing asked", Offer(true).Length == 0);
+        foreach (string Each in Copies) File.WriteAllText(Each, "old " + Each);
+        File.WriteAllText("AccountData.json.backup", "backup");
+        Asked.Clear(); Now.SetValue(null, true); Call2("OfferToDeleteOldCopies");
+        Check("not in the session that made one", Asked.Count == 0);
+        Blocked.SetValue(null, true);
+        Check("not while the accounts could not be read", Offer(true).Length == 0 && There() == 3);
+        Blocked.SetValue(null, false);
+        List<Account> Kept = AccountManager.AccountsList; AccountManager.AccountsList = new List<Account>();
+        Check("not with an empty list", Offer(true).Length == 0 && There() == 3);
+        AccountManager.AccountsList = Kept;
+        string[] First2 = Offer(false);
+        Check("asked, naming all three; kept: " + First2.FirstOrDefault(), First2.Length == 1 && Copies.All(First2[0].Contains) && There() == 3);
+        Check("only once", Offer(true).Length == 0 && There() == 3);
+        File.WriteAllText(Copies[1], "another one");
+        FieldInfo Shut = Main_.GetField("Closed", Any); Shut.SetValue(null, true);
+        Offer(false); Shut.SetValue(null, false);
+        File.SetAttributes(Copies[0], FileAttributes.ReadOnly); // the locked file may have been
+        using (new FileStream(Copies[2], FileMode.Open, FileAccess.Read, FileShare.None))
+            Check("another copy: asked again, also when the app closed before an answer; one in use is told", Offer(true) is var Two && Two.Length == 2 && Two[1].Contains(Copies[2]) && There() == 1);
+        Check("and offered again", Offer(true).Length == 1 && There() == 0);
+        Check("the account file and its backup stay", File.Exists("AccountData.json") && File.ReadAllText("AccountData.json.backup") == "backup");
+
+        MessageDialog Safe = new MessageDialog("t", "c", "h", MessageBoxButtons.YesNo, MessageBoxIcon.None, false, "Delete them", "Keep them", true);
+        Button[] Both = Part<Panel>(Safe, "ButtonRow").Children.OfType<Button>().ToArray();
+        Check("Enter and Escape both keep them", !Both[0].IsDefault && !Both[0].IsCancel && Both[1].IsDefault && Both[1].IsCancel);
+        Safe.Close();
+
         // Windows signs out: does WPF end the app by itself, also if another program then stops the sign-out?
         bool Ended = false;
         Application.Current.Exit += (s, e) => Ended = true;

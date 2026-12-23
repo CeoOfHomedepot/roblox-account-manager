@@ -604,7 +604,9 @@ internal static class Runner
             return (Closed ? "closed: " : "open: ") + Result();
         }
 
-        Check("lost its game, closed by the Watcher: rejoined once", Closes(Join, Gone) == "closed: A 100 job");
+        Check("lost its game, closed by the Watcher: stays closed unless that is turned on", Closes(Join, Gone) == "closed: ");
+        AccountManager.Watcher.Set("RejoinAfterNoConnection", "true");
+        Check("turned on: rejoined once", Closes(Join, Gone) == "closed: A 100 job");
         Check("never got into a game: closed only", Closes(At + "[FLog::Network] x") == "closed: ");
         Check("in its game: stays", Closes(Join) == "open: ");
         Reads.Enabled = false;

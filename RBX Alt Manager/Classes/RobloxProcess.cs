@@ -253,7 +253,7 @@ namespace RBX_Alt_Manager.Classes
             Program.Logger.Info($"Attempting to kill process {RbxProcess.Id}, reason: {Reason}");
 
             Action<bool> Tell = ClientAlerts.PrepareClosed(RbxProcess.Id, Reason);
-            Account Rejoins = LostItsGame && AutoRejoin.AnyOn ? ClientAlerts.OwnerOf(RbxProcess.Id) : null; // asked before it is gone
+            Account Rejoins = LostItsGame && AccountManager.Watcher.Get<bool>("RejoinAfterNoConnection") && AutoRejoin.AnyOn ? ClientAlerts.OwnerOf(RbxProcess.Id) : null; // asked before it is gone
 
             // Roblox's background process is only sent back to the tray (see there), or left alone when it has no game open: not told then
             if (!RobloxBackground.CloseClient(RbxProcess))

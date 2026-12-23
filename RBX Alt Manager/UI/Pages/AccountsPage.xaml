@@ -350,7 +350,7 @@
                                     <MenuItem Header="How groups work" Click="GroupsHelp_Click" />
                                 </MenuItem>
                                 <MenuItem x:Name="AutoRejoinItem" Header="Rejoin if Roblox Crashes" IsCheckable="True" Click="AutoRejoin_Click"
-                                          ToolTip="When the account's Roblox crashes, launches it again after a few seconds, at most 3 times in 15 minutes: into the same server, or another one of the same game if that one has closed or is full. Also when the Roblox Watcher closes it because it lost its connection. Never after you close it yourself." />
+                                          ToolTip="When the account's Roblox crashes, launches it again after a few seconds, at most 3 times in 15 minutes: into the same server, or another one of the same game if that one has closed or is full. Not after a lost connection, unless that is turned on too (Settings, Watcher, shown with &quot;Show advanced settings&quot;). Never after you close it yourself." />
                                 <!-- Turning it on or off and its settings are on the Performance page and the card beside this list -->
                                 <MenuItem Header="Open Performance Mode" Click="PerformanceOpen_Click" />
                                 <MenuItem Header="Playtime..." Click="Playtime_Click" ToolTip="How long the selected accounts played today, in the last 7 days and in total. With none selected: every account on this tab that has played." />

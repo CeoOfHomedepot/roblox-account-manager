@@ -24,12 +24,12 @@ namespace RBX_Alt_Manager
         public static DialogResult Show(string Text, string Caption = DefaultCaption, MessageBoxButtons Buttons = MessageBoxButtons.OK, MessageBoxIcon Icon = MessageBoxIcon.None) =>
             Show(Text, Caption, null, Buttons, Icon, false, out _);
 
-        /// <summary>A two-way choice whose buttons say what they do ("Import my accounts" / "Start fresh"). Closing the dialog counts as the second answer.</summary>
-        public static bool Ask(string Text, string Caption, string Heading, string YesLabel, string NoLabel, MessageBoxIcon Icon = MessageBoxIcon.Question) =>
-            Show(Text, Caption, Heading, MessageBoxButtons.YesNo, Icon, false, out _, YesLabel, NoLabel) == DialogResult.Yes;
+        /// <summary>A two-way choice whose buttons say what they do ("Import my accounts" / "Start fresh"). Closing the dialog counts as the second answer. PreferNo: so does Enter, for what can't be undone.</summary>
+        public static bool Ask(string Text, string Caption, string Heading, string YesLabel, string NoLabel, MessageBoxIcon Icon = MessageBoxIcon.Question, bool PreferNo = false) =>
+            Show(Text, Caption, Heading, MessageBoxButtons.YesNo, Icon, false, out _, YesLabel, NoLabel, PreferNo) == DialogResult.Yes;
 
         /// <summary>The full form: an optional bold heading above the text and an optional "remember my choice" tick box.</summary>
-        public static DialogResult Show(string Text, string Caption, string Heading, MessageBoxButtons Buttons, MessageBoxIcon Icon, bool OfferRemember, out bool Remembered, string YesLabel = null, string NoLabel = null)
+        public static DialogResult Show(string Text, string Caption, string Heading, MessageBoxButtons Buttons, MessageBoxIcon Icon, bool OfferRemember, out bool Remembered, string YesLabel = null, string NoLabel = null, bool PreferNo = false)
         {
             DialogResult Result = DialogResult.None;
             bool Remember = false;
@@ -38,7 +38,7 @@ namespace RBX_Alt_Manager
             {
                 if (Application.Current == null) return; // shutting down, nothing to show the message on
 
-                MessageDialog Dialog = new MessageDialog(Text, Caption, Heading, Buttons, Icon, OfferRemember, YesLabel, NoLabel) { Owner = Ui.ActiveWindow };
+                MessageDialog Dialog = new MessageDialog(Text, Caption, Heading, Buttons, Icon, OfferRemember, YesLabel, NoLabel, PreferNo) { Owner = Ui.ActiveWindow };
 
                 if (Dialog.Owner == null)
                 {
@@ -67,7 +67,7 @@ namespace RBX_Alt_Manager.UI
 
         private readonly string PlainText;
 
-        public MessageDialog(string Text, string Caption, string HeadingText, MessageBoxButtons Buttons, MessageBoxIcon Icon, bool OfferRemember, string YesLabel = null, string NoLabel = null)
+        public MessageDialog(string Text, string Caption, string HeadingText, MessageBoxButtons Buttons, MessageBoxIcon Icon, bool OfferRemember, string YesLabel = null, string NoLabel = null, bool PreferNo = false)
         {
             InitializeComponent();
 
@@ -96,8 +96,8 @@ namespace RBX_Alt_Manager.UI
             {
                 case MessageBoxButtons.YesNo:
                     Result = RBX_Alt_Manager.DialogResult.No;
-                    AddButton(YesLabel ?? "Yes", RBX_Alt_Manager.DialogResult.Yes, true, false);
-                    AddButton(NoLabel ?? "No", RBX_Alt_Manager.DialogResult.No, false, true);
+                    AddButton(YesLabel ?? "Yes", RBX_Alt_Manager.DialogResult.Yes, !PreferNo, false);
+                    AddButton(NoLabel ?? "No", RBX_Alt_Manager.DialogResult.No, PreferNo, true);
                     break;
 
                 case MessageBoxButtons.OKCancel:

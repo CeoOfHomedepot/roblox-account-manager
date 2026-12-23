@@ -70,6 +70,7 @@ namespace RBX_Alt_Manager
                         }
                         catch
                         {
+                            KeptCopyNow = true;
                             File.WriteAllBytes(SaveFilePath + ".bak", Data);
                             RestrictToCurrentUser(SaveFilePath + ".bak");
 
@@ -82,6 +83,8 @@ namespace RBX_Alt_Manager
 
             AccountsList ??= new List<Account>();
 
+            if (AccountsList.Count == 0) KeptCopyNow = true; // the file is missing or empty: a copy may be all there is
+
             if (!EnteredPassword && AccountsList.Count == 0 && File.Exists($"{SaveFilePath}.backup") && File.ReadAllBytes($"{SaveFilePath}.backup") is byte[] BackupData && BackupData.Length > 0)
             {
                 KeepBackupOnce = true; // whatever is in the account file now, it isn't worth replacing this backup with
@@ -90,6 +93,8 @@ namespace RBX_Alt_Manager
                 {
                     if (File.Exists(SaveFilePath))
                     {
+                        KeptCopyNow = true;
+
                         if (File.Exists($"{SaveFilePath}.old")) File.Delete($"{SaveFilePath}.old");
 
                         File.Move(SaveFilePath, $"{SaveFilePath}.old");
@@ -129,6 +134,8 @@ namespace RBX_Alt_Manager
             if (EnteredPassword)
             {
                 // Keep the locked original, then rewrite the file with the standard Windows (DPAPI) protection.
+                KeptCopyNow = true;
+
                 try
                 {
                     File.Copy(SaveFilePath, $"{SaveFilePath}.password-locked", true);
@@ -150,13 +157,68 @@ namespace RBX_Alt_Manager
             }
 
             // Files saved by older versions were readable by every program of every Windows user on this PC that could open the folder
-            foreach (string Copy in new[] { SaveFilePath, $"{SaveFilePath}.backup", $"{SaveFilePath}.password-locked", $"{SaveFilePath}.bak", $"{SaveFilePath}.old" })
+            foreach (string Copy in OldCopies.Append(SaveFilePath).Append($"{SaveFilePath}.backup"))
                 if (File.Exists(Copy)) RestrictToCurrentUser(Copy);
 
             PickValidAccount();
 
             return true;
         }
+
+        #region Old copies
+
+        // What LoadAccounts keeps when it converts, can't read or moves aside an account file. Nothing reads them again
+        private static readonly string[] OldCopies = { $"{SaveFilePath}.password-locked", $"{SaveFilePath}.bak", $"{SaveFilePath}.old" };
+        private const string OldCopiesKept = "OldAccountCopiesKept";
+        private static bool KeptCopyNow; // made, or perhaps needed, in this session: whether all is well shows at the next start
+
+        /// <summary>
+        /// Asks whether to delete old copies of the account file, which can still sign in to accounts that were removed since.
+        /// Only when the accounts loaded without trouble, and once: again only when there are other copies. Interface thread.
+        /// </summary>
+        internal static void OfferToDeleteOldCopies()
+        {
+            if (KeptCopyNow || SavingBlocked || AccountsList.Count == 0) return;
+
+            FileInfo[] Found = OldCopies.Select(Each => new FileInfo(Each)).Where(Each => Each.Exists).ToArray();
+            string These = string.Join("|", Found.Select(Each => $"{Each.Extension}:{Each.Length}:{Each.LastWriteTimeUtc.Ticks}"));
+
+            if (Found.Length == 0 || General.Get(OldCopiesKept) == These) return;
+
+            KeptCopyNow = true; // not twice while this is open
+
+            int Accounts = AccountsList.Count;
+            string Names = string.Join("\n", Found.Select(Each => $"{Each.Name}  ({Each.LastWriteTime:d})"));
+
+            if (!MessageBox.Ask($"The app kept these when it converted, replaced or could not read your account file:\n\n{Names}\n\nThey may still sign in to accounts you have removed since, and the app does not use them any more.\n\n" +
+                $"Your list has {Accounts} account{(Accounts == 1 ? "" : "s")} now. If any are missing, keep the copies. Deleting them can't be undone. Your account file and backups are not touched.",
+                MessageBox.DefaultCaption, "Delete old copies of your accounts?", "Delete them", "Keep them", MessageBoxIcon.Question, PreferNo: true))
+            {
+                if (Program.Closed) return; // the app closed with the question open: that is no answer
+
+                General.Set(OldCopiesKept, These);
+                SaveSettings();
+                return;
+            }
+
+            List<string> Left = new List<string>();
+
+            foreach (FileInfo Each in Found)
+                try
+                {
+                    AllowReplacing(Each.FullName);
+                    Each.Delete();
+                }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+                {
+                    Program.Logger.Error($"Could not delete {Each.Name}: {x.Message}");
+                    Left.Add($"{Each.Name}: {x.Message}");
+                }
+
+            if (Left.Count > 0) MessageBox.Show($"Not deleted:\n\n{string.Join("\n", Left)}\n\nYou are asked again the next time the app starts.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        #endregion
 
         /// <summary>With none yet: the most recently used account that is signed in (imported accounts have no cookie until their owner signs in).</summary>
         private static void PickValidAccount() => LastValidAccount ??= AccountsSnapshot().Where(Each => !Each.NeedsLogin).MaxBy(Each => Each.LastUse);

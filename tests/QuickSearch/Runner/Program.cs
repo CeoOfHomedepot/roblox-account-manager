@@ -433,6 +433,17 @@ internal static class Runner
     [DllImport("user32.dll")] private static extern int GetWindowThreadProcessId(IntPtr Window, out int Process);
     private static string Foreground() { GetWindowThreadProcessId(GetForegroundWindow(), out int Id); return Id == Environment.ProcessId ? "this test" : "another program"; }
 
+    // Windows gives the keyboard to nothing here while another program is in front (someone uses the PC): then it is what would have it
+    private static int NotInFront;
+    private static bool HasKeyboard(ListViewItem Row)
+    {
+        if (Row.IsKeyboardFocused) return true;
+        if (Foreground() == "this test") return false;
+
+        NotInFront++;
+        return FocusManager.GetFocusedElement(Shell) == Row;
+    }
+
     private static bool Only(Account Row) => AccountManager.SelectedAccounts.Count == 1 && AccountManager.SelectedAccount == Row;
 
     // The question is answered with No. If it ever stopped coming up, the two that ask this would close real games: never with one open
@@ -770,7 +781,7 @@ internal static class Runner
             Pump(200);
             ListViewItem Row = List.ItemContainerGenerator.ContainerFromItem(Lots[Index]) as ListViewItem;
             Rect At = Row == null ? Rect.Empty : Row.TransformToAncestor(List).TransformBounds(new Rect(Row.RenderSize));
-            Check($"cards: account {Index} is scrolled to, on screen and has the keyboard ({At})", Only(Lots[Index]) && Row != null && At.Top >= -1 && At.Bottom <= List.ActualHeight + 1 && Row.IsKeyboardFocused);
+            Check($"cards: account {Index} is scrolled to, on screen and has the keyboard ({At})", Only(Lots[Index]) && Row != null && At.Top >= -1 && At.Bottom <= List.ActualHeight + 1 && HasKeyboard(Row));
         }
 
         // Changed while another page is open, without a word: the page catches up as it is opened
@@ -787,7 +798,7 @@ internal static class Runner
             ListViewItem Row = List.ItemContainerGenerator.ContainerFromItem(Each) as ListViewItem;
             Rect At = Row == null ? Rect.Empty : Row.TransformToAncestor(List).TransformBounds(new Rect(Row.RenderSize));
             CollectionViewGroup Group = ((ListCollectionView)List.ItemsSource).Groups.Cast<CollectionViewGroup>().First(One => One.Items.Contains(Each));
-            Check($"cards: {Each.Username}, new or moved meanwhile, is in its group, on screen and has the keyboard ({At})", Only(Each) && ((AccountGroup)Group.Name).Name == Each.Group && Row != null && At.Top >= -1 && At.Bottom <= List.ActualHeight + 1 && Row.IsKeyboardFocused);
+            Check($"cards: {Each.Username}, new or moved meanwhile, is in its group, on screen and has the keyboard ({At})", Only(Each) && ((AccountGroup)Group.Name).Name == Each.Group && Row != null && At.Top >= -1 && At.Bottom <= List.ActualHeight + 1 && HasKeyboard(Row));
             if (Each == Late) Check("and a new one is in its place in the order", Group.Items.IndexOf(Late) == 0);
         }
         AccountManager.AccountsList.Remove(Late);
@@ -801,7 +812,7 @@ internal static class Runner
             Pump(200);
             ListViewItem Row = List.ItemContainerGenerator.ContainerFromItem(Lots[Index]) as ListViewItem;
             Rect At = Row == null ? Rect.Empty : Row.TransformToAncestor(List).TransformBounds(new Rect(Row.RenderSize));
-            Check($"table: account {Index} too ({At})", Only(Lots[Index]) && Row != null && At.Top >= -1 && At.Bottom <= List.ActualHeight + 1 && Row.IsKeyboardFocused);
+            Check($"table: account {Index} too ({At})", Only(Lots[Index]) && Row != null && At.Top >= -1 && At.Bottom <= List.ActualHeight + 1 && HasKeyboard(Row));
         }
     }
 
@@ -860,7 +871,7 @@ internal static class Runner
 
             if (!Only(Row) || Shown.SelectedItems.Count != 1 || Shown.SelectedItem != Row) Bad.Add("selection");
             if (Item == null || At.Top < -1 || At.Bottom > Shown.ActualHeight + 1) Bad.Add($"place {At}");
-            else if (!Item.IsKeyboardFocused) Bad.Add("keyboard");
+            else if (!HasKeyboard(Item)) Bad.Add($"keyboard (in front: {Foreground()})");
             if (Ui.Descendants<ListViewItem>(Shown).Any(Each => Each.IsVisible && Each.IsSelected != (Each.DataContext == Row))) Bad.Add("marks");
             if (Part<TextBox>(Page, "AliasBox").Text != Row.Alias) Bad.Add("alias box");
             if (View.Groups != null && ((AccountGroup)View.Groups.Cast<CollectionViewGroup>().First(Each => Each.Items.Contains(Row)).Name).Name != Row.Group) Bad.Add("group");
@@ -873,6 +884,7 @@ internal static class Runner
         }
 
         foreach (string Each in Wrong.Take(12)) Console.WriteLine("  " + Each);
+        if (NotInFront > 0) Console.WriteLine($"Another program was in front {NotInFront} times");
         Check($"an account picked in {Rounds} different states of the list is the only one selected, marked, in its place and on screen ({Wrong.Count} wrong)", Wrong.Count == 0);
     }
 

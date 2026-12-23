@@ -1156,6 +1156,7 @@ namespace RBX_Alt_Manager.UI
                 }
             });
             Number(Close, "Disconnected for (seconds)", "A client that was in a game always gets at least 30 seconds, so a teleport is never mistaken for a lost connection.", Watcher, "NoConnectionTimeout", 10, 3600, 60);
+            Toggle(Close, "Rejoin after that", "Launches the account again, if it was in a game and has \"Rejoin if Roblox Crashes\" ticked (right-click it). Roblox also disconnects an account that is opened on another device: rejoining would then disconnect that device, up to 3 times in 15 minutes.", Watcher, "RejoinAfterNoConnection");
 
             Toggle(Close, "Its memory is too low", "A client using very little memory has usually crashed or frozen.", Watcher, "CloseRbxMemory", On => RobloxWatcher.CloseIfMemoryLow = On);
             Number(Close, "Less than (MB)", null, Watcher, "MemoryLowValue", 20, 1000, 200, Value => RobloxWatcher.MemoryLowValue = (int)Value);
