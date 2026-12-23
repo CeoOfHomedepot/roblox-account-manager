@@ -354,6 +354,9 @@ namespace RBX_Alt_Manager
 
             RestResponse response = AccountManager.AuthClient.Execute(request);
 
+            // Roblox no longer has account PINs and is removing this address: gone means there is no PIN to unlock
+            if (response.StatusCode == HttpStatusCode.NotFound || response.StatusCode == HttpStatusCode.Gone) return true;
+
             if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK)
             {
                 JObject pinInfo = JObject.Parse(response.Content);
@@ -449,36 +452,75 @@ namespace RBX_Alt_Manager
             return 0;
         }
 
-        public bool SetFollowPrivacy(int Privacy)
+        /// <summary>
+        /// Changes who can join this account in games and checks that Roblox applied it. Returns the setting the account has
+        /// afterwards, as a place in <see cref="JoinPrivacy.Choices"/>, or -1 when that is not known.
+        /// </summary>
+        public int SetFollowPrivacy(int Privacy)
         {
-            if (!CheckPin()) return false;
-            if (!GetCSRFToken(out string Token)) return false;
+            void Tell(string Text, MessageBoxIcon Icon) => JoinPrivacy.Show(Text, MessageBoxButtons.OK, Icon);
 
-            // Roblox retired www.roblox.com/account/settings/follow-me-privacy (404). "Who can join me in experiences" is now
-            // one of the user settings on apis.roblox.com. Its values are not the "AllUsers"/"FriendsAndFollowing" ones the
-            // inventory and private-server settings use (Roblox answers those with a 500). Its own values come in the same order
-            // as the menu: Everyone, Friends+followed+followers, Friends+followed, Friends, No one.
-            string[] Choices = { "All", "Followers", "Following", "Friends", "NoOne" };
+            if (Privacy < 0 || Privacy >= JoinPrivacy.Choices.Length) return -1;
 
-            if (Privacy < 0 || Privacy >= Choices.Length) return false;
+            JoinPrivacy.State Before = JoinPrivacy.Read(this);
+            int Unchanged = Before?.Join ?? -1;
 
-            RestRequest request = MakeRequest("user-settings-api/v1/user-settings", Method.Post)
-                .AddHeader("Referer", "https://www.roblox.com/my/account")
-                .AddHeader("X-CSRF-TOKEN", Token)
-                .AddJsonBody(new Dictionary<string, string> { ["whoCanJoinMeInExperiences"] = Choices[Privacy] });
+            if (!CheckPin()) return Unchanged;
+            if (!GetCSRFToken(out string Token)) return Unchanged;
 
-            RestResponse response = AccountManager.ApisClient.Execute(request);
+            var Wanted = JoinPrivacy.Choices[Privacy];
 
-            if (response.IsSuccessful) // 200 or 204
+            string Note = string.Empty;
+            bool RaisedOnline = false;
+
+            // Roblox never lets more people join than can see that the account is online
+            if (Before?.OnlineTooNarrow(Privacy) == true)
             {
-                MessageBox.Show("Saved who can follow you into games.", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                string Online = JoinPrivacy.Choices[Before.Online].Label;
 
-                return true;
+                if (JoinPrivacy.Show($"Roblox does not let more people join this account than can see that it is online, and its online status is set to \"{Online}\".\n\nChange who can see its online status to \"{Wanted.Label}\" as well?", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return Unchanged;
+
+                RestResponse Raised = JoinPrivacy.Send(this, Token, JoinPrivacy.OnlineSetting, Wanted.Online);
+
+                if (!Raised.IsSuccessful)
+                {
+                    Tell(RobloxRefusal(Raised, $"Roblox did not change who can see the online status ({(int)Raised.StatusCode} {Raised.StatusDescription}), so who can join was left as it was."), MessageBoxIcon.Error);
+
+                    return Unchanged;
+                }
+
+                RaisedOnline = true;
             }
 
-            MessageBox.Show(RobloxRefusal(response, $"Roblox did not change who can follow you ({(int)response.StatusCode} {response.StatusDescription}). Roblox only allows this up to your \"who can see when I'm online\" setting, so try a smaller choice or raise that one on the Roblox site."), "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            RestResponse response = JoinPrivacy.Send(this, Token, JoinPrivacy.JoinSetting, Wanted.Join);
+            JoinPrivacy.State After = response.IsSuccessful ? JoinPrivacy.ReadBack(this, Privacy) : JoinPrivacy.Read(this) ?? Before;
+            bool Applied = response.IsSuccessful && After?.Join == Privacy, Refused = !response.IsSuccessful || After?.Join >= 0 && !Applied;
 
-            return false;
+            if (Applied) { } // nothing to explain
+            else if (After?.OnlineTooNarrow(Privacy) == true)
+                Note += $"\n\nRoblox does not let more people join than can see that the account is online, and its online status is set to \"{JoinPrivacy.Choices[After.Online].Label}\".";
+            else if (Before?.Offered.Length > 0 && !Before.Offered.Contains(Privacy))
+                Note += "\n\nRoblox does not offer this choice to this account. That can be because of its age or parental controls.";
+
+            // The online status was only opened up for this choice: without it, it goes back to what it was
+            if (RaisedOnline && Refused)
+                Note += JoinPrivacy.Send(this, Token, JoinPrivacy.OnlineSetting, JoinPrivacy.Choices[Before.Online].Online).IsSuccessful
+                    ? $"\n\nWho can see its online status was put back to \"{JoinPrivacy.Choices[Before.Online].Label}\"."
+                    : $"\n\nWho can see its online status may still be \"{Wanted.Label}\": it could not be put back to \"{JoinPrivacy.Choices[Before.Online].Label}\".";
+            else if (RaisedOnline)
+                Note += $"\n\nWho can see its online status was changed to \"{Wanted.Label}\".";
+
+            if (!response.IsSuccessful)
+                Tell(RobloxRefusal(response, $"Roblox did not change who can join this account ({(int)response.StatusCode} {response.StatusDescription}).{Note}"), MessageBoxIcon.Error);
+            else if (After == null || After.Join < 0)
+                Tell("Roblox accepted the change, but the app could not check that it was applied. Look at the privacy settings on the Roblox site to be sure." + Note, MessageBoxIcon.Warning);
+            else if (After.Join != Privacy)
+                Tell($"Roblox accepted the change but did not apply it: this account is still set to \"{JoinPrivacy.Choices[After.Join].Label}\".{Note}", MessageBoxIcon.Error);
+            else
+                Tell($"Saved. Who can join this account in games: {Wanted.Label}.{Note}", MessageBoxIcon.Information);
+
+            return After?.Join ?? -1;
         }
 
         public bool ChangePassword(string Current, string New)

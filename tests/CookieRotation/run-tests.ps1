@@ -7,7 +7,8 @@ Tests for the renewal of Roblox sign-in cookies (RBX Alt Manager\Classes\CookieR
 
 Scenarios: 1 renewal through the pipeline, 2 redirects, 3 not accepted, 4 races and request reuse, 5 parsing
 (TryReadSetCookie, IsOutdated, CookieIn), 6 new Account(cookie) and AddAccount, 7 ImportCookies, 8 Refresh,
-9 backoff, 10 RefreshPass, 11 AcceptFromBrowser, 12 Check Health step 2. Lines starting NOTE report behaviour
+9 backoff, 10 RefreshPass, 11 AcceptFromBrowser, 12 Check Health step 2,
+13 who can join an account in games (JoinPrivacy.cs; here because it needs the same fake Roblox). Lines starting NOTE report behaviour
 that is not pass/fail.
 
 Fully offline: every request goes to a fake handler inside the runner (a dead local proxy catches anything else), the
@@ -30,7 +31,7 @@ if (-not $NoBuild) {
 }
 
 $Runner = Join-Path $Here "Runner\bin\Debug\net10.0-windows\Runner.exe"
-$Groups = @(@("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"), @("10"), @("10c"), @("10d"), @("10f"))
+$Groups = @(@("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13"), @("10"), @("10c"), @("10d"), @("10f"))
 
 if ($Only.Count -gt 0) {
     $Wanted = @($Only | ForEach-Object { if ($_ -eq "10") { "10", "10c", "10d", "10f" } else { $_ } })

@@ -1,3 +1,4 @@
+using RBX_Alt_Manager.Classes;
 using System;
 using System.Threading.Tasks;
 using System.Windows;
@@ -20,6 +21,8 @@ namespace RBX_Alt_Manager.UI
             InitializeComponent();
 
             Heading.Text = AccountManager.DisplayName(Target); // the alias or a masked name while usernames are hidden
+
+            Loaded += async (s, e) => await ShowJoinPrivacy();
         }
 
         /// <summary>Opens the tools for the account that is selected in the list.</summary>
@@ -51,11 +54,35 @@ namespace RBX_Alt_Manager.UI
             finally { Root.IsEnabled = true; }
         }
 
+        private bool ShowingCurrent; // the app is showing the account's setting, nobody picked it
+
+        // The menu starts on what the account has now; when Roblox can't say, nothing is selected.
+        private async Task ShowJoinPrivacy()
+        {
+            WhoFollow.IsEnabled = false;
+
+            try { SelectJoinPrivacy((await Task.Run(() => Target.NeedsLogin ? null : JoinPrivacy.Read(Target)))?.Join ?? -1); }
+            catch (Exception x) { Program.Logger.Warn($"Could not read who can join {Target.Username}: {x.Message}"); }
+            finally { WhoFollow.IsEnabled = true; }
+        }
+
+        private void SelectJoinPrivacy(int Choice)
+        {
+            ShowingCurrent = true;
+
+            try { WhoFollow.SelectedIndex = Choice; }
+            finally { ShowingCurrent = false; }
+        }
+
         private async void WhoFollow_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            int Choice = WhoFollow.SelectedIndex;
+            int Choice = WhoFollow.SelectedIndex, Now = -1;
 
-            if (Choice >= 0 && IsLoaded) await Run(() => Target.SetFollowPrivacy(Choice));
+            if (Choice < 0 || !IsLoaded || ShowingCurrent) return;
+
+            await Run(() => { Now = Target.SetFollowPrivacy(Choice); return true; });
+
+            SelectJoinPrivacy(Now); // what the account really has, so a refused choice does not stay selected
         }
 
         private async void SignOut_Click(object sender, RoutedEventArgs e)

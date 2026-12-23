@@ -75,6 +75,7 @@ internal static class Runner
         AccountManager.MainClient = MakeClient("https://www.roblox.com/");
         AccountManager.AuthClient = MakeClient("https://auth.roblox.com/");
         AccountManager.UsersClient = MakeClient("https://users.roblox.com");
+        AccountManager.ApisClient = MakeClient("https://apis.roblox.com/");
 
         SetHook("Save", (Action)(() => Interlocked.Increment(ref Saves)));
         SetHook("Listed", (Func<Account, bool>)(Each => Current.Contains(Each)));
@@ -85,7 +86,7 @@ internal static class Runner
             ("1", S1_Pipeline), ("2", S2_Redirects), ("3", S3_NotAccepted), ("4", S4_Race), ("5", S5_Parsing),
             ("6", S6_AddAccount), ("7", S7_Import), ("8", S8_Refresh), ("9", S9_Backoff), ("10", S10_RefreshPass),
             ("10c", S10_MaxPerPass), ("10d", S10_FailedAndStopped), ("10f", S10_NotOffered),
-            ("11", S11_Browser), ("12", S12_Health),
+            ("11", S11_Browser), ("12", S12_Health), ("13", S13_JoinPrivacy),
         };
 
         Stopwatch All = Stopwatch.StartNew();
@@ -272,6 +273,83 @@ internal static class Runner
     }
 
     private static List<FakeHandler.Seen> To(string PathEnd) => Fake.All.Where(Each => Each.Url.Split('?')[0].EndsWith(PathEnd)).ToList();
+
+    #endregion
+
+    #region 13. Who can join an account in games
+
+    private static void S13_JoinPrivacy()
+    {
+        Type T = typeof(JoinPrivacy);
+        List<string> Said = new List<string>();
+        DialogResult Answer = DialogResult.Yes;
+        T.GetField("Show", Any).SetValue(null, (Func<string, MessageBoxButtons, MessageBoxIcon, DialogResult>)((Text, Buttons, Icon) => { Said.Add($"{Icon}: {Text}"); return Buttons == MessageBoxButtons.YesNo ? Answer : DialogResult.OK; }));
+
+        string[] Online = { "AllUsers", "FriendsFollowingAndFollowers", "FriendsAndFollowing", "Friends", "TrustedFriends", "NoOne" };
+        string Join = null, Seen = null;
+        bool Applies = true, Readable = true, OnlineApplies = true, DropReads = false;
+        int PostStatus = 200, PinStatus = 404;
+        List<string> Posts = new List<string>();
+
+        Fake.Respond = Request =>
+        {
+            string Path = Request.RequestUri.AbsolutePath;
+            if (Path == "/v1/authentication-ticket/") return CsrfReply();
+            if (Path == "/v1/account/pin/") return Reply(PinStatus, PinStatus == 200 ? "{\"isEnabled\":true,\"unlockedUntil\":null}" : "{}");
+            if (Path == "/user-settings-api/v1/user-settings/settings-and-options")
+                return Readable ? Reply(200, $"{{\"whoCanJoinMeInExperiences\":{{\"currentValue\":\"{Join}\",\"options\":[{{\"option\":{{\"optionValue\":\"Friends\"}}}},{{\"option\":{{\"optionValue\":\"All\"}}}}]}},\"whoCanSeeMyOnlineStatus\":{{\"currentValue\":\"{Seen}\"}}}}") : Reply(503, "{}");
+            if (Path == "/user-settings-api/v1/user-settings" && Request.Method == HttpMethod.Post)
+            {
+                string Body = Request.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                lock (Posts) Posts.Add(Body);
+                if (DropReads) Readable = false;
+                if (PostStatus != 200 && Body.Contains("whoCanJoin")) return Reply(PostStatus, "{\"errors\":[{\"message\":\"Nope\"}]}");
+                Match M = Regex.Match(Body, "\"(\\w+)\":\"(\\w+)\"");
+                if (M.Groups[1].Value == "whoCanSeeMyOnlineStatus") { if (OnlineApplies) Seen = M.Groups[2].Value; }
+                else if (Applies && Array.IndexOf(Online, Seen) <= Array.FindIndex(JoinPrivacy.Choices, C => C.Join == M.Groups[2].Value)) Join = M.Groups[2].Value;
+                return Reply(200, "{}");
+            }
+            return Reply(599, "unexpected");
+        };
+
+        Account A = NewAccount("Joiner", NewCookie("JP"));
+        SetAccounts(A);
+
+        void Case(string Step, string JoinNow, string OnlineNow, int Choice, int Expect, string Says, params string[] Sent)
+        {
+            Join = JoinNow; Seen = OnlineNow; Said.Clear(); Posts.Clear();
+            int Got = A.SetFollowPrivacy(Choice);
+            string All = string.Join(" | ", Said).Replace("\n", " "), Bodies = string.Join(" ", Posts);
+            Check(Step, Got == Expect && All.Contains(Says) && Posts.Count == Sent.Length && Sent.Zip(Posts).All(P => P.Second.Contains(P.First)), $"returned {Got}, sent [{Bodies}], said [{All}]");
+        }
+
+        Case("13a applied (and a removed PIN page does not block it)", "Friends", "AllUsers", 0, 0, "Information: Saved", "\"All\"");
+        Case("13b online status too narrow, agreed: both changed, online status first", "Friends", "Friends", 0, 0, "Information: Saved", "\"whoCanSeeMyOnlineStatus\":\"AllUsers\"", "\"whoCanJoinMeInExperiences\":\"All\"");
+        Answer = DialogResult.No;
+        Case("13c online status too narrow, declined: nothing sent", "Friends", "Friends", 0, 3, "Question:");
+        Case("13d fewer people than the online status allows: no question", "Friends", "Friends", 5, 5, "Information: Saved", "\"NoOne\"");
+        Check("13d a saved change comes with no warning", !Said.Last().Contains("does not offer"), Said.Last());
+        Applies = false;
+        Case("13e accepted but not applied is not called saved", "Friends", "AllUsers", 0, 3, "Error: Roblox accepted the change but did not apply it", "\"All\"");
+        Case("13f a choice Roblox does not offer is explained", "Friends", "AllUsers", 1, 3, "does not offer this choice", "\"Followers\"");
+        Applies = true; PostStatus = 500;
+        Case("13g refused: Roblox's reason is shown", "Friends", "AllUsers", 0, 3, "Roblox said: Nope", "\"All\"");
+        Answer = DialogResult.Yes;
+        string[] ThereAndBack = { "\"whoCanSeeMyOnlineStatus\":\"AllUsers\"", "\"All\"", "\"whoCanSeeMyOnlineStatus\":\"Friends\"" };
+        Case("13j online status raised, then refused: it is put back", "Friends", "Friends", 0, 3, "was put back to \"Friends\"", ThereAndBack);
+        Check("13j online status is what it was", Seen == "Friends", Seen);
+        DropReads = true;
+        Case("13k refused and unreadable: the menu keeps the known setting", "Friends", "AllUsers", 0, 3, "Error: Roblox did not change", "\"All\"");
+        DropReads = false; Readable = true; PostStatus = 200; Applies = false;
+        Case("13l online status raised, accepted but not applied: it is put back", "Friends", "Friends", 0, 3, "was put back to \"Friends\"", ThereAndBack);
+        Applies = true; OnlineApplies = false;
+        Case("13m online status accepted but not applied: not called changed", "Friends", "Friends", 0, 3, "its online status is set to \"Friends\"", ThereAndBack);
+        Check("13m no claim that it was changed", !Said.Last().Contains("was changed to"), Said.Last().Replace("\n", " "));
+        OnlineApplies = true; Readable = false;
+        Case("13h can't be read back: says so", "Friends", "AllUsers", 0, -1, "Warning: Roblox accepted the change, but the app could not check", "\"All\"");
+        Readable = true;
+        Check("13i odd answers are not read as a setting", JoinPrivacy.Parse("") == null && JoinPrivacy.Parse("[]") == null && JoinPrivacy.Parse("{}") == null && JoinPrivacy.Parse("{\"whoCanJoinMeInExperiences\":{\"currentValue\":null,\"options\":null}}")?.Join == -1, "null, null, null, -1");
+    }
 
     #endregion
 

@@ -11,14 +11,15 @@
         <TextBlock Text="Privacy" Style="{StaticResource SectionTitle}" />
         <DockPanel>
             <ComboBox x:Name="WhoFollow" DockPanel.Dock="Right" Width="240" SelectionChanged="WhoFollow_SelectionChanged"
-                      ToolTip="Roblox does not report the current setting, so nothing is selected until you choose">
+                      ToolTip="Who can join this account in games. Roblox never lets more people join than can see that it is online">
                 <ComboBoxItem Content="Everyone" />
                 <ComboBoxItem Content="Friends, followed, followers" />
                 <ComboBoxItem Content="Friends, followed" />
                 <ComboBoxItem Content="Friends" />
+                <ComboBoxItem Content="Trusted friends" />
                 <ComboBoxItem Content="No one" />
             </ComboBox>
-            <TextBlock Text="Who can follow me into games" Style="{StaticResource FieldLabel}" />
+            <TextBlock Text="Who can join me in games" Style="{StaticResource FieldLabel}" />
         </DockPanel>
 
         <Border Style="{StaticResource Divider}" Margin="0,16,0,14" />
