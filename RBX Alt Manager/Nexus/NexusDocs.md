@@ -277,7 +277,7 @@ end
 ### Sends a message to every other connected account that works with others. Returns how many got it
 
 ## \<signal\> Nexus.AccountMessage
-### Fired with (From, Content) when another account sends this one a message. A message is only ever text: it cannot make an account run a script unless your own script chooses to. A message typed into the Teamwork tab arrives with "Account Control" as From
+### Fired with (From, Content) when another account sends this one a message. A message is only ever text or a table: it cannot make an account run a script unless your own script chooses to. A message typed into the Teamwork tab arrives with "Account Control" as From
 ```lua
 Nexus.AccountMessage:Connect(function(From, Content)
 	print(From, 'says', Content)
@@ -458,6 +458,65 @@ local Boss = Nexus:Channel('Boss')
 
 Boss:OnMessage(function(From, Message) print(From, 'saw it at', Message.Area) end)
 Boss:Send({ Area = 'Cave' })
+```
+
+
+# Jobs
+
+A list of work that accounts share out between them. Each job is with one account at a time. If that account crashes, disconnects
+for longer than the time set in the Teamwork tab, or runs out of time, the job goes back to the front of its queue for another
+account. Jobs are kept after a restart. They need "Can use other accounts" or "Other accounts can use it" ticked.
+
+A job can be handed out again after an account did part of it, so check first what is already done when that matters.
+
+## \<string\> Nexus.Jobs:Add(\<string\> Queue, \<value\> [optional] Data, \<table\> [optional] Options)
+### Adds a job and returns its id, or nil and the reason. Data is what the job needs to know: text, a number, true or false, or a table of those
+* `Tries` how many times it may be handed out before it is given up on (3)
+* `Once` a name: while a job with that name is in the queue or being done, no second one is added. For a script that adds its jobs every time it starts
+```lua
+for _, Area in ipairs({ 'Forest', 'Cave', 'Desert' }) do
+	Nexus.Jobs:Add('Farm', { Area = Area }, { Once = Area })
+end
+```
+
+## \<job\> Nexus.Jobs:Take(\<string\> Queue, \<table\> [optional] Options)
+### Takes the next job, or returns nil when there is none. When something went wrong the reason is the second result
+* `Wait` how many seconds to wait for a job when there is none (0)
+* `Seconds` how long this account may take before the job goes to another one (no limit)
+
+A job has `Id`, `Queue`, `Data`, `AddedBy`, `Turn` (1 the first time it is handed out) and `Lost` (false, or why it is no longer this account's).
+* `Job:Done(Result)` it is done. Result is optional and goes to the account that added it
+* `Job:Fail(Reason)` this account could not do it. It goes back for another try
+### Both return true, or false and the reason
+```lua
+while true do
+	local Job, Why = Nexus.Jobs:Take('Farm', { Wait = 60 })
+
+	if Job then
+		local Success, Problem = pcall(Farm, Job.Data.Area)
+
+		if Success then Job:Done() else Job:Fail(Problem) end
+	elseif Why then
+		task.wait(5) -- not connected right now
+	end
+end
+```
+
+## \<table\> Nexus.Jobs:Mine()
+### The jobs this account still has from before its script started again, for example after a teleport. Without this they go back to the queue once the time in the Teamwork tab is over
+
+## \<number\>, \<number\> Nexus.Jobs:Count(\<string\> Queue)
+### How many jobs wait in the queue, and how many are being done
+
+## \<number\> Nexus.Jobs:Clear(\<string\> Queue)
+### Forgets the jobs of the queue that nobody has taken yet. Returns how many
+
+## Nexus.Jobs.Finished
+### Fired with a table when a job this account added is over: `Id`, `Queue`, `Data`, `Ok`, and `By` and `Result`, or `Reason` when it was given up on. Only while this account is connected
+```lua
+Nexus.Jobs.Finished:Connect(function(Job)
+	print(Job.Data.Area, Job.Ok and 'done by ' .. Job.By or 'given up: ' .. Job.Reason)
+end)
 ```
 
 

@@ -1204,6 +1204,156 @@ do -- Questions between accounts, and channels
     end)
 end
 
+do -- Jobs: work that accounts share out between them
+    local Jobs = {}
+
+    Nexus.Jobs = Jobs
+
+    -- (Info): a job this account added is over. Info: Id, Queue, Data, Ok, By and Result, or Reason when it was given up on
+    Jobs.Finished = Signal.new()
+
+    local Held = {} -- the jobs this account has, by id
+    local Takes = 0
+
+    local Job = {}
+    Job.__index = Job
+
+    local function Made(About)
+        local Before = Held[About.Job]
+
+        if Before and Before.Turn == About.Turn then return Before end
+
+        local New = setmetatable({ Id = About.Job, Turn = About.Turn, Queue = About.Queue, Data = About.Data, AddedBy = About.AddedBy, Lost = false }, Job)
+
+        Held[New.Id] = New
+
+        return New
+    end
+
+    -- No answer (the connection dropped) leaves the job as it is: it may be tried again, it is still with this account
+    local function Finish(self, Command, Payload)
+        if self.Finished then return false, 'this job was finished already' end
+        if self.Lost then return false, self.Lost end
+
+        Payload.Job, Payload.Turn = self.Id, self.Turn
+
+        local Answer = Nexus:Request('Hive.Jobs.' .. Command, Payload)
+
+        if Answer.Ok then self.Finished = true end
+        if Answer.Lost then self.Lost = Answer.Error end
+        if (Answer.Ok or Answer.Lost) and Held[self.Id] == self then Held[self.Id] = nil end
+
+        return Answer.Ok, Answer.Error
+    end
+
+    -- The job is done. Result (text, a number, true/false or a table) goes to the account that added it.
+    function Job:Done(Result)
+        local Json, Problem
+
+        if Result ~= nil then
+            Json, Problem = Nexus.Encode(Result)
+
+            if not Json then return false, Problem end
+        end
+
+        return Finish(self, 'Done', { Result = Json })
+    end
+
+    -- This account cannot do it: it goes back for another try, or is given up on when that was the last one
+    function Job:Fail(Reason)
+        return Finish(self, 'Fail', { Reason = Reason ~= nil and tostring(Reason) or nil })
+    end
+
+    -- Adds a job. Options: Tries (how often it may be handed out, 3 by default), Once (a name: while a job with that name is
+    -- in this queue no second one is added). Returns its id, or nil and why not.
+    function Jobs:Add(Queue, Data, Options)
+        local Json, Problem
+
+        if Data ~= nil then
+            Json, Problem = Nexus.Encode(Data)
+
+            if not Json then return nil, Problem end
+        end
+
+        Options = Options or {}
+
+        local Answer = Nexus:Request('Hive.Jobs.Add', { Queue = Queue, Data = Json, Tries = Options.Tries, Once = Options.Once })
+
+        return Answer.Job, Answer.Error
+    end
+
+    -- Takes the next job, or returns nil when there is none. Options: Wait (seconds to wait for one), Seconds (how long this
+    -- account may take before the job goes to another one). The second result says why, when something went wrong.
+    function Jobs:Take(Queue, Options)
+        Options = Options or {}
+        Takes = Takes + 1
+
+        local Token = tostring(Takes)
+        local Wait = math.clamp(tonumber(Options.Wait) or 0, 0, 86400)
+        local Answer = Nexus:Request('Hive.Jobs.Take', { Queue = Queue, Wait = Wait, Seconds = Options.Seconds, Token = Token }, Wait + 15)
+
+        if Answer.Job then return Made(Answer) end
+        if Answer.TimedOut then pcall(Nexus.Send, Nexus, 'Hive.Jobs.Cancel', { Token = Token }) end
+
+        return nil, Answer.Error
+    end
+
+    -- The jobs this account still has from before its script started again (a teleport, a rejoin)
+    function Jobs:Mine()
+        local Answer, List = Nexus:Request('Hive.Jobs.Mine'), {}
+
+        for _, About in ipairs(Answer.Jobs or {}) do List[#List + 1] = Made(About) end
+
+        return List, Answer.Error
+    end
+
+    -- How many jobs wait in the queue, and how many are being done
+    function Jobs:Count(Queue)
+        local Answer = Nexus:Request('Hive.Jobs.Count', { Queue = Queue })
+
+        return Answer.Waiting or 0, Answer.Taken or 0, Answer.Error
+    end
+
+    -- Forgets the jobs of the queue that nobody has taken yet. Returns how many.
+    function Jobs:Clear(Queue)
+        local Answer = Nexus:Request('Hive.Jobs.Clear', { Queue = Queue })
+
+        return Answer.Count or 0, Answer.Error
+    end
+
+    Nexus:AddCommand('hive:job', function(Message)
+        local News = HttpService:JSONDecode(Message)
+
+        if News.Finished then
+            News.Id, News.Job, News.Turn, News.Finished = News.Job, nil, nil, nil
+
+            return Jobs.Finished:Fire(News)
+        end
+
+        local Mine = Held[News.Lost]
+
+        if Mine and Mine.Turn == News.Turn then
+            Mine.Lost = News.Reason
+            Held[News.Lost] = nil
+        end
+    end)
+
+    -- After a lost connection: this account is still at work on what it had
+    Nexus.Connected:Connect(function()
+        for Id, Mine in pairs(table.clone(Held)) do
+            task.spawn(function()
+                local Answer = Nexus:Request('Hive.Jobs.Keep', { Job = Id, Turn = Mine.Turn })
+
+                if Answer.Lost then
+                    Mine.Lost = Answer.Error
+
+                    if Held[Id] == Mine then Held[Id] = nil end
+                end
+            end)
+        end
+    end)
+end
+
 do -- Connections
     GuiService.ErrorMessageChanged:Connect(function()
         if NoShutdown then return end

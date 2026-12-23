@@ -237,6 +237,7 @@ namespace RBX_Alt_Manager.Nexus
         internal static void SaveStores()
         {
             Shared.Save();
+            JobFile.Save();
         }
 
         /// <summary>Forgets every shared value (the user's button in Account Control).</summary>
@@ -253,6 +254,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             UnwatchShared(Connection, null);
             LeaveChannel(Connection, null);
+            JobsConnectionEnded(Connection);
             EndQuestions(Each => Each.Asker == Connection, false);
             EndQuestions(Each => Each.Asked == Connection, true);
         }

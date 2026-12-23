@@ -1,0 +1,668 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using RBX_Alt_Manager.Classes;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace RBX_Alt_Manager.Nexus
+{
+    // Nexus.Jobs: lists of work that accounts share out between them. A job is with one account at a time. When that account
+    // crashes, disconnects for too long or runs out of time, the job goes back to the front of its list for another one.
+    public partial class ControlledAccount
+    {
+        /// <summary>Handles a "Hive.Jobs.*" command. Returns false when the name is not one.</summary>
+        private bool HandleJobs(string Name, Func<string, string> Value, NexusConnection From, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            if (!Name.StartsWith("Hive.Jobs.", StringComparison.Ordinal)) return false;
+
+            double Number(string Key) => double.TryParse(Value(Key), NumberStyles.Float, CultureInfo.InvariantCulture, out double Read) && Read > 0 ? Math.Min(Read, NexusServer.MaxJobSeconds) : 0;
+
+            switch (Name)
+            {
+                case "Hive.Jobs.Add":
+                case "Hive.Jobs.Take":
+                case "Hive.Jobs.Count":
+                case "Hive.Jobs.Clear":
+                {
+                    string Queue = Value("Queue"), Data = Value("Data"), Once = Value("Once");
+                    string Wrong = NexusServer.NameProblem(Queue, "The queue's name")
+                        ?? (Data == null ? null : NexusJson.Problem(Data))
+                        ?? (Once == null ? null : NexusServer.NameProblem(Once, "The name in Once"));
+
+                    if (Wrong != null) Reply(false, Wrong, null);
+                    else if (Name == "Hive.Jobs.Add") NexusServer.AddJob(this, Queue, Data, Once, Number("Tries") is double Tries && Tries >= 1 ? (int)Math.Min(Tries, 100) : 3, Reply);
+                    else if (Name == "Hive.Jobs.Take") NexusServer.TakeJob(this, From, Queue, Value("Token"), Number("Wait"), Number("Seconds"), Reply);
+                    else if (Name == "Hive.Jobs.Count") NexusServer.CountJobs(Queue, Reply);
+                    else Reply(true, null, new Dictionary<string, object> { ["Count"] = NexusServer.ClearJobs(Queue) });
+
+                    return true;
+                }
+
+                case "Hive.Jobs.Cancel": NexusServer.CancelTake(this, From, Value("Token")); return true;
+                case "Hive.Jobs.Mine": NexusServer.JobsOf(this, From, Reply); return true;
+
+                case "Hive.Jobs.Done":
+                case "Hive.Jobs.Fail":
+                case "Hive.Jobs.Keep":
+                {
+                    if (!long.TryParse(Value("Job"), NumberStyles.None, CultureInfo.InvariantCulture, out long Job) || !int.TryParse(Value("Turn"), NumberStyles.None, CultureInfo.InvariantCulture, out int Turn)) { Reply(false, "Job and Turn are needed.", null); return true; }
+
+                    if (Name == "Hive.Jobs.Keep") { NexusServer.KeepJob(this, From, Job, Turn, Reply); return true; }
+
+                    bool Done = Name == "Hive.Jobs.Done";
+                    string Result = Done ? Value("Result") : null, Reason = Value("Reason") ?? "no reason given";
+                    string Wrong = Result == null ? null : NexusJson.Problem(Result);
+
+                    if (Wrong != null) Reply(false, Wrong, null);
+                    else NexusServer.FinishJob(this, Job, Turn, Done, Result, Reason.Length > 1000 ? Reason.Substring(0, 1000) : Reason, Reply);
+
+                    return true;
+                }
+
+                default: return false;
+            }
+        }
+    }
+
+    public static partial class NexusServer
+    {
+        internal const double MaxJobSeconds = 24 * 60 * 60;
+
+        private const int MaxJobs = 10000, MaxHeldEach = 100, MaxTakesEach = 20;
+        private const long MaxJobBytes = 8 * 1024 * 1024;
+
+        private sealed class Job
+        {
+            public long Id;
+            public string Queue, Data, Once, AddedBy;
+            public int Tries;     // how many more times it may be handed out
+            public int Turn;      // how many times it was; an account that lost it and comes back late has an older number
+            public string TakenBy; // null while it waits
+            public double Seconds; // how long an account may take, 0 = as long as it likes
+
+            [JsonIgnore] public string Token; // which Take it was handed to
+            [JsonIgnore] public NexusConnection Holder; // null after a restart, until its account says it still has it
+            [JsonIgnore] public DateTime? Gone, Due;    // since when its account is away; when its time is up
+            [JsonIgnore] public LinkedListNode<Job> Place; // in its list, while it waits
+
+            public long Size() => (Queue.Length + (long)(Data?.Length ?? 0) + (Once?.Length ?? 0)) * sizeof(char) + 200;
+        }
+
+        private sealed class JobTaker
+        {
+            public ControlledAccount Account;
+            public NexusConnection From;
+            public string Queue, Token;
+            public double Seconds;
+            public DateTime Until;
+            public Action<bool, string, Dictionary<string, object>> Reply;
+        }
+
+        private sealed class JobQueue
+        {
+            public readonly LinkedList<Job> Waiting = new LinkedList<Job>();
+            public readonly LinkedList<JobTaker> Takers = new LinkedList<JobTaker>(); // only while nothing is waiting
+            public int Taken;
+        }
+
+        // Everything here is under JobLock. Answers are only put in a connection's own outgoing list there, never waited for;
+        // HiveLock and Accounts are not taken inside it.
+        private static readonly object JobLock = new object();
+        private static readonly Dictionary<long, Job> Jobs = new Dictionary<long, Job>();
+        private static readonly Dictionary<string, JobQueue> JobQueues = new Dictionary<string, JobQueue>(StringComparer.Ordinal);
+        private static readonly Dictionary<(string Queue, string Once), Job> OnceJobs = new Dictionary<(string, string), Job>();
+        private static readonly HashSet<Job> TakenJobs = new HashSet<Job>();
+        private static long LastJob = DateTime.UtcNow.Ticks, JobBytes;
+        private static bool JobsLoaded;
+        private static DateTime LastJobSweep = DateTime.MaxValue;
+
+        #region Commands
+
+        private static JobQueue QueueOf(string Name)
+        {
+            if (!JobQueues.TryGetValue(Name, out JobQueue Found)) JobQueues[Name] = Found = new JobQueue();
+
+            return Found;
+        }
+
+        // A list nobody uses any more is not kept: scripts may make up a new name for every round
+        private static void DropIfEmpty(string Name)
+        {
+            if (JobQueues.TryGetValue(Name, out JobQueue Found) && Found.Waiting.Count == 0 && Found.Takers.Count == 0 && Found.Taken == 0) JobQueues.Remove(Name);
+        }
+
+        private static string IdText(long Id) => Id.ToString(CultureInfo.InvariantCulture); // as text: too long for a script's number
+
+        private static Dictionary<string, object> DescribeJob(Job Which)
+        {
+            Dictionary<string, object> About = new Dictionary<string, object> { ["Job"] = IdText(Which.Id), ["Turn"] = Which.Turn, ["Queue"] = Which.Queue, ["AddedBy"] = Which.AddedBy };
+
+            if (Which.Data != null) About["Data"] = new JRaw(Which.Data);
+
+            return About;
+        }
+
+        internal static void AddJob(ControlledAccount By, string Queue, string Data, string Once, int Tries, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            lock (JobLock)
+            {
+                if (Once != null && OnceJobs.TryGetValue((Queue, Once), out Job There))
+                {
+                    Reply(true, null, new Dictionary<string, object> { ["Job"] = IdText(There.Id), ["Existed"] = true });
+                    return;
+                }
+
+                Job New = new Job { Id = LastJob + 1, Queue = Queue, Data = Data, Once = Once, AddedBy = By.Username, Tries = Tries };
+
+                if (Jobs.Count >= MaxJobs) { Reply(false, $"There are already {MaxJobs} jobs.", null); return; }
+                if (JobBytes + New.Size() > MaxJobBytes) { Reply(false, $"There is no room for more jobs ({MaxJobBytes / 1024 / 1024} MB in all).", null); return; }
+
+                LastJob++;
+                Keep(New);
+                Offer(New, false);
+
+                Reply(true, null, new Dictionary<string, object> { ["Job"] = IdText(New.Id) });
+                JobFile.Changed();
+            }
+
+            Touch();
+        }
+
+        // Call inside JobLock.
+        private static void Keep(Job New)
+        {
+            Jobs[New.Id] = New;
+            JobBytes += New.Size();
+
+            if (New.Once != null) OnceJobs[(New.Queue, New.Once)] = New;
+        }
+
+        // Call inside JobLock. The job is over, whichever way.
+        private static void Forget(Job Old)
+        {
+            if (!Jobs.Remove(Old.Id)) return;
+
+            JobBytes -= Old.Size();
+
+            if (Old.Once != null) OnceJobs.Remove((Old.Queue, Old.Once));
+
+            JobQueue Queue = QueueOf(Old.Queue);
+
+            if (Old.Place != null) { Queue.Waiting.Remove(Old.Place); Old.Place = null; }
+            if (TakenJobs.Remove(Old)) Queue.Taken--;
+
+            DropIfEmpty(Old.Queue);
+        }
+
+        // Call inside JobLock. To whoever has waited longest, or into the list.
+        private static void Offer(Job Free, bool First)
+        {
+            JobQueue Queue = QueueOf(Free.Queue);
+
+            while (Queue.Takers.First is LinkedListNode<JobTaker> Next)
+            {
+                Queue.Takers.RemoveFirst();
+
+                if (Next.Value.From.IsClosed || !Next.Value.Account.InHive) { Next.Value.Reply(false, "This account may no longer take jobs.", null); continue; }
+
+                Hand(Free, Next.Value);
+                return;
+            }
+
+            Free.Place = First ? Queue.Waiting.AddFirst(Free) : Queue.Waiting.AddLast(Free);
+        }
+
+        // Call inside JobLock.
+        private static void Hand(Job Free, JobTaker To)
+        {
+            Free.TakenBy = To.Account.Username;
+            Free.Holder = To.From;
+            Free.Token = To.Token;
+            Free.Gone = null;
+            Free.Seconds = To.Seconds;
+            Free.Due = To.Seconds > 0 ? DateTime.UtcNow.AddSeconds(To.Seconds) : null;
+            Free.Turn++;
+            Free.Tries--;
+
+            TakenJobs.Add(Free);
+            QueueOf(Free.Queue).Taken++;
+
+            Dictionary<string, object> About = DescribeJob(Free);
+
+            To.Reply(true, null, About);
+        }
+
+        internal static void TakeJob(ControlledAccount Who, NexusConnection From, string Queue, string Token, double Wait, double Seconds, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            lock (JobLock)
+            {
+                string Refused = From == null || From.IsClosed ? "Not connected."
+                    : TakenJobs.Count(Each => Each.TakenBy == Who.Username) >= MaxHeldEach ? $"This account already has {MaxHeldEach} jobs. Finish some first."
+                    : Wait > 0 && JobQueues.Values.Sum(Each => Each.Takers.Count(Taker => Taker.From == From)) >= MaxTakesEach ? $"This account is already waiting for a job {MaxTakesEach} times."
+                    : null;
+
+                if (Refused != null) { Reply(false, Refused, null); return; }
+
+                JobTaker Taker = new JobTaker { Account = Who, From = From, Queue = Queue, Token = Token, Seconds = Seconds, Until = DateTime.UtcNow.AddSeconds(Wait), Reply = Reply };
+
+                if (JobQueues.TryGetValue(Queue, out JobQueue Found) && Found.Waiting.First is LinkedListNode<Job> First)
+                {
+                    Found.Waiting.RemoveFirst();
+                    First.Value.Place = null;
+                    Hand(First.Value, Taker);
+                    JobFile.Changed();
+                }
+                else if (Wait > 0) QueueOf(Queue).Takers.AddLast(Taker);
+                else Reply(true, null, null); // nothing to do right now
+            }
+
+            Touch();
+        }
+
+        /// <summary>The script stopped waiting. If a job was on its way to it just then, that goes back as if it was never handed out.</summary>
+        internal static void CancelTake(ControlledAccount Who, NexusConnection From, string Token)
+        {
+            if (string.IsNullOrEmpty(Token)) return;
+
+            lock (JobLock)
+            {
+                if (TakenJobs.FirstOrDefault(Each => Each.Holder == From && Each.Token == Token) is Job OnItsWay)
+                {
+                    GiveBack(OnItsWay, null, false);
+                    JobFile.Changed();
+                    return;
+                }
+
+                foreach (KeyValuePair<string, JobQueue> Each in JobQueues)
+                    if (Each.Value.Takers.FirstOrDefault(Taker => Taker.From == From && Taker.Token == Token) is JobTaker Mine)
+                    {
+                        Each.Value.Takers.Remove(Mine);
+                        DropIfEmpty(Each.Key);
+                        return; // the list being walked changed
+                    }
+            }
+        }
+
+        // Call inside JobLock. Null (and the script is told) when the job is not with this account any more.
+        private static Job Held(ControlledAccount Who, long Id, int Turn, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            if (Jobs.TryGetValue(Id, out Job Found) && Found.TakenBy == Who.Username && Found.Turn == Turn) return Found;
+
+            Reply(false, "This job is not with this account any more.", new Dictionary<string, object> { ["Lost"] = true });
+
+            return null;
+        }
+
+        internal static void FinishJob(ControlledAccount Who, long Id, int Turn, bool Done, string Result, string Reason, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            lock (JobLock)
+            {
+                Job Mine = Held(Who, Id, Turn, Reply);
+
+                if (Mine == null) return;
+
+                if (Done)
+                {
+                    Forget(Mine);
+                    TellAdder(Mine, true, Result, null);
+                }
+                else GiveBack(Mine, Reason, true);
+
+                Reply(true, null, null);
+                JobFile.Changed();
+            }
+
+            Touch();
+        }
+
+        /// <summary>After a reconnect: the account still has this job.</summary>
+        internal static void KeepJob(ControlledAccount Who, NexusConnection From, long Id, int Turn, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            lock (JobLock)
+            {
+                Job Mine = Held(Who, Id, Turn, Reply);
+
+                if (Mine == null) return;
+
+                Mine.Holder = From;
+                Mine.Gone = null;
+                Reply(true, null, null);
+            }
+        }
+
+        /// <summary>The jobs this account has, for a script that started again (after a teleport or a rejoin). They stay with it.</summary>
+        internal static void JobsOf(ControlledAccount Who, NexusConnection From, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            lock (JobLock)
+            {
+                List<Job> Mine = TakenJobs.Where(Each => Each.TakenBy == Who.Username).OrderBy(Each => Each.Id).ToList();
+
+                foreach (Job Each in Mine) { Each.Holder = From; Each.Gone = null; }
+
+                Reply(true, null, new Dictionary<string, object> { ["Jobs"] = Mine.Select(DescribeJob).ToList() });
+            }
+        }
+
+        internal static void CountJobs(string Queue, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            lock (JobLock)
+            {
+                JobQueues.TryGetValue(Queue, out JobQueue Found);
+
+                Reply(true, null, new Dictionary<string, object> { ["Waiting"] = Found?.Waiting.Count ?? 0, ["Taken"] = Found?.Taken ?? 0 });
+            }
+        }
+
+        /// <summary>Forgets the jobs of a list that nobody has taken yet; with null those of every list, and the taken ones too.</summary>
+        public static int ClearJobs(string Queue = null)
+        {
+            int Cleared;
+
+            lock (JobLock)
+            {
+                List<Job> Old = Queue == null ? Jobs.Values.ToList() : JobQueues.TryGetValue(Queue, out JobQueue Found) ? Found.Waiting.ToList() : new List<Job>();
+
+                foreach (Job Each in Old)
+                {
+                    if (Each.TakenBy != null) TellHolder(Each, "The jobs were cleared in Account Control.");
+
+                    Forget(Each);
+                }
+
+                Cleared = Old.Count;
+
+                if (Cleared > 0) JobFile.Changed();
+            }
+
+            Touch();
+
+            return Cleared;
+        }
+
+        /// <summary>For the Teamwork tab: how many jobs wait and how many are being done.</summary>
+        public static (int Waiting, int Taken) JobTotals() { lock (JobLock) return (Jobs.Count - TakenJobs.Count, TakenJobs.Count); }
+
+        #endregion
+
+        #region Going back
+
+        // Call inside JobLock. The account did not finish it: back to the front of its list, or given up on.
+        private static void GiveBack(Job Lost, string Reason, bool CostsATry)
+        {
+            TakenJobs.Remove(Lost);
+            QueueOf(Lost.Queue).Taken--;
+
+            Lost.TakenBy = null;
+            Lost.Holder = null;
+            Lost.Gone = Lost.Due = null;
+
+            if (!CostsATry) Lost.Tries++;
+
+            if (Lost.Tries > 0) Offer(Lost, true);
+            else
+            {
+                Forget(Lost);
+                TellAdder(Lost, false, null, Reason);
+                Note($"A job in {Lost.Queue} was given up on after {Lost.Turn} {(Lost.Turn == 1 ? "try" : "tries")}: {Shorten(OneLine(Reason))}");
+            }
+        }
+
+        private static void TellHolder(Job Lost, string Reason) =>
+            Lost.Holder?.Send("hive:job " + JsonConvert.SerializeObject(new Dictionary<string, object> { ["Lost"] = IdText(Lost.Id), ["Turn"] = Lost.Turn, ["Reason"] = Reason }));
+
+        // Whoever added it hears how it ended, if it is connected. Found through the connections: JobLock may not wait for Accounts.
+        private static void TellAdder(Job Over, bool Ok, string Result, string Reason)
+        {
+            NexusConnection To = ContextList.FirstOrDefault(Each => !Each.Key.IsClosed && Each.Value.Username == Over.AddedBy && Each.Value.InHive).Key;
+
+            if (To == null) return;
+
+            Dictionary<string, object> About = DescribeJob(Over);
+
+            About["Finished"] = true;
+            About["Ok"] = Ok;
+
+            if (Over.TakenBy != null) About["By"] = Over.TakenBy;
+            if (Result != null) About["Result"] = new JRaw(Result);
+            if (Reason != null) About["Reason"] = Reason;
+
+            To.Send("hive:job " + JsonConvert.SerializeObject(About));
+        }
+
+        // A connection ended: its waiting takes are over, and its jobs have the grace time to be claimed back.
+        private static void JobsConnectionEnded(NexusConnection Ended)
+        {
+            lock (JobLock)
+            {
+                foreach (KeyValuePair<string, JobQueue> Each in JobQueues.Where(Each => Each.Value.Takers.Any(Taker => Taker.From == Ended)).ToList())
+                {
+                    for (LinkedListNode<JobTaker> At = Each.Value.Takers.First, Next; At != null; At = Next)
+                    {
+                        Next = At.Next;
+
+                        if (At.Value.From == Ended) Each.Value.Takers.Remove(At);
+                    }
+
+                    DropIfEmpty(Each.Key);
+                }
+
+                foreach (Job Each in TakenJobs)
+                    if (Each.Holder == Ended) { Each.Holder = null; Each.Gone = DateTime.UtcNow; }
+            }
+        }
+
+        // Every 2 seconds: takes that waited long enough, and jobs whose account is gone, frozen, too slow or not allowed any more.
+        private static void SweepJobs(ControlledAccount[] All)
+        {
+            DateTime Now = DateTime.UtcNow;
+            int Grace = LockGraceSeconds;
+            bool Changed = false;
+            Dictionary<string, ControlledAccount> Owners = null;
+
+            lock (JobLock)
+            {
+                TimeSpan Gap = Now - LastJobSweep;
+
+                LastJobSweep = Now;
+
+                // The PC slept or the app stalled: nobody is to blame for the time that passed (see SweepLocks)
+                if (Gap.TotalSeconds > 10 && Gap.TotalDays < 3650)
+                {
+                    foreach (Job Each in TakenJobs) { Each.Gone += Gap; Each.Due += Gap; }
+
+                    return;
+                }
+
+                foreach (string Name in JobQueues.Where(Each => Each.Value.Takers.Count > 0).Select(Each => Each.Key).ToList())
+                {
+                    LinkedList<JobTaker> Takers = JobQueues[Name].Takers;
+
+                    for (LinkedListNode<JobTaker> At = Takers.First, Next; At != null; At = Next)
+                    {
+                        Next = At.Next;
+
+                        if (At.Value.Until > Now) continue;
+
+                        Takers.Remove(At);
+                        At.Value.Reply(true, null, null);
+                    }
+
+                    DropIfEmpty(Name);
+                }
+
+                if (TakenJobs.Count == 0) return;
+
+                Owners = All.GroupBy(Each => Each.Username).ToDictionary(Each => Each.Key, Each => Each.First());
+
+                foreach (Job Each in TakenJobs.ToList())
+                {
+                    Owners.TryGetValue(Each.TakenBy, out ControlledAccount Owner);
+
+                    string Reason = null;
+                    bool Allowed = Owner?.InHive == true;
+
+                    // A connection that is still open but says nothing any more is a frozen or crashed client
+                    if (Each.Holder != null && Allowed && IsAlive(Owner, DateTime.Now)) Each.Gone = null;
+                    else Each.Gone ??= Now;
+
+                    if (!Allowed) Reason = $"{Each.TakenBy} may no longer work with other accounts";
+                    else if (Each.Due <= Now) Reason = $"{Each.TakenBy} ran out of time";
+                    else if (Each.Gone is DateTime Gone && (Now - Gone).TotalSeconds >= Grace) Reason = $"{Each.TakenBy} disconnected";
+
+                    if (Reason == null) continue;
+
+                    TellHolder(Each, Reason);
+                    GiveBack(Each, Reason, Allowed);
+                    Changed = true;
+                }
+
+                if (Changed) JobFile.Changed();
+            }
+
+            if (Changed) Touch();
+        }
+
+        private static void StartJobs()
+        {
+            int Grace = LockGraceSeconds;
+
+            LoadJobs();
+
+            lock (JobLock)
+            {
+                LastJobSweep = DateTime.UtcNow;
+
+                // Whoever had a job has at least half a minute to connect again, as with the locks
+                foreach (Job Each in TakenJobs)
+                {
+                    Each.Holder = null;
+                    Each.Gone = LastJobSweep.AddSeconds(Math.Max(0, RestoreGraceSeconds - Grace));
+                    Each.Due = Each.Seconds > 0 ? LastJobSweep.AddSeconds(Each.Seconds) : null;
+                }
+            }
+        }
+
+        private static void StopJobs()
+        {
+            lock (JobLock)
+                foreach (string Name in JobQueues.Keys.ToList())
+                {
+                    foreach (JobTaker Each in JobQueues[Name].Takers) Each.Reply(false, "Account Control was stopped.", null);
+
+                    JobQueues[Name].Takers.Clear();
+                    DropIfEmpty(Name);
+                }
+        }
+
+        #endregion
+
+        #region The file
+
+        private static readonly LateFile JobFile = new LateFile(Path.Combine(Program.DataFolder, "AccountControlJobs.json"), "the Account Control jobs", Target =>
+        {
+            List<Job> Now;
+
+            // In the order they are handed out. The copies are of the few fields only; the data's text is shared.
+            lock (JobLock)
+                Now = TakenJobs.OrderBy(Each => Each.Id).Concat(JobQueues.Values.SelectMany(Each => Each.Waiting))
+                    .Select(Each => new Job { Id = Each.Id, Queue = Each.Queue, Data = Each.Data, Once = Each.Once, AddedBy = Each.AddedBy, Tries = Each.Tries, Turn = Each.Turn, TakenBy = Each.TakenBy, Seconds = Each.Seconds }).ToList();
+
+            Newtonsoft.Json.JsonSerializer.CreateDefault().Serialize(Target, Now);
+        });
+
+        private static void LoadJobs()
+        {
+            lock (JobLock)
+            {
+                if (JobsLoaded) return;
+
+                JobsLoaded = true;
+
+                foreach (Job Each in JobFile.Read<List<Job>>() ?? new List<Job>())
+                {
+                    if (Each == null || Each.Id <= 0 || NameProblem(Each.Queue, "") != null || (Each.Data != null && NexusJson.Problem(Each.Data) != null) || Jobs.ContainsKey(Each.Id)) continue;
+                    if (Jobs.Count >= MaxJobs || JobBytes + Each.Size() > MaxJobBytes) break;
+
+                    Keep(Each);
+                    LastJob = Math.Max(LastJob, Each.Id);
+
+                    if (Each.TakenBy == null) Each.Place = QueueOf(Each.Queue).Waiting.AddLast(Each);
+                    else { TakenJobs.Add(Each); QueueOf(Each.Queue).Taken++; }
+                }
+            }
+        }
+
+        #endregion
+    }
+
+    /// <summary>A file that is written a moment after what is in it changed, off the thread that changed it, and never half.</summary>
+    internal sealed class LateFile
+    {
+        private const int DelayMs = 1000;
+
+        private readonly string FilePath, What;
+        private readonly Action<TextWriter> Write;
+        private readonly object Writing = new object(); // Write may take other locks inside it; Changed never waits for it
+        private int Unsaved, Planned;
+
+        public LateFile(string FilePath, string What, Action<TextWriter> Write)
+        {
+            this.FilePath = FilePath;
+            this.What = What;
+            this.Write = Write;
+        }
+
+        /// <summary>Plans a save. Any number of changes within a second are one save.</summary>
+        public void Changed()
+        {
+            System.Threading.Volatile.Write(ref Unsaved, 1);
+
+            if (System.Threading.Interlocked.Exchange(ref Planned, 1) == 0) Task.Delay(DelayMs).ContinueWith(_ => Save(), TaskScheduler.Default);
+        }
+
+        public void Save()
+        {
+            lock (Writing)
+            {
+                System.Threading.Interlocked.Exchange(ref Planned, 0);
+
+                if (System.Threading.Interlocked.Exchange(ref Unsaved, 0) == 0) return;
+
+                try
+                {
+                    string Fresh = FilePath + ".new";
+
+                    using (StreamWriter Target = new StreamWriter(Fresh, false, new UTF8Encoding(false))) Write(Target);
+
+                    File.Move(Fresh, FilePath, true);
+                    SaveProblems.Saved(What);
+                }
+                catch (Exception x)
+                {
+                    System.Threading.Volatile.Write(ref Unsaved, 1);
+
+                    Program.Logger.Error($"Account Control: could not save {What}: {x.Message}");
+                    SaveProblems.Failed(What, x.Message, Save);
+                }
+            }
+        }
+
+        public T Read<T>() where T : class
+        {
+            try { return File.Exists(FilePath) ? JsonConvert.DeserializeObject<T>(File.ReadAllText(FilePath)) : null; }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Account Control: could not read {What}: {x.Message}");
+
+                try { File.Copy(FilePath, FilePath + ".damaged", true); } catch { } // the next save would take its place
+
+                return null;
+            }
+        }
+    }
+}

@@ -278,7 +278,7 @@ namespace RBX_Alt_Manager.Nexus
                 }
 
                 default:
-                    if (HandleShared(command.Name, Value, From, Answer) || HandleTalking(command.Name, Value, From, Answer)) break;
+                    if (HandleShared(command.Name, Value, From, Answer) || HandleTalking(command.Name, Value, From, Answer) || HandleJobs(command.Name, Value, From, Answer)) break;
 
                     Reply(false, $"Unknown command {command.Name}.");
                     break;
@@ -569,6 +569,7 @@ namespace RBX_Alt_Manager.Nexus
             RestoreLocks();
 
             Shared.Load();
+            StartJobs();
 
             LockTimer = new System.Timers.Timer(2000) { AutoReset = true };
             LockTimer.Elapsed += (s, e) => SweepLocks();
@@ -601,6 +602,7 @@ namespace RBX_Alt_Manager.Nexus
                 LaunchTimes.Clear();
             }
 
+            StopJobs();
             SaveStores();
 
             Touch();
@@ -889,6 +891,8 @@ namespace RBX_Alt_Manager.Nexus
                 SweepQuestions();
 
                 ControlledAccount[] All = Everyone();
+
+                SweepJobs(All);
 
                 DateTime Now = DateTime.Now;
                 int Grace = LockGraceSeconds, JoinTimeout = JoinTimeoutSeconds;
