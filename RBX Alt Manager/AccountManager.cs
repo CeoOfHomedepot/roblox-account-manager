@@ -426,6 +426,7 @@ namespace RBX_Alt_Manager
             PhoneControl.Stop();
             Backups.Stop();
             ClientAlerts.Stop();
+            Nexus.NexusServer.SaveStores();
             AntiAfk.Stop(); // first, so a window in the middle of a key press is put back
             WindowCapture.Stop(); // and one that was opened for a screenshot
             PerformanceManager.Shutdown();

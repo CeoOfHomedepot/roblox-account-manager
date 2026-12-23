@@ -27,6 +27,7 @@ namespace RBX_Alt_Manager.Nexus
 
         private readonly TcpClient Client;
         private const int MaxQueued = 2000;
+        private const long MaxQueuedBytes = 48L * 1024 * 1024; // what waits for one slow client; the largest single answers are a few MB
 
         private struct Outbound
         {
@@ -38,6 +39,7 @@ namespace RBX_Alt_Manager.Nexus
         private volatile WebSocket Socket;
         private volatile bool Pumping;
         private int Closed;
+        private long QueuedBytes;
 
         /// <summary>The connection has ended or is ending: nothing sent on it arrives any more.</summary>
         public bool IsClosed => Volatile.Read(ref Closed) == 1;
@@ -66,7 +68,12 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (Message == null || Volatile.Read(ref Closed) == 1) return;
 
-            if (!Outgoing.Writer.TryWrite(new Outbound { Data = Encoding.UTF8.GetBytes(Message) }) && Volatile.Read(ref Closed) == 0) Abort();
+            byte[] Data = Encoding.UTF8.GetBytes(Message);
+
+            // Counted before it is queued, so what is taken out can never be more than what was put in
+            bool Fits = Interlocked.Add(ref QueuedBytes, Data.Length) <= MaxQueuedBytes;
+
+            if (!(Fits && Outgoing.Writer.TryWrite(new Outbound { Data = Data })) && Volatile.Read(ref Closed) == 0) Abort();
         }
 
         /// <summary>Says goodbye to the client with a close code once what is already queued has been sent, then drops the connection. Safe to call more than once.</summary>
@@ -111,6 +118,7 @@ namespace RBX_Alt_Manager.Nexus
                     if (Next.Data != null)
                     {
                         await Socket.SendAsync(new ArraySegment<byte>(Next.Data), WebSocketMessageType.Text, true, Timeout.Token);
+                        Interlocked.Add(ref QueuedBytes, -Next.Data.Length);
                         continue;
                     }
 
@@ -191,6 +199,8 @@ namespace RBX_Alt_Manager.Nexus
             finally
             {
                 if (NexusServer.ContextList.TryGetValue(this, out ControlledAccount Mine)) Mine.Disconnect(this); // does nothing if a newer connection has replaced this one
+
+                NexusServer.ConnectionEnded(this);
 
                 Close();
             }

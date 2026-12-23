@@ -804,6 +804,239 @@ do -- Default Commands
     end)
 end
 
+do -- Values: what goes to Account Control and other accounts is sent as JSON text
+    local MaxValue = 64 * 1024
+
+    -- Why a value cannot be sent, or nil. JSON turns what it does not know into nothing without a word, so say it here.
+    local function Unsendable(Value, Depth, Above)
+        local Kind = typeof(Value)
+
+        if Kind == 'string' or Kind == 'boolean' then return nil end
+
+        if Kind == 'number' then
+            if Value ~= Value or Value == math.huge or Value == -math.huge then return 'a number that is not finite cannot be sent' end
+
+            return nil
+        end
+
+        if Kind ~= 'table' then return ('a %s cannot be sent, only text, numbers, true/false and tables of those'):format(Kind) end
+        if Above[Value] then return 'a table that holds itself cannot be sent' end
+        if Depth >= 30 then return 'the table is nested too deep' end
+
+        Above[Value] = true
+
+        local Length, Keys = #Value, 0
+
+        for Key, Each in pairs(Value) do
+            Keys = Keys + 1
+
+            if Length > 0 then
+                if typeof(Key) ~= 'number' or Key % 1 ~= 0 or Key < 1 or Key > Length then return 'a table must be a list or have only text keys, not both' end
+            elseif typeof(Key) ~= 'string' then
+                return 'a table must be a list without gaps or have only text keys'
+            end
+
+            local Problem = Unsendable(Each, Depth + 1, Above)
+
+            if Problem then return Problem end
+        end
+
+        if Length > 0 and Keys ~= Length then return 'a list may not have gaps' end
+
+        Above[Value] = nil
+
+        return nil
+    end
+
+    -- The value as JSON text, or nil and why not
+    function Nexus.Encode(Value)
+        local Problem = Unsendable(Value, 0, {})
+
+        if Problem then return nil, Problem end
+
+        local Success, Json = pcall(HttpService.JSONEncode, HttpService, Value)
+
+        if not Success then return nil, tostring(Json) end
+        if #Json > MaxValue then return nil, ('the value is too large (at most %d KB)'):format(MaxValue / 1024) end
+
+        return Json
+    end
+end
+
+do -- Shared memory: values that all accounts working together can read, change and watch
+    local Shared = {}
+
+    Nexus.Shared = Shared
+
+    local Watching = {} -- by key (or 'Beginning*'): { Callbacks = { [Connection] = Function }, Version }
+
+    local function Ask(Command, Payload)
+        return Nexus:Request('Hive.Shared.' .. Command, Payload)
+    end
+
+    -- The value of a key, or Default when there is none. The second result is why it could not be read.
+    function Shared:Get(Key, Default)
+        local Answer = Ask('Get', { Key = Key })
+
+        if Answer.Ok and Answer.Value ~= nil then return Answer.Value end
+
+        return Default, Answer.Error
+    end
+
+    -- Every value (or those whose key starts with Beginning), as a table by key
+    function Shared:GetAll(Beginning)
+        local Answer = Ask('All', { Key = Beginning })
+
+        return Answer.Values or {}, Answer.Error
+    end
+
+    -- Sets a value: text, a number, true/false or a table of those. nil takes it away. Returns true, or false and why not.
+    function Shared:Set(Key, Value)
+        local Json, Problem
+
+        if Value ~= nil then
+            Json, Problem = Nexus.Encode(Value)
+
+            if not Json then return false, Problem end
+        end
+
+        local Answer = Ask('Set', { Key = Key, Value = Json })
+
+        return Answer.Ok, Answer.Error
+    end
+
+    function Shared:Remove(Key)
+        return self:Set(Key, nil)
+    end
+
+    -- Adds to a number (1 when left out; a key without a value counts as 0) and returns the new number.
+    -- It is done in one step by Account Control, so accounts adding at the same time all count.
+    function Shared:Add(Key, Amount)
+        local Answer = Ask('Add', { Key = Key, Amount = Amount or 1 })
+
+        if Answer.Ok then return Answer.Value end
+
+        return nil, Answer.Error
+    end
+
+    -- Changes a value with a function that gets the old one and returns the new one (nil: leave it as it is). When another
+    -- account changes it meanwhile the function is called again with the newer value, so nothing is ever overwritten unseen.
+    function Shared:Update(Key, Function)
+        assert(typeof(Function) == 'function', 'function expected, got ' .. typeof(Function))
+
+        local Answer = Ask('Get', { Key = Key })
+
+        for Try = 1, 25 do
+            if not Answer.Ok and not Answer.Conflict then return nil, Answer.Error end
+
+            local New = Function(Answer.Value)
+
+            if New == nil then return Answer.Value end
+
+            local Json, Problem = Nexus.Encode(New)
+
+            if not Json then return nil, Problem end
+
+            Answer = Ask('Set', { Key = Key, Value = Json, IfVersion = Answer.Version })
+
+            if Answer.Ok then return Answer.Value end
+
+            task.wait(math.random() * 0.05 * math.min(Try, 6)) -- the others are at it too: not all again at the same instant
+        end
+
+        return nil, 'other accounts kept changing it'
+    end
+
+    local function Tell(Watch, Value, Key, By)
+        for _, Callback in pairs(table.clone(Watch.Callbacks)) do
+            task.spawn(Callback, Value, Key, By)
+        end
+    end
+
+    local function Subscribe(Key, Watch)
+        local Answer = Ask('Watch', { Key = Key })
+
+        if not Answer.Ok then return false, Answer.Error end
+
+        -- It changed while this account was not connected
+        if Watch.Version and Answer.Version ~= Watch.Version and Key:sub(-1) ~= '*' then
+            Watch.Version = Answer.Version
+
+            Tell(Watch, Answer.Value, Key, Answer.By)
+        end
+
+        Watch.Version = Answer.Version
+
+        return true
+    end
+
+    -- Calls the function with (Value, Key, By) each time the value changes. 'Boss*' watches every key that starts with Boss.
+    -- Changes that come within a twentieth of a second of each other are told once, with the newest value.
+    -- Returns a connection with Disconnect, or nil and why not.
+    function Shared:OnChange(Key, Callback)
+        assert(typeof(Key) == 'string', 'string expected on argument #1, got ' .. typeof(Key))
+        assert(typeof(Callback) == 'function', 'function expected on argument #2, got ' .. typeof(Callback))
+
+        local Watch = Watching[Key]
+        local New = not Watch
+
+        if New then
+            Watch = { Callbacks = {} }
+            Watching[Key] = Watch
+        end
+
+        local Connection = {}
+
+        Watch.Callbacks[Connection] = Callback
+
+        function Connection:Disconnect()
+            if not Watch.Callbacks[Connection] then return end
+
+            Watch.Callbacks[Connection] = nil
+
+            if next(Watch.Callbacks) == nil and Watching[Key] == Watch then
+                Watching[Key] = nil
+
+                pcall(Nexus.Send, Nexus, 'Hive.Shared.Unwatch', { Key = Key })
+            end
+        end
+
+        if New and Nexus.IsConnected then -- otherwise as soon as it is connected
+            local Success, Error = Subscribe(Key, Watch)
+
+            if not Success and Nexus.IsConnected then
+                Connection:Disconnect()
+
+                return nil, Error
+            end
+        end
+
+        return Connection
+    end
+
+    Nexus:AddCommand('hive:shared', function(Message)
+        local Change = HttpService:JSONDecode(Message)
+
+        for Key, Watch in pairs(table.clone(Watching)) do
+            if Key == Change.Key then
+                if Watch.Version ~= Change.Version then
+                    Watch.Version = Change.Version
+
+                    Tell(Watch, Change.Value, Change.Key, Change.By)
+                end
+            elseif Key:sub(-1) == '*' and Change.Key:sub(1, #Key - 1) == Key:sub(1, -2) then
+                Tell(Watch, Change.Value, Change.Key, Change.By)
+            end
+        end
+    end)
+
+    Nexus.Connected:Connect(function()
+        for Key, Watch in pairs(table.clone(Watching)) do
+            task.spawn(Subscribe, Key, Watch)
+        end
+    end)
+end
+
 do -- Connections
     GuiService.ErrorMessageChanged:Connect(function()
         if NoShutdown then return end

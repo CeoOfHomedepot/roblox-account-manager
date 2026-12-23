@@ -16,6 +16,7 @@ $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Repo = (Resolve-Path (Join-Path $Here "..\..")).Path
 $App = Join-Path $Here $(if ($Slot) { ".run\app$Slot" } else { ".run\app" })
 $Exe = Join-Path $App "Roblox Account Manager.exe"
+$LuaRunner = Join-Path $Here "LuaRunner\bin\Debug\net10.0\LuaRunner.exe"
 $Port = 5299 + $Slot
 $env:RAM_TEST_PORT = "$Port"
 $env:RAM_TEST_WEB = "$(7999 - $Slot)"
@@ -63,6 +64,8 @@ if (Test-Port $Port) { throw "Port $Port is already in use: another test run (or
 if (-not $NoBuild) {
     dotnet build (Join-Path $Repo "RBX Alt Manager\RBX Alt Manager.csproj") -c Debug -v q -nologo | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "The build failed." }
+    dotnet build (Join-Path $Here "LuaRunner\LuaRunner.csproj") -c Debug -v q -nologo | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "The build of LuaRunner failed." }
 }
 
 if (Test-Path $App) { Remove-Item -Recurse -Force $App }
@@ -70,11 +73,12 @@ New-Item -ItemType Directory -Force (Split-Path $App) | Out-Null
 Copy-Item -Recurse (Join-Path $Repo "RBX Alt Manager\bin\Debug\net10.0-windows\win-x64") $App
 
 $Failed = @()
-$Tests = Get-ChildItem $Here -Filter "test_*.py" | Where-Object { $_.Name -like "*$Only*" } | Sort-Object Name
+$Tests = @(Get-ChildItem $Here -Filter "test_*.py") + @(Get-ChildItem (Join-Path $Here "lua") -Filter "test_*.lua") | Where-Object { $_.Name -like "*$Only*" } | Sort-Object Name
 
 foreach ($Test in $Tests) {
     # The first lines of a test say what it needs:  # seed: team JoinTimeoutSeconds=6   # launch: 1   # phases: 2   # script: some.lua
     $Head = Get-Content $Test.FullName -TotalCount 12
+    if ($Test.Extension -eq ".lua") { $Head = $Head -replace '^-- ', '# ' }
     $Seed = (($Head | Select-String '^# seed:\s*(.+)$').Matches.Groups[1].Value).Trim() -split '\s+'
     $LaunchLine = $Head | Select-String '^# launch:\s*(\S+)'
     $Launch = if ($LaunchLine) { $LaunchLine.Matches.Groups[1].Value } else { "" }
@@ -103,7 +107,11 @@ foreach ($Test in $Tests) {
         $Process = Start-TestApp $Launch
         try {
             $env:RAM_TEST_PHASE = "$Phase"
-            python $Test.FullName
+            if ($Test.Extension -eq ".lua") {
+                $Key = python -c "import sys; sys.path.insert(0, r'$Here'); from lib import KEY; print(KEY)"
+                & $LuaRunner (Join-Path $Repo "RBX Alt Manager\Nexus\Nexus.lua") (Join-Path $Here "lua\roblox.lua") $Test.FullName $Port $Key
+            }
+            else { python $Test.FullName }
             if ($LASTEXITCODE -ne 0) { $Ok = $false }
         }
         finally {

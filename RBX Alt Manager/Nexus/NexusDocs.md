@@ -376,6 +376,57 @@ Nexus.Commands.performance()
 ### Enables performance mode for the client reducing CPU usage by 70-95%. Sets the FPS cap to 8 (or Target FPS) if FPS unlocker is enabled, the graphics level to 1 and disables rendering when the roblox window is not in focus.
 
 
+# Shared memory
+
+Values that all accounts working together can read, change and watch. Account Control keeps them, so two accounts that
+change the same value never undo each other, and they are still there after a restart. An account needs "Can use other
+accounts" or "Other accounts can use it" ticked, as for everything under "Accounts working together".
+
+A value is text, a number, true or false, or a table of those (a list, or a table with only text keys). A Vector3,
+an Instance or a function cannot be stored: keep its X, Y and Z, or its name. One value may take 64 KB, all of them
+together 4 MB and 2000 keys. Every account that takes part can read and change all of it, so keep nothing secret in it.
+
+## \<bool\> Nexus.Shared:Set(\<string\> Key, \<value\> Value)
+### Stores a value. nil takes it away, and so does `Nexus.Shared:Remove(Key)`. Returns true, or false and the reason
+```lua
+Nexus.Shared:Set('Boss', { Alive = true, JobId = game.JobId })
+```
+
+## \<value\> Nexus.Shared:Get(\<string\> Key, \<value\> [optional] Default)
+### The value, or Default when there is none
+```lua
+local Boss = Nexus.Shared:Get('Boss', {})
+```
+
+## \<table\> Nexus.Shared:GetAll(\<string\> [optional] Beginning)
+### Every value by its key, or those whose key starts with Beginning
+
+## \<number\> Nexus.Shared:Add(\<string\> Key, \<number\> [optional] Amount = 1)
+### Adds to a number in one step and returns the new number. Accounts that add at the same moment all count. A key without a value counts as 0, and a negative Amount takes away
+```lua
+local Total = Nexus.Shared:Add('Gold', 500)
+```
+
+## \<value\> Nexus.Shared:Update(\<string\> Key, \<function\> Change)
+### Changes a value safely: Change gets the old value and returns the new one (nil leaves it as it is). When another account changes it at the same moment, Change is called again with the newer value, so it should only work the value out and not do anything else. Returns the value that is there now, or nil and the reason
+```lua
+Nexus.Shared:Update('Areas', function(Areas)
+	Areas = Areas or {}
+	Areas[game.Players.LocalPlayer.Name] = 'Forest'
+	return Areas
+end)
+```
+
+## \<connection\> Nexus.Shared:OnChange(\<string\> Key, \<function\> Callback)
+### Calls Callback with (Value, Key, By) each time the value changes, also when this account changed it itself. Value is nil when it was taken away. A * at the end watches every key that starts like that. Changes within a twentieth of a second of each other are told once, with the newest value. Stop with `:Disconnect()`
+### After a lost connection it goes on by itself, and tells you when the value of a whole key (not one with a *) changed meanwhile
+```lua
+Nexus.Shared:OnChange('Boss', function(Boss, Key, By)
+	if Boss and Boss.Alive then print(By, 'found the boss in', Boss.JobId) end
+end)
+```
+
+
 # Scripts that run in the account manager
 ### The Scripts tab of Account Control runs Lua inside the account manager itself, not in Roblox. Use it to launch accounts, wait for their clients to connect, and tell them what to do, in whatever order and with whatever waiting you need
 ### Scripts are plain Lua 5.2: `local`, `if`, `for`, `while`, functions, tables, `string`, `table`, `math`, `os.time`, `os.clock`, `os.date`, `pcall` and `print` all work

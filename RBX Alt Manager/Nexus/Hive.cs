@@ -97,7 +97,7 @@ namespace RBX_Alt_Manager.Nexus
                 return true;
             }
 
-            try { HandleHive(command, Value, Answer); }
+            try { HandleHive(command, Value, From ?? Context, Answer); }
             catch (Exception x)
             {
                 // Whatever went wrong, the script must get an answer: a request that waits has no time limit of its own
@@ -134,7 +134,7 @@ namespace RBX_Alt_Manager.Nexus
             };
         }
 
-        private void HandleHive(Command command, Func<string, string> Value, Action<bool, string, Dictionary<string, object>> Answer)
+        private void HandleHive(Command command, Func<string, string> Value, NexusConnection From, Action<bool, string, Dictionary<string, object>> Answer)
         {
             void Reply(bool Ok, string Error = null, Dictionary<string, object> More = null) => Answer(Ok, Error, More);
 
@@ -277,6 +277,8 @@ namespace RBX_Alt_Manager.Nexus
                 }
 
                 default:
+                    if (HandleShared(command.Name, Value, From, Answer)) break;
+
                     Reply(false, $"Unknown command {command.Name}.");
                     break;
             }
@@ -565,6 +567,8 @@ namespace RBX_Alt_Manager.Nexus
 
             RestoreLocks();
 
+            Shared.Load();
+
             LockTimer = new System.Timers.Timer(2000) { AutoReset = true };
             LockTimer.Elapsed += (s, e) => SweepLocks();
             LockTimer.Start();
@@ -595,6 +599,8 @@ namespace RBX_Alt_Manager.Nexus
                 Line.Clear();
                 LaunchTimes.Clear();
             }
+
+            SaveStores();
 
             Touch();
         }
