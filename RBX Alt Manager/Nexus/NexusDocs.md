@@ -681,6 +681,42 @@ end
 ```
 
 
+# One leader for a team
+
+## \<table\> Nexus:Leader(\<string\> Name)
+### Joins the accounts of which one leads. The first that joined leads; when it leaves, teleports, crashes, or is silent for about 15 seconds, the one that joined next takes over by itself. An account that comes back joins at the end of the line. Returns the team, or nil and the reason
+### Needs "Can use other accounts" or "Other accounts can use it". An account can join 20 teams
+### Team:IsLeader() says whether this account leads now, Team:GetLeader() gives the leader's name or nil. Team:OnChange(Function) calls your function with (Leader, IsMe), at once when there is a leader and at each change. Team:Pass() lets the next account lead, Team:Leave() leaves
+### Keep what the leader has to know in Nexus.Shared, so that the next one can go on from there. Ask IsLeader again after every wait: another account may lead by then
+```lua
+local Team = Nexus:Leader('Farm')
+
+while task.wait(1) do
+	if Team:IsLeader() then
+		local Round = Nexus.Shared:Add('Round')
+		Nexus:Channel('Farm'):Send({ Round = Round, Area = 'Cave' })
+	end
+end
+```
+
+# One at a time
+
+## \<bool, ...\> Nexus:Lock(\<string\> Name, \<function\> Function, [optional] \<table\> Options)
+### Runs the function while no other script, of this account or another, has the lock of that name. The others wait in line. Returns true and what the function returned, or false and the reason (also when the function ran into an error)
+### Needs "Can use other accounts" or "Other accounts can use it". The lock comes free when the function ends, its script is stopped, or the account disconnects or is silent for about 15 seconds
+### Options: Wait, how many seconds to wait at most (0 does not wait; without it there is no limit), and Places, how many may have it at once (1, at most 200). Everyone has to give the same Places
+### The function gets a function that tells whether the lock is still held. Ask it before something that matters when the connection may have been lost meanwhile
+```lua
+Nexus:Lock('Trader', function(StillMine)
+	WalkToTrader()
+	if StillMine() then Trade() end
+end)
+
+-- At most three accounts in the boss room, and do something else when it is full
+local Went = Nexus:Lock('BossRoom', FightTheBoss, { Places = 3, Wait = 0 })
+```
+
+
 # Talking to the account manager's own scripts
 
 ## \<bool, string\> Nexus:TellManager(\<value\> Message)

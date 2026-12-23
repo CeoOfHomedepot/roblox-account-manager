@@ -800,6 +800,13 @@ do -- Default Commands
         local Answer = HttpService:JSONDecode(Message)
         local Thread = Answer.Id and Pending[Answer.Id]
 
+        -- A lock for a script that was stopped, or gave up, while it waited for it: the next in line can have it
+        if Answer.Turn and (not Thread or coroutine.status(Thread) == 'dead') then
+            Pending[Answer.Id] = nil
+
+            return Nexus:Send('Hive.Lock.Free', { Turn = Answer.Turn })
+        end
+
         if Thread then
             Pending[Answer.Id] = nil
 
@@ -1741,6 +1748,180 @@ do -- Finding servers, and waiting for each other
 
         return false, Answer.Error
     end
+end
+
+do -- Leaders and locks
+    local Teams, Turns = {}, {} -- by name; by the ticket Account Control gave out
+
+    local function LeaderIs(Team, Leader, Term)
+        if Term then
+            if Term <= Team.Term then return end -- a newer one came before it
+
+            Team.Term = Term
+        end
+
+        if Team.Leader == Leader then return end
+
+        Team.Leader = Leader
+
+        for _, Callback in pairs(table.clone(Team.Callbacks)) do
+            task.spawn(Callback, Leader, Leader == LocalPlayer.Name)
+        end
+    end
+
+    -- Joins the accounts of which one leads. When the leader leaves, crashes or freezes, the one that joined next takes over.
+    -- Returns the team, or nil and why not. While the account may not work with others yet, a second result says so.
+    function Nexus:Leader(Name)
+        assert(typeof(Name) == 'string', 'string expected on argument #1, got ' .. typeof(Name))
+
+        local Team = Teams[Name]
+
+        if not Team then
+            Team = { Name = Name, Term = 0, Callbacks = {} }
+            Teams[Name] = Team
+
+            -- Whether this account leads now. Never while it is not connected: another one leads by then.
+            function Team:IsLeader()
+                return Nexus.IsConnected == true and self.Leader == LocalPlayer.Name
+            end
+
+            -- The name of the account that leads, or nil while there is none
+            function Team:GetLeader()
+                return self.Leader
+            end
+
+            -- Calls the function with (Leader, IsMe) now, if there is a leader, and each time another one leads. Leader is nil
+            -- when there is none, such as when the connection is lost. Returns a connection with Disconnect.
+            function Team:OnChange(Callback)
+                assert(typeof(Callback) == 'function', 'function expected on argument #1, got ' .. typeof(Callback))
+
+                local Connection = {}
+
+                self.Callbacks[Connection] = Callback
+
+                function Connection.Disconnect() Team.Callbacks[Connection] = nil end
+
+                if self.Leader then task.spawn(Callback, self.Leader, self.Leader == LocalPlayer.Name) end
+
+                return Connection
+            end
+
+            -- Lets another account lead; this one goes to the end of the line. Returns true, or false and why not.
+            function Team:Pass()
+                local Answer = Nexus:Request('Hive.Leader.Pass', { Name = Name })
+
+                return Answer.Ok, Answer.Error
+            end
+
+            -- Leaves: this account does not lead any more, and never takes over
+            function Team:Leave()
+                if Teams[Name] ~= self then return end
+
+                Teams[Name] = nil
+
+                LeaderIs(self, nil)
+                pcall(Nexus.Send, Nexus, 'Hive.Leader.Leave', { Name = Name })
+            end
+        end
+
+        if not Nexus.IsConnected then return Team end -- it joins as soon as it is connected
+
+        local Answer = Nexus:Request('Hive.Leader.Join', { Name = Name })
+
+        if not Answer.Ok and Nexus.IsConnected then
+            Team:Leave()
+
+            return nil, Answer.Error
+        end
+
+        return Team, Answer.Waiting
+    end
+
+    Nexus:AddCommand('hive:leader', function(Message)
+        local Change = HttpService:JSONDecode(Message)
+        local Team = Teams[Change.Name]
+
+        if Team then LeaderIs(Team, Change.Leader, Change.Term) end
+    end)
+
+    -- Runs the function while no other script has the lock of that name, and waits for its turn first. Returns true and what
+    -- the function returned, or false and why: it did not come free in time, or the function ran into an error.
+    -- Options: Wait (seconds; 0 does not wait, without it there is no limit) and Places (how many may at once, 1).
+    -- The function gets a function that says whether the lock is still held: it is lost with the connection.
+    function Nexus:Lock(Name, Function, Options)
+        assert(typeof(Name) == 'string', 'string expected on argument #1, got ' .. typeof(Name))
+        assert(typeof(Function) == 'function', 'function expected on argument #2, got ' .. typeof(Function))
+
+        Options = Options or {}
+
+        local Seconds = tonumber(Options.Wait)
+        local Turn = { Name = Name, Thread = coroutine.running() }
+        local Payload = { Name = Name, Places = Options.Places or 1, Seconds = Seconds and math.clamp(Seconds, 0, 86400) or nil }
+
+        for _, Other in pairs(Turns) do
+            if Other.Thread == Turn.Thread and Other.Name == Name then return false, 'This script has that lock already' end
+        end
+
+        local function Free()
+            if not Turn.Ticket or Turns[Turn.Ticket] ~= Turn then return end
+
+            Turns[Turn.Ticket] = nil
+
+            pcall(self.Send, self, 'Hive.Lock.Free', { Turn = Turn.Ticket })
+        end
+
+        -- A script that is stopped while it waits or has the lock must not keep the others waiting
+        task.delay(0.5, function()
+            while not Turn.Done do
+                if coroutine.status(Turn.Thread) == 'dead' then
+                    if Turn.Ticket then Free() else pcall(self.Send, self, 'Hive.Lock.Leave', { Name = Name, Waiting = Payload.Id }) end
+                    return
+                end
+
+                task.wait(0.5)
+            end
+        end)
+
+        local Answer = self:Request('Hive.Lock', Payload, Seconds and Seconds + 10 or math.huge) -- Account Control gives up first
+
+        if not Answer.Ok then
+            Turn.Done = true
+
+            return false, Answer.Error
+        end
+
+        Turn.Ticket = Answer.Turn
+        Turns[Turn.Ticket] = Turn
+
+        local Results = table.pack(pcall(Function, function() return Turns[Turn.Ticket] == Turn end))
+
+        Turn.Done = true
+
+        Free()
+
+        if not Results[1] then return false, tostring(Results[2]) end
+
+        return table.unpack(Results, 1, Results.n)
+    end
+
+    -- Account Control took the lock away: this account was silent for too long, or may not work with others any more
+    Nexus:AddCommand('hive:turnover', function(Ticket) Turns[Ticket] = nil end)
+
+    Nexus.Disconnected:Connect(function()
+        for Ticket in pairs(table.clone(Turns)) do Turns[Ticket] = nil end
+
+        for _, Team in pairs(table.clone(Teams)) do
+            Team.Term = 0 -- a restarted Account Control counts from the beginning
+
+            LeaderIs(Team, nil)
+        end
+    end)
+
+    Nexus.Connected:Connect(function()
+        for Name in pairs(table.clone(Teams)) do
+            task.spawn(Nexus.Request, Nexus, 'Hive.Leader.Join', { Name = Name })
+        end
+    end)
 end
 
 do -- Talking to the scripts that run in the account manager

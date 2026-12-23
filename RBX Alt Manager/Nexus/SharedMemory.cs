@@ -224,6 +224,8 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (Account.Context is not NexusConnection Watcher) return;
 
+            TurnsChanged(null);
+
             lock (WatchLock)
             {
                 if (TellPlanned || !Watches.TryGetValue(Watcher, out Watch Mine) || Mine.Due.Count == 0) return;
@@ -345,6 +347,7 @@ namespace RBX_Alt_Manager.Nexus
             LeaveChannel(Connection, null);
             JobsConnectionEnded(Connection);
             LeaveBarriers(Each => Each.From == Connection, null);
+            TurnsChanged(Connection);
             EndQuestions(Each => Each.Asker == Connection, false);
             EndQuestions(Each => Each.Asked == Connection, true);
         }
