@@ -84,11 +84,14 @@ internal static class Runner
             Shell.Show();
             Pump(300);
 
+            if (Environment.GetEnvironmentVariable("ONLY") == "closing") { ClosingWindows(); Console.WriteLine($"{Passed} passed, {Failed} failed"); return Failed == 0 ? 0 : 1; } // short, for when other programs keep coming to the front
+
             Allowed();
             Pages();
             Window(Picture);
             Going();
             Dialogs();
+            ClosingWindows();
             ListKeys();
             OwnKeys();
             Settings(Work);
@@ -601,6 +604,37 @@ internal static class Runner
         if (Header != null) Press(Header, Key.Enter);
         Check("Enter on a group's name folds it and launches nothing", Header != null && Header.IsChecked != Was && Asked() == "");
         if (Header != null) Header.IsChecked = Was;
+    }
+
+    // A window on top of the main one that has shown a message of its own: closed, Windows used to bring another program to the front
+    private static void ClosingWindows()
+    {
+        void Try(string Name, Func<Window> Open)
+        {
+            bool Tried = false, Back = false;
+
+            for (int i = 0; i < 5 && !Tried; i++) // someone who uses the PC can take the front away in between
+            {
+                Shell.Activate(); Pump(100);
+                Window Opened = Open();
+                Pump(150);
+                RBX_Alt_Manager.MessageBox.Ask("made-up", "Test", "Sure?", "Yes", "No");
+                Pump(150);
+                Tried = Opened.IsActive && Foreground() == "this test";
+                EventHandler Active = (s, e) => Back = true;
+                if (Tried) Shell.Activated += Active;
+                Opened.Close();
+                Pump(200);
+                Shell.Activated -= Active;
+            }
+
+            Boxes.Clear();
+            Check($"{Name} was in front to be closed", Tried);
+            Check($"{Name}, closed after a message of its own, leaves the app in front", Back);
+        }
+
+        Try("Customize theme", () => { RBX_Alt_Manager.UI.ThemeEditorWindow.Open(Shell); return Application.Current.Windows.OfType<ThemeEditorWindow>().First(); });
+        Try("Sign in again", () => { ReloginDialog.Open(new List<Account> { Zed }); return Application.Current.Windows.OfType<ReloginDialog>().First(); });
     }
 
     private static void ListKeys()

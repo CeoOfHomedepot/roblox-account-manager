@@ -3,10 +3,12 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows;
 using System.Windows.Data;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -55,6 +57,43 @@ namespace RBX_Alt_Manager.UI
                 return Main != null && Main.IsVisible ? Main : null;
             }
         }
+
+        private static bool OwnersReturn;
+
+        /// <summary>
+        /// Makes the window that another one sits on top of the one in use again when that other one closes. Left to itself, Windows
+        /// brings another program to the front instead once the closing window has had a message or dialog of its own, and the whole
+        /// app seems to minimize.
+        /// </summary>
+        internal static void ReturnToOwners()
+        {
+            if (OwnersReturn) return;
+
+            OwnersReturn = true;
+
+            EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler((Sender, Args) =>
+            {
+                if (!(Sender is Window Opened)) return;
+
+                Opened.Closing -= ActivateOwner; // it can load more than once
+                Opened.Closing += ActivateOwner;
+            }));
+        }
+
+        private static void ActivateOwner(object Sender, System.ComponentModel.CancelEventArgs e)
+        {
+            Window Closing = (Window)Sender;
+
+            // Only from the window in use: one that closes behind another program must not bring the app up. The owner of a modal
+            // dialog can't be used yet; WPF goes back to that one itself.
+            if (e.Cancel || !Closing.IsActive || !(Closing.Owner is Window Owner) || !Owner.IsVisible || Owner.WindowState == WindowState.Minimized) return;
+
+            if (IsWindowEnabled(new WindowInteropHelper(Owner).Handle)) Owner.Activate();
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindowEnabled(IntPtr Window);
 
         /// <summary>Copies text to the clipboard. The clipboard is shared with every other program and is sometimes briefly locked, so this retries.</summary>
         public static void Copy(string Text)

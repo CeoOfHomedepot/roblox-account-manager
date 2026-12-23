@@ -26,6 +26,8 @@ namespace RBX_Alt_Manager.UI
         private readonly Dictionary<AppPage, UserControl> Pages = new Dictionary<AppPage, UserControl>();
         private readonly Dictionary<AppPage, RadioButton> NavItems;
 
+        static MainWindow() => Ui.ReturnToOwners();
+
         public MainWindow()
         {
             Instance = this;
