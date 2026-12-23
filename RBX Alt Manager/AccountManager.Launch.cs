@@ -61,8 +61,10 @@ namespace RBX_Alt_Manager
             bool VIPServer = LaunchLink.IsVipText(JobText);
             string JobId = VIPServer ? JobText.Substring(4) : JobText;
 
+            DateTime Asked = Resume(); // only the user launches through here
+
             _ = Task.Run(() => AddRecentGame(new Game(PlaceId)));
-            _ = Task.Run(() => RunLaunch(Targets, PlaceId, JobId, false, VIPServer, UseSaved, Destination));
+            _ = Task.Run(() => RunLaunch(Targets, PlaceId, JobId, false, VIPServer, UseSaved, Destination, Asked));
         }
 
         /// <summary>Sends accounts after a user, into whatever game that user is in.</summary>
@@ -72,7 +74,9 @@ namespace RBX_Alt_Manager
 
             if (Targets.Count == 0 || UserId <= 0) return;
 
-            _ = Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Username));
+            DateTime Asked = Resume();
+
+            _ = Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Username, Asked));
         }
 
         private static readonly object JoinGapLock = new object();
@@ -146,6 +150,127 @@ namespace RBX_Alt_Manager
             return Closed;
         }
 
+        private static readonly object PanicLock = new object();
+        private static volatile bool halted;
+        private static DateTime PanicAt = DateTime.MinValue; // UTC, under PanicLock
+        private static DateTime SweepUntil;                    // UTC, under PanicLock
+        private static int[] Installers = Array.Empty<int>(); // under PanicLock: Roblox installers running at the panic stop
+        private static bool Sweeping;                          // under PanicLock
+
+        /// <summary>True from a panic stop until the user launches something themself: nothing the app would launch on its own is started.</summary>
+        public static bool Halted => halted;
+
+        /// <summary>True for a launch asked for (UTC) before the last panic stop was over, or while it still is on.</summary>
+        internal static bool Panicked(DateTime Asked) { lock (PanicLock) return halted || PanicAt >= Asked; }
+
+        /// <summary>Why a launch asked for at this time (UTC) must not start Roblox any more, as JoinServer's result; null when it may.</summary>
+        internal static string WhyStopped(DateTime Asked) =>
+            Panicked(Asked) ? "ERROR: Stopped by the panic stop. Launch an account in the manager to allow launches again." :
+            ClosedAllAt >= Asked ? "ERROR: Stopped by Close all Roblox" : null;
+
+        /// <summary>
+        /// The user launches, or starts Account Control or a script, themself: launches are allowed again. What was asked
+        /// for before this moment stays stopped. Returns the time to give the new launch.
+        /// </summary>
+        public static DateTime Resume()
+        {
+            lock (PanicLock)
+            {
+                DateTime Now = DateTime.UtcNow;
+
+                if (halted)
+                {
+                    PanicAt = Now.AddTicks(-1);
+                    halted = false;
+                    Program.Logger.Info("Launches are allowed again after the panic stop");
+                }
+                else if (PanicAt >= Now) PanicAt = Now.AddTicks(-1); // the PC's clock was set back since
+
+                return Now;
+            }
+        }
+
+        /// <summary>
+        /// The panic stop hotkey: closes every Roblox at once, without asking, and stops everything that would open one again:
+        /// the running launch, scripts started in the app, and Account Control with its auto relaunch. Until the user launches
+        /// something themself, no launch is started for anyone else either (Performance Mode, the Web API). Any thread.
+        /// </summary>
+        public void PanicStop()
+        {
+            lock (PanicLock) // first, so nothing can ask for a launch in between
+            {
+                PanicAt = DateTime.UtcNow;
+                halted = true;
+            }
+
+            try { CloseAllRoblox(); }
+            finally
+            {
+                Nexus.AppScripts.StopAll();
+
+                if (Nexus.NexusServer.Running) UI.Ui.Post(Nexus.NexusServer.Stop); // started again with its Start button
+
+                int[] Updating = InstallerIds();
+                bool Start;
+
+                lock (PanicLock)
+                {
+                    SweepUntil = DateTime.UtcNow.AddSeconds(10);
+                    Installers = Updating;
+                    Start = !Sweeping;
+                    Sweeping = true;
+                }
+
+                if (Start) _ = Task.Run(SweepAfterPanic);
+            }
+
+            Program.Logger.Info("Panic stop: closed every Roblox and stopped launches, scripts and Account Control");
+        }
+
+        /// <summary>
+        /// Closes what was already on its way when the panic stop was used: a Roblox still being started, or the game that
+        /// Roblox's installer opens once its update is done (the installer itself is left alone, or Roblox could end up broken).
+        /// Ends 10 seconds after the last panic stop, or after such an installer has gone, or when the user launches something.
+        /// Only installers that were running at the panic stop count: one started later was started by the user.
+        /// </summary>
+        private static async Task SweepAfterPanic()
+        {
+            while (true)
+            {
+                await Task.Delay(1000);
+
+                int[] Updating;
+
+                lock (PanicLock)
+                {
+                    // Ended under the lock, so a panic stop at this moment either extends this sweep or starts its own
+                    if (!halted || Program.Closed || DateTime.UtcNow >= SweepUntil) { Sweeping = false; Installers = Array.Empty<int>(); return; }
+
+                    Updating = Installers;
+                }
+
+                try
+                {
+                    KillRoblox();
+
+                    if (Updating.Length > 0 && InstallerIds().Any(Updating.Contains))
+                        lock (PanicLock)
+                            if (DateTime.UtcNow < PanicAt.AddMinutes(15)) SweepUntil = DateTime.UtcNow.AddSeconds(10);
+                }
+                catch (Exception x) { Program.Logger.Error($"Closing Roblox after the panic stop failed: {x.Message}"); }
+            }
+        }
+
+        private static int[] InstallerIds()
+        {
+            System.Diagnostics.Process[] Found = System.Diagnostics.Process.GetProcessesByName("RobloxPlayerInstaller");
+            int[] Ids = Array.ConvertAll(Found, Each => Each.Id);
+
+            foreach (System.Diagnostics.Process Each in Found) Each.Dispose();
+
+            return Ids;
+        }
+
         private static int KillRoblox()
         {
             int Closed = 0;
@@ -173,7 +298,7 @@ namespace RBX_Alt_Manager
             return MaskedName(Named.Username, Named.Alias);
         }
 
-        private async Task RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination)
+        private async Task RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked)
         {
             CancellationTokenSource Token = new CancellationTokenSource(), Previous;
 
@@ -185,6 +310,8 @@ namespace RBX_Alt_Manager
 
             try { Previous?.Cancel(); } // one launch at a time: starting another ends the one before
             catch (ObjectDisposedException) { }
+
+            if (WhyStopped(Asked) != null) Token.Cancel(); // closed or panicked after the click, before there was a token to cancel
 
             int Count = Accounts.Count, Started = 0;
             int Delay = General.Exists("AccountJoinDelay") ? Math.Max(0, General.Get<int>("AccountJoinDelay")) : 8;

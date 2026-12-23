@@ -69,6 +69,7 @@ namespace RBX_Alt_Manager
         public static IniSection AccountControl;
         public static IniSection Watcher;
         public static IniSection Prompts;
+        public static IniSection Alerts;
 
         /// <summary>The account list changed shape: accounts were added, removed, reordered or regrouped. May be raised on any thread.</summary>
         public static event Action AccountsChanged;
@@ -122,6 +123,7 @@ namespace RBX_Alt_Manager
             AccountControl = IniSettings.Section("AccountControl");
             Watcher = IniSettings.Section("Watcher");
             Prompts = IniSettings.Section("Prompts");
+            Alerts = IniSettings.Section("Alerts");
 
             if (!General.Exists("AccountJoinDelay")) General.Set("AccountJoinDelay", "8");
             if (!General.Exists("AsyncJoin")) General.Set("AsyncJoin", "false");
@@ -172,6 +174,12 @@ namespace RBX_Alt_Manager
             if (!General.Exists("Theme")) General.Set("Theme", "Dark", "Dark, Light or System (follow Windows)");
             if (!General.Exists("LaunchSameServer")) General.Set("LaunchSameServer", "true", "When several accounts are launched without a Job ID, send them all to one server that has room for them");
             if (!General.Exists("AutoUpdate")) General.Set("AutoUpdate", "true", "Download new versions in the background and install them when the app closes");
+
+            if (!General.Exists(ClientMonitor.KeepAwakeKey)) General.Set(ClientMonitor.KeepAwakeKey, "false", "Keep the PC from going to sleep while a Roblox game is open");
+
+            // Which Discord alerts are sent once a webhook has been set (Settings, Hotkeys & alerts). Without one, none are.
+            foreach (string Alert in new[] { ClientAlerts.CrashKey, ClientAlerts.DisconnectKey, ClientAlerts.ClosedKey, ClientAlerts.SignedOutKey })
+                if (!Alerts.Exists(Alert)) Alerts.Set(Alert, "true");
 
             if (!Developer.Exists("DevMode")) Developer.Set("DevMode", "false");
             if (!Developer.Exists("EnableWebServer")) Developer.Set("EnableWebServer", "false");
@@ -353,6 +361,11 @@ namespace RBX_Alt_Manager
             if (General.Get<bool>("TrimMemoryWhenIdle"))
                 MemoryTrimmer.Start();
 
+            // Before Account Control, whose start can wait on an error message
+            Hotkeys.Start();
+            ClientMonitor.Start();
+            _ = Task.Run(ClientAlerts.LoadSetting); // off the interface's thread: it decrypts the webhook
+
             if (AccountControl.Get<bool>("StartOnLaunch"))
                 NexusServer.Start();
 
@@ -372,6 +385,9 @@ namespace RBX_Alt_Manager
 
             FlushAccounts();
 
+            Hotkeys.Stop();
+            ClientMonitor.Stop();
+            ClientAlerts.Stop();
             AntiAfk.Stop(); // first, so a window in the middle of a key press is put back
             WindowCapture.Stop(); // and one that was opened for a screenshot
             PerformanceManager.Shutdown();
@@ -785,6 +801,7 @@ namespace RBX_Alt_Manager
 
             if (string.IsNullOrWhiteSpace(Target)) return;
 
+            DateTime Asked = Resume();
             RestResponse Response = null;
             long UserId = -1;
 
@@ -813,7 +830,7 @@ namespace RBX_Alt_Manager
                 !Utilities.YesNoPrompt("Warning", Joinable == false ? $"Roblox says this user can't be followed right now: {Reason}" : Reason, "Do you want to attempt to join anyways?")) return;
 
             if (Targets.Count > 0)
-                await Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Target));
+                await Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Target, Asked));
         }
 
         #endregion

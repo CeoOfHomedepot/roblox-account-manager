@@ -395,6 +395,8 @@ namespace RBX_Alt_Manager.Nexus
         /// </summary>
         public static int AddAndStart(IEnumerable<Account> Added)
         {
+            if (!Running) AccountManager.Resume(); // only the user adds accounts this way: launches are allowed again after a panic stop
+
             Start();
 
             if (!Running) return -1;
@@ -599,7 +601,7 @@ namespace RBX_Alt_Manager.Nexus
 
         private static async void RelaunchTick()
         {
-            if (!Running || Interlocked.Exchange(ref RelaunchBusy, 1) == 1) return; // stopped, or the previous tick is still launching
+            if (!Running || AccountManager.Halted || Interlocked.Exchange(ref RelaunchBusy, 1) == 1) return; // stopped, or the previous tick is still launching
 
             try
             {

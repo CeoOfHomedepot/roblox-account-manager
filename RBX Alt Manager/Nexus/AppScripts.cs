@@ -142,6 +142,7 @@ namespace RBX_Alt_Manager.Nexus
                 Runs[Name] = Run = new ScriptRun(Name, Code ?? string.Empty);
             }
 
+            AccountManager.Resume(); // the user runs it, so it may launch accounts again after a panic stop
             Run.Begin();
             Changed();
 

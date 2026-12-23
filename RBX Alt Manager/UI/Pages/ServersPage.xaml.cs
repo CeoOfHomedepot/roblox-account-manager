@@ -450,6 +450,8 @@ namespace RBX_Alt_Manager.UI
             else if (Listed > 0)
             {
                 // A server (a private server's access code above all) only works with the place it was listed for.
+                AccountManager.Resume();
+
                 string Result = await Task.Run(() => Joiner.JoinServer(Listed, Vip ? Server.accessCode : Server.id, false, Vip));
 
                 if (!Result.Contains("Success")) MessageBox.Show(Result);

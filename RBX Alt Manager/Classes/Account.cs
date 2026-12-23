@@ -200,6 +200,8 @@ namespace RBX_Alt_Manager
 
             Failure = string.Empty;
 
+            bool Unauthorized = false;
+
             for (int Attempt = 0; Attempt < 2; Attempt++)
             {
                 // Sent the way the Roblox website sends it when you press Play
@@ -232,6 +234,8 @@ namespace RBX_Alt_Manager
                     ? response.ErrorException.Message
                     : $"[{(int)response.StatusCode} {response.StatusCode}] {response.Content}";
 
+                Unauthorized = response.StatusCode == HttpStatusCode.Unauthorized;
+
                 // Roblox rejects a token it has since replaced and hands back the new one with the 403: try once more with it
                 string NewToken = Header("x-csrf-token");
 
@@ -247,6 +251,8 @@ namespace RBX_Alt_Manager
             }
 
             Program.Logger.Error($"Failed to get an authentication ticket for {Username}: {Failure}");
+
+            if (Unauthorized) ClientAlerts.SignedOut(this);
 
             TokenSet = DateTime.MinValue; // the next launch asks for a fresh token instead of reusing this one
 
@@ -287,6 +293,8 @@ namespace RBX_Alt_Manager
 
             if (response.StatusCode != HttpStatusCode.Forbidden)
             {
+                if (response.StatusCode == HttpStatusCode.Unauthorized) ClientAlerts.SignedOut(this);
+
                 Result = $"[{(int)response.StatusCode} {response.StatusCode}] {response.Content}";
                 return false;
             }
@@ -863,10 +871,10 @@ namespace RBX_Alt_Manager
 
                 double LaunchTime = Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
 
-                if (AccountManager.ClosedAllAt >= Asked)
+                if (AccountManager.WhyStopped(Asked) is string Stopped)
                 {
                     Utilities.ReturnShuffledServer(PlaceID, Shuffled);
-                    return "ERROR: Stopped by Close all Roblox";
+                    return Stopped;
                 }
 
                 Step("close last process / private server");
@@ -885,8 +893,13 @@ namespace RBX_Alt_Manager
 
                 if (Channel.Length > 0) Program.Logger.Info($"{Username}: launching on Roblox's \"{Channel}\" channel, the one its installed version came from");
 
+                string StoppedLate = null;
+
                 await Task.Run(() => // prevents roblox launcher hanging our main process
                 {
+                    // Looked at again right before Roblox starts: the steps since the last look can take many seconds
+                    if ((StoppedLate = AccountManager.WhyStopped(Asked)) != null) return;
+
                     try
                     {
                         ProcessStartInfo LaunchInfo = new ProcessStartInfo { UseShellExecute = true }; // roblox-player: is a protocol link, it has to go through the shell
@@ -926,6 +939,12 @@ namespace RBX_Alt_Manager
                         }
                     }
                 });
+
+                if (StoppedLate != null)
+                {
+                    Utilities.ReturnShuffledServer(PlaceID, Shuffled);
+                    return StoppedLate;
+                }
 
                 return "Success";
             }

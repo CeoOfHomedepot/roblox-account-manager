@@ -27,6 +27,7 @@ namespace RBX_Alt_Manager.Classes
         private bool IsConnected;
         private DateTime DisconnectedTime;
         private string LastLine;
+        private readonly LostGameDetector LostGame = new LostGameDetector(); // under Reading; for the Discord alert only, it never closes anything
         private System.Timers.Timer WaitForExitTimer;
 
         const string TimestampRegex = @"[\d+\-]+T[\d+:]+\.\w+Z,[\d.+]+,\w+,\d+[\s+]?";
@@ -71,7 +72,19 @@ namespace RBX_Alt_Manager.Classes
                         KillProcess($"Lost connection for more than {Seconds} second(s)");
 
                     if (!RbxProcess.HasExited && !Program.Closed)
+                    {
+                        if (!Killed && System.Threading.Monitor.TryEnter(Reading)) // busy reading: looked at again in half a second
+                        {
+                            bool Lost;
+
+                            try { Lost = LostGame.TakeLost(DateTime.UtcNow); }
+                            finally { System.Threading.Monitor.Exit(Reading); }
+
+                            if (Lost) ClientAlerts.LostGame(RbxProcess.Id);
+                        }
+
                         return;
+                    }
 
                     if (System.Threading.Interlocked.Exchange(ref Exited, 1) == 1) return;
 
@@ -115,6 +128,7 @@ namespace RBX_Alt_Manager.Classes
 
                     for (int i = 0; (Line = LogReader.ReadLine()) != null; i++)
                     {
+                        LostGame.Read(Line, DateTime.UtcNow);
 
                         if (JoiningGame.IsMatch(Line))
                         {
@@ -216,7 +230,10 @@ namespace RBX_Alt_Manager.Classes
             if (System.Threading.Monitor.IsEntered(Reading)) LogStream?.Dispose(); // from a log read: the stream is ours to close
             else lock (Reading) LogStream?.Dispose();
 
-            RobloxBackground.CloseClient(RbxProcess); // Roblox's background process is only sent back to the tray (see there)
+            Action Tell = ClientAlerts.PrepareClosed(RbxProcess.Id, $"was closed by the Watcher ({ClientAlerts.Plain(Reason)})");
+
+            // Roblox's background process is only sent back to the tray (see there), or left alone when it has no game open: not told then
+            if (RobloxBackground.CloseClient(RbxProcess)) Tell?.Invoke();
 
             return true;
         }

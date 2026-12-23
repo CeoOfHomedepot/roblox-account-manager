@@ -506,6 +506,8 @@ namespace RBX_Alt_Manager.Nexus
         // other's way, and a line being served can grant several at once.
         private static async Task<string> GatedJoin(Account Who, long Place, string Job)
         {
+            DateTime Asked = DateTime.UtcNow;
+
             await LaunchGate.WaitAsync();
 
             try
@@ -514,6 +516,8 @@ namespace RBX_Alt_Manager.Nexus
                 TimeSpan Wait = LastLaunch.AddSeconds(Pause) - DateTime.Now;
 
                 if (Wait > TimeSpan.Zero && Wait.TotalSeconds <= 30) await Task.Delay(Wait);
+
+                if (AccountManager.Panicked(Asked)) return AccountManager.WhyStopped(Asked); // the panic stop was used while it waited its turn
 
                 LastLaunch = DateTime.Now;
 
@@ -1119,6 +1123,7 @@ namespace RBX_Alt_Manager.Nexus
 
         private static async Task<string> RunLaunchSteps(ControlledAccount Owner, ControlledAccount Target, bool FreeOnFailure)
         {
+            DateTime Begun = DateTime.UtcNow;
             bool Counted = true;
 
             while (true)
@@ -1156,6 +1161,8 @@ namespace RBX_Alt_Manager.Nexus
                     Program.Logger.Error($"Account Control: launching {Target.Username} for {Owner.Username} failed: {x}");
                     Result = x.Message;
                 }
+
+                if (Result != "Success" && AccountManager.Panicked(Begun)) return StoppedLaunch(Target);
 
                 bool Stray = false, Retry = false;
                 int Left = 0;
@@ -1220,7 +1227,19 @@ namespace RBX_Alt_Manager.Nexus
                 Owner.SendEvent("Relaunching", new Dictionary<string, object> { ["Account"] = Target.Username, ["Reason"] = Result, ["RetriesLeft"] = Left });
 
                 await Task.Delay(RetryDelayMs);
+
+                if (AccountManager.Panicked(Begun)) return StoppedLaunch(Target);
             }
+        }
+
+        // The panic stop was used while a launch waited or failed: nothing is tried again. The lock is not given up (it is still in the file for the next start).
+        private static string StoppedLaunch(ControlledAccount Target)
+        {
+            lock (HiveLock) Target.Launching = false;
+
+            Touch();
+
+            return $"{Target.Username} was not launched: the panic stop was used.";
         }
 
         private static string FirstLine(string Text)

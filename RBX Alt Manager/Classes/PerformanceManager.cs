@@ -924,6 +924,8 @@ namespace RBX_Alt_Manager.Classes
             Program.Logger.Info($"Restarting {Running.Pid} ({Owner.Username}): {Running.CommittedMB} MB committed");
 
             Restart(Running, "Restarting (memory limit reached)");
+
+            ClientAlerts.ClosedByManager(Owner, "is being restarted: it used too much memory");
         }
 
         private static void Restart(Instance Running, string Status)
@@ -936,6 +938,7 @@ namespace RBX_Alt_Manager.Classes
             Running.Status = Status;
 
             int Pid = Running.Pid;
+            DateTime Asked = DateTime.UtcNow;
 
             Task.Run(async () =>
             {
@@ -954,6 +957,8 @@ namespace RBX_Alt_Manager.Classes
                 try
                 {
                     await Task.Delay(3000);
+
+                    if (AccountManager.WhyStopped(Asked) != null) return; // everything was closed meanwhile: don't bring this one back
 
                     string Result = await Owner.JoinServer(Join.PlaceID, Join.JobID, Join.FollowUser, Join.JoinVIP);
 

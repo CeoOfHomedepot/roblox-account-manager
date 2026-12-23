@@ -322,6 +322,8 @@ namespace RBX_Alt_Manager.Classes
 
             Program.Logger.Info($"Sign-in refresh for {Target.Username}: {Result} ({(int)Response.StatusCode})");
 
+            if (Result == RefreshResult.SignedOut) ClientAlerts.SignedOut(Target);
+
             After(Target, Result);
 
             return Result;

@@ -169,7 +169,7 @@ namespace RBX_Alt_Manager.UI
         private void StartStop_Click(object sender, RoutedEventArgs e)
         {
             if (NexusServer.Running) NexusServer.Stop();
-            else NexusServer.Start();
+            else { AccountManager.Resume(); NexusServer.Start(); } // the user wants it running again after a panic stop
 
             ShowStatus();
         }
