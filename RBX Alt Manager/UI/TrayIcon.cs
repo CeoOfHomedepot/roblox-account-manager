@@ -26,11 +26,14 @@ namespace RBX_Alt_Manager.UI
 
         private static TrayIcon Current;
 
+        /// <summary>Whether the icon is really there.</summary>
+        public static bool IsShowing => Current?.Added == true;
+
         /// <summary>Closing the window hides it instead. Only while the icon is really there, or the app would be out of reach.</summary>
-        public static bool CloseHides => Current?.Added == true && Setting(CloseToTrayKey);
+        public static bool CloseHides => IsShowing && Setting(CloseToTrayKey);
 
         /// <summary>Whether an app that Windows started stays next to the clock instead of opening its window.</summary>
-        public static bool StartsHidden => Current?.Added == true && Setting(StartHiddenKey);
+        public static bool StartsHidden => IsShowing && Setting(StartHiddenKey);
 
         private static bool Setting(string Key) => AccountManager.General.Get<bool>(Key);
 
@@ -112,6 +115,20 @@ namespace RBX_Alt_Manager.UI
             return Icon;
         }
 
+        /// <summary>Shows a Windows notification from the icon. Notifier decides when. False when the taskbar did not take it.</summary>
+        public static bool Notify(string Title, string Text)
+        {
+            if (!IsShowing) return false;
+
+            NOTIFYICONDATA Data = Current.NewData();
+
+            Data.uFlags = NIF_INFO | NIF_SHOWTIP; // without the second, the icon can lose its tooltip
+            Data.szInfoTitle = Title;
+            Data.szInfo = Text; // both are cut off at the room they have
+
+            return Shell_NotifyIcon(NIM_MODIFY, ref Data);
+        }
+
         private NOTIFYICONDATA NewData() => new NOTIFYICONDATA { cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(), hWnd = Source.Handle, uID = 1 };
 
         private IntPtr WndProc(IntPtr Window, int Message, IntPtr WParam, IntPtr LParam, ref bool Handled)
@@ -125,6 +142,7 @@ namespace RBX_Alt_Manager.UI
                 {
                     case NIN_SELECT:
                     case NIN_KEYSELECT:
+                    case NIN_BALLOONUSERCLICK: // a notification was clicked
                         Ui.Post(() => MainWindow.Instance?.BringUp());
                         break;
 
@@ -250,9 +268,9 @@ namespace RBX_Alt_Manager.UI
         #region Win32
 
         private const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4;
-        private const uint NIF_MESSAGE = 0x01, NIF_ICON = 0x02, NIF_TIP = 0x04, NIF_SHOWTIP = 0x80;
+        private const uint NIF_MESSAGE = 0x01, NIF_ICON = 0x02, NIF_TIP = 0x04, NIF_INFO = 0x10, NIF_SHOWTIP = 0x80;
         private const uint NOTIFYICON_VERSION_4 = 4, MSGFLT_ALLOW = 1;
-        private const int NIN_SELECT = 0x400, NIN_KEYSELECT = 0x401, WM_CONTEXTMENU = 0x7B;
+        private const int NIN_SELECT = 0x400, NIN_KEYSELECT = 0x401, NIN_BALLOONUSERCLICK = 0x405, WM_CONTEXTMENU = 0x7B;
         private const uint MF_STRING = 0x0, MF_GRAYED = 0x1, MF_POPUP = 0x10, MF_SEPARATOR = 0x800;
         private const uint TPM_RIGHTBUTTON = 0x2, TPM_RIGHTALIGN = 0x8, TPM_NONOTIFY = 0x80, TPM_RETURNCMD = 0x100;
         private const int SM_MENUDROPALIGNMENT = 40, SM_CXSMICON = 49;

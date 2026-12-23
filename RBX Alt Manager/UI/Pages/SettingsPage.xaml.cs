@@ -136,18 +136,20 @@ namespace RBX_Alt_Manager.UI
 
             StackPanel App = Section(Body, "This app");
 
-            CheckBox Startup = Switch(StartsWithWindows()), CloseToTray = null, StartHidden = null;
+            CheckBox Startup = Switch(StartsWithWindows()), CloseToTray = null, StartHidden = null, Notify = null;
 
             void ShowTrayRows() // only the ones that can do something
             {
                 bool Icon = General.Get<bool>(TrayIcon.ShowKey);
 
                 ShowRow(CloseToTray, Icon);
+                ShowRow(Notify, Icon);
                 ShowRow(StartHidden, Icon && Startup.IsChecked == true);
             }
 
             Toggle(App, "Show an icon next to the clock", "Click it to open the app. Right-click it to launch a preset, show a Roblox window, close all Roblox or exit.", General, TrayIcon.ShowKey, On => { TrayIcon.Apply(); ShowTrayRows(); });
             CloseToTray = Toggle(App, "Keep running when the window is closed", "Closing the window only hides it. To quit, right-click the icon next to the clock and choose Exit.", General, TrayIcon.CloseToTrayKey);
+            Notify = Toggle(App, "Windows notifications", "While you are not looking at the app: a launch finished or failed, an update is ready, or an account was rejoined, relaunched or closed by the Watcher.", General, Notifier.SettingKey);
 
             Startup.Click += (s, e) => { Startup.IsChecked = SetStartsWithWindows(Startup.IsChecked == true); ShowTrayRows(); };
             Row(App, "Run when Windows starts", null, Startup);

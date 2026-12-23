@@ -27,6 +27,8 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         private static readonly TimeSpan OwnDoing = TimeSpan.FromSeconds(30);
 
+        private const string TooLate = "Another launch was still running, or Roblox could not be reached";
+
         private static TimeSpan Wait = TimeSpan.FromSeconds(5);
 
         private static readonly object Sync = new object();
@@ -51,15 +53,15 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>The account's Roblox crashed at this time (UTC).</summary>
         public static void Crashed(Account Owner, uint ExitCode, DateTime EndedAt) => Consider(Owner, EndedAt, $"crashed (0x{ExitCode:X8})");
 
-        /// <summary>The Watcher closed the account's Roblox because it had lost its game.</summary>
-        public static void LostGame(Account Owner) => Consider(Owner, DateTime.UtcNow, "lost its game and was closed by the Watcher");
+        /// <summary>The Watcher closed the account's Roblox because it had lost its game. True when the user is notified of that here.</summary>
+        public static bool LostGame(Account Owner) => Consider(Owner, DateTime.UtcNow, "lost its game and was closed by the Watcher");
 
-        private static void Consider(Account Owner, DateTime EndedAt, string What)
+        private static bool Consider(Account Owner, DateTime EndedAt, string What)
         {
-            if (Owner?.AutoRejoin != true) return;
+            if (Owner?.AutoRejoin != true) return false;
 
-            if (WhyNot(Owner, EndedAt) is string Reason) { Tell(Owner, $"{What}, not rejoined. {Reason}"); return; }
-            if (!(PerformanceManager.LastJoin(Owner.UserID) is PerformanceManager.JoinInfo Join)) { Tell(Owner, $"{What}, not rejoined: it was not launched from the app since the app was opened"); return; }
+            if (WhyNot(Owner, EndedAt) is string Reason) { Tell(Owner, $"{What}, not rejoined. {Reason}"); return false; }
+            if (!(PerformanceManager.LastJoin(Owner.UserID) is PerformanceManager.JoinInfo Join)) { Tell(Owner, $"{What}, not rejoined: it was not launched from the app since the app was opened", GaveUp: true); return true; }
 
             bool TooMany;
 
@@ -67,14 +69,16 @@ namespace RBX_Alt_Manager.Classes
             {
                 TooMany = LimitReached(Owner.UserID, DateTime.UtcNow);
 
-                if (!TooMany && !Waiting.Add(Owner.UserID)) return;
+                if (!TooMany && !Waiting.Add(Owner.UserID)) return false;
             }
 
-            if (TooMany) { Tell(Owner, $"{What} again, left closed: it was already rejoined {MaxRejoins} times in {Within.TotalMinutes} minutes"); return; }
+            if (TooMany) { Tell(Owner, $"{What} again, left closed: it was already rejoined {MaxRejoins} times in {Within.TotalMinutes} minutes", GaveUp: true); return true; }
 
-            Tell(Owner, $"{What}, rejoining in {Wait.TotalSeconds} seconds");
+            Tell(Owner, $"{What}, rejoining in {Wait.TotalSeconds} seconds", GaveUp: false);
 
             _ = Task.Run(() => Rejoin(Owner, Join, EndedAt));
+
+            return true;
         }
 
         /// <summary>Why the account must not be launched again after its Roblox ended at this time (UTC), as JoinServer's result; null when it may.</summary>
@@ -110,7 +114,7 @@ namespace RBX_Alt_Manager.Classes
                         string Reason;
 
                         // After a running launch, and once Roblox can be reached: a lost connection is often the internet's
-                        while ((Reason = WhyNot(Owner, EndedAt) ?? (DateTime.UtcNow - EndedAt >= LongestWait ? "ERROR: Another launch was still running, or Roblox could not be reached" : null)) == null
+                        while ((Reason = WhyNot(Owner, EndedAt) ?? (DateTime.UtcNow - EndedAt >= LongestWait ? TooLate : null)) == null
                             && (AccountManager.Progress.Active || !await RobloxAnswers())) await Task.Delay(1000);
 
                         PerformanceManager.JoinInfo Join = Reason == null ? await Destination(Owner, Last, Seen) : null;
@@ -120,7 +124,7 @@ namespace RBX_Alt_Manager.Classes
                         Reason ??= WhyNot(Owner, EndedAt) ??
                             (!string.IsNullOrEmpty(Owner.BrowserTrackerID) && Schedules.OpenTrackers().Contains(Owner.BrowserTrackerID) ? "ERROR: It has another Roblox open" : null);
 
-                        if (Reason != null) { Tell(Owner, $"not rejoined. {Reason}"); return; }
+                        if (Reason != null) { Tell(Owner, $"was not rejoined. {Reason}", Reason == TooLate ? true : null); return; }
 
                         Started = await StartNow(Owner, Join, EndedAt, () => Stopped = WhyNot(Owner, EndedAt));
 
@@ -135,11 +139,17 @@ namespace RBX_Alt_Manager.Classes
                             Times.Enqueue(DateTime.UtcNow);
                         }
 
-                    Tell(Owner, Started == true ? "rejoined" : Stopped != null ? $"not rejoined. {Stopped}" : "could not be rejoined"); // the launch card says why
+                    if (Started == true) Tell(Owner, "rejoined");
+                    else if (Stopped != null) Tell(Owner, $"not rejoined. {Stopped}");
+                    else Tell(Owner, "could not be rejoined", AccountManager.Progress.Problems.Length > 0 ? true : null); // the launch card says why; it says nothing when Cancel or Close all Roblox ended it
                 }
                 finally { Turn.Release(); }
             }
-            catch (Exception x) { Program.Logger.Error($"Rejoining {Owner.Username} failed: {x}"); }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Rejoining {Owner.Username} failed: {x}");
+                Tell(Owner, "could not be rejoined", WhyNot(Owner, EndedAt) == null ? true : null);
+            }
             finally { lock (Sync) Waiting.Remove(Owner.UserID); }
         }
 
@@ -189,7 +199,15 @@ namespace RBX_Alt_Manager.Classes
             return Times.Count >= MaxRejoins;
         }
 
-        /// <summary>Everything the user could want to know about a rejoin comes through here: the place to show a notification from.</summary>
-        private static void Tell(Account Owner, string What) => Program.Logger.Info($"Auto-rejoin: {Owner.Username} {What}");
+        /// <summary>
+        /// Everything the user could want to know about a rejoin comes through here. GaveUp makes it a notification too: false while it
+        /// is being rejoined, true when it stays out. Left out for what the user or another part of the app did, and for a rejoin that worked.
+        /// </summary>
+        private static void Tell(Account Owner, string What, bool? GaveUp = null)
+        {
+            Program.Logger.Info($"Auto-rejoin: {Owner.Username} {What}");
+
+            if (GaveUp is bool Out) UI.Notifier.Show(Out ? "Not rejoined" : "Rejoining", () => $"{UI.Notifier.NameOf(Owner)} {What}.", Out ? null : "rejoin");
+        }
     }
 }

@@ -104,15 +104,17 @@ namespace RBX_Alt_Manager.Classes
                 {
                     if (process.MainWindowHandle == Focused) continue; // Entirely ignore focused windows
 
-                    void Kill(string Reason)
+                    bool Closed = false;
+
+                    void Kill(string Reason, string ForLog = null) // ForLog is not told to anyone
                     {
-                        Program.Logger.Info($"Attempting to kill process {process.Id}, reason: {Reason}");
+                        Program.Logger.Info($"Attempting to kill process {process.Id}, reason: {Reason}{ForLog}");
 
                         try
                         {
-                            Action Tell = ClientAlerts.PrepareClosed(process.Id, $"was closed by the Watcher ({ClientAlerts.Plain(Reason)})");
+                            Action<bool> Tell = ClientAlerts.PrepareClosed(process.Id, Reason);
 
-                            if (RobloxBackground.CloseClient(process)) Tell?.Invoke();
+                            if (Closed = RobloxBackground.CloseClient(process)) Tell?.Invoke(true);
                         }
                         catch { }
                     }
@@ -140,11 +142,13 @@ namespace RBX_Alt_Manager.Classes
                                     Kill($"Low Memory ({MemoryMB}{(LimitedMB.HasValue ? " MB at most in the last minute, under Performance Mode" : "")} < {MemoryLowValue})");
                             }
 
-                            if (CloseIfWindowTitle && process.MainWindowTitle != ExpectedWindowTitle && !WindowNames.IsOurs(process.MainWindowHandle, process.MainWindowTitle)) // a title the manager set itself is not "wrong"
-                                Kill($"Window Title isn't {ExpectedWindowTitle}, got {process.MainWindowTitle}");
+                            if (!Closed && CloseIfWindowTitle && process.MainWindowTitle != ExpectedWindowTitle && !WindowNames.IsOurs(process.MainWindowHandle, process.MainWindowTitle)) // a title the manager set itself is not "wrong"
+                                Kill("Window title isn't the expected one", $": {ExpectedWindowTitle}, got {process.MainWindowTitle}"); // a title can hold a username
                         }
                     }
                     catch (Exception x) { Program.Logger.Error($"Error with checking for Memory & Window Title: {x.Message}\n{x.StackTrace}"); }
+
+                    if (Closed) continue;
 
                     if (RememberWindowPositions && (DateTime.Now - process.StartTime).TotalSeconds > 30)
                     {

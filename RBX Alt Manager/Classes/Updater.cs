@@ -172,7 +172,20 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>"Version 4.1.12" or "The feature/x test build (…)" when one is downloaded and waiting to be installed, otherwise null.</summary>
         public static string ReadyDescription => State == UpdateState.Ready && Staged != null ? Sentence(Describe(Staged)) : null;
 
-        private static void SetReady() => Set(UpdateState.Ready, $"{Sentence(Describe(Staged))} is ready. It installs when you exit the app.");
+        private static Version Notified; // every later check says it is ready again
+
+        private static void SetReady()
+        {
+            ReleaseInfo Ready = Staged;
+            string Text = $"{Sentence(Describe(Ready))} is ready. It installs when you exit the app.";
+
+            Set(UpdateState.Ready, Text);
+
+            if (Ready.Version == Notified) return;
+
+            Notified = Ready.Version;
+            RBX_Alt_Manager.UI.Notifier.Show("Update ready", () => Text);
+        }
 
         /// <summary>Whether a check or download is running, so the buttons that start one should be disabled.</summary>
         public static bool IsWorking => State == UpdateState.Checking || State == UpdateState.Downloading;

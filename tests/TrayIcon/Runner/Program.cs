@@ -440,6 +440,10 @@ internal static class Runner
                 Check("and it is maximized as before", Until(() => IsZoomed(Main)));
                 CloseWindow();
                 Until(() => !IsWindowVisible(Main));
+                Icon(0x405);
+                Check("so does a click on a notification", Until(() => Shown));
+                CloseWindow();
+                Until(() => !IsWindowVisible(Main));
                 Check("the running copy is reached", Ask());
                 Check("opening the app again shows it", Until(() => Shown));
                 PostMessage(Tray, RegisterWindowMessage("TaskbarCreated"), IntPtr.Zero, IntPtr.Zero);

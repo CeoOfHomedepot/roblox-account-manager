@@ -44,6 +44,9 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>When Auto Relaunch last launched this account; presence is not trusted until the launch has had time to load.</summary>
         [JsonIgnore] public DateTime LastRelaunch = DateTime.MinValue;
 
+        /// <summary>Which notification about Auto Relaunch was the last (true: launched again, false: it could not be), so one that keeps failing is told once. Null once it is in a game again.</summary>
+        [JsonIgnore] public bool? RelaunchTold;
+
         public bool AutoRelaunch { get => _AutoRelaunch; set { _AutoRelaunch = value; if (value && LinkedAccount != null) LinkedAccount.ClosedBySchedule = false; Changed(nameof(AutoRelaunch)); } }
 
         /// <summary>Ticked in the list: commands and scripts are sent to ticked accounts.</summary>
@@ -101,6 +104,7 @@ namespace RBX_Alt_Manager.Nexus
                 AntiAfkAsked = DateTime.MinValue;
                 AntiAfkAskedFor = null;
                 ScriptRelaunchDelay = null; // a new script session: it asks again if it wants its own
+                RelaunchTold = null;
 
                 this.Context = Context;
 

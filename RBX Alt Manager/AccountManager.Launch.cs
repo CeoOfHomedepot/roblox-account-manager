@@ -408,6 +408,8 @@ namespace RBX_Alt_Manager
             string BatchOf(int At) => Batched ? $"  ·  batch {At / BatchSize + 1} of {Batches}" : string.Empty;
 
             List<string> Failed = new List<string>(), FailedInFull = new List<string>(), FailedNames = new List<string>();
+            List<Account> NotStarted = new List<Account>();
+            bool Notify = false;
 
             // A launch nobody asked for just now can come while the screen is shared: it does not name an account on the Hidden tab
             string NameOf(Account Each)
@@ -504,6 +506,7 @@ namespace RBX_Alt_Manager
                         Failed.Add(Short.StartsWith(Name, StringComparison.OrdinalIgnoreCase) ? Short : $"{Name}: {Short}");
                         FailedInFull.Add($"{Name}\n{Reason.Trim()}");
                         FailedNames.Add(Name);
+                        NotStarted.Add(account);
                     }
 
                     Progress.Report(Token, Index + 1, $"{Index + 1} of {Count} done");
@@ -551,17 +554,42 @@ namespace RBX_Alt_Manager
                 Progress.End(Token, Outcome, string.Join("\n", Failed), string.Join("\n\n", FailedInFull), Failed.Count == 0,
                     FailedNames.Count > 0 ? $"Not started: {string.Join(", ", FailedNames)}. The PC shows why." : Failed.Count > 0 ? "The launch stopped early. The PC shows why." : string.Empty);
 
+                // Not one that was cancelled, replaced or closed by the user, and a rejoin tells its own (AutoRejoin.Tell)
+                Notify = Stop == null && !Token.IsCancellationRequested;
+
                 try { Token.Cancel(); } // marks the launch as over for CancelLaunching
                 catch (ObjectDisposedException) { }
             }
 
             if (Stop != null && Started == 0) lock (LaunchLock) if (LauncherToken != Token) return false;
 
+            void Tell() { if (Notify) NotifyOutcome(Accounts, NotStarted, Started, Failed.Count > 0, Quiet, Remote); }
+
             // One account failing is worth a message of its own, as it always was; several are listed on the progress card.
             if (Count == 1 && FailedInFull.Count == 1 && !Quiet && !Remote)
-                MessageBox.Show(FailedInFull[0].Substring(FailedInFull[0].IndexOf('\n') + 1), "Could not start " + Who, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                UI.Ui.Invoke(() => // both from the interface thread: the notification then waits until the box is open, and is left out if that is in front
+                {
+                    Tell();
+                    MessageBox.Show(FailedInFull[0].Substring(FailedInFull[0].IndexOf('\n') + 1), "Could not start " + Who, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                });
+            else Tell();
 
             return true;
+        }
+
+        /// <summary>The Windows notification for a launch that is over. The reasons are left to the app: they could hold a name or a code.</summary>
+        private static void NotifyOutcome(List<Account> Accounts, List<Account> NotStarted, int Started, bool Failed, bool Scheduled, bool Remote)
+        {
+            int Count = Accounts.Count;
+
+            if (!Failed && Count == 1 && !Scheduled && !Remote) return; // launched at the PC a moment ago: its Roblox opens in front of the user
+
+            UI.Notifier.Show(
+                (Scheduled ? "Scheduled launch " : Remote ? "Launch from your phone " : "Launch ") + (!Failed ? "finished" : Started == 0 ? "failed" : "finished with problems"),
+                () => (Count == 1 ? $"{UI.Notifier.NameOf(Accounts[0])} {(Failed ? "could not be started" : "was started")}." : Failed ? $"{Started} of {Count} accounts were started." : $"All {Count} accounts were started.")
+                    + (Count > 1 && NotStarted.Count > 0 ? $"\nNot started: {UI.Notifier.NamesOf(NotStarted)}." : string.Empty)
+                    + (Failed ? "\nOpen the app to see why." : string.Empty),
+                Failed ? null : "launch");
         }
 
         /// <summary>The longest a launch waits for Roblox to finish updating before it starts the next account anyway.</summary>

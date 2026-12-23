@@ -161,6 +161,7 @@ namespace RBX_Alt_Manager
             if (!General.Exists(TrayIcon.ShowKey)) General.Set(TrayIcon.ShowKey, "true", "Show the app's icon next to the clock");
             if (!General.Exists(TrayIcon.CloseToTrayKey)) General.Set(TrayIcon.CloseToTrayKey, "false", "Closing the window hides it; the app keeps running next to the clock");
             if (!General.Exists(TrayIcon.StartHiddenKey)) General.Set(TrayIcon.StartHiddenKey, "false", "When Windows starts the app, it stays next to the clock instead of opening its window");
+            if (!General.Exists(Notifier.SettingKey)) General.Set(Notifier.SettingKey, "true", "Windows notifications while you are not looking at the app (they need the icon next to the clock)");
             if (!General.Exists(WindowNames.SettingKey)) General.Set(WindowNames.SettingKey, "false"); // opt-in: some macros and tools look for a window titled exactly "Roblox"
             WindowNames.LoadSetting();
             if (!General.Exists(AntiAfk.SettingKey)) General.Set(AntiAfk.SettingKey, "false", "Keep idle Roblox accounts from being kicked after 20 minutes");

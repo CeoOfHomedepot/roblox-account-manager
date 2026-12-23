@@ -313,6 +313,9 @@ namespace RBX_Alt_Manager.Classes
                     if (Problem != null)
                     {
                         Program.Logger.Warn($"Schedule: \"{Preset.Name}\" was not started: {Problem}");
+
+                        if (!Stopped && AccountManager.WhyStopped(Asked) == null && StillWanted(Preset, When)) // not the user's own doing
+                            UI.Notifier.Show("Scheduled launch failed", () => $"It did not start: {Problem}."); // without the preset's name, which can hold a username
                         return;
                     }
 

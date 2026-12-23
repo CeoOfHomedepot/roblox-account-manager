@@ -492,6 +492,9 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Close) AccountManager.Instance?.CloseAllRoblox();
             });
+
+            // The launch itself says nothing: it was cancelled. A schedule's or a phone's would have stopped without a word.
+            Notifier.Show("Launch stopped", () => "Roblox closes again as soon as it starts, so accounts still waiting to launch were not started. Open the app to fix it.");
         }
 
         private static readonly JsonSerializerOptions StorageOptions = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };

@@ -135,6 +135,8 @@ namespace RBX_Alt_Manager.Nexus
 
             EnsureLoaded();
 
+            lock (Accounts) foreach (ControlledAccount Each in Accounts) Each.RelaunchTold = null; // what was told before it was stopped is no news now
+
             RelaunchTimer = new System.Timers.Timer { AutoReset = true };
             RelaunchTimer.Elapsed += (s, e) => RelaunchTick();
 
@@ -639,6 +641,8 @@ namespace RBX_Alt_Manager.Nexus
                     // asked for: relaunching either here would fight its owner, or undo closing it when it was freed.
                     if (account.Shared || account.LockedBy != null) continue;
 
+                    if (UsePresence && account.LinkedAccount.Presence?.userPresenceType == UserPresenceType.InGame) account.RelaunchTold = null;
+
                     // Presence says "not in game" for the whole time a launch is still loading, so after a relaunch it is
                     // only believed once the relaunch delay has passed; otherwise a slow launch would be relaunched every tick.
                     bool PresenceGone = UsePresence && account.LinkedAccount.Presence?.userPresenceType != UserPresenceType.InGame
@@ -653,7 +657,11 @@ namespace RBX_Alt_Manager.Nexus
                         account.LastRelaunch = DateTime.Now;
                         account.ScriptRelaunchDelay = null; // the new launch's script asks again if it wants its own
 
-                        await Launcher(account.LinkedAccount, account.PlaceId, account.JobId);
+                        DateTime Asked = DateTime.UtcNow;
+                        string Result = null;
+
+                        try { Result = await Launcher(account.LinkedAccount, account.PlaceId, account.JobId); }
+                        finally { TellRelaunched(account, Result?.Contains("Success") == true, UsePresence ? "was not in a game" : "stopped answering", Asked); }
 
                         break;
                     }
@@ -663,6 +671,14 @@ namespace RBX_Alt_Manager.Nexus
             }
             catch (Exception x) { Program.Logger.Error($"An error occured launching an account from auto relaunch: {x.Message} Trace: {x.StackTrace}"); }
             finally { Interlocked.Exchange(ref RelaunchBusy, 0); }
+        }
+
+        private static void TellRelaunched(ControlledAccount Target, bool Started, string Why, DateTime Asked)
+        {
+            if (Target.RelaunchTold == Started || AccountManager.WhyStopped(Asked) != null) return;
+
+            if (UI.Notifier.Show("Account Control", () => $"{UI.Notifier.NameOf(Target.LinkedAccount)} {Why} and {(Started ? "was launched again" : "could not be launched again")}.", Started ? "relaunch" : null))
+                Target.RelaunchTold = Started;
         }
 
         #endregion

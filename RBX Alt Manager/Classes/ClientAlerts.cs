@@ -165,14 +165,22 @@ namespace RBX_Alt_Manager.Classes
             if (OnClosed) Add($"🛑 **{NameOf(Owner)}** {What}");
         }
 
-        /// <summary>For the Watcher: call before the client is closed, while it can still be told whose it is. Null when this alert is off.</summary>
-        public static Action PrepareClosed(int Pid, string What)
+        /// <summary>
+        /// For the Watcher: call before the client is closed, while it can still be told whose it is. Null when nobody is to be told.
+        /// What it returns takes whether to show a Windows notification as well as the alert.
+        /// </summary>
+        public static Action<bool> PrepareClosed(int Pid, string Reason)
         {
-            if (!OnClosed) return null;
+            if (!OnClosed && !UI.Notifier.On) return null;
 
             Account Owner = OwnerOf(Pid);
 
-            return () => ClosedByManager(Owner, What);
+            return Notify =>
+            {
+                ClosedByManager(Owner, $"was closed by the Watcher ({Plain(Reason)})");
+
+                if (Notify) UI.Notifier.Show("Closed by the Roblox Watcher", () => $"{(Owner == null ? "A Roblox client" : UI.Notifier.NameOf(Owner))}: {Reason}", "watcher");
+            };
         }
 
         private static readonly ConcurrentDictionary<long, DateTime> SignedOutTold = new ConcurrentDictionary<long, DateTime>(); // one entry per account at most
