@@ -19,10 +19,10 @@
             <UniformGrid Columns="2" IsEnabled="{Binding HasSelection}" AutomationProperties.Name="Performance preset">
                 <RadioButton Style="{StaticResource ChoiceButton}" Content="Balanced" Margin="0,0,3,3" IsChecked="{Binding IsBalancedPreset}"
                              AutomationProperties.Name="Balanced preset" ToolTipService.ShowDuration="30000"
-                             ToolTip="Balanced: runs Roblox the way Windows normally does, with a 60 FPS cap.&#x0a;Also sets graphics FastFlags at launch: no anti-aliasing, low textures, no grass, paused lighting updates." />
+                             ToolTip="Balanced: runs Roblox the way Windows normally does, with a 60 FPS cap.&#x0a;Also sets graphics FastFlags at launch: no anti-aliasing, low textures, no grass." />
                 <RadioButton Style="{StaticResource ChoiceButton}" Content="Background" Margin="3,0,0,3" IsChecked="{Binding IsBackgroundPreset}"
                              AutomationProperties.Name="Background preset, low resources" ToolTipService.ShowDuration="30000"
-                             ToolTip="Background: for accounts you leave running. Lowest priority, Windows Efficiency mode, 10 FPS,&#x0a;lowest graphics, muted, minimized to the smallest window, unused memory freed every 45 seconds,&#x0a;and only the cores the main account does not use.&#x0a;Also sets graphics FastFlags at launch: no anti-aliasing, lowest textures, no grass, paused lighting updates.&#x0a;While its window is in use the limits and the mute are lifted." />
+                             ToolTip="Background: for accounts you leave running. Lowest priority, Windows Efficiency mode, 10 FPS,&#x0a;lowest graphics, muted, minimized to the smallest window, unused memory freed every 45 seconds,&#x0a;and only the cores the main account does not use.&#x0a;Also sets graphics FastFlags at launch: no anti-aliasing, lowest textures, no grass.&#x0a;While its window is in use the limits and the mute are lifted." />
                 <RadioButton Style="{StaticResource ChoiceButton}" Content="Default" Margin="0,3,3,0" IsChecked="{Binding IsDefaultPreset}"
                              AutomationProperties.Name="Default settings" ToolTipService.ShowDuration="30000"
                              ToolTip="Default: the shared limits set with Default settings on the Performance tab.&#x0a;Changing those changes every account on Default." />
@@ -33,7 +33,7 @@
 
             <CheckBox Content="Main account (Main preset)" Margin="0,10,0,0" IsChecked="{Binding IsMain}" IsEnabled="{Binding CanMarkMain}"
                       AutomationProperties.Name="Mark as main account and use the Main preset" ToolTipService.ShowOnDisabled="True" ToolTipService.ShowDuration="30000"
-                      ToolTip="Mark the selected account as your main one: it gets the Main preset. Only one account can be the main one.&#x0a;Main: high priority, no power saving, up to 240 FPS, and its own share of the CPU's cores while background accounts are running.&#x0a;Also sets graphics FastFlags at launch: no anti-aliasing, medium textures, no grass, paused lighting updates.&#x0a;While one is marked, every other account uses Background unless you pick a preset for it.&#x0a;&#x0a;Nothing in this app can lower your ping. What helps: a wired (Ethernet) connection,&#x0a;a server close to you, and fewer accounts running at once." />
+                      ToolTip="Mark the selected account as your main one: it gets the Main preset. Only one account can be the main one.&#x0a;Main: high priority, no power saving, up to 240 FPS, and its own share of the CPU's cores while background accounts are running.&#x0a;Also sets graphics FastFlags at launch: no anti-aliasing, medium textures, no grass.&#x0a;While one is marked, every other account uses Background unless you pick a preset for it.&#x0a;&#x0a;Nothing in this app can lower your ping. What helps: a wired (Ethernet) connection,&#x0a;a server close to you, and fewer accounts running at once." />
 
             <!-- The preset the selection is on, in the same colour as on the Performance page -->
             <Border Background="{Binding Badge}" CornerRadius="9" Padding="8,1,8,2" Margin="0,10,0,0" HorizontalAlignment="Left"

@@ -106,8 +106,8 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>0 = lowest, 1 = low, 2 = medium, 3 = high.</summary>
         public int TextureQuality = 0;
         public bool RemoveGrass = true;
-        /// <summary>Stops Roblox rebuilding its lighting grid as things move, which saves CPU.</summary>
-        public bool PauseLightingUpdates = true;
+        /// <summary>Stops Roblox rebuilding its lighting grid as things move, which saves CPU. Off by default: dark areas can turn black.</summary>
+        public bool PauseLightingUpdates;
         public RobloxGraphicsApi GraphicsApi = RobloxGraphicsApi.Automatic;
 
         /// <summary>About three quarters of one core, so an instance stays responsive on any CPU.</summary>
@@ -219,9 +219,18 @@ namespace RBX_Alt_Manager.Classes
         public bool StartDelayUpdated;
         /// <summary>Set once settings saved before the FastFlag, full speed and GPU level options existed have been given values that suit them.</summary>
         public bool FastFlagsAdded;
+        /// <summary>Set once "Pause lighting updates", which used to be on by default, has been turned off in saved settings.</summary>
+        public bool PausedLightingRemoved;
+        /// <summary>Set once FastFlags older versions left behind have been looked for, see ClientSettingsPatcher.CleanLeftovers.</summary>
+        public bool LeftoverFlagsCleaned;
 
         /// <summary>The FastFlags in ClientAppSettings.json that hold values written for a Performance Mode launch.</summary>
         public List<string> FlagsWritten = new List<string>();
+        /// <summary>
+        /// The Roblox version folder that <see cref="FlagsWritten"/> and <see cref="PlayerFlags"/> (all but the FPS flag) are about.
+        /// The record kept in that folder, next to the flags, goes first: it survives this file being lost.
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string FlagsFolder;
         /// <summary>The player's own values of those flags, put back when a launch no longer wants them. A flag missing here was not in the file.</summary>
         public Dictionary<string, JToken> PlayerFlags = new Dictionary<string, JToken>();
 
@@ -300,6 +309,20 @@ namespace RBX_Alt_Manager.Classes
                     }
 
                 Store.FastFlagsAdded = true;
+
+                if (File.Exists(FilePath)) Store.Save();
+            }
+
+            // Pausing lighting was on by default, so a saved "on" is hardly ever a choice, and it can turn dark areas black.
+            // It is turned off once; turned on again later, it stays on.
+            if (!Store.PausedLightingRemoved)
+            {
+                Store.Default.PauseLightingUpdates = false;
+
+                foreach (AccountPerformance Entry in Store.Accounts.Values)
+                    if (Entry?.Custom != null) Entry.Custom.PauseLightingUpdates = false;
+
+                Store.PausedLightingRemoved = true;
 
                 if (File.Exists(FilePath)) Store.Save();
             }

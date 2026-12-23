@@ -183,7 +183,7 @@
 
                             <DockPanel Style="{StaticResource Row}">
                                 <CheckBox x:Name="LightingBox" Content="Pause lighting updates"
-                                          ToolTip="Stops Roblox rebuilding its lighting as things move, which saves CPU.&#x0a;Lighting can look out of date, for example during a day and night cycle.&#x0a;Flag: DFFlagDebugPauseVoxelizer" />
+                                          ToolTip="Stops Roblox rebuilding its lighting as things move, which saves CPU.&#x0a;Caves, buildings and night scenes can turn very dark or black, so leave it off unless you don't mind that.&#x0a;Flag: DFFlagDebugPauseVoxelizer" />
                             </DockPanel>
 
                             <DockPanel Style="{StaticResource Row}">

@@ -175,36 +175,240 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Store == null) return;
 
-            SortedDictionary<string, string> Wanted = PerformanceFlags(Settings);
-
-            lock (Store)
-                if (Wanted.Count == 0 && Store.FlagsWritten.Count == 0) return; // never touch the file for someone who does not use the flags
-
             DirectoryInfo VersionFolder = FindVersionFolder();
 
             if (VersionFolder == null) { Program.Logger.Error("Can't write Performance Mode FastFlags: no installed Roblox version folder was found"); return; }
 
-            DirectoryInfo SettingsFolder = new DirectoryInfo(Path.Combine(VersionFolder.FullName, "ClientSettings"));
-
-            if (!SettingsFolder.Exists) SettingsFolder.Create();
-
-            string SettingsFN = Path.Combine(SettingsFolder.FullName, "ClientAppSettings.json");
             string CustomFN = AccountManager.General.Exists("CustomClientSettings") ? AccountManager.General.Get<string>("CustomClientSettings") : string.Empty;
             bool UsesCustomFile = !string.IsNullOrEmpty(CustomFN) && File.Exists(CustomFN);
+
+            ApplyPerformanceFlags(PerformanceFlags(Settings), Store, VersionFolder, UsesCustomFile);
+        }
+
+        /// <summary>The same for one version folder, whatever the installed one is.</summary>
+        public static void ApplyPerformanceFlags(IDictionary<string, string> Wanted, PerformanceStore Store, DirectoryInfo VersionFolder, bool UsesCustomFile)
+        {
+            string SettingsFolder = Path.Combine(VersionFolder.FullName, "ClientSettings");
+            string SettingsFN = Path.Combine(SettingsFolder, "ClientAppSettings.json");
+
+            lock (Store) LoadRecord(Store, VersionFolder);
+
+            if (!Store.LeftoverFlagsCleaned)
+            {
+                Store.LeftoverFlagsCleaned = CleanLeftovers(Store, VersionFolder, UsesCustomFile); // tried again next launch if a file was in use
+                Store.Save();
+            }
+
+            lock (Store)
+                if (Wanted.Count == 0 && Store.FlagsWritten.Count == 0) return; // never touch the file for someone who does not use the flags
+
+            Directory.CreateDirectory(SettingsFolder);
 
             string Before = File.Exists(SettingsFN) ? File.ReadAllText(SettingsFN) : null;
             JObject Json = Before != null && Before.TryParseJson(out JObject Existing) ? Existing : new JObject();
 
-            lock (Store)
+            // The record first covers the old and the new flags together, so whatever fails or stops half-way, everything of
+            // the manager's in the file is on record along with the player's own values.
+            string RecordFN = Path.Combine(SettingsFolder, RecordName);
+
+            try
             {
-                Merge(Json, Wanted, Store, UsesCustomFile);
+                lock (Store)
+                {
+                    List<string> WrittenBefore = Store.FlagsWritten;
+                    Dictionary<string, JToken> PlayerBefore = new Dictionary<string, JToken>(Store.PlayerFlags);
+
+                    Merge(Json, Wanted, Store, UsesCustomFile);
+
+                    List<string> WrittenAfter = Store.FlagsWritten;
+                    Dictionary<string, JToken> PlayerAfter = Store.PlayerFlags;
+
+                    Store.FlagsWritten = WrittenBefore.Union(WrittenAfter).ToList();
+                    Store.PlayerFlags = new Dictionary<string, JToken>(PlayerBefore);
+                    foreach (KeyValuePair<string, JToken> Own in PlayerAfter) Store.PlayerFlags[Own.Key] = Own.Value;
+
+                    SaveRecord(RecordFN, Store);
+
+                    string After = Json.ToString(Newtonsoft.Json.Formatting.None);
+
+                    if (After != Before) File.WriteAllText(SettingsFN, After);
+
+                    Store.FlagsWritten = WrittenAfter;
+                    Store.PlayerFlags = PlayerAfter;
+
+                    try { SaveRecord(RecordFN, Store); }
+                    catch (Exception x) { Program.Logger.Error($"Could not update {RecordFN}: {x.Message}"); } // the one from before the write covers these flags too
+                }
+            }
+            finally { Store.Save(); }
+        }
+
+        /// <summary>Which flags in the ClientAppSettings.json next to it are the manager's, and the player's own values of them.</summary>
+        private class FlagRecord
+        {
+            public List<string> Written = new List<string>();
+            public Dictionary<string, JToken> Player = new Dictionary<string, JToken>();
+        }
+
+        private const string RecordName = "RobloxAccountManager.json";
+
+        /// <summary>
+        /// Makes the store's record be about this version folder. Every Roblox version has a flag file of its own, and the
+        /// store can be lost (the app moved to another folder), so the record next to the flags is the one that counts.
+        /// </summary>
+        private static void LoadRecord(PerformanceStore Store, DirectoryInfo VersionFolder)
+        {
+            string RecordFN = Path.Combine(VersionFolder.FullName, "ClientSettings", RecordName);
+            FlagRecord Record = null;
+
+            try
+            {
+                if (File.Exists(RecordFN)) Record = Newtonsoft.Json.JsonConvert.DeserializeObject<FlagRecord>(File.ReadAllText(RecordFN));
+            }
+            catch (Exception x) { Program.Logger.Error($"Could not read {RecordFN}: {x.Message}"); }
+
+            // An older version of the app saved the store last (it drops FlagsFolder) and wrote flags: it knew nothing of the record.
+            if (Store.FlagsFolder == null && Store.FlagsWritten.Count > 0) Record = null;
+
+            // Without a record there, the store's own is right if it is about this folder (or from before it said which one).
+            bool SameFolder = Store.FlagsFolder == null || string.Equals(Store.FlagsFolder, VersionFolder.FullName, StringComparison.OrdinalIgnoreCase);
+
+            Store.FlagsFolder = VersionFolder.FullName;
+
+            if (Record == null)
+            {
+                if (SameFolder) return;
+
+                Record = new FlagRecord();
             }
 
-            string After = Json.ToString(Newtonsoft.Json.Formatting.None);
+            Store.FlagsWritten = Record.Written ?? new List<string>();
 
-            if (After != Before) File.WriteAllText(SettingsFN, After);
+            // The FPS flag is ApplyFps's, which keeps the player's value in the store alone.
+            foreach (string Name in Store.PlayerFlags.Keys.Where(Name => Name != FpsFlag).ToList()) Store.PlayerFlags.Remove(Name);
 
-            Store.Save();
+            if (Record.Player != null)
+                foreach (KeyValuePair<string, JToken> Own in Record.Player)
+                    if (Own.Key != FpsFlag) Store.PlayerFlags[Own.Key] = Own.Value;
+        }
+
+        private static void SaveRecord(string RecordFN, PerformanceStore Store)
+        {
+            FlagRecord Record = new FlagRecord
+            {
+                Written = Store.FlagsWritten,
+                Player = Store.PlayerFlags.Where(Own => Own.Key != FpsFlag).ToDictionary(Own => Own.Key, Own => Own.Value)
+            };
+
+            File.WriteAllText(RecordFN + ".tmp", Newtonsoft.Json.JsonConvert.SerializeObject(Record));
+            File.Move(RecordFN + ".tmp", RecordFN, true);
+        }
+
+        /// <summary>
+        /// Once per store: takes out flags older versions wrote and then lost track of, in every installed Roblox version.
+        /// The player's flags as they were are first kept in ClientAppSettings.json.bak, in case one was theirs after all.
+        /// A folder that was looked through gets a record, so it is never looked through again.
+        /// Returns false when another version's folder has to be tried again; throws when the current one does.
+        /// </summary>
+        private static bool CleanLeftovers(PerformanceStore Store, DirectoryInfo VersionFolder, bool UsesCustomFile)
+        {
+            if (!UsesCustomFile) CleanFolder(Store, VersionFolder); // a custom file is a fresh copy of the player's own
+
+            bool Done = true;
+
+            try
+            {
+                if (VersionFolder.Parent == null) return true;
+
+                foreach (DirectoryInfo Folder in VersionFolder.Parent.EnumerateDirectories("version-*").Where(IsVersionFolder).ToList())
+                {
+                    if (string.Equals(Folder.FullName, VersionFolder.FullName, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    try { CleanFolder(new PerformanceStore(), Folder); } // the store's list is about the current folder only
+                    catch (Exception x) { Program.Logger.Error($"Could not look for leftover FastFlags in {Folder.Name}: {x.Message}"); Done = false; }
+                }
+            }
+            catch (Exception x) { Program.Logger.Error($"Could not look through Roblox's version folders: {x.Message}"); Done = false; }
+
+            return Done;
+        }
+
+        private static void CleanFolder(PerformanceStore Store, DirectoryInfo Folder)
+        {
+            string SettingsFN = Path.Combine(Folder.FullName, "ClientSettings", "ClientAppSettings.json");
+            string RecordFN = Path.Combine(Folder.FullName, "ClientSettings", RecordName);
+
+            if (File.Exists(RecordFN)) return; // tracked, so nothing was lost
+            if (!File.Exists(SettingsFN) || !File.ReadAllText(SettingsFN).TryParseJson(out JObject Json)) return;
+
+            lock (Store)
+            {
+                Dictionary<string, JToken> PlayerBefore = new Dictionary<string, JToken>(Store.PlayerFlags);
+                JObject Own = (JObject)Json.DeepClone(); // the file as it would be without the manager's flags
+
+                foreach (string Name in Store.FlagsWritten)
+                    if (PlayerBefore.TryGetValue(Name, out JToken Value)) Own[Name] = Value.DeepClone();
+                    else Own.Remove(Name);
+
+                int Before = Json.Count;
+                List<string> Removed = RemoveLeftovers(Json, Store);
+
+                try
+                {
+                    if (Removed.Count > 0)
+                    {
+                        string Backup = SettingsFN + ".bak";
+
+                        for (int Number = 2; File.Exists(Backup); Number++) Backup = $"{SettingsFN}.bak{Number}";
+
+                        File.WriteAllText(Backup, Own.ToString(Newtonsoft.Json.Formatting.None));
+
+                        if (Json.Count != Before)
+                        {
+                            try { File.WriteAllText(SettingsFN, Json.ToString(Newtonsoft.Json.Formatting.None)); }
+                            catch { File.Delete(Backup); throw; } // nothing was taken out, and the next try makes its own
+                        }
+
+                        Program.Logger.Info($"Removed FastFlags an older version left in {Folder.Name}: {string.Join(", ", Removed)}");
+                    }
+                }
+                catch { Store.PlayerFlags = PlayerBefore; throw; }
+
+                SaveRecord(RecordFN, Store);
+            }
+        }
+
+        /// <summary>
+        /// Takes out flags that count as the player's own but look like the manager's: exactly the values it writes, for at
+        /// least three of the four options that used to be on in every preset. Paused lighting goes even by itself, because
+        /// it can turn dark areas black. Returns the names.
+        /// </summary>
+        public static List<string> RemoveLeftovers(JObject Settings, PerformanceStore Store)
+        {
+            bool Has(string Name, params string[] Values)
+            {
+                JToken Own = Store.FlagsWritten.Contains(Name) ? (Store.PlayerFlags.TryGetValue(Name, out JToken Kept) ? Kept : null) : Settings[Name];
+
+                return Own?.Type == JTokenType.String && Values.Contains((string)Own);
+            }
+
+            const string Pause = "DFFlagDebugPauseVoxelizer";
+            List<string[]> Found = new List<string[]>();
+
+            if (Has("FIntDebugForceMSAASamples", "1")) Found.Add(new[] { "FIntDebugForceMSAASamples" });
+            if (Has("DFFlagTextureQualityOverrideEnabled", "True") && Has("DFIntTextureQualityOverride", "0", "1", "2", "3")) Found.Add(new[] { "DFFlagTextureQualityOverrideEnabled", "DFIntTextureQualityOverride" });
+            if (Has("FIntFRMMinGrassDistance", "0") && Has("FIntFRMMaxGrassDistance", "0")) Found.Add(new[] { "FIntFRMMinGrassDistance", "FIntFRMMaxGrassDistance" });
+            if (Has(Pause, "True")) Found.Add(new[] { Pause });
+
+            List<string> Leftover = Found.Where(Names => Found.Count >= 3 || Names[0] == Pause).SelectMany(Names => Names).ToList();
+
+            foreach (string Name in Leftover)
+            {
+                if (Store.FlagsWritten.Contains(Name)) Store.PlayerFlags.Remove(Name); // the value in the file is this launch's to change
+                else Settings.Remove(Name);
+            }
+
+            return Leftover;
         }
 
         /// <summary>

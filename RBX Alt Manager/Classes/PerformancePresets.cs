@@ -103,7 +103,7 @@ namespace RBX_Alt_Manager.Classes
                 LowerTextureQuality = true,
                 TextureQuality = BalancedTextureQuality,
                 RemoveGrass = true,
-                PauseLightingUpdates = true,
+                PauseLightingUpdates = false, // dark areas can turn black with it, so it is only ever the player's own choice
                 GraphicsApi = RobloxGraphicsApi.Automatic // helps on some PCs and crashes on others, so never forced
             };
 
