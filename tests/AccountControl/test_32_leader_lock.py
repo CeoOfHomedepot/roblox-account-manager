@@ -15,13 +15,13 @@ def leads(client, name="Farm"):
 
 
 async def main():
-    alpha, beta, gamma = await clients("alpha", "beta", "gamma")
+    alpha, beta, gamma, delta = await clients("alpha", "beta", "gamma", "delta")
     J, L = "Hive.Leader.Join", "Hive.Lock"
 
     r = await gamma.req(J, Name="Farm")
     check("an account without a switch may join, and is told it waits", r["Ok"] and "Waiting" in r, r)
     check("but it does not lead", leads(gamma) is False, gamma.inbox)
-    for c in (alpha, beta):
+    for c in (alpha, beta, delta):
         await c.req(J, Name="Farm")
     check("the first that may leads", leads(alpha) == "alpha" and leads(beta) == "alpha")
     check("gamma hears nothing of it", leads(gamma) is False)
@@ -29,6 +29,8 @@ async def main():
 
     held = await alpha.req(L, Name="X")
     waits = await beta.ask(L, Name="X")
+    queue = await beta.req(L, Name="Q")
+    await alpha.ask(L, Name="Q")
     alpha.pinging = False
     t = time.time()
     while leads(beta) != "beta" and time.time() - t < 25:
@@ -37,12 +39,26 @@ async def main():
     await asyncio.sleep(0.5)
     check("and it loses its lock to the next in line", f"hive:turnover {held['Turn']}" in alpha.inbox and (beta.answer(waits) or {}).get("Ok"))
     check("it hears that another leads", leads(alpha) == "beta", leads(alpha))
+    await beta.req("Hive.Lock.Free", Turn=queue["Turn"])
+    r = await beta.req(L, Name="Q", Seconds="0")
+    check("a lock only a frozen account waits for is not in use", r["Ok"], r)
     alpha.pinging = True
     await asyncio.sleep(3)
     check("thawed, it does not take over again", leads(beta) == "beta")
     await beta.req("Hive.Leader.Pass", Name="Farm")
     await asyncio.sleep(0.3)
+    check("it stands behind those that came after it", leads(alpha) == leads(delta) == "delta", (leads(alpha), leads(delta)))
+    await delta.req("Hive.Leader.Leave", Name="Farm")
+    await asyncio.sleep(0.3)
     check("but it can lead again", leads(alpha) == "alpha" and leads(beta) == "alpha", (leads(alpha), leads(beta)))
+
+    # Both switches are off for a moment, just when the script is done with its lock
+    r = await alpha.req(L, Name="W")
+    await switch("alpha", "CanUseOthers", False)
+    await alpha.req("Hive.Lock.Free", Turn=r["Turn"])
+    await switch("alpha", "CanUseOthers", True)
+    r = await beta.req(L, Name="W", Seconds="4")
+    check("a lock is let go of while the switches are off", r["Ok"], r)
 
     # Wrong values
     for bad in ({}, {"Name": ""}, {"Name": "x" * 500}, {"Name": "a\nb"}):

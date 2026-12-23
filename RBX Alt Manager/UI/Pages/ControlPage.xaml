@@ -693,6 +693,11 @@
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
+                                <ComboBox x:Name="StatSpanChoice" DockPanel.Dock="Right" Width="116" Margin="12,0,0,0" VerticalAlignment="Center" SelectedIndex="0" SelectionChanged="StatSpanChoice_Changed" AutomationProperties.Name="How far back the graph goes">
+                                    <ComboBoxItem Content="Last hour" />
+                                    <ComboBoxItem Content="Last day" />
+                                    <ComboBoxItem Content="Last week" />
+                                </ComboBox>
                                 <StackPanel>
                                     <TextBlock x:Name="GraphTitle" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" />
                                     <TextBlock x:Name="GraphNow" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
@@ -722,13 +727,14 @@
                                 </ListView.View>
                             </ListView>
                             <TextBlock x:Name="StatsHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="24,0" IsHitTestVisible="False"
-                                       Text="Nothing yet. What your scripts show with Nexus:SetStat('Gold', 500) appears here, a row for each account and a graph of the last hour." />
+                                       Text="Nothing yet. What your scripts show with Nexus:SetStat('Gold', 500) appears here, a row for each account and a graph of the last hour, day or week." />
                         </Grid>
                     </Border>
 
                     <DockPanel Grid.Row="2" Margin="0,8,0,0" LastChildFill="False">
                         <Button Content="Show all together" Click="ShowAllStats_Click" ToolTip="The graph adds up every connected account. Click an account to see only that one." />
-                        <Button Content="Clear" Margin="8,0,0,0" Click="ClearStats_Click" ToolTip="Forgets every figure and its history. Scripts that are running show their next ones again." />
+                        <Button Content="Clear" Margin="8,0,0,0" Click="ClearStats_Click" ToolTip="Forgets every figure and its history" />
+                        <Button x:Name="ExportStatsButton" Content="Export…" Margin="8,0,0,0" IsEnabled="False" Click="ExportStats_Click" ToolTip="Saves the numbers of the last week, one every ten minutes, as a file for Excel or another spreadsheet" />
                         <Button Content="Rules…" DockPanel.Dock="Right" Click="Rules_Click" ToolTip="Tell you, launch an account again or run a script when one of these figures does something" />
                     </DockPanel>
                 </Grid>

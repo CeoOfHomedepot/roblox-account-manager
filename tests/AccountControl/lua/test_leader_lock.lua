@@ -22,6 +22,14 @@ two:Leave()
 check('when the leader leaves the other leads', eventually(function() return one:IsLeader() end) and not two:IsLeader() and two:GetLeader() == nil)
 check('after Disconnect nothing is told', #heard == 2, heard)
 
+-- One of the functions that hear it leaves the team: the others may not hear the old leader after that
+local last = {}
+two = beta:Leader('Gone')
+for i = 1, 3 do two:OnChange(function(leader) last[i] = tostring(leader) if i == 2 and leader == 'alpha' then two:Leave() end end) end
+alpha:Leader('Gone')
+two:Pass()
+check('leaving from within OnChange: all hear last that nobody leads', eventually(function() return last[2] == 'nil' end) and last[1] == 'nil' and last[3] == 'nil', last)
+
 two = beta:Leader('Farm')
 check('it can join again', two and two:GetLeader() == 'alpha')
 A.Socket:Close()
@@ -56,9 +64,11 @@ ok, why = beta:Lock('S', function() end, { Places = 2 })
 check('another number of places is refused', ok == false and why:find('1 place') ~= nil, why)
 ok, why = beta:Lock('S', function() end, { Wait = 1 })
 check('it gives up in time', ok == false, why)
+check('less than no time to wait is like 0', beta:Lock('U', function() end, { Wait = -30 }) == true)
 local waiter = task.spawn(function() beta:Lock('S', function() check('a stopped script never gets its turn', false) end) end)
 task.wait(0.1)
 task.cancel(waiter)
+check('nothing of a script that was stopped is kept', eventually(function() return next(beta.PendingRequests) == nil end, 3))
 task.cancel(holder)
 check('scripts that were stopped let go', beta:Lock('S', function() return true end, { Wait = 10 }) == true)
 

@@ -9,23 +9,22 @@ using System.Windows.Media;
 
 namespace RBX_Alt_Manager.UI
 {
-    /// <summary>One number over the last hour as a line. Pointing at it shows the value and how long ago that was.</summary>
+    /// <summary>One number over the last hour, day or week as a line. Pointing at it shows the value and how long ago that was.</summary>
     public sealed class StatGraph : FrameworkElement
     {
         private const double Left = 58, Right = 10, Top = 10, Bottom = 20;
 
-        public static readonly DependencyProperty LineProperty = Register("Line"), GridProperty = Register("Grid"), InkProperty = Register("Ink"), SurfaceProperty = Register("Surface");
+        public static readonly DependencyProperty StrokeProperty = Register("Stroke"), GridProperty = Register("Grid"), InkProperty = Register("Ink"), SurfaceProperty = Register("Surface");
 
         private static DependencyProperty Register(string Name) => DependencyProperty.Register(Name, typeof(Brush), typeof(StatGraph), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
-        private double[] Points = Array.Empty<double>();
-        private double Now = double.NaN;
+        private StatLine Line = new StatLine(0, 1);
         private double? Pointed;
 
         public StatGraph()
         {
             // The theme's own colors, also when it is changed while this is shown
-            SetResourceReference(LineProperty, "AccentFillColorDefaultBrush");
+            SetResourceReference(StrokeProperty, "AccentFillColorDefaultBrush");
             SetResourceReference(GridProperty, "DividerStrokeColorDefaultBrush");
             SetResourceReference(InkProperty, "TextFillColorSecondaryBrush");
             SetResourceReference(SurfaceProperty, "SolidBackgroundFillColorBaseBrush");
@@ -36,10 +35,9 @@ namespace RBX_Alt_Manager.UI
 
         private Brush Of(DependencyProperty Which) => (Brush)GetValue(Which);
 
-        public void Show(double[] Points, double Now)
+        public void Show(StatLine Line)
         {
-            this.Points = Points;
-            this.Now = Now;
+            this.Line = Line;
 
             InvalidateVisual();
         }
@@ -58,16 +56,16 @@ namespace RBX_Alt_Manager.UI
             // The samples, and last of all what it is now
             List<(double Ago, double Value)> Known = new List<(double, double)>();
 
-            for (int i = 0; i < Points.Length; i++) Known.Add(((Points.Length - i) * NexusServer.StatSampleSeconds, Drawable(Points[i])));
+            for (int i = 0; i < Line.Points.Length; i++) Known.Add(((Line.Points.Length - i) * Line.StepSeconds, Drawable(Line.Points[i])));
 
-            Known.Add((0, Drawable(Now)));
+            Known.Add((0, Drawable(Line.Now)));
 
             List<double> Values = Known.Where(Each => double.IsFinite(Each.Value)).Select(Each => Each.Value).ToList();
 
             if (Values.Count == 0) { Write(Drawing, "No numbers yet", Left + Wide / 2, Top + High / 2 - 8, 0.5); return; }
 
             (double Low, double Step) = Scale(Values.Min(), Values.Max());
-            double Tall = Step * 4, Span = Points.Length * NexusServer.StatSampleSeconds;
+            double Tall = Step * 4, Span = Line.Points.Length * (double)Line.StepSeconds;
 
             double X(double Ago) => Left + Wide * (1 - Ago / Span);
             double Y(double Value) => Top + High * (1 - (Value - Low) / Tall);
@@ -82,10 +80,10 @@ namespace RBX_Alt_Manager.UI
                 Write(Drawing, Short(Low + Step * i, Step), Left - 8, At - 8, 1);
             }
 
-            Write(Drawing, "1 hour ago", Left, Top + High + 4, 0);
+            Write(Drawing, Since(Span), Left, Top + High + 4, 0);
             Write(Drawing, "Now", Left + Wide, Top + High + 4, 1);
 
-            Pen Thick = new Pen(Of(LineProperty), 2) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            Pen Thick = new Pen(Of(StrokeProperty), 2) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
             StreamGeometry Path = new StreamGeometry();
 
             using (StreamGeometryContext Draw = Path.Open())
@@ -114,9 +112,9 @@ namespace RBX_Alt_Manager.UI
             Point Dot = new Point(X(Near.Ago), Y(Near.Value));
 
             Drawing.DrawLine(Thin, new Point(Dot.X, Top), new Point(Dot.X, Top + High));
-            Drawing.DrawEllipse(Of(LineProperty), new Pen(Of(SurfaceProperty), 2), Dot, 5, 5);
+            Drawing.DrawEllipse(Of(StrokeProperty), new Pen(Of(SurfaceProperty), 2), Dot, 5, 5);
 
-            string Label = $"{NexusServer.StatText(Near.Value)}  ·  {(Near.Ago == 0 ? "now" : Near.Ago < 60 ? $"{Near.Ago:0} s ago" : $"{Near.Ago / 60:0.#} min ago")}";
+            string Label = $"{NexusServer.StatText(Near.Value)}  ·  {(Near.Ago == 0 ? "now" : Since(Near.Ago))}";
             FormattedText Text = Format(Label);
             double Start = Math.Max(Left, Math.Min(Dot.X - Text.Width / 2, Left + Wide - Text.Width));
             double Above = Dot.Y - 30 < 0 ? Dot.Y + 10 : Dot.Y - 30;
@@ -124,6 +122,15 @@ namespace RBX_Alt_Manager.UI
             Drawing.DrawRoundedRectangle(Of(SurfaceProperty), Thin, new Rect(Start - 6, Above, Text.Width + 12, Text.Height + 6), 4, 4);
             Drawing.DrawText(Text, new Point(Start, Above + 3));
         }
+
+        // Of a day or more the time it was: "31.5 hours ago" would have to be worked out
+        private static string Since(double Seconds) => Seconds switch
+        {
+            < 60 => $"{Seconds:0} s ago",
+            < 3600 => $"{Seconds / 60:0.#} min ago",
+            3600 => "1 hour ago",
+            _ => DateTime.Now.AddSeconds(-Seconds).ToString(Seconds < 20 * 3600 ? "t" : "ddd t", CultureInfo.CurrentCulture)
+        };
 
         // Round steps, four of them over the whole height. A number that never changed gets a line in the middle.
         internal static (double Low, double Step) Scale(double Least, double Most)

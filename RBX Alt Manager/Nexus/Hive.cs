@@ -109,9 +109,10 @@ namespace RBX_Alt_Manager.Nexus
         }
 
         // Starting or stopping to listen is remembered while both switches are off, and nothing is told until one is on: a script asks
-        // only once, and would otherwise hear nothing until it connects again. An answer it owes ends the other's waiting.
+        // only once, and would otherwise hear nothing until it connects again. An answer it owes ends the other's waiting, and a lock it
+        // is done with would stay its own for ever if a switch is on again before the next sweep.
         private static bool MayWaitForSwitches(string Name) =>
-            Name is "Hive.Shared.Watch" or "Hive.Shared.Unwatch" or "Hive.Channel.Join" or "Hive.Channel.Leave" or "Hive.Leader.Join" or "Hive.Leader.Leave" or "Hive.Answer";
+            Name is "Hive.Shared.Watch" or "Hive.Shared.Unwatch" or "Hive.Channel.Join" or "Hive.Channel.Leave" or "Hive.Leader.Join" or "Hive.Leader.Leave" or "Hive.Lock.Free" or "Hive.Answer";
 
         private static readonly string WaitsForSwitches = "This account is not allowed to work with other accounts yet. It listens as soon as that is turned on for it in Account Control.";
 

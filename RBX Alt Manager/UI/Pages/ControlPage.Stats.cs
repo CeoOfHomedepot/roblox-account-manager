@@ -5,13 +5,14 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 
 namespace RBX_Alt_Manager.UI
 {
-    // The Stats tab: what scripts show with Nexus:SetStat, a row for each account, and one number of it over the last hour.
+    // The Stats tab: what scripts show with Nexus:SetStat, a row for each account, and one number of it over the last hour, day or week.
     public partial class ControlPage
     {
         private const double StatWidth = 96;
@@ -49,6 +50,8 @@ namespace RBX_Alt_Manager.UI
             StatNames = Table.Names;
 
             List<string> Names = StatNames.Take(MaxStatColumns).ToList(), Numbers = StatNames.Where(Table.Numbers.Contains).ToList();
+
+            Numbers.AddRange(Table.Earlier.Except(Numbers).OrderBy(Each => Each, StringComparer.CurrentCultureIgnoreCase));
 
             if (!Names.SequenceEqual(StatColumns))
             {
@@ -92,16 +95,17 @@ namespace RBX_Alt_Manager.UI
 
             if (!Numbers.SequenceEqual(StatChoices))
             {
-                string Chosen = WantedStat != null && Numbers.Contains(WantedStat) ? WantedStat : StatChoice.SelectedItem as string;
+                string Chosen = WantedStat != null && Numbers.Contains(WantedStat) ? WantedStat : StatChoice.SelectedItem is string Now && Table.Numbers.Contains(Now) ? Now : null; // one of days ago gives way to what is there now
 
                 StatChoices = Numbers;
                 StatChoice.ItemsSource = Numbers;
-                StatChoice.SelectedItem = Chosen != null && Numbers.Contains(Chosen) ? Chosen : Numbers.FirstOrDefault();
+                StatChoice.SelectedItem = Chosen ?? Numbers.FirstOrDefault();
             }
 
             FillingStats = false;
 
             StatsHint.Visibility = StatRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            ExportStatsButton.IsEnabled = Table.Earlier.Count > 0;
             GraphCard.Visibility = Numbers.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
             DrawStat();
@@ -142,23 +146,23 @@ namespace RBX_Alt_Manager.UI
             if (!(StatChoice.SelectedItem is string Name)) return;
 
             ControlledAccount Of = (StatsView.SelectedItem as StatRow)?.Account;
-            double[] Points = NexusServer.StatHistory(Of, Name, out double Now);
+            StatLine Line = NexusServer.StatHistory(Of, Name, (StatSpan)Math.Max(0, StatSpanChoice.SelectedIndex));
 
-            Graph.Show(Points, Now);
+            Graph.Show(Line);
 
-            int First = Array.FindIndex(Points, Each => !double.IsNaN(Each));
             string Change = "";
 
-            if (First >= 0 && !double.IsNaN(Now))
+            if (Line.Seconds >= 60 && double.IsFinite(Line.Change))
             {
-                double More = Now - Points[First];
-                int Minutes = (Points.Length - First) * NexusServer.StatSampleSeconds / 60;
+                string Signed(double Number) => (Number < 0 ? "" : "+") + NexusServer.StatText(Number);
 
-                if (Minutes > 0 && double.IsFinite(More)) Change = $"  ·  {(More < 0 ? "" : "+")}{NexusServer.StatText(More)} in {Minutes} min";
+                Change = $"  ·  {Signed(Line.Change)} in {(Line.Seconds < 2 * 3600 ? $"{Line.Seconds / 60:0} min" : $"{Line.Seconds / 3600:0.#} hours")}";
+
+                if (Line.Seconds >= 600) Change += $"  ·  {Signed(Line.Change / Line.Seconds * 3600)} an hour";
             }
 
             GraphTitle.Text = Of?.ShownName ?? "All connected accounts together";
-            GraphNow.Text = double.IsNaN(Now) ? (Of != null ? "It does not have this right now" : "Nobody has it right now") : NexusServer.StatText(Now) + Change;
+            GraphNow.Text = (double.IsNaN(Line.Now) ? (Of != null ? "It does not have this right now" : "Nobody has it right now") : NexusServer.StatText(Line.Now)) + Change;
         }
 
         private void StatChoice_Changed(object sender, SelectionChangedEventArgs e)
@@ -170,6 +174,8 @@ namespace RBX_Alt_Manager.UI
             DrawStat();
         }
 
+        private void StatSpanChoice_Changed(object sender, SelectionChangedEventArgs e) { if (IsInitialized) DrawStat(); }
+
         private void StatsView_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (!FillingStats) DrawStat(); }
 
         private void ShowAllStats_Click(object sender, RoutedEventArgs e) => StatsView.SelectedItem = null;
@@ -178,8 +184,33 @@ namespace RBX_Alt_Manager.UI
 
         private void ClearStats_Click(object sender, RoutedEventArgs e)
         {
+            if (!MessageBox.Ask("The figures of all accounts from the last week go too. Scripts that are running show their next ones again.", "Clear the stats", "Forget every figure?", "Clear", "Cancel", MessageBoxIcon.Warning)) return;
+
             NexusServer.ClearStats();
             RefreshStats();
+        }
+
+        private async void ExportStats_Click(object sender, RoutedEventArgs e)
+        {
+            const string Caption = "Export the stats";
+
+            Microsoft.Win32.SaveFileDialog Picker = new Microsoft.Win32.SaveFileDialog { Title = Caption, Filter = "Spreadsheet (*.csv)|*.csv", FileName = $"Stats {DateTime.Now:yyyy-MM-dd}.csv" };
+
+            if (Picker.ShowDialog(Window.GetWindow(this)) != true) return;
+
+            ExportStatsButton.IsEnabled = false;
+
+            try
+            {
+                await Task.Run(() => System.IO.File.WriteAllText(Picker.FileName, NexusServer.StatsForSpreadsheet() ?? "", new System.Text.UTF8Encoding(true))); // with the mark Excel needs for letters like é
+            }
+            catch (Exception x) when (x is System.IO.IOException || x is UnauthorizedAccessException)
+            {
+                Program.Logger.Error($"The stats could not be exported: {x.Message}");
+                MessageBox.Show($"The file could not be saved. Is it open in another program?\n\n{x.Message}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+            ExportStatsButton.IsEnabled = true;
         }
     }
 }

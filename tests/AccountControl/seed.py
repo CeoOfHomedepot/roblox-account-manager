@@ -68,6 +68,21 @@ if "StatRules" in extra:  # what test_35_rules starts with
                {"Stat": "Level", "When": 0, "Value": "0", "Then": 2, "For": "g:nobody"},
                {"Stat": "Gold", "When": 77, "Value": "1", "Then": 1}, "x", {"Stat": "", "When": 0}, {"When": {}}, None], open(os.path.join(folder, "StatRules.json"), "w"))
 
+if "StatHistory" in extra:  # three days of gold for alpha and two for beta, and what a crash or a stranger may leave in the files
+    import time
+    os.makedirs(os.path.join(folder, "Stat History"), exist_ok=True)
+    now, days = int(time.time()) // 600, {}
+    for step in range(now - 3 * 144, now - 5):
+        days.setdefault(time.strftime("%Y-%m-%d", time.gmtime(step * 600)), []).append(step)
+    for day, steps in days.items():
+        with open(os.path.join(folder, "Stat History", day + ".txt"), "w") as f:
+            f.write('+1 {"Of":"101/","Name":"Gold"}\n+2 {"Of":"102/","Name":"Gold"}\n+3 {"Of":"101/","Name":"=1+1"}\n+4 {broken\n')
+            for step in steps:
+                f.write(f"{step} 1={(step - now + 432) * 100}" + (f" 2={(step - now + 432) * 10}" if step > now - 288 else "") + " 3=0.5 4=1 9=9 1=x .\n")
+            f.write("junk\n\n99999999999 1=5 .\n" + f"{steps[-1] + 1} 1=77")  # the last one was cut off
+    open(os.path.join(folder, "Stat History", "2020-01-01.txt"), "w").write("old")
+    open(os.path.join(folder, "Stat History", "mine.txt"), "w").write("not ours")
+
 if "ScriptSettings" in extra:  # what test_34_settings starts with
     values = {"*": {"At": 60, "Area": "Nowhere", "Gone": 1}, "g:Farmers": {"At": 70, "On": "yes"}, "a:102/": {"At": 8000}, "a:999/": None}
     json.dump({"Farm": {"List": [{"Name": "At", "Default": 1}], "Values": values}, "Broken": {"List": 5}, "Old": {"List": [{"Name": "x", "Default": True}], "Values": None}}, open(os.path.join(folder, "ScriptSettings.json"), "w"))

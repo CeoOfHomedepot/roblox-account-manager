@@ -75,7 +75,8 @@ namespace RBX_Alt_Manager.Nexus
         // Connected, but silent for so long that they do not count. Only the sweep decides that: after the PC slept, every
         // client looks silent for a moment.
         private static HashSet<NexusConnection> Silent = new HashSet<NexusConnection>();
-        private static long LastTurnSweep = long.MaxValue;
+        private static DateTime LastTurnSweep = DateTime.MaxValue; // DateTime.Now, as LastPing is: that clock can also jump without a sleep
+        private static long JudgeFrom; // Environment.TickCount64: until then nobody is newly found silent
 
         private static bool MayTakeTurns(NexusConnection From) => !From.IsClosed && !Silent.Contains(From) && MayHear(From);
 
@@ -169,6 +170,9 @@ namespace RBX_Alt_Manager.Nexus
 
                     if (Each.Leader == null || !Each.Members.Contains(Each.Leader) || !MayTakeTurns(Each.Leader.From))
                     {
+                        // It froze, or may not lead any more: when it can again it is behind the others, like one that comes back
+                        if (Each.Leader != null && Each.Members.Remove(Each.Leader)) Each.Members.Add(Each.Leader);
+
                         Each.Leader = Each.Members.Find(One => MayTakeTurns(One.From));
 
                         if (Mention && Each.Leader != null && ContextList.TryGetValue(Each.Leader.From, out ControlledAccount Next)) Notes.Add($"{Next.Username} took over as the leader of {Name}.");
@@ -230,7 +234,7 @@ namespace RBX_Alt_Manager.Nexus
                 if (Mine.From == null || Mine.From.IsClosed) Wrong = "Not connected.";
                 else if (At != null && At.Places != Places) Wrong = $"Other scripts use that lock with {At.Places} place{(At.Places == 1 ? "" : "s")}, not {Places}.";
                 else if (Rooms.Values.Sum(Each => Each.Inside.Count(One => One.From == Mine.From) + Each.Waiting.Count(One => One.From == Mine.From)) >= MaxTurnsEach) Wrong = $"An account can have or wait for at most {MaxTurnsEach} locks at once.";
-                else if (Mine.GiveUpAt <= Environment.TickCount64 && At != null && (At.Inside.Count >= At.Places || At.Waiting.Count > 0)) Wrong = "It is in use."; // asked not to wait
+                else if (Mine.GiveUpAt <= Environment.TickCount64 && At != null && (At.Inside.Count >= At.Places || At.Waiting.Exists(Each => MayTakeTurns(Each.From)))) Wrong = "It is in use."; // asked not to wait
                 else
                 {
                     if (At == null) Rooms[Name] = At = new Room { Places = Places };
@@ -299,7 +303,7 @@ namespace RBX_Alt_Manager.Nexus
         #endregion
 
         /// <summary>One of its switches was turned on, or its connection ended: that can change whose turn it is.</summary>
-        private static void TurnsChanged(NexusConnection Ended)
+        internal static void TurnsChanged(NexusConnection Ended)
         {
             if (Ended != null)
             {
@@ -321,17 +325,17 @@ namespace RBX_Alt_Manager.Nexus
 
             lock (TurnLock)
             {
-                bool Stalled = Tick - LastTurnSweep > 10000; // the PC slept: nobody is to blame for the silence
-
-                LastTurnSweep = Tick;
-
-                if (Teams.Count + Rooms.Count == 0) { Silent.Clear(); return; }
-                if (Stalled) return;
-
                 DateTime Now = DateTime.Now;
 
+                // The PC slept or its clock was changed: nobody is to blame for the silence, and some take longer than others to go on
+                if ((Now - LastTurnSweep).TotalSeconds > 10) JudgeFrom = Tick + SilentSeconds * 1000;
+
+                LastTurnSweep = Now;
+
+                if (Teams.Count + Rooms.Count == 0) { Silent.Clear(); return; }
+
                 Quiet = Teams.Values.SelectMany(Each => Each.Members.Select(One => One.From)).Concat(Rooms.Values.SelectMany(Each => Each.Inside.Concat(Each.Waiting).Select(One => One.From)))
-                    .Where(Each => !ContextList.TryGetValue(Each, out ControlledAccount Account) || !IsAlive(Account, Now)).ToHashSet();
+                    .Where(Each => !ContextList.TryGetValue(Each, out ControlledAccount Account) || (!IsAlive(Account, Now) && (Tick >= JudgeFrom || Silent.Contains(Each)))).ToHashSet();
 
                 Silent = Quiet;
             }

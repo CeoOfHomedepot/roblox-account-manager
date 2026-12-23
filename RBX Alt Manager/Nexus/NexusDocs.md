@@ -635,7 +635,10 @@ Nexus:Notify('Found a Dragon Egg!', { Screenshot = true })
 # Showing figures
 
 What a script shows with these is in the Stats tab of Account Control: a row for each account, and a graph of a number over the
-last hour, for one account or for all of them together. No tick boxes are needed.
+last hour, day or week, for one account or for all of them together, with how much it goes up in an hour. No tick boxes are needed.
+
+Numbers are written down every ten minutes and kept for a week, also after a restart. "Export…" saves them as a file for a spreadsheet:
+a row for each account and time, a column for each name.
 
 ## \<void\> Nexus:SetStat(\<string\> Name, \<value\> Value)
 ### Shows a number, text, or true or false under a name. nil takes it away. Call it as often as you like: only changes are sent, at most twice a second. An account can show 30, and more are left out; the table has room for 30 different names over all accounts. A name is cut after 40 characters and a text after 100
@@ -759,8 +762,11 @@ end
 
 ## \<table\> Nexus:Leader(\<string\> Name)
 ### Joins the accounts of which one leads. The first that joined leads; when it leaves, teleports, crashes, or is silent for about 15 seconds, the one that joined next takes over by itself. An account that comes back joins at the end of the line. Returns the team, or nil and the reason
-### Needs "Can use other accounts" or "Other accounts can use it". An account can join 20 teams
-### Team:IsLeader() says whether this account leads now, Team:GetLeader() gives the leader's name or nil. Team:OnChange(Function) calls your function with (Leader, IsMe), at once when there is a leader and at each change. Team:Pass() lets the next account lead, Team:Leave() leaves
+### Needs "Can use other accounts" or "Other accounts can use it". While both are off it returns the team and why it does not take part yet, and does as soon as one is turned on. An account can join 20 teams. It joins again by itself after a lost connection
+* `Team:IsLeader()` says whether this account leads now, `Team:GetLeader()` gives the leader's name, or nil
+* `Team:OnChange(Function)` calls your function with (Leader, IsMe), at once when there is a leader and at each change. Leader is nil when there is none, also while this account is not connected. It returns a connection; `:Disconnect()` stops it
+* `Team:Pass()` lets the next account lead. Returns true, or false and the reason
+* `Team:Leave()` leaves, for every script of this account that uses the team
 ### Keep what the leader has to know in Nexus.Shared, so that the next one can go on from there. Ask IsLeader again after every wait: another account may lead by then
 ```lua
 local Team = Nexus:Leader('Farm')
@@ -777,9 +783,9 @@ end
 
 ## \<bool, ...\> Nexus:Lock(\<string\> Name, \<function\> Function, [optional] \<table\> Options)
 ### Runs the function while no other script, of this account or another, has the lock of that name. The others wait in line. Returns true and what the function returned, or false and the reason (also when the function ran into an error)
-### Needs "Can use other accounts" or "Other accounts can use it". The lock comes free when the function ends, its script is stopped, or the account disconnects or is silent for about 15 seconds
-### Options: Wait, how many seconds to wait at most (0 does not wait; without it there is no limit), and Places, how many may have it at once (1, at most 200). Everyone has to give the same Places
-### The function gets a function that tells whether the lock is still held. Ask it before something that matters when the connection may have been lost meanwhile
+### Needs "Can use other accounts" or "Other accounts can use it". The lock comes free when the function ends, its script is stopped, or the account disconnects or is silent for about 15 seconds. An account can have or wait for 50 locks at once. A script that asks for a lock it has already gets false
+### Options: Wait, how many seconds to wait (0 does not wait, at most a day; without it there is no limit), and Places, how many may have it at once (1, at most 200). Everyone has to give the same Places: a call with another number than that of those who have it or wait returns false at once
+### The function gets a function that tells whether the lock is still held. Ask it before something that matters when the connection may have been lost meanwhile: the function goes on then, though another account can have the lock. These locks have nothing to do with the accounts you lock with Nexus:Claim, so Nexus.LockLost does not fire for them
 ```lua
 Nexus:Lock('Trader', function(StillMine)
 	WalkToTrader()

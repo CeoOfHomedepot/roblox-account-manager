@@ -1,6 +1,6 @@
 # What the Stats tab of the test copy shows, as JSON (for test_22b_stats_page.py). Works through UI Automation: the window need not be in front.
 #   -Pick gamma    clicks that account's row      -Choose Gold    picks that number for the graph
-param([string]$Pick, [string]$Choose)
+param([string]$Pick, [string]$Choose, [string]$Span)
 
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -22,7 +22,7 @@ $Select = [System.Windows.Automation.SelectionItemPattern]::Pattern
 function Rows { FindAll $List $Type::DataItem }
 function Cells($Row) { @(FindAll $Row $Type::Text | ForEach-Object { $_.Current.Name }) }
 
-if ($Pick) { foreach ($Row in Rows) { if ((Cells $Row)[0] -eq $Pick) { $Row.GetCurrentPattern($Select).Select() } } }
+if ($Pick) { foreach ($Row in Rows) { if (@(Cells $Row)[0] -eq $Pick) { $Row.GetCurrentPattern($Select).Select() } } }
 
 function Chosen { if ($Box) { @($Box.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection() | ForEach-Object { $_.Current.Name })[0] } }
 
@@ -37,7 +37,20 @@ if ($Choose) { foreach ($Try in 1..6) {
     Start-Sleep -Milliseconds 200
 } }
 
-if ($Pick -or $Choose) { Start-Sleep -Milliseconds 300 }
+# -Span "Last week": how far back the graph goes
+if ($Span) { foreach ($Try in 1..6) {
+    $Spans = Find $Window $AE::AutomationIdProperty "StatSpanChoice"
+    $Now = @($Spans.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection() | ForEach-Object { $_.Current.Name })[0]
+    if ($Now -eq $Span) { break }
+    $Open = $Spans.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $Open.Expand()
+    Start-Sleep -Milliseconds 300
+    foreach ($Item in FindAll $Spans $Type::ListItem) { if ($Item.Current.Name -eq $Span) { $Item.GetCurrentPattern($Select).Select() } }
+    $Open.Collapse()
+    Start-Sleep -Milliseconds 200
+} }
+
+if ($Pick -or $Choose -or $Span) { Start-Sleep -Milliseconds 300 }
 
 $All = @(Rows)
 
@@ -46,5 +59,5 @@ $All = @(Rows)
     Columns = @(FindAll $List $Type::HeaderItem | ForEach-Object { $_.Current.Name })
     Rows = @($All | ForEach-Object { , @(Cells $_) })
     Ids = @($All | ForEach-Object { $_.GetRuntimeId() -join "." }) # a row that is made again gets another one
-    Selected = @($All | Where-Object { $_.GetCurrentPattern($Select).Current.IsSelected } | ForEach-Object { (Cells $_)[0] })
+    Selected = @($All | Where-Object { $_.GetCurrentPattern($Select).Current.IsSelected } | ForEach-Object { @(Cells $_)[0] })
 } | ConvertTo-Json -Depth 4 -Compress

@@ -57,7 +57,7 @@ async def main():
     await stats(gamma, Gold="nan")
     await asyncio.sleep(1.5)
     seen = await page()
-    check("the graph shows another number while there is none", seen and seen["Chosen"] not in (None, "Gold"), seen)
+    check("the graph stays with it while there is none, or shows another number", seen and (seen["Chosen"] != "Gold" or seen["Now"].startswith("It does not")), seen)
     await stats(alpha, First=1)
     await stats(gamma, Gold=8)
     await asyncio.sleep(1.5)

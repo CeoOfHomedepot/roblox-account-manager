@@ -152,6 +152,8 @@ namespace RBX_Alt_Manager.Nexus
 
                 NexusServer.Left(this); // the script behind the older connection is gone: its owner hears it, its waiting requests leave the line
                 Old?.Close(); // otherwise the replaced client would stay connected with nothing listening to it
+
+                if (Old != null) NexusServer.TurnsChanged(Old); // one that takes nothing in ends only seconds later: the others do not wait for that
             }
 
             Logger.Info($"{Username} has connected");

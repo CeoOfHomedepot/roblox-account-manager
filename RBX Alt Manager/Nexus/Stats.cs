@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using RBX_Alt_Manager.Classes;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -8,7 +9,7 @@ using System.Linq;
 namespace RBX_Alt_Manager.Nexus
 {
     // Nexus:SetStat(): figures an account's script shows the user, in the Stats tab and on a paired phone. Numbers are also
-    // remembered over the last hour, for the graph. Nothing of this is saved: a script says its figures again when it connects.
+    // remembered, for the graph: exactly over the last hour, and every ten minutes over the last week (StatDays), which is saved.
     public partial class ControlledAccount
     {
         internal sealed class Stat
@@ -53,7 +54,8 @@ namespace RBX_Alt_Manager.Nexus
 
         public List<string> Names = new List<string>();
         public HashSet<string> Numbers = new HashSet<string>(StringComparer.Ordinal); // those of Names that can be drawn
-        public List<Row> Rows = new List<Row>();
+        public List<string> Earlier; // those that were numbers some time in the last week
+        public List<Row> Rows = new List<Row>(); // also of an account that has only those
     }
 
     public static partial class NexusServer
@@ -135,6 +137,7 @@ namespace RBX_Alt_Manager.Nexus
         private static void SampleStats(ControlledAccount[] All)
         {
             long Tick = Environment.TickCount64 / (StatSampleSeconds * 1000);
+            List<(string, string, double)> Numbers = new List<(string, string, double)>();
 
             lock (StatLock)
             {
@@ -146,14 +149,18 @@ namespace RBX_Alt_Manager.Nexus
 
                 foreach (ControlledAccount Each in All)
                     if (Each.Stats != null)
-                        foreach (ControlledAccount.Stat Mine in Each.Stats.Values)
+                        foreach ((string Name, ControlledAccount.Stat Mine) in Each.Stats)
                             if (Mine.History != null)
                             {
                                 for (long i = 1; i <= Missed; i++) Mine.History[(Tick - i) % StatSamples] = double.NaN;
 
                                 Mine.History[Tick % StatSamples] = Each.IsOnline ? Mine.Number ?? double.NaN : double.NaN;
+
+                                if (Each.IsOnline && Mine.Number is double Number) Numbers.Add((StateKey(Each.LinkedAccount, Each.Username), Name, Number));
                             }
             }
+
+            StatDays.Add(Numbers);
 
             StatsChanged();
         }
@@ -164,6 +171,8 @@ namespace RBX_Alt_Manager.Nexus
         {
             StatTable Table = new StatTable();
             ControlledAccount[] All = Everyone();
+            Dictionary<ControlledAccount, string> Keys = All.ToDictionary(Each => Each, Each => StateKey(Each.LinkedAccount, Each.Username));
+            (HashSet<string> Kept, Table.Earlier) = StatDays.Kept(Keys.Values);
 
             lock (StatLock)
             {
@@ -179,16 +188,16 @@ namespace RBX_Alt_Manager.Nexus
 
                 if (Before?.Count > 0)
                 {
-                    List<string> Kept = Before.Where(Known.Remove).ToList(); // what is left in Known is new
+                    List<string> Still = Before.Where(Known.Remove).ToList(); // what is left in Known is new
 
-                    Table.Names = Kept.Concat(Table.Names.Where(Known.Contains)).ToList();
+                    Table.Names = Still.Concat(Table.Names.Where(Known.Contains)).ToList();
                 }
 
                 string[] Shown = Table.Names.Take(Columns).ToArray();
 
                 foreach (ControlledAccount Each in All)
-                    if (Each.Stats != null)
-                        Table.Rows.Add(new StatTable.Row { Account = Each, Cells = Shown.Select(Name => Each.Stats.TryGetValue(Name, out ControlledAccount.Stat Mine) ? Mine.Text : null).ToArray() });
+                    if (Each.Stats != null || Kept.Contains(Keys[Each]))
+                        Table.Rows.Add(new StatTable.Row { Account = Each, Cells = Shown.Select(Name => Each.Stats != null && Each.Stats.TryGetValue(Name, out ControlledAccount.Stat Mine) ? Mine.Text : null).ToArray() });
             }
 
             return Table;
@@ -216,33 +225,35 @@ namespace RBX_Alt_Manager.Nexus
         }
 
         /// <summary>
-        /// A number over the last hour, oldest first, one point every <see cref="StatSampleSeconds"/>, and what it is now (NaN: no
-        /// account has it). Of one account, or with null of all together; an account that is not connected does not count then.
+        /// A number over the last hour, day or week, of one account, or with null of all together; an account that is not connected does not count then.
         /// </summary>
-        public static double[] StatHistory(ControlledAccount Of, string Name, out double Now)
+        public static StatLine StatHistory(ControlledAccount Of, string Name, StatSpan Span)
         {
             ControlledAccount[] All = Of != null ? new[] { Of } : Everyone();
-            double[] Points = new double[StatSamples];
+            StatLine Line = new StatLine(Span == StatSpan.Hour ? StatSamples : Span == StatSpan.Day ? 24 * 3600 / StatDays.StepSeconds : StatDays.Steps, Span == StatSpan.Hour ? StatSampleSeconds : StatDays.StepSeconds);
 
-            Array.Fill(Points, double.NaN);
-            Now = double.NaN;
+            foreach (ControlledAccount Each in All)
+            {
+                double[] Points = Span == StatSpan.Hour ? null : StatDays.Of(StateKey(Each.LinkedAccount, Each.Username), Name, Line.Points.Length);
+                double Now = double.NaN;
 
-            lock (StatLock)
-                foreach (ControlledAccount Each in All)
-                {
-                    if (Each.Stats == null || !Each.Stats.TryGetValue(Name, out ControlledAccount.Stat Mine) || Mine.History == null) continue;
-
-                    for (int i = 0; i < StatSamples; i++)
+                lock (StatLock)
+                    if (Each.Stats != null && Each.Stats.TryGetValue(Name, out ControlledAccount.Stat Mine))
                     {
-                        double At = Mine.History[(StatTick + 1 + i) % StatSamples];
+                        if (Span == StatSpan.Hour && Mine.History != null)
+                        {
+                            Points = new double[StatSamples];
 
-                        if (!double.IsNaN(At)) Points[i] = double.IsNaN(Points[i]) ? At : Points[i] + At;
+                            for (int i = 0; i < StatSamples; i++) Points[i] = Mine.History[(StatTick + 1 + i) % StatSamples];
+                        }
+
+                        if (Mine.Number is double Number && (Of != null || Each.IsOnline)) Now = Number;
                     }
 
-                    if (Mine.Number is double Number && (Of != null || Each.IsOnline)) Now = double.IsNaN(Now) ? Number : Now + Number;
-                }
+                Line.Add(Points, Now);
+            }
 
-            return Points;
+            return Line;
         }
 
         /// <summary>Forgets every figure (the button in the Stats tab). A script that is still running shows its next ones again.</summary>
@@ -253,7 +264,66 @@ namespace RBX_Alt_Manager.Nexus
             lock (StatLock)
                 foreach (ControlledAccount Each in All) Each.Stats = null;
 
+            System.Threading.Tasks.Task.Run(StatDays.Clear);
             StatsChanged();
+        }
+
+        /// <summary>The figures of the last week as text for a spreadsheet, or null when there are none.</summary>
+        public static string StatsForSpreadsheet() => StatDays.Table(Everyone().Select(Each => (StateKey(Each.LinkedAccount, Each.Username), Each.ShownName)).ToList(), HiddenNames.Hide);
+    }
+
+    public enum StatSpan { Hour, Day, Week }
+
+    /// <summary>A number over some time: what it was at each step, oldest first (NaN: nobody had it), what it is now, and how much it went up.</summary>
+    public sealed class StatLine
+    {
+        public readonly double[] Points;
+        public readonly int StepSeconds;
+        public double Now = double.NaN;
+
+        /// <summary>How much it went up while it was known, over all accounts. One that connects or leaves changes the sum, but nothing went up by that.</summary>
+        public double Change { get; private set; }
+
+        private const int LongestGap = 4;
+
+        private readonly bool[] Counted; // the steps Change is about; the last is the one to now
+
+        public StatLine(int Steps, int StepSeconds)
+        {
+            Points = new double[Steps];
+            Counted = new bool[Steps];
+            this.StepSeconds = StepSeconds;
+
+            Array.Fill(Points, double.NaN);
+        }
+
+        public double Seconds => Counted.Count(Each => Each) * (double)StepSeconds;
+
+        internal void Add(double[] More, double Current)
+        {
+            if (!double.IsNaN(Current)) Now = double.IsNaN(Now) ? Current : Now + Current;
+
+            if (More == null) return;
+
+            int Before = -1; // the last step it was known at
+
+            for (int i = 0; i <= Points.Length; i++)
+            {
+                double Value = i < Points.Length ? More[i] : Current;
+
+                if (double.IsNaN(Value)) continue;
+
+                if (i < Points.Length) Points[i] = double.IsNaN(Points[i]) ? Value : Points[i] + Value;
+
+                // Over a short gap (it connected again, or was text for a moment) it went on; over a long one nobody knows
+                if (Before >= 0 && i - Before <= LongestGap)
+                {
+                    Change += Value - More[Before];
+                    Array.Fill(Counted, true, Before, i - Before);
+                }
+
+                Before = i;
+            }
         }
     }
 }

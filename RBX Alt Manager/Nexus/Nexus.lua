@@ -189,6 +189,21 @@ do -- Nexus
             end
         end
 
+        -- An error that Nexus caught for a script. It can go through more than one script on its way, as with
+        -- assert(Nexus:Load('Farm')), which may put something in front of it: it still happened once. A script that is started begins with StartsAnew.
+        local Told = setmetatable({}, { __mode = 'k' }) -- the last one of each thread
+
+        function Nexus.StartsAnew() Told[coroutine.running()] = nil end
+
+        function Nexus:ScriptFailed(Error)
+            local Thread, Text = coroutine.running(), tostring(Error)
+
+            if Told[Thread] and Text:sub(-#Told[Thread]) == Told[Thread] then return end
+
+            Told[Thread] = Text
+            self:ReportError(Text)
+        end
+
         -- What no script caught. An error in one of the game's own scripts comes with that script, and is not ours to show.
         pcall(function()
             local Connection
@@ -831,14 +846,14 @@ do -- Nexus
                 local Success, Error = pcall(Nexus.Commands[Command], Message)
 
                 if not Success and Error then
-                    Nexus:ReportError(('Error with command `%s`: %s'):format(Command, Error))
+                    Nexus:ScriptFailed(Error)
                 end
             end
         elseif Nexus.Commands[Message] then
             local Success, Error = pcall(Nexus.Commands[Message], Message)
 
             if not Success and Error then
-                Nexus:ReportError(('Error with command `%s`: %s'):format(Message, Error))
+                Nexus:ScriptFailed(Error)
             end
         end
     end)
@@ -860,8 +875,8 @@ do -- Default Commands
         local Answer = HttpService:JSONDecode(Message)
         local Thread = Answer.Id and Pending[Answer.Id]
 
-        -- A lock for a script that was stopped, or gave up, while it waited for it: the next in line can have it
-        if Answer.Turn and (not Thread or coroutine.status(Thread) == 'dead') then
+        -- A lock for a script that was stopped, or gave up, while it waited for it: the next in line can have it (a job has a Turn too)
+        if Answer.Turn and not Answer.Job and (not Thread or coroutine.status(Thread) == 'dead') then
             Pending[Answer.Id] = nil
 
             return Nexus:Send('Hive.Lock.Free', { Turn = Answer.Turn })
@@ -958,13 +973,15 @@ do -- Default Commands
         local Function, Error = Compile(Message, '=Executor')
 
         if Function then
+            Nexus.StartsAnew()
+
             local S, E = pcall(Function)
 
             if not S then
-                Nexus:ReportError(E)
+                Nexus:ScriptFailed(E)
             end
         else
-            Nexus:ReportError(Error)
+            Nexus:ScriptFailed(Error)
         end
     end)
 
@@ -979,15 +996,17 @@ do -- Default Commands
 
         local Function, Error = Compile(Answer.Code, '=' .. Name) -- errors then say its name and the line
 
+        self.StartsAnew()
+
         if not Function then
-            self:ReportError(Error)
+            self:ScriptFailed(Error)
 
             return false, Error
         end
 
         local Results = table.pack(pcall(Function, ...))
 
-        if not Results[1] then self:ReportError(Results[2]) end
+        if not Results[1] then self:ScriptFailed(Results[2]) end
 
         return table.unpack(Results, 1, Results.n)
     end
@@ -1864,6 +1883,8 @@ do -- Leaders and locks
         Team.Leader = Leader
 
         for _, Callback in pairs(table.clone(Team.Callbacks)) do
+            if Team.Leader ~= Leader then return end -- one of them left the team: the others have heard that already
+
             task.spawn(Callback, Leader, Leader == LocalPlayer.Name)
         end
     end
@@ -1954,8 +1975,11 @@ do -- Leaders and locks
         Options = Options or {}
 
         local Seconds = tonumber(Options.Wait)
+
+        if Seconds then Seconds = math.clamp(Seconds, 0, 86400) end
+
         local Turn = { Name = Name, Thread = coroutine.running() }
-        local Payload = { Name = Name, Places = Options.Places or 1, Seconds = Seconds and math.clamp(Seconds, 0, 86400) or nil }
+        local Payload = { Name = Name, Places = Options.Places or 1, Seconds = Seconds }
 
         for _, Other in pairs(Turns) do
             if Other.Thread == Turn.Thread and Other.Name == Name then return false, 'This script has that lock already' end
@@ -1973,7 +1997,10 @@ do -- Leaders and locks
         task.delay(0.5, function()
             while not Turn.Done do
                 if coroutine.status(Turn.Thread) == 'dead' then
-                    if Turn.Ticket then Free() else pcall(self.Send, self, 'Hive.Lock.Leave', { Name = Name, Waiting = Payload.Id }) end
+                    if Turn.Ticket then return Free() end
+
+                    self.PendingRequests[Payload.Id] = nil -- no answer comes any more
+                    pcall(self.Send, self, 'Hive.Lock.Leave', { Name = Name, Waiting = Payload.Id })
                     return
                 end
 
