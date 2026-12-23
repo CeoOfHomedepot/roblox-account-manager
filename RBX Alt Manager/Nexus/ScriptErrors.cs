@@ -81,7 +81,7 @@ namespace RBX_Alt_Manager.Nexus
                 if (Count == 1 || Entry.Last - Entry.Shown >= TimeSpan.FromSeconds(10) || Entry.Last < Entry.Shown)
                 {
                     Entry.Shown = Entry.Last;
-                    Show = Entry.Line ??= new OutputLine(Now(Entry));
+                    Show = Entry.Line ??= new OutputLine(Now(Entry), Account);
                 }
             }
 
@@ -93,6 +93,8 @@ namespace RBX_Alt_Manager.Nexus
 
         private const int MaxJoined = 48; // a longer stretch without two ordinary characters next to each other is no real writing
 
+        private static readonly System.Buffers.SearchValues<char> Plain = System.Buffers.SearchValues.Create("\n" + string.Concat(Enumerable.Range(' ', '~' - ' ' + 1).Select(Each => (char)Each)));
+
         /// <summary>
         /// A script's text on several lines, made safe to show: every kind of line break is one, no other control characters, and
         /// none that turn the direction of the text or can't be seen. Accents and other marks stay only where real writing has
@@ -101,9 +103,16 @@ namespace RBX_Alt_Manager.Nexus
         /// </summary>
         internal static string CleanLines(string Text, int Longest)
         {
+            Text = (Text ?? "").Trim();
+
+            // Nearly every line is plain letters and nothing to clean: a script that logs without end would keep the PC busy with it
+            ReadOnlySpan<char> Start = Text.AsSpan(0, Math.Min(Text.Length, Longest));
+
+            if (!Start.ContainsAnyExcept(Plain)) return Start.Trim().ToString();
+
             StringBuilder Clean = new StringBuilder();
 
-            foreach (Rune Each in (Text ?? "").Trim().Replace("\r\n", "\n").EnumerateRunes())
+            foreach (Rune Each in Text.Replace("\r\n", "\n").EnumerateRunes())
             {
                 if (Clean.Length >= Longest) break;
 
@@ -137,6 +146,33 @@ namespace RBX_Alt_Manager.Nexus
             }
 
             return Clean.ToString().Trim();
+        }
+
+        /// <summary>
+        /// The text without what ends the app when it is drawn: hundreds of accents, or of marks that can't be seen, on one letter. All
+        /// other text stays exactly as it is, also emoji: scripts compare what they get back. HiddenNames.Hide does this to
+        /// nearly all that is shown; only what is shown without it needs it by itself. Any thread.
+        /// </summary>
+        internal static string Drawable(string Text)
+        {
+            if (Text == null || Text.Length <= MaxJoined) return Text;
+
+            StringBuilder Fewer = null; // only once there is something to leave out
+            int Marks = 0, At = 0;
+
+            foreach (Rune Each in Text.EnumerateRunes())
+            {
+                bool Mark = Each.Value >= 0x300 && Rune.GetUnicodeCategory(Each) is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.Format;
+
+                Marks = Mark ? Marks + 1 : 0;
+
+                if (Marks > MaxJoined) Fewer ??= new StringBuilder(Text, 0, At, Text.Length);
+                else Fewer?.Append(Text, At, Each.Utf16SequenceLength);
+
+                At += Each.Utf16SequenceLength;
+            }
+
+            return Fewer?.ToString() ?? Text;
         }
 
         private static ScriptError Now(ErrorEntry Each) => new ScriptError(Each.Number, Each.Text, Each.Trace, Each.Counts.Values.Sum(), Each.First, Each.Last, Each.Counts.OrderByDescending(One => One.Value).Select(One => (One.Key, One.Value)).ToList());

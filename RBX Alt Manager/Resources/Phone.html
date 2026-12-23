@@ -441,7 +441,7 @@ label.row{cursor:pointer}
   function drawSettings() {
     var all = remote.x && remote.c || [], box = $("settings"), busy = document.activeElement;
     $("settingsBox").hidden = all.length === 0;
-    if (all.length === 0 || (box.contains(busy) && busy.type !== "checkbox")) return; // typing: drawn again when that is done
+    if (all.length === 0 || (box.contains(busy) && busy.type !== "checkbox" && !busy.disabled)) return; // typing: drawn again when that is done
     if (changed("settingsPick", all.map(function (s) { return [s[0], s[1], s[3].map(function (g) { return [g[0], g[1]]; })]; }))) {
       fill($("settingsOf"), all);
       fill($("settingsFor"), all[0][3]);
@@ -453,7 +453,7 @@ label.row{cursor:pointer}
       var value = whom[2][index][0], own = whom[2][index][1], row = make("div", "row"), text = make("div", "grow"), edit = make(s[2] === "o" ? "select" : "input"), name = "set " + s[0];
       var set = function (to) { remoteCommand("/api/setting", { s: script[0], g: whom[0], n: s[0], v: to }, edit, name); };
       text.appendChild(make("div", "name", s[1]));
-      if (s[2] === "o") { fill(edit, s[3].map(function (o) { return [o, o]; })); edit.value = value; }
+      if (s[2] === "o") { fill(edit, s[3]); edit.value = value; }
       else if (s[2] === "b") { edit.type = "checkbox"; edit.checked = value; }
       else {
         edit.value = value;
@@ -465,8 +465,10 @@ label.row{cursor:pointer}
       edit.addEventListener("change", function () {
         if (s[2] === "b") return set(edit.checked);
         if (s[2] !== "n") return set(edit.value);
-        var number = edit.value.trim() === "" ? NaN : Number(edit.value.replace(",", "."));
-        if (isNaN(number)) { say("That is not a number.", true); edit.value = value; } else set(number);
+        var typed = edit.value.trim(), commaIsPoint = (1.5).toLocaleString().indexOf(",") > 0;
+        typed = !commaIsPoint && /^-?[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(typed) ? typed.replace(/,/g, "") : typed.replace(",", "."); // 50,000 or 1,5
+        var number = typed === "" ? NaN : Number(typed);
+        if (!isFinite(number)) { say("That is not a number.", true); edit.value = value; } else set(number);
       });
       edit.addEventListener("blur", function () { setTimeout(drawSettings, 0); });
       row.appendChild(text);

@@ -343,6 +343,7 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>A connection ended, whichever way: nothing may keep it, or what was kept for it, in memory.</summary>
         internal static void ConnectionEnded(NexusConnection Connection)
         {
+            TeamLink.ConnectionEnded(Connection);
             UnwatchShared(Connection, null);
             LeaveChannel(Connection, null);
             JobsConnectionEnded(Connection);

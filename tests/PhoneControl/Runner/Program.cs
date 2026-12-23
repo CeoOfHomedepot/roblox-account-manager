@@ -1474,9 +1474,46 @@ internal static class Runner
         Check("and can be reset", Say("/api/setting", Put(1, "null")).Status == 200 && Has(1) is var Back && Back[0].GetDouble() == 5 && !Back[1].GetBoolean());
         Check("what does not fit is refused", Say("/api/setting", Put(1, "\"7\"")).Status == 409 && Say("/api/setting", Put(1, "1e999")).Status is 409 or 400 && Say("/api/setting", Put(2, "\"Moon\"")).Status == 409 && Say("/api/setting", Put(0, "1")).Status == 409 && Say("/api/setting", Put(0, "[true]")).Status == 400);
         Check("a broken or unknown setting is refused", Say("/api/setting", "{}").Status == 400 && Say("/api/setting", Put(1, "7").Replace(One(1), Alpha)).Status == 409 && Say("/api/setting", Put(1, "7").Replace("\"v\":7", "\"on\":true")).Status == 400 && Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\",\"v\":1}}").Status == 400);
+        Check("one of a list is picked by its id", Say("/api/setting", Put(2, Farming[2][2][3][1][0].GetRawText())).Status == 200 && Has(2)[0].GetString() == Farming[2][2][3][1][0].GetString() && File.ReadAllText(SettingsPath).Contains("\"Area\":\"Forest\"") && Say("/api/setting", Put(2, "\"Cave\"")).Status == 409 && Say("/api/setting", Put(2, $"\"{Farming[0].GetString()}\"")).Status == 409);
         MayRun = false;
         Check("without the user's yes, settings are not shown or changed", !Now().TryGetProperty("c", out _) && Say("/api/setting", Put(1, "7")).Status == 403);
         MayRun = true;
+
+        // An account that is put in another group gets that group's values with the next sweep, and nobody is told anything for no reason
+        Type Connection = App.GetType("RBX_Alt_Manager.Nexus.NexusConnection", true);
+        Account Mover = new Account { Username = "Mover", UserID = 7001, Group = "Mains" };
+        object Moving = Activator.CreateInstance(App.GetType("RBX_Alt_Manager.Nexus.ControlledAccount", true), Any, null, new object[] { Mover }, null), Line = Activator.CreateInstance(Connection, Any, null, new object[] { new TcpClient() }, null);
+        object Waiting = Connection.GetField("Outgoing", Any).GetValue(Line);
+        int Messages() { object Reader = Waiting.GetType().GetProperty("Reader").GetValue(Waiting); return (int)Reader.GetType().GetProperty("Count").GetValue(Reader); }
+        bool SetFor(string Scope, int To) => (bool)Settings.GetMethod("Set", Any).Invoke(null, new object[] { "Farm", Scope, "At", Activator.CreateInstance(Settings.GetMethod("Set", Any).GetParameters()[3].ParameterType.Assembly.GetType("Newtonsoft.Json.Linq.JValue"), (long)To) });
+        void Sweep() => Settings.GetMethod("Sweep", Any).Invoke(null, null);
+
+        object Problem = Settings.GetMethod("Open", Any).Invoke(null, new object[] { Line, Moving, "Farm", "[{\"Name\":\"At\",\"Default\":5}]", null });
+        SetFor("g:Farmers", 8);
+        Sweep();
+        Check("another group's value is not told", Problem == null && Messages() == 0);
+        Mover.Group = "Farmers";
+        Sweep();
+        Sweep();
+        Check("an account that changes its group is told once", Messages() == 1);
+        SetFor("a:7001/", 9);
+        App.GetType("RBX_Alt_Manager.Nexus.NexusServer", true).GetMethod("ForgetStates", Any).Invoke(null, new object[] { new[] { Mover } });
+        Thread.Sleep(1500);
+        Check("what was set for an account goes with it, and nothing else", !File.ReadAllText(SettingsPath).Contains("a:7001/") && File.ReadAllText(SettingsPath).Contains("g:Farmers"));
+        Settings.GetMethod("Forget", Any).Invoke(null, new[] { Line });
+
+        // What a script can list to be in the way: 20 of the most text there can be, before the user's own
+        string Lengthy = "[" + string.Join(",", Enumerable.Range(0, 40).Select(Each => $"{{\"Name\":\"n{Each}\",\"Default\":\"{new string('漢', 500)}\"}}")) + "]";
+        File.WriteAllText(SettingsPath, "{" + string.Join(",", Enumerable.Range(0, 19).Select(Each => $"\"A{Each:00}\":{{\"List\":{Lengthy}}}")) + ",\"Farm\":{\"List\":[{\"Name\":\"Says\",\"Default\":5}]}}");
+        Settings.GetField("Scripts", Any).SetValue(null, null);
+        Thread.Sleep(1100);
+
+        Answer Large = Ask("/api/n", Key: Key);
+
+        Check("a phone is not sent more settings than it can take, and still gets the others", Large.Status == 200 && Large.Text.Length < 1024 * 1024 && Large.Json.GetProperty("c").EnumerateArray().Any(Each => Each[1].GetString() == "Farm"));
+
+        File.WriteAllText(SettingsPath, "{\"Farm\":{\"List\":[{\"Name\":\"Main\",\"Default\":\"alpha\",\"Text\":\"alpha or bravo\",\"Options\":[\"alpha\",\"Bravo\"]}]}}");
+        Settings.GetField("Scripts", Any).SetValue(null, null);
 
         FieldInfo Halted = typeof(AccountManager).GetField("halted", Any);
 
@@ -2354,7 +2391,7 @@ internal static class Runner
     private static void Firewall()
     {
         MethodInfo Arguments = T("PhoneFirewall").GetMethod("AddArguments", Any);
-        string For(int OnPort, bool Anywhere, string Program) => (string)Arguments.Invoke(null, new object[] { OnPort, Anywhere, Program });
+        string For(int OnPort, bool Anywhere, string Program) => (string)Arguments.Invoke(null, new object[] { OnPort, Anywhere, Program, false });
 
         string Home = For(47823, false, @"C:\Program Files\Account Manager\Roblox Account Manager.exe"), Far = For(47900, true, @"C:\Apps\Manager.exe");
 

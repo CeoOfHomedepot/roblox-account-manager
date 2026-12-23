@@ -451,6 +451,9 @@ do -- Nexus
 
         local Id, Thread = Session .. '-' .. LastRequest, coroutine.running()
 
+        -- What the team is asked is marked: on a PC that is part of another PC's team, only these may be answered from there
+        if Command:sub(1, 5) == 'Hive.' then Id = 'T' .. Id end
+
         Payload.Id = Id
 
         Pending[Id] = Thread
@@ -952,17 +955,9 @@ do -- Default Commands
         local Env = getfenv(Function)
 
         Env.Player = LocalPlayer
-        Env.print = function(...)
-            local T = {}
-
-            for Index, Value in pairs{ ... } do
-                table.insert(T, tostring(Value))
-            end
-
-            Nexus:Log(table.concat(T, ' '))
-        end
-
-        Env.warn = function(...) Nexus:Warn(...) end
+        -- pcall: without a connection the line is lost, but the script goes on
+        Env.print = function(...) pcall(Nexus.Log, Nexus, ...) end
+        Env.warn = function(...) pcall(Nexus.Warn, Nexus, ...) end
 
         if newcclosure then Env.print, Env.warn = newcclosure(Env.print), newcclosure(Env.warn) end
 
@@ -1584,7 +1579,13 @@ do -- Jobs: work that accounts share out between them
 
         local After = Options.After
 
-        if type(After) == 'table' then After = table.concat(After, ',') end
+        if type(After) == 'table' then
+            local Fine, Ids = pcall(table.concat, After, ',') -- not when one of them is nil, because it could not be added
+
+            if not Fine then return nil, 'After must be what Nexus.Jobs:Add returned, or a list of those.' end
+
+            After = Ids
+        end
 
         local Answer = Nexus:Request('Hive.Jobs.Add', {
             Queue = Queue, Data = Json, Tries = Options.Tries, Once = Options.Once,
@@ -2075,12 +2076,17 @@ do -- Settings: what the user sets about a script in the Control tab
 
         Settings.Round = Round
 
+        local Changed = {}
+
         for Name, Value in pairs(Values) do
             if Settings.Values[Name] ~= Value then
                 Settings.Values[Name] = Value
-
-                for _, Callback in pairs(table.clone(Settings.Callbacks)) do task.spawn(Callback, Name, Value) end
+                Changed[Name] = Value
             end
+        end
+
+        for Name, Value in pairs(Changed) do -- once all are taken over: the function may look at another one too
+            for _, Callback in pairs(table.clone(Settings.Callbacks)) do task.spawn(Callback, Name, Value) end
         end
     end
 
@@ -2088,6 +2094,7 @@ do -- Settings: what the user sets about a script in the Control tab
         local Answer = Nexus:Request('Settings.Open', { Script = Settings.Name, List = Settings.List })
 
         if Answer.Ok then Take(Settings, Answer.Values, Answer.Round) end
+        if Answer.TimedOut then task.spawn(Open, Settings) end -- Roblox may only have been busy: without its values it would stay at the defaults
 
         return Answer
     end
@@ -2132,7 +2139,8 @@ do -- Settings: what the user sets about a script in the Control tab
         Settings.List = Json
 
         for _, Each in ipairs(List) do
-            if Settings.Values[Each.Name] == nil then Settings.Values[Each.Name] = Each.Default end
+            -- Anything else is refused by Account Control, which says why
+            if typeof(Each) == 'table' and typeof(Each.Name) == 'string' and Settings.Values[Each.Name] == nil then Settings.Values[Each.Name] = Each.Default end
         end
 
         if not Nexus.IsConnected then return Settings end -- asked for as soon as it is connected

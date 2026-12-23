@@ -100,7 +100,7 @@ namespace RBX_Alt_Manager.Nexus
 
         internal static void AskAccount(ControlledAccount Asker, NexusConnection From, string To, string Topic, string Data, double Seconds, Action<bool, string, Dictionary<string, object>> Reply)
         {
-            ControlledAccount Target = Everyone().FirstOrDefault(Each => Each != Asker && Each.InHive && string.Equals(Each.Username, To, StringComparison.OrdinalIgnoreCase));
+            ControlledAccount Target = TeamAccounts().FirstOrDefault(Each => Each != Asker && Each.InHive && string.Equals(Each.Username, To, StringComparison.OrdinalIgnoreCase));
             NexusConnection Asked = Target?.IsOnline == true ? Target.Context : null;
 
             if (Asked == null || Asked.IsClosed)

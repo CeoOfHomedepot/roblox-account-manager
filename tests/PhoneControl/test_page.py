@@ -12,8 +12,8 @@ SETUP = """<script>
 var RUNS = [], SCRIPTS = [], SETS = [], LOOKS = 0, HANG = false, RESULT = [], RELEASE = [];
 var ID = function (n) { return "AAAAAAAAAA" + "AEIMQUYcgk"[n]; };
 var N = { m: "0000000000000001", on: true, x: true, o: ["one"], s: [["s1", "Farm all", false], ["s2", "Trade", true]],
-  c: [["c1", "Farm", [["n1", "Sell automatically", "b"], ["n2", "Sell at", "n", [0, 10, 1]], ["n3", "Area", "o", ["Cave", "Forest"]], ["n4", "What it says when somebody comes near", "t"]],
-    [["g1", "Every account", [[true, false], [5, true], ["Cave", false], ["hi", false]]], ["g2", "Group Farmers", [[false, true], [5, false], ["Cave", false], ["hi", false]]]]]],
+  c: [["c1", "Farm", [["n1", "Sell automatically", "b"], ["n2", "Sell at", "n", [0, 10, 1]], ["n3", "Area", "o", [["o1", "Cave"], ["o2", "Forest"]]], ["n4", "What it says when somebody comes near", "t"]],
+    [["g1", "Every account", [[true, false], [5, true], ["o1", false], ["hi", false]]], ["g2", "Group Farmers", [[false, true], [5, false], ["o1", false], ["hi", false]]]]]],
   i: [[ID(1), "Alpha", true, "Ready  \\u00b7  Gold 12,450  \\u00b7  Level 31  \\u00b7  Zone Volcano island  \\u00b7  Quest 14 of 20"], [ID(2), "Bravo", true, ""], [ID(3), "Charlie", false, ""]] };
 var S = { a: "1", c: "1", l: "1", f: { i: [], n: [] }, k: { p: [], g: [] }, v: { o: [], h: false, p: null } }, first = true;
 var never = function (signal) { return new Promise(function (_, no) { if (signal) signal.addEventListener("abort", function () { no(new Error("aborted")); }); }); };
@@ -73,7 +73,7 @@ var type = function (text) { $id("code").value = text; $id("code").dispatchEvent
   check("afterwards it can be started again", !$id("scripts").querySelector("button").disabled);
 
   var edit = function (n) { return $id("settings").children[n].querySelector("input,select"); };
-  check("script settings are shown with their values", $id("settings").children.length === 4 && edit(0).checked && edit(1).value === "5" && edit(2).value === "Cave" && $id("settings").querySelectorAll("button").length === 1);
+  check("script settings are shown with their values", $id("settings").children.length === 4 && edit(0).checked && edit(1).value === "5" && edit(2).value === "o1" && edit(2).selectedOptions[0].textContent === "Cave" && $id("settings").querySelectorAll("button").length === 1);
   check("they fit the phone too", Array.prototype.every.call(document.querySelectorAll("#settingsBox *"), function (e) { return e.getBoundingClientRect().right <= 360; }));
   edit(1).focus(); edit(1).value = "8";
   N.c[0][3][0][2][0][0] = false;
@@ -87,6 +87,16 @@ var type = function (text) { $id("code").value = text; $id("code").dispatchEvent
   check("afterwards the page shows what the PC has", edit(1).value === "5" && !edit(1).disabled && !edit(0).checked);
   edit(1).value = "abc"; edit(1).dispatchEvent(new Event("change"));
   check("what is no number is not sent", SETS.length === 1 && edit(1).value === "5");
+  edit(1).value = "1e999"; edit(1).dispatchEvent(new Event("change"));
+  check("nor one too large to be one, which would reset it", SETS.length === 1 && edit(1).value === "5");
+  var sent = [];
+  for (var typed of ["50,000", "1,5", "-1,234,567.5", "0,125"]) {
+    edit(1).focus(); edit(1).value = typed; edit(1).dispatchEvent(new Event("change"));
+    sent.push(SETS[SETS.length - 1].v);
+    RELEASE.forEach(function (go) { go(); }); RELEASE = [];
+    await wait(700);
+  }
+  check("commas are taken as they are meant", sent.join() === "50000,1.5,-1234567.5,0.125");
   $id("settingsFor").value = "g2"; $id("settingsFor").dispatchEvent(new Event("change"));
   await wait(5000);
   check("a group can be chosen, and stays chosen", $id("settingsFor").value === "g2" && $id("settings").querySelectorAll("button").length === 1 && $id("settings").children[0].querySelector("button"));

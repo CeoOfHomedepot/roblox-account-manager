@@ -32,7 +32,7 @@ namespace RBX_Alt_Manager.Nexus
 
         public long PlaceId;
         public string JobId;
-        [JsonIgnore] public string InGameJobId { get => _InGameJobId; set { _InGameJobId = value; Changed(nameof(InGameJobId)); } }
+        [JsonIgnore] public string InGameJobId { get => _InGameJobId; set { _InGameJobId = NexusServer.Drawable(value); Changed(nameof(InGameJobId)); } }
         /// <summary>
         /// Seconds this account's script asked for with SetRelaunch: how long it may go without a ping before Auto Relaunch
         /// launches it again. Null means the global "Relaunch delay" setting. Only lasts for the script session that set it:
@@ -69,6 +69,9 @@ namespace RBX_Alt_Manager.Nexus
 
         [JsonIgnore] public NexusConnection Context;
 
+        /// <summary>The other PC of the team this account is on, or null: it is on this one.</summary>
+        [JsonIgnore] internal TeamPc Elsewhere;
+
         public ControlledAccount(Account account)
         {
             LinkedAccount = account;
@@ -90,7 +93,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             lock (ConnectLock)
             {
-                if (ConnectHeard || Status != AccountStatus.Online || !ReferenceEquals(Context, From)) return;
+                if (Elsewhere != null || ConnectHeard || Status != AccountStatus.Online || !ReferenceEquals(Context, From)) return;
 
                 ConnectHeard = true;
                 AppScripts.Happened("OnConnect", this);
@@ -235,7 +238,11 @@ namespace RBX_Alt_Manager.Nexus
                 {
                     LastPing = DateTime.Now;
                     ClientCanReceive = true;
+
+                    if (TeamLink.IsMember) TeamLink.Ping(this, From);
                 }
+                else if (Elsewhere != null) HandleHive(command, Value, From); // the team is all that an account of another PC has here
+                else if (TeamLink.IsMember && From != null && command.Name.StartsWith("Hive.", StringComparison.Ordinal)) TeamLink.Forward(this, command, Message, From);
                 else if (HandleHive(command, Value, From) || HandleOwn(command.Name, Value, From)) { }
                 else if (command.Name == "Screenshot") TakeScreenshot(Value, From ?? Context, Answering(Value, From));
                 else if (command.Name == "AntiAfk")
@@ -244,7 +251,7 @@ namespace RBX_Alt_Manager.Nexus
                     Logger.Info($"{Username}'s script turned its anti-AFK {(ScriptAntiAfk ? "on" : "off")}");
                 }
                 else if (command.Name == "Log")
-                    NexusServer.LogMessage(Value("Kind") == "Warning" ? OutputKind.Warning : OutputKind.Information, Value("Content"));
+                    NexusServer.LogMessage(Value("Kind") == "Warning" ? OutputKind.Warning : OutputKind.Information, Value("Content"), this);
                 else if (command.Name == "GetText")
                 {
                     NexusConnection Asker = From ?? Context;

@@ -1,6 +1,7 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager.Classes;
+using RBX_Alt_Manager.UI;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -75,6 +76,17 @@ namespace RBX_Alt_Manager.Nexus
         public static string OfGroup(string Group) => "g:" + Group;
         public static string OfAccount(ControlledAccount Account) => "a:" + NexusServer.StateKey(Account.LinkedAccount, Account.Username);
 
+        /// <summary>Everyone and each group there is an account of, with what to call it. Groups that would be called the same go by their full name.</summary>
+        public static List<(string Key, string Title)> SharedScopes()
+        {
+            List<string> Groups = NexusServer.Everyone().Select(Each => Each.LinkedAccount?.Group).Where(Each => !string.IsNullOrEmpty(Each)).Distinct().OrderBy(Each => Each).ToList();
+            ILookup<string, string> ByTitle = Groups.ToLookup(GroupTitleConverter.Title);
+
+            string Title(string Group) => GroupTitleConverter.Title(Group) is string Short && ByTitle[Short].Count() == 1 ? Short : Group;
+
+            return Groups.Select(Each => (OfGroup(Each), "Group " + Title(Each))).Prepend((Everyone, "Every account")).ToList();
+        }
+
         private sealed class Script
         {
             public JArray List;
@@ -86,7 +98,8 @@ namespace RBX_Alt_Manager.Nexus
         private sealed class Reader
         {
             public ControlledAccount Account;
-            public readonly Dictionary<string, string> Told = new Dictionary<string, string>(); // by script: the values it has, as text
+            public string Was; // which account and group its values were looked up for
+            public readonly Dictionary<string, (List<ScriptSetting> Settings, string Values)> Told = new Dictionary<string, (List<ScriptSetting>, string)>(); // by script: what it listed itself, and the values it has, as text
         }
 
         private static readonly string FilePath = Path.Combine(Program.DataFolder, "ScriptSettings.json");
@@ -95,8 +108,9 @@ namespace RBX_Alt_Manager.Nexus
         private static readonly object SaveSync = new object(); // the file; taken before Sync
         private static readonly Dictionary<NexusConnection, Reader> Readers = new Dictionary<NexusConnection, Reader>();
         private static SortedDictionary<string, Script> Scripts;
-        private static readonly JsonSerializerSettings Plain = new JsonSerializerSettings { DateParseHandling = DateParseHandling.None }; // text that looks like a date stays text
-        private static bool SavePlanned;
+        private static readonly JsonSerializerSettings Plain = new JsonSerializerSettings { DateParseHandling = DateParseHandling.None, MetadataPropertyHandling = MetadataPropertyHandling.Ignore }; // text that looks like a date stays text, and $ref is a name like any other
+        private static bool SavePlanned, NotRead; // NotRead: the file is still the one that could not be read
+        private static int SavedLength;
         private static long Version, Rounds;
 
         /// <summary>Counts up when a script's list or a value changed, so what is shown knows when to look again.</summary>
@@ -110,14 +124,14 @@ namespace RBX_Alt_Manager.Nexus
 
             Scripts = new SortedDictionary<string, Script>(StringComparer.Ordinal);
 
-            if (!File.Exists(FilePath)) return Scripts;
-
             try
             {
-                foreach ((string Name, JToken Given) in JsonConvert.DeserializeObject<Dictionary<string, JToken>>(File.ReadAllText(FilePath), Plain) ?? new Dictionary<string, JToken>())
+                if (WholeFile.Read(FilePath) is not string Text) return Scripts;
+
+                foreach ((string Name, JToken Given) in JsonConvert.DeserializeObject<Dictionary<string, JToken>>(Text, Plain) ?? new Dictionary<string, JToken>())
                     try
                     {
-                        Script Each = Given.ToObject<Script>();
+                        Script Each = Given.ToObject<Script>(JsonSerializer.Create(Plain));
 
                         if (Each?.List == null || NexusServer.NameProblem(Name, "") != null || Read(Each.List, out List<ScriptSetting> Settings) != null) continue;
 
@@ -128,7 +142,13 @@ namespace RBX_Alt_Manager.Nexus
                     }
                     catch (Exception x) when (x is JsonException || x is ArgumentException) { Program.Logger.Error($"The settings of the script {Name} could not be read: {x.Message}"); } // the others still can
             }
-            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException || x is JsonException)
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+            {
+                Program.Logger.Error($"The script settings could not be read, so their file is put aside and not written over: {x.Message}");
+
+                NotRead = true;
+            }
+            catch (JsonException x)
             {
                 Program.Logger.Error($"The script settings could not be read: {x.Message}");
 
@@ -149,10 +169,13 @@ namespace RBX_Alt_Manager.Nexus
                 {
                     SavePlanned = false;
                     Json = JsonConvert.SerializeObject(All());
+                    SavedLength = Json.Length;
                 }
 
                 try
                 {
+                    if (NotRead) { WholeFile.SetAside(FilePath); NotRead = false; }
+
                     WholeFile.Write(FilePath, Target => Target.Write(Json));
                     SaveProblems.Saved("the script settings");
                 }
@@ -162,6 +185,15 @@ namespace RBX_Alt_Manager.Nexus
                     SaveProblems.Failed("the script settings", x.Message, Save);
                 }
             }
+        }
+
+        // Under Sync. The more there is, the later: two versions of a script that list in turn, without end, do not keep the disk busy
+        private static void SaveSoon()
+        {
+            if (SavePlanned) return;
+
+            SavePlanned = true;
+            Task.Delay(Math.Max(1000, SavedLength / 256)).ContinueWith(_ => Save(), TaskScheduler.Default);
         }
 
         #endregion
@@ -194,6 +226,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 if (Given["Options"] is JArray Options)
                 {
+                    if (Default.Type != JTokenType.String) return $"{Name} has Options, so its Default must be text: one of them.";
                     if (Options.Count == 0 || Options.Count > MaxOptions || Options.Any(One => One.Type != JTokenType.String || ((string)One).Length > MaxOption)) return $"{Name}'s Options must be a list of 1 to {MaxOptions} texts.";
 
                     Made.Options = Options.Select(One => (string)One).Distinct().ToList();
@@ -223,49 +256,53 @@ namespace RBX_Alt_Manager.Nexus
             if (Wrong != null) return Wrong;
             if (From == null || From.IsClosed) return "Not connected.";
 
-            bool Changed = false, Plan = false;
-
             lock (Sync)
             {
+                if (!Readers.TryGetValue(From, out Reader Mine)) Readers[From] = Mine = new Reader { Account = Account, Was = Whose(Account) };
+                if (!Mine.Told.ContainsKey(Script) && Mine.Told.Count >= MaxOpenEach) return $"An account can use the settings of at most {MaxOpenEach} scripts.";
+
                 if (!All().TryGetValue(Script, out Script Found))
                 {
-                    if (Scripts.Count >= MaxScripts) return $"There are settings of {MaxScripts} scripts already. Remove some in Account Control first.";
+                    if (Scripts.Count >= MaxScripts)
+                    {
+                        // One that nobody uses now and the user never set anything for makes room: it lists them again when it runs
+                        string Unused = Scripts.FirstOrDefault(Each => Each.Value.Values.Count == 0 && !Readers.Values.Any(One => One.Told.ContainsKey(Each.Key))).Key;
+
+                        if (Unused == null) return $"There are settings of {MaxScripts} scripts already. Remove some in Account Control first.";
+
+                        Scripts.Remove(Unused);
+                    }
 
                     Scripts[Script] = Found = new Script();
                 }
-
-                if (!Readers.TryGetValue(From, out Reader Mine)) Readers[From] = Mine = new Reader { Account = Account };
-                if (!Mine.Told.ContainsKey(Script) && Mine.Told.Count >= MaxOpenEach) return $"An account can use the settings of at most {MaxOpenEach} scripts.";
 
                 if (Found.List == null || !JToken.DeepEquals(Found.List, List))
                 {
                     Found.List = List;
                     Found.Settings = Settings;
                     Version++;
-                    Changed = true;
-                    Plan = !SavePlanned;
-                    SavePlanned = true;
+                    SaveSoon(); // a crash before that costs nothing: the script lists them again
                 }
 
-                JObject Values = ValuesFor(Found, Account);
+                JObject Values = ValuesFor(Found, Found.Settings, Account);
 
-                Mine.Told[Script] = Values.ToString(Formatting.None);
+                Mine.Told[Script] = (Found.Settings, Values.ToString(Formatting.None));
                 Now = new Dictionary<string, object> { ["Values"] = Values, ["Round"] = ++Rounds };
             }
 
             if (From.IsClosed) Forget(From); // it ended in this very moment, and may have been cleaned up before it was there
 
-            if (Plan) Task.Delay(1000).ContinueWith(_ => Save(), TaskScheduler.Default); // a crash before that costs nothing: the script lists them again
-            if (Changed) Tell(); // another account may run an older version of it
-
             return null;
         }
 
-        private static JObject ValuesFor(Script Of, ControlledAccount Account)
+        private static string Whose(ControlledAccount Account) => OfAccount(Account) + Account.LinkedAccount?.Group;
+
+        // Settings: as the script that asks listed them. Another account may run another version of it, which must not change this one's values.
+        private static JObject ValuesFor(Script Of, List<ScriptSetting> Settings, ControlledAccount Account)
         {
             JObject Values = new JObject();
 
-            foreach (ScriptSetting Each in Of.Settings) Values[Each.Name] = Effective(Of, Each, OfAccount(Account), Account.LinkedAccount?.Group, out _);
+            foreach (ScriptSetting Each in Settings) Values[Each.Name] = Effective(Of, Each, OfAccount(Account), Account.LinkedAccount?.Group, out _);
 
             return Values;
         }
@@ -284,7 +321,7 @@ namespace RBX_Alt_Manager.Nexus
             return Setting.Default;
         }
 
-        // Tells each script that uses settings what changed for it: a value, the list, or the group its account is in
+        // Tells each script that uses settings what changed for it: a value, or the group its account is in
         private static void Tell()
         {
             List<(NexusConnection To, string Message)> Send = new List<(NexusConnection, string)>();
@@ -296,23 +333,33 @@ namespace RBX_Alt_Manager.Nexus
                 long Round = ++Rounds;
 
                 foreach ((NexusConnection To, Reader Each) in Readers)
-                    foreach ((string Name, string Before) in Each.Told.ToList())
+                {
+                    Each.Was = Whose(Each.Account);
+
+                    foreach ((string Name, (List<ScriptSetting> Settings, string Before)) in Each.Told.ToList())
                     {
-                        JObject Values = All().TryGetValue(Name, out Script Of) ? ValuesFor(Of, Each.Account) : null;
+                        JObject Values = All().TryGetValue(Name, out Script Of) ? ValuesFor(Of, Settings, Each.Account) : null;
                         string Now = Values?.ToString(Formatting.None);
 
                         if (Now == null || Now == Before) continue; // removed by the user: it keeps what it has until it lists them again
 
-                        Each.Told[Name] = Now;
+                        Each.Told[Name] = (Settings, Now);
                         Send.Add((To, "hive:settings " + JsonConvert.SerializeObject(new Dictionary<string, object> { ["Script"] = Name, ["Values"] = Values, ["Round"] = Round })));
                     }
+                }
             }
 
             foreach ((NexusConnection To, string Message) in Send) To.Send(Message);
         }
 
         /// <summary>Every 2 seconds: an account may have been put in another group.</summary>
-        internal static void Sweep() => Tell();
+        internal static void Sweep()
+        {
+            lock (Sync)
+                if (Readers.Values.All(Each => Each.Was == Whose(Each.Account))) return; // everything else tells at once
+
+            Tell();
+        }
 
         internal static void Forget(NexusConnection Ended)
         {
@@ -380,6 +427,23 @@ namespace RBX_Alt_Manager.Nexus
             }
 
             Save();
+        }
+
+        /// <summary>Forgets what was set for these accounts alone: they were removed from the app for good. Keys as <see cref="NexusServer.StateKey"/> makes them.</summary>
+        internal static void ForgetAccounts(IEnumerable<string> Keys)
+        {
+            lock (Sync)
+            {
+                bool Any = false;
+
+                foreach (string Key in Keys)
+                    foreach (Script Each in All().Values) Any |= Each.Values.Remove("a:" + Key);
+
+                if (!Any) return;
+
+                Version++;
+                SaveSoon();
+            }
         }
 
         #endregion

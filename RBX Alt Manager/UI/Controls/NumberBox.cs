@@ -72,7 +72,14 @@ namespace RBX_Alt_Manager.UI
 
         private void Commit()
         {
-            if (decimal.TryParse(Text, NumberStyles.Number, CultureInfo.CurrentCulture, out decimal Typed) || decimal.TryParse(Text, NumberStyles.Number, CultureInfo.InvariantCulture, out Typed))
+            NumberFormatInfo Format = CultureInfo.CurrentCulture.NumberFormat;
+            string Written = Text;
+
+            // 1,5 where a comma groups thousands: it is not where one would be, so it is meant as the decimal sign, and not 15
+            if (Decimals > 0 && Format.NumberGroupSeparator is "," or "." && !Written.Contains(Format.NumberDecimalSeparator) && Written.Split(Format.NumberGroupSeparator) is { Length: 2 } Parts && (Parts[1].Length != 3 || Parts[0].TrimStart('-') is "" or "0"))
+                Written = string.Join(Format.NumberDecimalSeparator, Parts);
+
+            if (decimal.TryParse(Written, NumberStyles.Number, Format, out decimal Typed) || decimal.TryParse(Written, NumberStyles.Number, CultureInfo.InvariantCulture, out Typed))
                 Value = Typed;
 
             ShowValue(); // also restores the old value when what was typed is not a number

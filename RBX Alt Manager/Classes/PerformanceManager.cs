@@ -384,6 +384,10 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Where the account was last launched to since the app was opened, or null.</summary>
         internal static JoinInfo LastJoin(long UserID) => LastJoins.TryGetValue(UserID, out JoinInfo Join) ? Join : null;
 
+#if DEBUG
+        internal static void TestLaunched(long UserID, JoinInfo Join) => LastJoins[UserID] = Join; // the tests' stand-in for a launch
+#endif
+
         /// <summary>The account Performance Mode matched this Roblox process to, or null.</summary>
         public static Account AccountOf(int Pid)
         {

@@ -270,7 +270,7 @@ namespace RBX_Alt_Manager.Nexus
             for (int Lines = 0; End < Text.Length && End < MaxContent; End++)
                 if (Text[End] is '\n' or '\r' or '\v' or '\f' or '\u0085' or '\u2028' or '\u2029' && ++Lines == MaxLines) break;
 
-            return Text.Substring(0, End);
+            return NexusServer.Drawable(Text.Substring(0, End));
         }
 
         private string _Caption;

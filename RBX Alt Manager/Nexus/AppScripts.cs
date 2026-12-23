@@ -243,6 +243,8 @@ namespace RBX_Alt_Manager.Nexus
         // does, which cannot be done from outside. The file is gone when it is done.
         private static async Task FollowTestSwitches(string FileName)
         {
+            static string Do(Action What) { What(); return "done"; }
+
             while (true)
             {
                 await Task.Delay(50);
@@ -254,6 +256,29 @@ namespace RBX_Alt_Manager.Nexus
                     string[] Words = File.ReadAllText(FileName).Split(' ');
 
                     if (Words.Length != 3) continue; // still being written
+
+                    if (Words[0] == "team")
+                    {
+                        // "team main -", "team code -", "team allow yes", "team join CODE", "team leave -", "team remove -", "team stop/start -" (Account Control), "team forget NAME", "team port -": what it says goes to a file beside it
+                        string Said = Words[1] switch
+                        {
+                            "main" => Do(() => TeamLink.BecomeMain(Words[2] == "anywhere")),
+                            "stop" => Do(() => System.Windows.Application.Current.Dispatcher.Invoke(NexusServer.Stop)),
+                            "start" => Do(() => System.Windows.Application.Current.Dispatcher.Invoke(() => NexusServer.Start())),
+                            "forget" => Do(() => NexusServer.RemoveAccounts(new[] { NexusServer.Find(Words[2]) })),
+                            "port" => TeamLink.Port.ToString(),
+                            "code" => TeamLink.BeginJoining(out string Why) ?? Why,
+                            "allow" => TeamLink.Waiting(out string Who, out string At, out string Number) ? $"{TeamLink.Answer(Number, Words[2] == "yes")} {Who} {At} {Number}" : "nobody",
+                            "join" => await TeamLink.Join(Words[2], Shown => File.WriteAllText(FileName + ".number", Shown)) ?? "joined",
+                            "leave" => Do(TeamLink.Leave),
+                            "remove" => Do(() => TeamLink.Remove(TeamLink.Pcs()[0].Id)),
+                            _ => $"{TeamLink.Role} {TeamLink.IsConnected} {TeamLink.Pcs().Count(Each => Each.Connected)} {TeamLink.Problem}",
+                        };
+
+                        File.WriteAllText(FileName + ".said", Said);
+                        File.Delete(FileName);
+                        continue;
+                    }
 
                     System.Windows.Application.Current.Dispatcher.Invoke(() => typeof(ControlledAccount).GetProperty(Words[1]).SetValue(NexusServer.Find(Words[0]), bool.Parse(Words[2])));
                     NexusServer.SaveAccounts();

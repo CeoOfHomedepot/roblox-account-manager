@@ -289,8 +289,11 @@ namespace RBX_Alt_Manager.UI
         // The columns share the width there is
         private void TeamView_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            if (!e.WidthChanged) return;
+            if (e.WidthChanged) FitTeamColumns();
+        }
 
+        private void FitTeamColumns()
+        {
             GridViewColumnCollection Shown = ((GridView)TeamView.View).Columns;
             double Now = Shown.Sum(Each => Each.Width), Free = TeamView.ActualWidth - 16;
 
@@ -412,7 +415,7 @@ namespace RBX_Alt_Manager.UI
             ClearAutoExecButton.IsEnabled = Any;
 
             LoadedPlaceId = Any && First.PlaceId != 0 ? First.PlaceId.ToString(CultureInfo.InvariantCulture) : string.Empty;
-            LoadedJobId = (Any ? First.JobId : null) ?? string.Empty;
+            LoadedJobId = NexusServer.Drawable(Any ? First.JobId : null) ?? string.Empty; // a script can set it
             LoadedAutoExecute = (Any ? First.AutoExecute : null) ?? string.Empty;
 
             FillingBoxes = true;
@@ -570,8 +573,6 @@ namespace RBX_Alt_Manager.UI
         }
 
         private void Execute_Click(object sender, RoutedEventArgs e) => Send($"execute {ScriptBox.Text}");
-
-        private void ClearScript_Click(object sender, RoutedEventArgs e) => ScriptBox.Clear();
 
         #endregion
 
@@ -935,10 +936,11 @@ namespace RBX_Alt_Manager.UI
         {
             public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
 
-            private string _Role, _State, _Holder, _Held, _Left;
+            private string _Role, _State, _Holder, _Held, _Left, _Pc;
             private bool _IsOnline, _Locked;
 
             public string Name { get; set; }
+            public string Pc { get => _Pc; set => Set(ref _Pc, value, nameof(Pc)); }
             public string Role { get => _Role; set => Set(ref _Role, value, nameof(Role)); }
             public string State { get => _State; set => Set(ref _State, value, nameof(State)); }
             public string Holder { get => _Holder; set => Set(ref _Holder, value, nameof(Holder)); }
@@ -1009,6 +1011,7 @@ namespace RBX_Alt_Manager.UI
 
                 TeamRow Row = TeamRows[Math.Min(i, TeamRows.Count - 1)];
 
+                Row.Pc = Info.Pc.Length > 0 ? Info.Pc : "This PC";
                 Row.Role = Info.Role;
                 Row.State = Info.State;
                 Row.Holder = Info.Holder;
@@ -1040,18 +1043,49 @@ namespace RBX_Alt_Manager.UI
                 Row.Waited = Info.Waited;
             }
 
+            TeamRole Part = TeamLink.Role;
+            string Pcs = Part == TeamRole.None ? "" : Part == TeamRole.Member
+                ? (TeamLink.IsConnected ? $"This PC is part of the team of {TeamLink.MainName}. Who holds what, and who is waiting, is shown there." : TeamLink.Problem ?? $"This PC is part of the team of {TeamLink.MainName}, which is not connected.")
+                : TeamLink.Problem is string Why ? $"This is the main PC of a team, but the others cannot connect. {Why}"
+                : TeamLink.Pcs() is { Count: > 0 } Others ? $"This is the main PC of a team. {Others.Count(Each => Each.Connected)} of {Others.Count} other PC{(Others.Count == 1 ? " is" : "s are")} connected." : "This is the main PC of a team that no other PC has joined yet.";
+
+            PcsText.Text = Pcs;
+            PcsText.Visibility = Pcs.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            ShowTeamColumn(PcColumn, 1, Team.Exists(Each => Each.Pc.Length > 0));
+            ShowTeamColumn(LeftColumn, int.MaxValue, TeamRows.Any(Each => !string.IsNullOrEmpty(Each.Left)));
+
             TeamHint.Visibility = TeamRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             LineHint.Visibility = LineRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             TeamView.Visibility = TeamRows.Count == 0 ? Visibility.Hidden : Visibility.Visible; // the hint would be drawn over the header
             LineView.Visibility = LineRows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
             (int Values, long Bytes) = NexusServer.Shared.Size;
-            (int Waiting, int Taken) Jobs = NexusServer.JobTotals();
+            (int Waiting, int Taken, int Later) Jobs = NexusServer.JobTotals();
+            bool AnyJobs = Jobs.Waiting + Jobs.Taken + Jobs.Later > 0;
 
             SharedText.Text = Values == 0 ? "Shared memory: empty" : $"Shared memory: {Values:N0} value{(Values == 1 ? "" : "s")}, {Math.Max(1, Bytes / 1024):N0} KB";
-            JobsText.Text = Jobs.Waiting + Jobs.Taken == 0 ? "Jobs: none" : $"Jobs: {Jobs.Waiting:N0} waiting, {Jobs.Taken:N0} being done";
+            JobsText.Text = !AnyJobs ? "Jobs: none" : $"Jobs: {Jobs.Waiting:N0} waiting, {Jobs.Taken:N0} being done{(Jobs.Later > 0 ? $", {Jobs.Later:N0} later" : "")}";
             ClearSharedButton.IsEnabled = Values > 0;
-            ClearJobsButton.IsEnabled = Jobs.Waiting + Jobs.Taken > 0;
+            ClearJobsButton.IsEnabled = AnyJobs;
+        }
+
+        // Columns that would be empty take no room
+        private void ShowTeamColumn(GridViewColumn Which, int At, bool Wanted)
+        {
+            GridViewColumnCollection Shown = ((GridView)TeamView.View).Columns;
+
+            if (Shown.Contains(Which) == Wanted) return;
+
+            if (Wanted) Shown.Insert(Math.Min(At, Shown.Count), Which);
+            else Shown.Remove(Which);
+
+            FitTeamColumns();
+        }
+
+        private void Pcs_Click(object sender, RoutedEventArgs e)
+        {
+            new TeamDialog { Owner = Window.GetWindow(this) }.ShowDialog();
+            RefreshTeam();
         }
 
         private void ClearShared_Click(object sender, RoutedEventArgs e)
@@ -1079,7 +1113,7 @@ namespace RBX_Alt_Manager.UI
 
         private void TeamRelease_Click(object sender, RoutedEventArgs e)
         {
-            List<ControlledAccount> Picked = TeamView.SelectedItems.Cast<TeamRow>().Select(Each => NexusServer.Find(Each.Name)).Where(Each => Each != null).ToList();
+            List<ControlledAccount> Picked = TeamView.SelectedItems.Cast<TeamRow>().Select(Each => NexusServer.FindInTeam(Each.Name)).Where(Each => Each != null).ToList();
 
             Task.Run(() => NexusServer.ForceRelease(Picked));
         }

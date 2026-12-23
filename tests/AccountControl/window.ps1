@@ -1,7 +1,8 @@
 <#
 Works the window of the test copy from outside, without needing it in front (UI Automation), for lib.window.
 The copy is the one listening on -Port. -Do: open (a page by its name in the sidebar, usually NavControl), toggle and press
-(what is called -With), names (kind and text of everything on the page), keys (what a letter on the keyboard would press),
+(what is called -With), id (tells whether what is called -With is still the same control), names (kind and text of everything on the page), keys (what a letter on the keyboard would press),
+top (scrolls the list with that id up, then names),
 stall (for -With seconds: the longest time in ms the window did not answer).
 #>
 param([int]$Port, [string]$Do, [string]$With = "")
@@ -9,7 +10,8 @@ param([int]$Port, [string]$Do, [string]$With = "")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $AE = [System.Windows.Automation.AutomationElement]
-$Id = (Get-NetTCPConnection -LocalPort $Port -State Listen)[0].OwningProcess
+$Listening = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+$Id = if ($Listening) { $Listening[0].OwningProcess } else { [int]$env:RAM_TEST_PID } # Account Control can be stopped
 # By its handle: looking through all windows of the desktop waits for every one that is busy, also those of other programs
 $Main = foreach ($Try in 1..20) {
     $Handle = (Get-Process -Id $Id).MainWindowHandle
@@ -44,7 +46,13 @@ switch ($Do) {
     }
     "toggle" { (By NameProperty $With)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
     "press" { (By NameProperty $With)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+    "id" { (By NameProperty $With)[0].GetRuntimeId() -join "." }
     "names" { Names }
+    "top" { # scrolls the list with this id to its first line, and says what the page shows then
+        (By AutomationIdProperty $With)[0].GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern).SetScrollPercent(-1, 0)
+        Start-Sleep -Milliseconds 500
+        Names
+    }
     "rules" { # opens the rules from the Stats tab and says what that window shows
         (By NameProperty "Rules$([char]0x2026)")[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         Start-Sleep -Seconds 1

@@ -79,7 +79,7 @@ namespace RBX_Alt_Manager.Nexus
         }
 
         /// <summary>The text as a Windows notification may show it, which never names an account on the Hidden tab. Interface thread only.</summary>
-        private static string TextFor(Account Owner, string Text) =>
+        internal static string TextFor(Account Owner, string Text) =>
             HiddenNames.Hide(HiddenAccounts.IsHidden(Owner) && !string.IsNullOrEmpty(Owner.Username) ? Text.Replace(Owner.Username, "an account", StringComparison.OrdinalIgnoreCase) : Text);
     }
 
@@ -116,7 +116,7 @@ namespace RBX_Alt_Manager.Nexus
             return (int)Math.Max(1, (60000 - (Now - First) + 999) / 1000);
         }
 
-        /// <summary>A script's text on one line, without line breaks, other control characters or half characters, and no longer than this.</summary>
+        /// <summary>A script's text on one line, without line breaks, other control characters, half characters or what can't be drawn, and no longer than this.</summary>
         internal static string CleanText(string Text, int Longest)
         {
             StringBuilder Clean = new StringBuilder();
@@ -128,7 +128,7 @@ namespace RBX_Alt_Manager.Nexus
                 Clean.Append(Rune.IsControl(Each) || Each.Value is 0x2028 or 0x2029 ? " " : Each.ToString()); // the last two are line breaks as well
             }
 
-            return Clean.ToString().TrimEnd();
+            return Drawable(Clean.ToString().TrimEnd());
         }
     }
 }

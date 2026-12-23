@@ -457,7 +457,7 @@ namespace RBX_Alt_Manager.Classes
 
             foreach (ControlledAccount Each in NexusServer.ContextList.Values.Distinct())
             {
-                if (!Each.IsOnline || !Each.ClientCanReceive) continue;
+                if (!Each.IsOnline || !Each.ClientCanReceive || Each.Elsewhere != null) continue; // another PC sees to its own
 
                 int State = Each.ScriptAntiAfkState; // what the script last said: unknown, off or on
 
@@ -488,7 +488,7 @@ namespace RBX_Alt_Manager.Classes
             {
                 Account Linked = Each.LinkedAccount;
 
-                if (Linked == null || !Each.IsOnline || !Each.ScriptAntiAfk) continue;
+                if (Linked == null || Each.Elsewhere != null || !Each.IsOnline || !Each.ScriptAntiAfk) continue;
 
                 Online.Add(Linked.UserID);
 

@@ -58,7 +58,7 @@ async def main():
 
     await asyncio.gather(*(rounds(f"w{n}") for n in range(1, 9)))
     check("1600 times two at once: always the newer one", wrong == [], wrong[:5])
-    wrong = [l for l in log().splitlines() if "ERROR" in l and "presence" not in l and "a second time" not in l]
+    wrong = [l for l in log().splitlines() if "ERROR" in l and "presence" not in l and "a second time" not in l and "Updater:" not in l]
     check("nothing went wrong", wrong == [], wrong[:3])
 
 

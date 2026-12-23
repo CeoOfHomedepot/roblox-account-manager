@@ -93,6 +93,8 @@ local round = w1.Jobs:Add('Rounds', 'boss', { Once = 'boss', Every = 1 })
 check('one that repeats comes back', w2.Jobs:Take('Rounds', { Wait = 10 }):Done() and w3.Jobs:Take('Rounds', { Wait = 10 }):Done())
 check('until it is removed', w1.Jobs:Remove(round) == true and w1.Jobs:Remove(round) == false and w2.Jobs:Take('Rounds', { Wait = 3 }) == nil)
 check('After that is no job is refused in words', select('#', w1.Jobs:Add('Smart', 1, { After = 'x' })) == 2 and select(2, w1.Jobs:Add('Smart', 1, { After = 'x' })) ~= nil)
+local bad, reason = w1.Jobs:Add('Smart', 1, { After = { gather, false } })
+check('also when it is in a list', bad == nil and type(reason) == 'string', reason)
 
 -- a teleport: the script starts anew
 w1.Jobs:Add('Far', 'y')

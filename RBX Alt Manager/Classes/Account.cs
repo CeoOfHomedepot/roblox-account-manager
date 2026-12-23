@@ -54,7 +54,7 @@ namespace RBX_Alt_Manager
         [JsonIgnore] public DateTime LaunchedByUserAt;
         /// <summary>When a schedule last launched it (UTC): an earlier schedule does not close that game.</summary>
         [JsonIgnore] public DateTime LaunchedByScheduleAt;
-        /// <summary>A schedule closed its game, so Account Control's auto relaunch leaves it closed until something launches it again.</summary>
+        /// <summary>A schedule, a rule or the user on the phone closed its game, so Account Control's auto relaunch leaves it closed until something launches it again.</summary>
         [JsonIgnore] public bool ClosedBySchedule;
         /// <summary>When the app last started or closed its Roblox itself (UTC): an ending around then, or before it, is not one to rejoin after.</summary>
         [JsonIgnore] public DateTime StartedOrClosedAt;
@@ -124,6 +124,10 @@ namespace RBX_Alt_Manager
         }
 
         public Account() { }
+
+        /// <summary>An account of another PC in the team (Nexus/TeamLink.cs): what it is called, and nothing to sign in with. It is in no list and never saved.</summary>
+        internal static Account OnAnotherPc(string Username, long UserID, string Group, string Alias, string Description) =>
+            new Account { Username = Username, UserID = UserID, Group = Group, _Alias = Alias, _Description = Description };
 
         public Account(string Cookie, string AccountJSON = null)
         {

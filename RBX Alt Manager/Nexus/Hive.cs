@@ -82,6 +82,9 @@ namespace RBX_Alt_Manager.Nexus
 
         [JsonIgnore] public bool InHive => CanUseOthers || Shared;
 
+        /// <summary>False for an account of another PC in the team while that PC is not connected: it cannot be launched or closed now.</summary>
+        [JsonIgnore] internal bool IsReachable => Elsewhere == null || Elsewhere.IsConnected;
+
         /// <summary>Handles a "Hive.*" command from this account's client. Returns false when the name is not one.</summary>
         private bool HandleHive(Command command, Func<string, string> Value, NexusConnection From)
         {
@@ -223,7 +226,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 case "Hive.Launch":
                 {
-                    ControlledAccount Target = NexusServer.Find(Value("Account"));
+                    ControlledAccount Target = NexusServer.FindInTeam(Value("Account"));
 
                     if (Target == null || Target.LockedBy != Username) { Reply(false, $"You do not hold {Value("Account")}. Claim it first."); break; }
                     if (!long.TryParse(Value("PlaceId"), out long Place) || Place <= 0) { Reply(false, "PlaceId is needed."); break; }
@@ -259,7 +262,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 case "Hive.Close":
                 {
-                    ControlledAccount Target = NexusServer.Find(Value("Account"));
+                    ControlledAccount Target = NexusServer.FindInTeam(Value("Account"));
 
                     if (Target == null || Target.LockedBy != Username) { Reply(false, $"You do not hold {Value("Account")}. Claim it first."); break; }
 
@@ -419,7 +422,7 @@ namespace RBX_Alt_Manager.Nexus
     /// <summary>One row of the Teamwork tab's account list.</summary>
     public sealed class HiveAccountInfo
     {
-        public string Name, Role, State, Holder, Held, Left;
+        public string Name, Role, State, Holder, Held, Left, Pc;
         public bool Online, Locked;
     }
 
@@ -506,6 +509,16 @@ namespace RBX_Alt_Manager.Nexus
             lock (Accounts) return Accounts.ToArray();
         }
 
+        /// <summary>Everyone who can take part in the team: the accounts here, and on the main PC of a team those of the other PCs.</summary>
+        internal static ControlledAccount[] TeamAccounts()
+        {
+            ControlledAccount[] Here = Everyone(), Others = TeamLink.Guests;
+
+            return Others.Length == 0 ? Here : Here.Concat(Others).ToArray();
+        }
+
+        internal static ControlledAccount FindInTeam(string Username) => Find(Username) ?? Array.Find(TeamLink.Guests, Each => Each.Username == Username);
+
         // Connected and still pinging. A Roblox that crashed drops its connection; one that froze keeps it open but stops pinging.
         private static bool IsAlive(ControlledAccount Owner, DateTime Now) => Owner.IsOnline && (Now - Owner.LastPing).TotalSeconds < SilentSeconds;
 
@@ -520,7 +533,7 @@ namespace RBX_Alt_Manager.Nexus
             // RAM_TEST_FAKE_LAUNCH=1: every launch works. =fail: none does. =flaky: each account's first launch fails, later ones work.
             FakeLauncher() ??
 #endif
-            GatedJoin;
+            ((Who, Place, Job, Follow) => GatedJoin(Who, Place, Job, Follow));
 
         private static readonly System.Threading.SemaphoreSlim LaunchGate = new System.Threading.SemaphoreSlim(1, 1);
         private static DateTime LastLaunch = DateTime.MinValue; // only touched while holding LaunchGate
@@ -528,7 +541,7 @@ namespace RBX_Alt_Manager.Nexus
         // Launches asked for by scripts, and auto relaunches, go one at a time and with the same pause between them as the
         // app's own launches ("Launch delay" in Settings). Several accounts starting Roblox in the same second get in each
         // other's way, and a line being served can grant several at once.
-        private static async Task<string> GatedJoin(Account Who, long Place, string Job, bool Follow)
+        internal static async Task<string> GatedJoin(Account Who, long Place, string Job, bool Follow, bool PrivateServer = false)
         {
             DateTime Asked = DateTime.UtcNow;
 
@@ -545,7 +558,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 LastLaunch = DateTime.Now;
 
-                return await Who.JoinServer(Place, Job, Follow, Quiet: true); // a question nobody answers would hold up every launch after it
+                return await Who.JoinServer(Place, Job, Follow, PrivateServer, Quiet: true); // a question nobody answers would hold up every launch after it
             }
             finally { LaunchGate.Release(); }
         }
@@ -566,6 +579,7 @@ namespace RBX_Alt_Manager.Nexus
                 lock (Tried) First = Tried.Add(Who.Username);
 
                 Program.Logger.Info($"TEST launch of {Who.Username} {(Follow ? "after user" : "into")} {Place}");
+                PerformanceManager.TestLaunched(Who.UserID, new PerformanceManager.JoinInfo { PlaceID = Place, JobID = Job, FollowUser = Follow });
 
                 return Task.FromResult(Mode == "fail" || (Mode == "flaky" && First) ? "ERROR: test launch failure" : "Success");
             };
@@ -592,7 +606,7 @@ namespace RBX_Alt_Manager.Nexus
             LockTimer?.Dispose();
             LockTimer = null;
 
-            ControlledAccount[] All = Everyone();
+            ControlledAccount[] All = TeamAccounts();
 
             lock (HiveLock)
             {
@@ -633,7 +647,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (!Running) return;
 
-            List<SavedLock> Held = Everyone().Where(Each => Each.LockedBy != null)
+            List<SavedLock> Held = TeamAccounts().Where(Each => Each.LockedBy != null)
                 .Select(Each => new SavedLock { Account = Each.Username, Owner = Each.LockedBy, Expires = Each.LockExpires, Since = Each.LockedSince ?? DateTime.Now, OwnerSeen = Each.LockOwnerSeen }).ToList();
 
             System.Threading.Volatile.Write(ref LocksToWrite, JsonConvert.SerializeObject(Held));
@@ -680,7 +694,7 @@ namespace RBX_Alt_Manager.Nexus
                 return;
             }
 
-            ControlledAccount[] All = Everyone();
+            ControlledAccount[] All = TeamAccounts();
             DateTime Now = DateTime.Now;
             int Restored = 0;
 
@@ -745,7 +759,7 @@ namespace RBX_Alt_Manager.Nexus
             Got = null;
             Busy = false;
 
-            ControlledAccount[] All = Everyone();
+            ControlledAccount[] All = TeamAccounts();
 
             lock (HiveLock)
             {
@@ -762,7 +776,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 // For a launch (PreferOffline), one that just failed to launch is left alone for a while, so one broken
                 // account does not fail everybody waiting in line one after the other
-                IEnumerable<ControlledAccount> Free = Matching.Where(Each => Each.LockedBy == null && !Each.Closing && !Each.Launching && !(PreferOffline && (Now - Each.LaunchFailed).TotalSeconds < LaunchRetrySeconds));
+                IEnumerable<ControlledAccount> Free = Matching.Where(Each => Each.LockedBy == null && Each.IsReachable && !Each.Closing && !Each.Launching && !(PreferOffline && (Now - Each.LaunchFailed).TotalSeconds < LaunchRetrySeconds));
 
                 if (PreferOffline) Free = Free.OrderBy(Each => Each.IsOnline); // one that is not in a game yet, when there is one
 
@@ -781,6 +795,7 @@ namespace RBX_Alt_Manager.Nexus
                     return Query.IsEmpty ? "No shared account is free."
                         : Only == null ? $"Every shared account that matches {Query} is in use."
                         : Only.LockedBy != null ? $"{Only.Username} is in use by {Only.LockedBy}."
+                        : !Only.IsReachable ? $"{Only.Username} is on {Only.Elsewhere.Name}, which is not connected right now."
                         : Only.Closing || Only.Launching ? $"{Only.Username} was just freed and its Roblox is still closing."
                         : $"{Only.Username} failed to launch or join a moment ago; it can be launched again in {Math.Max(1, (int)Math.Ceiling(LaunchRetrySeconds - (Now - Only.LaunchFailed).TotalSeconds))} s.";
                 }
@@ -818,7 +833,7 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>Frees the named account if <paramref name="Owner"/> holds it, or everything it holds when no name is given.</summary>
         public static List<ControlledAccount> ReleaseHeldBy(ControlledAccount Owner, string Name)
         {
-            ControlledAccount[] All = Everyone();
+            ControlledAccount[] All = TeamAccounts();
 
             List<ControlledAccount> Freed = new List<ControlledAccount>();
 
@@ -856,7 +871,7 @@ namespace RBX_Alt_Manager.Nexus
 
             Target.SendEvent("Released", new Dictionary<string, object> { ["By"] = OwnerName, ["Reason"] = Reason });
 
-            if (TellOwner) Find(OwnerName)?.SendEvent("LockLost", new Dictionary<string, object> { ["Account"] = Target.Username, ["Reason"] = Reason });
+            if (TellOwner) FindInTeam(OwnerName)?.SendEvent("LockLost", new Dictionary<string, object> { ["Account"] = Target.Username, ["Reason"] = Reason });
 
             // A freed account does not stay in the game: its Roblox is closed, however the lock ended. Off this thread, since
             // looking through the running Roblox clients takes a moment. Until that is done nobody gets the account, or
@@ -897,11 +912,11 @@ namespace RBX_Alt_Manager.Nexus
             {
                 SweepQuestions();
 
-                ControlledAccount[] All = Everyone();
+                ControlledAccount[] All = TeamAccounts();
 
                 SweepJobs(All);
-                SampleStats(All);
-                Rules.Sweep(All);
+                SampleStats(Everyone()); // the figures of an account stay on its own PC
+                Rules.Sweep(Everyone());
                 SweepBarriers();
                 SweepTurns();
                 ScriptSettings.Sweep();
@@ -974,7 +989,7 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>Removed accounts lose their locks, and the accounts they held are freed, straight away.</summary>
         private static void DropLocksOf(IEnumerable<ControlledAccount> Removed)
         {
-            ControlledAccount[] All = Everyone();
+            ControlledAccount[] All = TeamAccounts();
 
             lock (HiveLock)
             {
@@ -1036,7 +1051,8 @@ namespace RBX_Alt_Manager.Nexus
             if (Ready)
             {
                 Note($"{Account.Username} is ready.");
-                AppScripts.Happened("OnReady", Account);
+
+                if (Account.Elsewhere == null) AppScripts.Happened("OnReady", Account);
             }
 
             TellOwner(Account, "AccountReady", new Dictionary<string, object> { ["Ready"] = Ready });
@@ -1055,7 +1071,7 @@ namespace RBX_Alt_Manager.Nexus
             Details["Account"] = Target.Username;
             Details["JobId"] = Target.InGameJobId ?? "";
 
-            Find(OwnerName)?.SendEvent(Event, Details);
+            FindInTeam(OwnerName)?.SendEvent(Event, Details);
         }
 
         #endregion
@@ -1223,17 +1239,9 @@ namespace RBX_Alt_Manager.Nexus
 
                 try
                 {
-                    if (Follow)
-                    {
-                        (Result, JoinsOff) = await FollowCheck(Owner.LinkedAccount, Target.LinkedAccount);
-                        Refused = Result != null;
-
-                        // The launch below only looks for a panic stop from its own start on, and asking took a moment
-                        if (AccountManager.Panicked(Begun)) return StoppedLaunch(Target);
-
-                        if (!Refused) Result = await Launcher(Target.LinkedAccount, Owner.LinkedAccount.UserID, string.Empty, true);
-                    }
-                    else Result = await Launcher(Target.LinkedAccount, Place, Job ?? string.Empty, false);
+                    (Result, Refused, JoinsOff) = Target.Elsewhere != null
+                        ? await Target.Elsewhere.Launch(Target, Place, Job ?? string.Empty, Follow ? Owner.LinkedAccount : null)
+                        : await StartRoblox(Target.LinkedAccount, Place, Job ?? string.Empty, Follow ? Owner.LinkedAccount : null, Begun);
                 }
                 catch (Exception x)
                 {
@@ -1321,6 +1329,97 @@ namespace RBX_Alt_Manager.Nexus
 
                 if (AccountManager.Panicked(Begun)) return StoppedLaunch(Target);
             }
+        }
+
+        // Into a place and server, or after its leader when there is one
+        private static async Task<(string Result, bool Refused, bool JoinsOff)> StartRoblox(Account Who, long Place, string Job, Account Leader, DateTime Begun)
+        {
+            if (Leader == null) return (await Launcher(Who, Place, Job, false), false, false);
+
+            (string Reason, bool JoinsOff) = await FollowCheck(Leader, Who);
+
+            // The launch below only looks for a panic stop from its own start on, and asking took a moment
+            if (AccountManager.Panicked(Begun)) return (AccountManager.WhyStopped(Begun), false, false);
+
+            return Reason != null ? (Reason, true, JoinsOff) : (await Launcher(Who, Leader.UserID, string.Empty, true), false, false);
+        }
+
+        /// <summary>The main PC of the team wants this account of ours launched, for one that holds its lock there.</summary>
+        internal static async Task<(string Result, bool Refused, bool JoinsOff)> LaunchForTeam(ControlledAccount Target, long Place, string Job, TeamAccount Leader)
+        {
+            DateTime Begun = DateTime.UtcNow;
+
+            if (Target.LinkedAccount == null) return ($"{Target.Username} is not in the account list.", false, false);
+
+            Target.LinkedAccount.LaunchedByUserAt = Begun;
+
+            Note($"The team is launching {Target.Username} {(Leader != null ? $"to follow {Leader.Name} into its game" : $"into {Place}")}.");
+
+            Account Follow = Leader == null ? null : (Find(Leader.Name) is { InHive: true } Ours ? Ours.LinkedAccount : null) ?? Account.OnAnotherPc(Leader.Name, Leader.UserId, Leader.Group, Leader.Alias, Leader.Description);
+
+            (string Result, bool Refused, bool JoinsOff) = await StartRoblox(Target.LinkedAccount, Place, Job ?? string.Empty, Follow, Begun);
+
+            if (Result == "Success") Target.LastPing = DateTime.Now; // gives auto relaunch its usual wait before it looks at this account
+            else Note($"Launching {Target.Username} for the team failed: {FirstLine(Result)}");
+
+            return (Result, Refused, JoinsOff);
+        }
+
+        /// <summary>An account of another PC was freed while that PC was away: its Roblox is closed now, and nobody gets it before that is done.</summary>
+        internal static void CloseLeftOpen(ControlledAccount Target)
+        {
+            lock (HiveLock)
+            {
+                if (Target.LockedBy != null || Target.Closing || Target.Launching) return;
+
+                Target.Closing = true;
+            }
+
+            Task.Run(async () =>
+            {
+                try { await CloseClientFully(Target); }
+                finally
+                {
+                    lock (HiveLock)
+                    {
+                        Target.Closing = false;
+                        ServeLine();
+                    }
+
+                    Touch();
+                }
+            });
+        }
+
+        /// <summary>This PC joined the team of another one, which keeps the locks from now on. The ones here end; nobody's Roblox is closed.</summary>
+        internal static void LetGoOfLocks()
+        {
+            lock (HiveLock)
+            {
+                foreach (ControlledAccount Each in Everyone()) if (Each.LockedBy != null) Clear(Each);
+                foreach (HiveRequest Request in Line) Request.Reply(false, "This PC joined the team of another one.", null);
+
+                Line.Clear();
+                SaveLocks();
+            }
+
+            Touch();
+        }
+
+        /// <summary>Accounts of another PC are not part of the team any more.</summary>
+        internal static void Forget(List<ControlledAccount> Gone)
+        {
+            if (Gone.Count == 0) return;
+
+            DropLocksOf(Gone);
+
+            foreach (ControlledAccount Each in Gone) Each.Kick();
+        }
+
+        /// <summary>Ends every client's connection. Nexus.lua connects again by itself, and starts over with whatever it asked for here.</summary>
+        internal static void ReconnectClients()
+        {
+            foreach (NexusConnection Each in ContextList.Keys) Each.Close();
         }
 
         /// <summary>
@@ -1448,11 +1547,83 @@ namespace RBX_Alt_Manager.Nexus
         /// </summary>
         public static async Task<int> CloseClientFully(ControlledAccount Target)
         {
+            if (Target.Elsewhere != null) return await Target.Elsewhere.Close(Target);
+
             int Closed = CloseClient(Target);
 
             await Task.Delay(1500);
 
             return Closed + CloseClient(Target);
+        }
+
+        // For the rules of the Stats tab. Launching is set meanwhile, so no other rule, Auto Relaunch or account launches it as well
+        private static bool Reserve(ControlledAccount Target, out string Holder)
+        {
+            lock (HiveLock)
+            {
+                Holder = Target.LockedBy;
+
+                if (Target.Launching || Target.Closing) return false;
+
+                return Target.Launching = true;
+            }
+        }
+
+        private static void Unreserve(ControlledAccount Target)
+        {
+            lock (HiveLock)
+            {
+                Target.Launching = false;
+                ServeLine();
+            }
+
+            Touch();
+        }
+
+        /// <summary>Closes an account's Roblox on purpose, so its Auto Relaunch leaves it closed. False when there was none to close.</summary>
+        internal static async Task<bool> CloseAlone(ControlledAccount Target)
+        {
+            if (!Reserve(Target, out _)) return true; // it is being launched or closed already
+
+            Account Owner = Target.LinkedAccount;
+
+            try
+            {
+                if (Owner != null) Owner.ClosedBySchedule = true;
+
+                if (await CloseClientFully(Target) > 0) return true;
+
+                if (Owner != null) Owner.ClosedBySchedule = false;
+
+                return false;
+            }
+            finally { Unreserve(Target); }
+        }
+
+        /// <summary>Closes an account's Roblox and launches it again. Returns "Success" or why not.</summary>
+        internal static async Task<string> LaunchAlone(ControlledAccount Target, Func<Task<string>> Launch)
+        {
+            if (!Reserve(Target, out string Holder)) return "it is being launched or closed already";
+
+            try
+            {
+                await CloseClientFully(Target);
+
+                if (!Running) return "Account Control was stopped";
+                if (Target.LockedBy != Holder) return "it was freed meanwhile"; // and stays closed
+
+                string Result = await Launch();
+
+                if (Running && Target.LockedBy != Holder)
+                {
+                    await CloseClientFully(Target);
+
+                    return "it was freed meanwhile";
+                }
+
+                return Result;
+            }
+            finally { Unreserve(Target); }
         }
 
         #endregion
@@ -1467,7 +1638,7 @@ namespace RBX_Alt_Manager.Nexus
 
         // Whether a shared account that fits is free except that its Roblox is still being closed. Call inside HiveLock.
         private static bool ClosingFor(ControlledAccount Owner, HiveQuery Query) =>
-            Everyone().Any(Each => Each != Owner && Each.Shared && (Each.Closing || Each.Launching) && Each.LockedBy == null && Query.Matches(Each));
+            TeamAccounts().Any(Each => Each != Owner && Each.Shared && (Each.Closing || Each.Launching) && Each.LockedBy == null && Query.Matches(Each));
 
         /// <summary>
         /// <see cref="Claim(ControlledAccount, HiveQuery, bool?, double, bool, out ControlledAccount)"/> for a caller that cannot
@@ -1532,7 +1703,7 @@ namespace RBX_Alt_Manager.Nexus
                 }
 
                 // Waiting for accounts that can never fit would never end
-                if (TooSoon > 0 && !Everyone().Any(Each => Each != Request.Owner && Each.Shared && Request.Query.Matches(Each)))
+                if (TooSoon > 0 && !TeamAccounts().Any(Each => Each != Request.Owner && Each.Shared && Request.Query.Matches(Each)))
                 {
                     Request.Reply(false, Request.Query.IsEmpty ? "No shared account is free." : $"No shared account matches {Request.Query}.", null);
                     return;
@@ -1696,7 +1867,7 @@ namespace RBX_Alt_Manager.Nexus
         /// that works with others. It arrives as "hive:message {From, To, Content}", which Nexus.lua never runs as a script.
         /// </summary>
         public static int Deliver(ControlledAccount From, string To, object Content) =>
-            Deliver(From.Username, To, Content, Everyone().Where(Each => Each != From && Each.InHive && (To == "*" || string.Equals(Each.Username, To, StringComparison.OrdinalIgnoreCase))).ToList());
+            Deliver(From.Username, To, Content, TeamAccounts().Where(Each => Each != From && Each.InHive && (To == "*" || string.Equals(Each.Username, To, StringComparison.OrdinalIgnoreCase))).ToList());
 
         /// <summary>Sends a message typed into Account Control to these accounts. Scripts get it from Nexus.AccountMessage, sent by "Account Control".</summary>
         public static int Announce(string Content, IEnumerable<ControlledAccount> Targets) => Deliver(ManagerName, "*", Content, Targets.ToList());
@@ -1731,7 +1902,7 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>What an account (or with null, the Web API) is told about the accounts that work together.</summary>
         public static List<Dictionary<string, object>> Describe(ControlledAccount Asker)
         {
-            ControlledAccount[] All = Everyone();
+            ControlledAccount[] All = TeamAccounts();
             DateTime Now = DateTime.Now;
 
             lock (HiveLock)
@@ -1748,11 +1919,12 @@ namespace RBX_Alt_Manager.Nexus
                     ["JobId"] = Each.IsOnline ? Each.InGameJobId ?? "" : "",
                     ["Shared"] = Each.Shared,
                     ["CanUseOthers"] = Each.CanUseOthers,
+                    ["Pc"] = Each.Elsewhere?.Name ?? "",
                     ["LockedBy"] = Each.LockedBy ?? "",
                     ["HeldSeconds"] = Each.LockedSince is DateTime Since ? (int)(Now - Since).TotalSeconds : 0,
                     ["SecondsLeft"] = Each.LockExpires is DateTime Expires ? Math.Max(0, (int)(Expires - Now).TotalSeconds) : -1,
                     ["Mine"] = Asker != null && Each.LockedBy == Asker.Username,
-                    ["Free"] = Each.Shared && Each.LockedBy == null && !Each.Closing && !Each.Launching && Each != Asker,
+                    ["Free"] = Each.Shared && Each.LockedBy == null && Each.IsReachable && !Each.Closing && !Each.Launching && Each != Asker,
                     ["Self"] = Each == Asker,
                 }).ToList();
         }
@@ -1766,7 +1938,7 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>Everything the Teamwork tab shows: the accounts that work together and the waiting line.</summary>
         public static void HiveSnapshot(out List<HiveAccountInfo> Team, out List<HiveLineInfo> Waiting)
         {
-            ControlledAccount[] All = Everyone();
+            ControlledAccount[] All = TeamAccounts();
             DateTime Now = DateTime.Now;
             int JoinTimeout = JoinTimeoutSeconds;
 
@@ -1780,13 +1952,15 @@ namespace RBX_Alt_Manager.Nexus
                     Locked = Each.LockedBy != null,
                     Role = Each.Shared && Each.CanUseOthers ? "Shared, uses others" : Each.Shared ? "Shared" : "Uses others",
                     Holder = Each.LockedBy ?? "",
-                    State = Each.LockedBy != null
+                    Pc = Each.Elsewhere?.Name ?? "",
+                    State = !Each.IsReachable ? "PC not connected" : Each.LockedBy != null
                             ? (Each.Launching ? "Launching"
                                 : Each.AwaitingJoin is DateTime Launched ? (JoinTimeout > 0 ? $"Joining ({Math.Max(0, JoinTimeout - (int)(Now - Launched).TotalSeconds)} s left)" : "Joining")
                                 : Each.Ready ? "Ready"
                                 : Each.IsOnline ? "In a game"
                                 : "Not in a game")
                         : Each.Closing || Each.Launching ? "Closing"
+                        : Each.Shared && TeamLink.IsMember ? (Each.IsOnline ? "In a game" : "Not in a game") // whether it is free, the main PC knows
                         : Each.Shared ? (Each.IsOnline ? "Free (in a game)" : "Free")
                         : Each.IsOnline ? "Connected" : "Not connected",
                     Held = Each.LockedSince is DateTime Since ? Span(Now - Since) : "",
@@ -1808,7 +1982,7 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>Takes a request out of the line from Account Control itself. Its script gets nil and this reason.</summary>
         public static void RemoveFromLine(string OwnerName, string Ticket)
         {
-            ControlledAccount Owner = Find(OwnerName);
+            ControlledAccount Owner = FindInTeam(OwnerName);
 
             if (Owner != null) LeaveLine(Owner, Ticket, "Removed from the line in Account Control.", true);
         }

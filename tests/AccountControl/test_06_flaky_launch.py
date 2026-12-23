@@ -26,7 +26,7 @@ async def main():
     # Meanwhile the owner teleports: its script starts over on a new connection and counts its requests from 1 again
     alpha.cut()
     again, = await clients("alpha")
-    again.rid = int(asked) - 1
+    again.rid = int(asked.lstrip("T")) - 1
     mine = await again.ask("Hive.Accounts")  # the new run's request has the very number the old run's launch had
     check("(the two requests really do share a number)", mine == asked, (mine, asked))
     await asyncio.sleep(7)

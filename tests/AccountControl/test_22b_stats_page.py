@@ -1,7 +1,7 @@
 # seed: team
 # page: Stats
 """The Stats tab itself while figures change: what is picked stays, constant numbers stay constant, no number freezes it."""
-import json, subprocess
+import ctypes, json, subprocess
 
 from lib import *
 
@@ -20,6 +20,9 @@ async def page(**ask):
 
 
 async def main():
+    # The app writes figures down at every half minute of the PC's clock since it started: 25 and 55 seconds from here, when Gold is a number
+    await asyncio.sleep((5 - ctypes.windll.kernel32.GetTickCount64() / 1000) % 30)
+
     alpha, gamma = await clients("alpha", "gamma")
     start = time.time()
 

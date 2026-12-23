@@ -21,6 +21,10 @@ $Port = 5299 + $Slot
 $env:RAM_TEST_PORT = "$Port"
 $env:RAM_TEST_WEB = "$(7999 - $Slot)"
 $env:RAM_TEST_DIR = $App
+# A second PC of a team, for tests that say "# second: member": another copy with its own folder and ports
+$SecondApp = "$App-second"
+$env:RAM_TEST_SECOND_PORT = "$(20299 + $Slot)"
+$env:RAM_TEST_SECOND_DIR = $SecondApp
 # The servers Nexus:GetServers finds come from this file (test_23 writes it), not from Roblox
 $env:RAM_TEST_SERVERS = Join-Path $App "test_servers.json"
 # Discord messages go to this file instead (removed: there is no webhook, as for a new user)
@@ -60,6 +64,15 @@ function Close-TestDialogs([int]$Id) {
     }
 }
 
+function Start-Second([string]$Launch) {
+    # The same as the first one, but for where it is
+    $Was = $App, $Exe, $Port, $env:RAM_TEST_PORT, $env:RAM_TEST_SWITCH, $env:RAM_TEST_PID
+    $script:App = $SecondApp; $script:Exe = Join-Path $SecondApp "Roblox Account Manager.exe"; $script:Port = [int]$env:RAM_TEST_SECOND_PORT
+    $env:RAM_TEST_PORT = "$Port"; $env:RAM_TEST_SWITCH = Join-Path $SecondApp "test_switch.txt"
+    try { return Start-TestApp $Launch "" }
+    finally { $script:App, $script:Exe, $script:Port, $env:RAM_TEST_PORT, $env:RAM_TEST_SWITCH, $env:RAM_TEST_PID = $Was }
+}
+
 function Start-TestApp([string]$Launch, [string]$Tab) {
     if ($Launch) { $env:RAM_TEST_FAKE_LAUNCH = $Launch } else { Remove-Item Env:RAM_TEST_FAKE_LAUNCH -ErrorAction SilentlyContinue }
     $Show = if ($Tab) { @{ ArgumentList = "-page Control -tab `"$Tab`"" } } else { @{} }
@@ -93,7 +106,7 @@ $Failed = @()
 $Tests = @(Get-ChildItem $Here -Filter "test_*.py") + @(Get-ChildItem (Join-Path $Here "lua") -Filter "test_*.lua") | Where-Object { $_.Name -like "*$Only*" } | Sort-Object Name
 
 foreach ($Test in $Tests) {
-    # The first lines of a test say what it needs:  # seed: team JoinTimeoutSeconds=6   # launch: 1   # phases: 2   # page: Stats   # script: some.lua
+    # The first lines of a test say what it needs:  # seed: team JoinTimeoutSeconds=6   # launch: 1   # phases: 2   # page: Stats   # script: some.lua   # minute: 3000
     $Head = Get-Content $Test.FullName -TotalCount 12
     if ($Test.Extension -eq ".lua") { $Head = $Head -replace '^-- ', '# ' }
     $Seed = (($Head | Select-String '^# seed:\s*(.+)$').Matches.Groups[1].Value).Trim() -split '\s+'
@@ -101,6 +114,8 @@ foreach ($Test in $Tests) {
     $Launch = if ($LaunchLine) { $LaunchLine.Matches.Groups[1].Value } else { "" }
     $TabLine = $Head | Select-String '^# page:\s*(.+)$' # opens Account Control on that tab
     $Tab = if ($TabLine) { $TabLine.Matches.Groups[1].Value.Trim() } else { "" }
+    $MinuteLine = $Head | Select-String '^# minute:\s*(\d+)' # how many ms a minute of the Stats tab's rules takes
+    if ($MinuteLine) { $env:RAM_TEST_MINUTE = $MinuteLine.Matches.Groups[1].Value } else { Remove-Item Env:RAM_TEST_MINUTE -ErrorAction SilentlyContinue }
     $PhaseLine = $Head | Select-String '^# phases:\s*(\d+)'
     $Phases = if ($PhaseLine) { [int]$PhaseLine.Matches.Groups[1].Value } else { 1 }
     $ScriptLine = $Head | Select-String '^# script:\s*(\S+)'
@@ -110,6 +125,17 @@ foreach ($Test in $Tests) {
 
     python (Join-Path $Here "seed.py") $App @Seed
     if ($LASTEXITCODE -ne 0) { throw "Could not write the test data." }
+
+    $SecondLine = $Head | Select-String '^# second:\s*(.+)$'
+    if ($SecondLine) {
+        if (Test-Path $SecondApp) { Remove-Item -Recurse -Force $SecondApp }
+        Copy-Item -Recurse (Join-Path $Repo "RBX Alt Manager\bin\Debug\net10.0-windows\win-x64") $SecondApp
+        $Own = $env:RAM_TEST_PORT, $env:RAM_TEST_WEB
+        $env:RAM_TEST_PORT = $env:RAM_TEST_SECOND_PORT; $env:RAM_TEST_WEB = "$(30299 + $Slot)"
+        python (Join-Path $Here "seed.py") $SecondApp @($SecondLine.Matches.Groups[1].Value.Trim() -split '\s+')
+        $env:RAM_TEST_PORT, $env:RAM_TEST_WEB = $Own
+        if ($LASTEXITCODE -ne 0) { throw "Could not write the test data of the second copy." }
+    }
 
     $Ok = $true
 
@@ -126,7 +152,9 @@ foreach ($Test in $Tests) {
     foreach ($Phase in 1..$Phases) {
         # A phase after the first starts the app again on the same data: that is how the restart tests restart it
         $Process = Start-TestApp $Launch $Tab
+        $Second = $null
         try {
+            if ($SecondLine) { $Second = Start-Second $Launch }
             $env:RAM_TEST_PHASE = "$Phase"
             if ($Test.Extension -eq ".lua") {
                 $Key = python -c "import sys; sys.path.insert(0, r'$Here'); from lib import KEY; print(KEY)"
@@ -136,6 +164,7 @@ foreach ($Test in $Tests) {
             if ($LASTEXITCODE -ne 0) { $Ok = $false }
         }
         finally {
+            if ($Second -and -not $Second.HasExited) { Stop-Process -Id $Second.Id -Force; $Second.WaitForExit(5000) | Out-Null }
             if (-not $Process.HasExited) { Stop-Process -Id $Process.Id -Force }
             $Process.WaitForExit(5000) | Out-Null
             foreach ($Try in 1..20) { if (-not (Test-Port $Port)) { break }; Start-Sleep -Milliseconds 250 }

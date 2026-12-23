@@ -72,7 +72,7 @@ namespace RBX_Alt_Manager.UI
 
         #region Errors
 
-        // Every second while the page is open. Does nothing while there is no new error.
+        // Every second while the tab is open. Does nothing while there is no new error.
         private void RefreshErrors(bool Always = false)
         {
             long Version = NexusServer.ErrorsVersion;
@@ -89,7 +89,20 @@ namespace RBX_Alt_Manager.UI
             ShowError();
         }
 
-        private void OutputList_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowError();
+        private void OutputList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            OutputLine Moving = NexusServer.MovingLine;
+
+            if (Moving == null || !e.RemovedItems.Contains(Moving)) { ShowError(); return; }
+
+            // It happened again and went to the end: it stays selected, and what is read about it stays open
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (OutputList.Items.Contains(Moving) && !OutputList.SelectedItems.Contains(Moving)) OutputList.SelectedItems.Add(Moving);
+
+                ShowError();
+            }));
+        }
 
         // Under the list, while one error is selected: where it happened, how often, and what called it
         private void ShowError()

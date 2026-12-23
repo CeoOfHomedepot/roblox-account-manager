@@ -18,7 +18,23 @@ namespace RBX_Alt_Manager.Classes
     {
         private static volatile bool On;
         private static volatile Account[] Known = Array.Empty<Account>(); // replaced as a whole and read without a lock: the log is written under all kinds of locks
+        private static volatile Account[] Elsewhere = Array.Empty<Account>();
         private static readonly ConcurrentDictionary<string, bool> Gone = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase); // removed or renamed since the start: older log lines still name them. Memory only
+
+        private const int MostGone = 2000; // another PC can call its accounts something else all the time
+
+        /// <summary>The accounts of other PCs in the team.</summary>
+        public static Account[] Others
+        {
+            set
+            {
+                HashSet<string> Still = value.Select(Each => Each.Username).ToHashSet();
+
+                foreach (Account Each in Elsewhere) if (!Still.Contains(Each.Username) && Gone.Count < MostGone) Gone[Each.Username] = true;
+
+                Elsewhere = value;
+            }
+        }
 
         private static HashSet<string> Names = new HashSet<string>(); // as Known was called
 
@@ -37,9 +53,12 @@ namespace RBX_Alt_Manager.Classes
                 if (!Listed.Contains(Each)) Gone[Each] = true;
         }
 
-        /// <summary>The text with every username in it replaced by what the account is called on screen. The same text while usernames are shown. Any thread.</summary>
+        /// <summary>The text with every username in it replaced by what the account is called on screen. The same text while usernames are shown,
+        /// but never with what the window can't draw (see NexusServer.Drawable). Any thread.</summary>
         public static string Hide(string Text)
         {
+            Text = Nexus.NexusServer.Drawable(Text);
+
             if (!On || string.IsNullOrEmpty(Text)) return Text;
 
             List<(string Name, string Shown)> Found = null;
@@ -51,6 +70,7 @@ namespace RBX_Alt_Manager.Classes
             }
 
             foreach (Account Each in Known) if (Each != null) Look(Each.Username, Each.Alias);
+            foreach (Account Each in Elsewhere) Look(Each.Username, Each.Alias);
             foreach (KeyValuePair<string, bool> Each in Gone) Look(Each.Key, null);
 
             if (Found == null) return Text;

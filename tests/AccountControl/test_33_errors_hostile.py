@@ -37,16 +37,16 @@ async def main():
     check("nothing turns the text around or ends it", "alpha: Safe gnp. exe\n" in seen, seen[-2500:])
 
     # The same endless different errors from two accounts, as when both run the same script
-    await error(beta, "What beta had", Count=3)
+    await error(beta, "What it had", Count=3)
     for i in range(210):
         await gamma.send("Error", Text=f"flood {i}")
         await delta.send("Error", Text=f"flood {i}")
     for i in range(30):  # one after the other: each of these is on both by the time the next one comes
         await error(gamma, f"flood again {i}")
         await error(delta, f"flood again {i}")
-    await error(beta, "What beta had")
+    await error(beta, "What it had")
     await asyncio.sleep(1.5)
-    check("two accounts that flood together don't push out what another had", "What beta had  (x4)" in (await names()).replace("\u00d7", "x"))  # it was still there
+    check("two accounts that flood together don't push out what another had", "What it had  (x4)" in (await names()).replace("\u00d7", "x"))  # it was still there
 
     await window("press", "Clear")
     await error(gamma, "Only one")

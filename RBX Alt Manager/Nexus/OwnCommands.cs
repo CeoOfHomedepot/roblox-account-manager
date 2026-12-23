@@ -14,7 +14,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             Action<bool, string, Dictionary<string, object>> Reply = Answering(Value, From);
 
-            try { return HandleState(Name, Value, Reply) || HandleNotify(Name, Value, From, Reply) || HandleStats(Name, Value, Reply) || HandlePanel(Name, Value, Reply) || HandleServers(Name, Value, Reply) || HandleTellManager(Name, Value, Reply) || HandleLibrary(Name, Value, From, Reply) || HandleError(Name, Value, Reply) || HandleSettings(Name, Value, From, Reply); }
+            try { return HandleState(Name, Value, Reply) || HandleNotify(Name, Value, From, Reply) || HandleStats(Name, Value, Reply) || HandlePanel(Name, Value, Reply) || HandleServers(Name, Value, Reply) || HandleTellManager(Name, Value, Reply) || HandleLibrary(Name, Value, Reply) || HandleError(Name, Value, Reply) || HandleSettings(Name, Value, From, Reply); }
             catch (Exception x)
             {
                 Program.Logger.Error($"Account Control: {Username}'s {Name} failed: {x}");
@@ -90,7 +90,7 @@ namespace RBX_Alt_Manager.Nexus
         /// </summary>
         internal static string StateKey(Account Owner, string Username) => Owner?.UserID > 0 ? $"{Owner.UserID}/" : $"@{Username?.ToLowerInvariant()}/";
 
-        /// <summary>These accounts were removed from the app for good: what their scripts saved goes too, unless one was signed in to again. Any thread.</summary>
+        /// <summary>These accounts were removed from the app for good: what their scripts saved and showed, and what was set for them alone, goes too, unless one was signed in to again. Any thread.</summary>
         internal static void ForgetStates(IEnumerable<Account> Gone)
         {
             HashSet<string> Keys = Gone.Select(Each => StateKey(Each, Each.Username)).ToHashSet();
@@ -99,14 +99,16 @@ namespace RBX_Alt_Manager.Nexus
 
             if (Keys.Count == 0) return;
 
+            ScriptSettings.ForgetAccounts(Keys);
             States.Load(); // Account Control may never have been started
             States.RemoveWhere(Key => Keys.Contains(Key.Substring(0, Key.IndexOf('/') + 1)));
+            StatDays.Forget(Keys.Contains);
         }
 
         /// <summary>Where each account's script was (Nexus:SaveState), so it can go on after a crash. Goes when the account is removed from Account Control or from the app.</summary>
         internal static readonly NexusStore States = new NexusStore(Path.Combine(Program.DataFolder, "AccountControlState.json"), "the progress scripts saved", 5000, 8 * 1024 * 1024);
 
-        /// <summary>Forgets what was saved for accounts that were removed from the account list, not here: nothing else would, and it would take up room for good.</summary>
+        /// <summary>Forgets what was saved, and the last week of figures, for accounts that were removed from the account list, not here: nothing else would, and it would take up room for good.</summary>
         private static void ForgetStatesOfRemoved()
         {
             Account[] Listed = AccountManager.AccountsAndRemoved();
@@ -118,6 +120,7 @@ namespace RBX_Alt_Manager.Nexus
             lock (Accounts) Known.UnionWith(Accounts.Select(Each => StateKey(Each.LinkedAccount, Each.Username)));
 
             States.RemoveWhere(Key => !Known.Contains(Key.Substring(0, Key.IndexOf('/') + 1)));
+            StatDays.Forget(Key => !Known.Contains(Key));
         }
     }
 }

@@ -70,6 +70,18 @@ async def main():
     check("it can be removed while it is being done", (await alpha.req(J + "Remove", Job=again["Job"])).get("Removed") is True and (await done(got)).get("Lost") is True and await count() == (0, 0, 0))
     check("once", (await alpha.req(J + "Remove", Job=again["Job"])).get("Removed") is False)
 
+    # a script that starts with an empty queue, while another account is still at the job it adds again
+    await add("boss", "fresh", Once="boss", Every=2)
+    got = await take("fresh")
+    await alpha.req(J + "Clear", Queue="fresh")
+    check("still there while it is being done", (await add("boss", "fresh", Once="boss", Every=2)).get("Existed") is True)
+    await done(got)
+    got = await take("fresh", "10")
+    check("one that was cleared and added again while it was being done comes back", got.get("Turn") == 2, got)
+    await alpha.req(J + "Clear", Queue="fresh")
+    await done(got)
+    check("one that was only cleared does not", await count("fresh") == (0, 0, 0))
+
     # waiting for others
     one, two = await add("one"), await add("two")
     await add("both", After=f"{one['Job']},{two['Job']}")
@@ -83,6 +95,32 @@ async def main():
     check("right after the second", got and got.get("Data") == "both", got)
     await done(got, alpha)
     check("one that is over is not waited for", (await add("free", After=one["Job"]))["Ok"] and (await take()).get("Data") == "free")
+
+    # several that can be taken from the same moment, while an account waits for one
+    first = await add("first", "gate")
+    await add("low", "two", After=first["Job"])
+    await add("high", "two", After=first["Job"], Priority=5)
+    waiting = await alpha.ask(J + "Take", Queue="two", Wait="10")
+    await done(await take("gate"))
+    await asyncio.sleep(0.5)
+    got = alpha.answer(waiting)
+    check("whoever waits gets the highest of those set free together", got and got.get("Data") == "high", got)
+    await done(got, alpha)
+    await done(await take("two"))
+
+    # waiting for one that repeats
+    again = await add("again", "loop", Every=1, Tries=1)
+    await add("once", "after", After=again["Job"])
+    await done(await take("loop"), how="Fail")
+    check("a round that was given up on does not end those that wait for it", await count("after") == (0, 0, 1), await count("after"))
+    await done(await take("loop", "15"))
+    check("one that was done sets them free", await count("after") == (1, 0, 0), await count("after"))
+    got = await take("loop", "15")
+    await alpha.req(J + "Clear", Queue="loop")
+    await done(got)
+    await asyncio.sleep(3)
+    check("after a clear the one that was being done does not come back", await count("loop") == (0, 0, 0), await count("loop"))
+    await alpha.req(J + "Clear", Queue="after")
 
     # a chain, longer than functions can call each other, given up on from its first
     alpha.take()

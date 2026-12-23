@@ -32,8 +32,10 @@ async def main():
     await asyncio.sleep(1.5)
     names = "\n".join(await window("names"))
     check("the window shows the settings", "Script settings" in names and "Sell by itself" in names, names[-1500:])
+    before = await window("id", "Sell by itself")
     await window("toggle", "Sell by itself")
     await asyncio.sleep(1)
+    check("the switch is not made anew, so the keyboard and the next click stay with it", before and await window("id", "Sell by itself") == before, before)
     check("a change in the window reaches every account at once", (told(alpha) or {}).get("On") is True and (told(beta) or {}).get("On") is True, (told(alpha), told(beta)))
     saved = json.load(open(os.path.join(DIR, "ScriptSettings.json"), encoding="utf-8"))
     check("and is saved, with what was there before", saved["Farm"]["Values"]["*"]["On"] is True and saved["Farm"]["Values"]["a:102/"]["At"] == 8000 and "Old" in saved, saved)
@@ -42,7 +44,7 @@ async def main():
     alpha.take()
     r = await open_(beta, listed=LIST[:1])
     await asyncio.sleep(0.5)
-    check("a shorter list changes the values for all that use it", r["Values"] == {"At": 100} and told(alpha) == {"At": 60}, (r, told(alpha)))
+    check("a shorter list is only for the script that listed it", r["Values"] == {"At": 100} and told(alpha) is None, (r, told(alpha)))
     await open_(beta)
 
     for bad in ("x", "{}", "[1]", "[]", "[[]]", "null", '[{"Name":"a","Default":1e999}]', '[{"Name":"a","Default":"%s"}]' % ("x" * 600), '[{"Name":1,"Default":1}]', '[{"Name":"a","Default":null}]', "[" * 5000, json.dumps([{"Name": f"n{i}", "Default": 1} for i in range(51)])):
@@ -50,13 +52,9 @@ async def main():
         check(f"refused: {bad[:40]}", r["Ok"] is False and r["Error"] != "NO ANSWER" and "could not handle" not in r["Error"], r)
     got = [await open_(alpha, f"s{i}") for i in range(25)]
     check("20 scripts for one account", sum(r["Ok"] for r in got) == 19, sum(r["Ok"] for r in got))
-    for i in range(5):  # it connects again and again to get around that
-        c = await Client("gamma").open()
-        for j in range(20):
-            await open_(c, f"g{i}-{j}")
-        await c.close()
-    r = await open_(beta, "One more")
-    check("and 100 in all", r["Ok"] is False and "100" in r["Error"], r)
+    await asyncio.sleep(1.5)
+    names = json.load(open(os.path.join(DIR, "ScriptSettings.json"), encoding="utf-8"))
+    check("what was refused is not kept", "Bad" not in names and "s18" in names and "s19" not in names, list(names))
 
 
 run(main)

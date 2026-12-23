@@ -317,6 +317,8 @@ namespace RBX_Alt_Manager
             {
                 if (!WebServer.Get<bool>("AllowGetAccounts")) return Reply("Method `GetLocks` not allowed", false, 401, "Method not allowed");
 
+                if (Nexus.TeamLink.AskTheMain is string Main) return Reply(Main, false, -1, "Part of a team"); // every account would look free here
+
                 Nexus.NexusServer.EnsureLoaded();
 
                 return Reply(JsonConvert.SerializeObject(Nexus.NexusServer.Describe(null)), true, -1, null);
@@ -326,6 +328,8 @@ namespace RBX_Alt_Manager
             {
                 if (!WebServer.Get<bool>("AllowGetAccounts")) return Reply("Method `GetQueue` not allowed", false, 401, "Method not allowed");
 
+                if (Nexus.TeamLink.AskTheMain is string Main) return Reply(Main, false, -1, "Part of a team");
+
                 return Reply(JsonConvert.SerializeObject(Nexus.NexusServer.DescribeLine(null)), true, -1, null);
             }
 
@@ -334,11 +338,13 @@ namespace RBX_Alt_Manager
 
             if (!Nexus.NexusServer.Running) return Reply("Account Control is not running. Start it first.", false, -1, "Account Control is not running");
 
-            Nexus.ControlledAccount Owner = string.IsNullOrEmpty(Value("Owner")) ? null : Nexus.NexusServer.Find(Value("Owner"));
+            if (Nexus.TeamLink.AskTheMain is string Elsewhere) return Reply(Elsewhere, false, -1, "Part of a team");
+
+            Nexus.ControlledAccount Owner = string.IsNullOrEmpty(Value("Owner")) ? null : Nexus.NexusServer.FindInTeam(Value("Owner"));
 
             if (Method == "UnlockAccount")
             {
-                Nexus.ControlledAccount Target = Nexus.NexusServer.Find(Value("Account") ?? string.Empty);
+                Nexus.ControlledAccount Target = Nexus.NexusServer.FindInTeam(Value("Account") ?? string.Empty);
 
                 if (Target == null || Target.LockedBy == null) return Reply("That account is not locked", false, -1, "Not locked");
 

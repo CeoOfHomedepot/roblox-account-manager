@@ -322,7 +322,7 @@ Nexus:SetReady()
 
 ## \<table\> Nexus:GetAccounts()
 ### Every account that takes part can read this list, the group, alias and description of each account included, so do not keep anything private in the alias or description of an account that takes part
-### The accounts that work together. Each one has `Name`, `UserId`, `Group`, `Alias`, `Description`, `Online`, `Ready`, `Joining` (launched for its owner, not connected yet), `JobId`, `Shared`, `CanUseOthers`, `LockedBy`, `HeldSeconds`, `SecondsLeft` (-1 without a time limit), `Mine`, `Free` and `Self`
+### The accounts that work together. Each one has `Name`, `UserId`, `Group`, `Alias`, `Description`, `Online`, `Ready`, `Joining` (launched for its owner, not connected yet), `JobId`, `Pc` (the PC it is on when several work as one team, empty for one on the main PC), `Shared`, `CanUseOthers`, `LockedBy`, `HeldSeconds`, `SecondsLeft` (-1 without a time limit), `Mine`, `Free` and `Self`
 ```lua
 for _, Each in ipairs(Nexus:GetAccounts()) do
 	if Each.Free and Each.Group == 'Farmers' then print(Each.Name, 'is free') end
@@ -435,6 +435,38 @@ Nexus.Commands.performance()
 ### Enables performance mode for the client reducing CPU usage by 70-95%. Sets the FPS cap to 8 (or Target FPS) if FPS unlocker is enabled, the graphics level to 1 and disables rendering when the roblox window is not in focus.
 
 
+# Several PCs as one team
+
+Accounts on two or more PCs can work together as if they were all on one: they lock, launch and message each other, wait
+in the same line, share values, channels and jobs, and have one leader. Your scripts need no change for it.
+
+One PC is the **main PC** and keeps all of that, so choose one that stays on. The others **join** it.
+
+1. On the main PC, open Account Control, Teamwork, **Several PCs**, and choose **Make main PC**. If Windows Firewall does not let the others in yet, click **Allow** there.
+2. Click **Add a PC**. It shows a code that works once, for ten minutes.
+3. On the other PC open the same window, choose **Join a team** and give it the code.
+4. Both PCs show a number. If it is the same, click **Allow this PC** on the main PC. If it differs, somebody changed the code on its way: don't allow it.
+5. On the PC that joined, click "Get Nexus.lua" again and use that file there: an older one cannot take part.
+
+The PCs have to be on the same home network. When they are not, install Tailscale on both and choose "Anywhere, with
+Tailscale" on the main PC. PCs are never reached over the open internet.
+
+## What is shared and what is not
+### Shared: locks, the line, launches, messages, `Nexus.Shared`, channels, questions, jobs, barriers, `Nexus:Lock` and `Nexus:Leader`
+### Each PC's own: `Nexus:Echo`, saved states, script settings, saved scripts, figures and their rules, panels, the Output tab, notifications, screenshots, and the scripts that run in the account manager. On a PC that joined, those last ones have shared values and jobs of their own, not the team's
+### The Teamwork tab of the main PC shows the whole team, with the PC of each account, and its rules (launches per minute, tries, time to join) count for everyone. Requests about locks and the line through the web server have to go to the main PC
+### An account that is on both PCs counts on the main PC only
+
+## What the main PC can do on the others
+### It can launch and close the accounts there that have "Other accounts can use it" ticked, and send messages to those that take part. It cannot run scripts there, and no cookie or password ever leaves a PC. Everything between the PCs is encrypted
+### The main PC sees the name, group, alias, description and user id of the accounts that take part, as do all scripts in the team. Of the other accounts under Account Control it only sees the name
+
+## When a PC is away
+### If the connection ends, the accounts on the PC that joined reconnect by themselves, and until the main PC is back what they ask the team for fails with the reason. `Nexus.LockLost` does not fire for that alone
+### The main PC keeps the locks of the accounts there for "Keep locks while the owner is away", like those of an account that disconnected. An account there cannot be locked or launched meanwhile
+### The panic stop stops the PC where you press it. A launch that another PC of the team has begun already still finishes there
+### Remove a PC on the main PC, or choose "Leave the team" on the other one. Its key stops working at once, and it needs a new code to come back
+
 # Shared memory
 
 Values that all accounts working together can read, change and watch. Account Control keeps them, so two accounts that
@@ -525,10 +557,10 @@ Boss:Send({ Area = 'Cave' })
 # Jobs
 
 A list of work that accounts share out between them. Each job is with one account at a time. If that account crashes, freezes or
-disconnects for longer than the time set in the Teamwork tab, or runs out of time, the job goes back to the front of its queue for
-another account. Jobs are kept after a restart or a crash of the account manager (each account then has at least half a minute to
-connect again); only when the PC loses power can the last second or so be missing. They need "Can use other accounts" or "Other
-accounts can use it" ticked.
+disconnects for longer than the time set in the Teamwork tab, or runs out of time, the job goes back to the front of its queue
+(behind those with a higher Priority) for another account. Jobs are kept after a restart or a crash of the account manager (each
+account then has at least half a minute to connect again); only when the PC loses power can the last second or so be missing. They
+need "Can use other accounts" or "Other accounts can use it" ticked.
 
 A job can be handed out again after an account did part of it, so check first what is already done when that matters.
 
@@ -538,11 +570,11 @@ have 100 jobs at a time, and wait for one 20 times at once.
 ## \<string\> Nexus.Jobs:Add(\<string\> Queue, \<value\> [optional] Data, \<table\> [optional] Options)
 ### Adds a job and returns its id, or nil and the reason. Data is what the job needs to know: text, a number, true or false, or a table of those
 * `Tries` how many times it may be handed out before it is given up on (3, at most 100)
-* `Once` a name: while a job with that name is in the queue or being done, no second one is added. For a script that adds its jobs every time it starts
-* `Priority` a number from -1000 to 1000 (0). The highest is handed out first; those with the same one in the order they were added
-* `In` how many seconds from now it can be taken (at most 30 days). The time also passes while the account manager is closed
-* `Every` it comes back this many seconds after it was done or given up on (at most 30 days), until it is removed. Use it with Once, or every start of the script adds another one
-* `After` the id of a job that has to be done first, or a list of up to 50. When one of those is given up on or removed, so is this one. A job that is over already is not waited for
+* `Once` a name: while a job with that name is in the queue or being done, no second one is added: you get the id of the one that is there, which stays as it was. To change its Every or Priority, remove it first. For a script that adds its jobs every time it starts
+* `Priority` a whole number from -1000 to 1000 (0). The highest is handed out first; those with the same one in the order they could be taken
+* `In` how many seconds from now it can be taken (at most 30 days). The time also passes while the account manager is closed, and while it waits for the jobs in After. It is looked at every 2 seconds, as is Every
+* `Every` it comes back this many seconds after it was done or given up on (at most 30 days), until it is removed. It keeps its id and has all its Tries again, but In and After count for the first time only. Use it with Once, or every start of the script adds another one
+* `After` the id of a job that has to be done first, or a list of up to 50. When one of those is given up on or removed, so is this one. A job that is over already is not waited for, also when it was given up on, so check that Add gave you an id. Of one that repeats, the next time it is done counts; a time it is given up on does not
 ```lua
 for _, Area in ipairs({ 'Forest', 'Cave', 'Desert' }) do
 	Nexus.Jobs:Add('Farm', { Area = Area }, { Once = Area })
@@ -561,7 +593,7 @@ if Wood then Nexus.Jobs:Add('Build', 'House', { After = Wood }) end
 * `Wait` how many seconds to wait for a job when there is none (0, at most a day)
 * `Seconds` how long this account may take before the job goes to another one (no limit, otherwise at most a day). Without it, a job that is never ended with Done or Fail stays with this account for as long as its script is connected
 
-A job has `Id`, `Queue`, `Data`, `AddedBy`, `Turn` (1 the first time it is handed out) and `Lost` (false, or why it is no longer this account's).
+A job has `Id`, `Queue`, `Data`, `AddedBy`, `Turn` (1 the first time it is handed out, and one more each time after that, also when it repeats) and `Lost` (false, or why it is no longer this account's).
 * `Job:Done(Result)` it is done. Result is optional and goes to the account that added it
 * `Job:Fail(Reason)` this account could not do it. It goes back for another try
 ### Both return true, or false and the reason. When the connection is gone just then they return false, and are sent again by themselves once it is back
@@ -583,16 +615,16 @@ end
 ### The jobs this account still has, also from before its script started again, for example after a teleport. Call it once Nexus is connected: otherwise the table is empty, and the second result is the reason. Without this they go back to the queue once the time in the Teamwork tab is over
 
 ## \<bool\> Nexus.Jobs:Remove(\<string\> Id)
-### Forgets a job, also one that repeats or is being done, and the jobs that wait for it. False when it was over already
+### Forgets a job, also one that repeats or is being done, and the jobs that wait for it. False when it was over already, or with the reason as the second result when something went wrong
 
 ## \<number\>, \<number\>, \<string\>, \<number\> Nexus.Jobs:Count(\<string\> Queue)
 ### How many jobs can be taken now, how many are being done, the reason when something went wrong, and how many cannot be taken yet (because of In, Every or After)
 
 ## \<number\> Nexus.Jobs:Clear(\<string\> Queue)
-### Forgets the jobs of the queue that nobody has taken yet, and those that wait for them. One that repeats and is being done does not come back. Returns how many
+### Forgets the jobs of the queue that nobody has taken yet, and those that wait for them. One that repeats and is being done does not come back, unless it is added again with the same `Once` and `Every` meanwhile. Returns how many there were in this queue
 
 ## Nexus.Jobs.Finished
-### Fired with a table when a job this account added is over: `Id`, `Queue`, `Data`, `Ok`, and `By` and `Result`, or `Reason` when it was given up on. Only while this account is connected
+### Fired with a table when a job this account added is over: `Id`, `Queue`, `Data`, `Ok`, and `By` and `Result`, or `Reason` when it was given up on. For one that repeats, each time. Not for one that was removed or cleared, but for those that waited for it. Only while this account is connected
 ```lua
 Nexus.Jobs.Finished:Connect(function(Job)
 	print(Job.Data.Area, Job.Ok and 'done by ' .. Job.By or 'given up: ' .. Job.Reason)
@@ -652,7 +684,9 @@ What a script shows with these is in the Stats tab of Account Control: a row for
 last hour, day or week, for one account or for all of them together, with how much it goes up in an hour. No tick boxes are needed.
 
 Numbers are written down every ten minutes and kept for a week, also after a restart. "Export…" saves them as a file for a spreadsheet:
-a row for each account and time, a column for each name.
+a row for each account and time, a column for each name. Text is not kept. There is room for 2,000 numbers over all accounts, such as
+10 each for 200 accounts; more than that are only in the graph of the last hour. Keep names the same and put what changes in the value:
+of an account that comes up with more than 300 names in a day, the rest are shown but not kept. Removing an account takes its numbers away too.
 
 ## \<void\> Nexus:SetStat(\<string\> Name, \<value\> Value)
 ### Shows a number, text, or true or false under a name. nil takes it away. Call it as often as you like: only changes are sent, at most twice a second. An account can show 30, and more are left out; the table has room for 30 different names over all accounts. A name is cut after 40 characters and a text after 100
@@ -704,22 +738,27 @@ if not Ok then Nexus:ReportError('Selling: ' .. Why) end
 
 In the Stats tab, the button "Rules…" lets you say what should happen when a figure your scripts show with Nexus:SetStat does something, without
 writing code: it goes above or below a number, is a certain text, or has not gone up or changed for some minutes. The app can then tell you
-(in Discord when alerts are set up, and as a Windows notification), launch the account again, close its Roblox, or run a saved script on it.
+(in the Output tab, in Discord when alerts are set up, and as a Windows notification while you are not looking at the app), launch the account again, close its Roblox, or run a saved script on it.
 
 A rule acts once and then waits until it no longer applies. It looks at each account on its own, while that account is connected, and acts
-at most once a minute for each (launching and closing: once every five minutes). Launching again goes to the Place ID in the Control tab, or
-without one to where the app last launched the account. The panic stop also stops rules, except for telling you.
+at most once a minute for each (launching and closing: once every five minutes, and two rules never launch the same account within that time).
+Minutes count from when the account connects, so again after each teleport.
+
+Launching again goes to the Place ID in the Control tab, or without one to where the app last launched the account; one that another account
+holds goes back to where that account launched it. When many accounts have to be launched again at once, they go one after the other. An
+account that a rule closed stays closed, also with Auto Relaunch. The panic stop switches Account Control off, and the rules with it.
 
 # Script settings
 
-A script can list what can be set about it. You then set it in the Control tab under "Script settings", or on your phone, for every
-account, for a group, or for one account, and it is remembered. The most exact one counts: an account's own value, then its group's,
-then the one for every account, then the script's default. No tick boxes are needed.
+A script can list what can be set about it. You then set it in the Control tab under "Script settings" for every account,
+for a group, or for one account (on your phone for every account or a group), and it is remembered. The most exact one counts: an
+account's own value, then its group's, then the one for every account, then the script's default. No tick boxes are needed.
 
 ## \<table, string\> Nexus:Settings(\<string\> Script, \<table\> List)
-### List holds a table for each setting (1 to 50): Name and Default, and if you like Text (what the app calls it), Min, Max and Step for a number, and Options for a list to choose from. A Default of true or false makes a switch, a number a number box, and text a text box (at most 500 characters)
-### Returns the settings: Settings:Get(Name) gives the value for this account, Settings:OnChange(Function) calls your function with (Name, Value) each time you change one in the app. When Account Control refuses the list they stay at their defaults, and a second result says why
+### List holds a table for each setting (1 to 50): Name and Default, and if you like Text (what the app calls it), Min, Max and Step for a number, and Options (texts) for a list to choose from. A Default of true or false makes a switch, a number a number box, and text a text box (at most 500 characters)
+### Returns the settings: Settings:Get(Name) gives the value for this account, Settings:OnChange(Function) calls your function with (Name, Value) each time you change one in the app. When Account Control refuses the list they stay at their defaults, and a second result says why. When its answer takes too long they come later, and OnChange tells
 ### Scripts only read them. A value that no longer fits after you changed the list counts as not set
+### Accounts that run different versions of a script each go by the list of their own version; the app shows the one listed last. Settings of up to 100 scripts are remembered: after that, those that nobody uses and you never changed make room
 ```lua
 local Settings = Nexus:Settings('Farm', {
 	{ Name = 'Selling', Text = 'Sell automatically', Default = true },
@@ -737,10 +776,11 @@ end
 
 Scripts you save in the Executor tab can be run by name on any account. Change one there, and every account gets the new version the
 next time it loads it. They are .lua files in the "Roblox Scripts" folder next to the app. No tick boxes are needed, and any script
-that runs on your accounts can read them, so keep no passwords in them. A script in Roblox cannot change them.
+that runs on your accounts can read them, so keep no passwords in them. A script in Roblox cannot change them. One script can be
+up to 1 MB.
 
 ## \<bool, ...\> Nexus:Load(\<string\> Name, [optional] ...)
-### Runs the saved script. What comes after the name reaches the script as its `...`. Returns true and what the script returned, or false and the reason: there is no such script, it has a mistake in it, or it ran into an error. What it prints shows in the Output tab
+### Runs the saved script. What comes after the name reaches the script as its `...`. Returns true and what the script returned, or false and the reason: there is no such script, it has a mistake in it, or it ran into an error. What it prints shows in the Output tab, except while the account is not connected to Account Control
 ### It returns when the script ends, so start one that never ends with task.spawn. A script that only returns a table of functions can be shared by all your other scripts this way
 ```lua
 -- In Auto Execute: always start the newest version

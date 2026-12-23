@@ -17,6 +17,7 @@ namespace RBX_Alt_Manager.Nexus
             public string Text;     // as it is shown
             public double? Number;  // null: it is text
             public double[] History; // one entry per NexusServer.StatTick, once it was a number; NaN where there is none
+            public NexusConnection From; // the connection it was last said on
         }
 
         // Under NexusServer.StatLock. Null until the script sets one.
@@ -62,7 +63,8 @@ namespace RBX_Alt_Manager.Nexus
     {
         public const int StatSamples = 120, StatSampleSeconds = 30; // an hour
 
-        private const int MaxStatsEach = 30, MaxStatName = 40, MaxStatText = 100;
+        internal const int MaxStatName = 40;
+        private const int MaxStatsEach = 30, MaxStatText = 100;
 
         internal static readonly object StatLock = new object(); // nothing else is locked or sent while it is held
         private static long StatTick = Environment.TickCount64 / (StatSampleSeconds * 1000), StatVersion;
@@ -101,6 +103,8 @@ namespace RBX_Alt_Manager.Nexus
 
                         Of.Stats[Name] = Mine = new ControlledAccount.Stat();
                     }
+
+                    Mine.From = Of.Context;
 
                     if (Found.Type == JTokenType.Integer || Found.Type == JTokenType.Float)
                     {
@@ -232,6 +236,9 @@ namespace RBX_Alt_Manager.Nexus
             ControlledAccount[] All = Of != null ? new[] { Of } : Everyone();
             StatLine Line = new StatLine(Span == StatSpan.Hour ? StatSamples : Span == StatSpan.Day ? 24 * 3600 / StatDays.StepSeconds : StatDays.Steps, Span == StatSpan.Hour ? StatSampleSeconds : StatDays.StepSeconds);
 
+            // The last step has only just begun
+            Line.LastSeconds = Math.Clamp(Span == StatSpan.Hour ? Environment.TickCount64 / 1000.0 - System.Threading.Interlocked.Read(ref StatTick) * StatSampleSeconds : DateTimeOffset.UtcNow.ToUnixTimeSeconds() % StatDays.StepSeconds, 0, Line.StepSeconds);
+
             foreach (ControlledAccount Each in All)
             {
                 double[] Points = Span == StatSpan.Hour ? null : StatDays.Of(StateKey(Each.LinkedAccount, Each.Username), Name, Line.Points.Length);
@@ -280,6 +287,7 @@ namespace RBX_Alt_Manager.Nexus
         public readonly double[] Points;
         public readonly int StepSeconds;
         public double Now = double.NaN;
+        public double LastSeconds; // from the last of Points until now
 
         /// <summary>How much it went up while it was known, over all accounts. One that connects or leaves changes the sum, but nothing went up by that.</summary>
         public double Change { get; private set; }
@@ -297,7 +305,7 @@ namespace RBX_Alt_Manager.Nexus
             Array.Fill(Points, double.NaN);
         }
 
-        public double Seconds => Counted.Count(Each => Each) * (double)StepSeconds;
+        public double Seconds => Counted.SkipLast(1).Count(Each => Each) * (double)StepSeconds + (Counted.LastOrDefault() ? LastSeconds : 0);
 
         internal void Add(double[] More, double Current)
         {

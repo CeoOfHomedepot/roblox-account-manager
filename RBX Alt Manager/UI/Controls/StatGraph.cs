@@ -56,7 +56,7 @@ namespace RBX_Alt_Manager.UI
             // The samples, and last of all what it is now
             List<(double Ago, double Value)> Known = new List<(double, double)>();
 
-            for (int i = 0; i < Line.Points.Length; i++) Known.Add(((Line.Points.Length - i) * Line.StepSeconds, Drawable(Line.Points[i])));
+            for (int i = 0; i < Line.Points.Length; i++) Known.Add(((Line.Points.Length - 1 - i) * Line.StepSeconds + Line.LastSeconds, Drawable(Line.Points[i])));
 
             Known.Add((0, Drawable(Line.Now)));
 
@@ -123,13 +123,13 @@ namespace RBX_Alt_Manager.UI
             Drawing.DrawText(Text, new Point(Start, Above + 3));
         }
 
-        // Of a day or more the time it was: "31.5 hours ago" would have to be worked out
+        // Of more than an hour the time it was: "31.5 hours ago" would have to be worked out. A week ago was the same day of the week as today.
         private static string Since(double Seconds) => Seconds switch
         {
             < 60 => $"{Seconds:0} s ago",
             < 3600 => $"{Seconds / 60:0.#} min ago",
             3600 => "1 hour ago",
-            _ => DateTime.Now.AddSeconds(-Seconds).ToString(Seconds < 20 * 3600 ? "t" : "ddd t", CultureInfo.CurrentCulture)
+            _ => string.Format(CultureInfo.CurrentCulture, Seconds < 20 * 3600 ? "{0:t}" : Seconds < 6 * 24 * 3600 ? "{0:ddd} {0:t}" : "{0:ddd} {0:M}, {0:t}", DateTimeOffset.UtcNow.AddSeconds(-Seconds).LocalDateTime) // counted in UTC: the clock may have changed for summer in between
         };
 
         // Round steps, four of them over the whole height. A number that never changed gets a line in the middle.

@@ -2,6 +2,7 @@
 # page: Output
 """The Output tab: errors once each with how often and where, wrong and endless values, a flood, and the filter."""
 import asyncio
+import re
 
 from lib import *
 
@@ -29,7 +30,7 @@ async def main():
     await asyncio.sleep(1.5)
     seen = await names()
     check("everything is shown while nothing is ticked", all(x in seen for x in ("just saying", "watch out", "odd kind", "Only one")), seen[-3000:])
-    check("an error is one line, with how often and where", seen.count("|2 accounts: Farm:42: Chest is nil  (\u00d714)") >= 1 or "2 accounts: Farm:42: Chest is nil  (" in seen, seen[-3000:])
+    check("an error is one line, with how often and where", re.search(r"\|2 accounts: Farm:42: Chest is nil  \(.14\)", seen), seen[-3000:])
     check("odd numbers count once", "gamma: Odd count  (" in seen and "9999" not in seen, seen[-3000:])
 
     seen = "\n".join(await window("drop", "Filter the output|Warnings")) + "\n"
@@ -38,6 +39,14 @@ async def main():
     check("warnings and errors", "watch out" in seen and "just saying" not in seen and "Only one" in seen, seen[-900:])
     seen = "\n".join(await window("drop", "Filter the output|Warnings")) + "\n"
     check("only errors", "watch out" not in seen and "just saying" not in seen and "Only one" in seen, seen[-900:])
+
+    await window("pick", "gamma: Only one")
+    await alpha.send("Log", Content="between them, not shown")
+    for _ in range(2):  # the first brings it to the end, the second leaves it there
+        await error(gamma, "Only one")
+        await asyncio.sleep(1.5)
+    seen = await names()
+    check("one that is selected stays so when it happens again", re.search(r"Only one  \(.3\)", seen) and "|ErrorWhere|" in seen, seen[-900:])
 
     # gamma floods; the window goes on, and nothing ticked is everything again
     for i in range(800):

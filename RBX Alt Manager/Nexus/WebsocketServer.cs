@@ -22,10 +22,12 @@ namespace RBX_Alt_Manager.Nexus
     /// <summary>One connected client: what it asked for when it connected, and its socket.</summary>
     public sealed class NexusConnection
     {
-        private const int MaxMessageLength = 256 * 1024;
+        internal const int MaxMessageLength = 256 * 1024;
         private const int SendTimeoutMs = 10000;
 
-        private readonly TcpClient Client;
+        private readonly TcpClient Client; // null for a client of another PC in the team:
+        private readonly TeamWire Through;  // it is reached through the connection to that PC
+        private readonly long NumberThere;
         private const int MaxQueued = 8000; // more than one round of changed shared values (NexusServer.TellChanges)
         private const long MaxQueuedBytes = 48L * 1024 * 1024; // what waits for one slow client; the largest single answers are a few MB
 
@@ -45,7 +47,7 @@ namespace RBX_Alt_Manager.Nexus
         public bool IsClosed => Volatile.Read(ref Closed) == 1;
 
         /// <summary>Much of what was sent still waits for this client to take it in: what can wait should not be added yet.</summary>
-        internal bool IsBehind => Volatile.Read(ref QueuedBytes) > 4 * 1024 * 1024 || Outgoing.Reader.Count > 500;
+        internal bool IsBehind => Through?.IsBehind == true || Volatile.Read(ref QueuedBytes) > 4 * 1024 * 1024 || Outgoing.Reader.Count > 500;
 
         /// <summary>The values after the ? in the address the client connected to (name, id, jobId, password).</summary>
         public NameValueCollection QueryString { get; private set; } = new NameValueCollection();
@@ -63,6 +65,12 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>It comes from the Roblox the manager started for its account (<see cref="ConnectionOwner"/>), not only from a client that says so.</summary>
         internal bool IsCertain;
 
+        /// <summary>The connection to the main PC of the team that was told of this client (<see cref="TeamLink"/>).</summary>
+        internal object ToldTeam;
+
+        /// <summary>The user was told that its Nexus.lua is too old for that team.</summary>
+        internal bool ToldTooOld;
+
         /// <summary>The account whose Roblox opened it, or null when that cannot be told.</summary>
         internal Account FindOwner() => ConnectionOwner.Of(Client);
 
@@ -71,6 +79,13 @@ namespace RBX_Alt_Manager.Nexus
             this.Client = Client;
 
             Address = (Client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+        }
+
+        /// <summary>A client of another PC in the team.</summary>
+        internal NexusConnection(TeamWire Through, long NumberThere)
+        {
+            this.Through = Through;
+            this.NumberThere = NumberThere;
         }
 
         /// <summary>
@@ -90,6 +105,14 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (Volatile.Read(ref Closed) == 1) return;
 
+            if (Through != null)
+            {
+                if (Through.IsFull) Close();
+                else Through.Send(TeamFrame.Tell, NumberThere, Data);
+
+                return;
+            }
+
             // Counted before it is queued, so what is taken out can never be more than what was put in
             bool Fits = Interlocked.Add(ref QueuedBytes, Data.Length) <= MaxQueuedBytes;
 
@@ -100,6 +123,8 @@ namespace RBX_Alt_Manager.Nexus
         public void Close(WebSocketCloseStatus Status = WebSocketCloseStatus.NormalClosure)
         {
             if (Interlocked.Exchange(ref Closed, 1) == 1) return;
+
+            if (Through != null) { Through.Send(TeamFrame.Drop, NumberThere); return; }
 
             bool Queued = Pumping && Outgoing.Writer.TryWrite(new Outbound { Close = Status });
 
@@ -216,8 +241,9 @@ namespace RBX_Alt_Manager.Nexus
 
                     if (Message.Capacity > 64 * 1024) Message.Capacity = 0; // one large message does not keep its buffer for the whole connection
 
-                    // A small request can have an answer of several MB: the next one is read when this client has taken in most of its answers
-                    while ((IsBehind || Account.PanelIsBehind) && !IsClosed) await Task.Delay(15, Stopping);
+                    // A small request can have an answer of several MB: the next one is read when this client has taken in most of its answers,
+                    // and the main PC of the team most of what the clients here said
+                    while ((IsBehind || Account.PanelIsBehind || (ToldTeam != null && TeamLink.IsBehind)) && !IsClosed) await Task.Delay(15, Stopping);
                 }
             }
             catch (Exception x) when (x is WebSocketException || x is IOException || x is OperationCanceledException || x is ObjectDisposedException || x is SocketException) { } // the client went away

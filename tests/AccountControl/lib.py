@@ -43,21 +43,42 @@ def finish():
     sys.exit(1 if _failed else 0)
 
 
-def url(name, key=KEY, user_id=None, job=None, extra=""):
+SECOND_PORT = int(os.environ.get("RAM_TEST_SECOND_PORT", "20299"))  # the second PC of a team ("# second:" in a test's head)
+SECOND_DIR = os.environ.get("RAM_TEST_SECOND_DIR", ".")
+
+
+async def team(what, value="-", second=False, timeout=30):
+    """Works a PC's part in a team as its window does: main, code, allow yes/no, join CODE, leave, remove, state."""
+    path = os.path.join(SECOND_DIR if second else DIR, "test_switch.txt")
+    if os.path.exists(path + ".said"):
+        os.remove(path + ".said")
+    with open(path + ".new", "w") as file:
+        file.write(f"team {what} {value}")
+    os.replace(path + ".new", path)
+    end = time.time() + timeout
+    while os.path.exists(path):
+        if time.time() > end:
+            return "NO ANSWER"
+        await asyncio.sleep(0.05)
+    return open(path + ".said").read()
+
+
+def url(name, key=KEY, user_id=None, job=None, extra="", port=PORT):
     q = {"name": name, "id": IDS.get(name, 1) if user_id is None else user_id, "jobId": job or f"job-{name}"}
     if key is not None:
         q["key"] = key
-    return f"ws://127.0.0.1:{PORT}/Nexus?" + urllib.parse.urlencode(q) + extra
+    return f"ws://127.0.0.1:{port}/Nexus?" + urllib.parse.urlencode(q) + extra
 
 
 class Client:
     """One Roblox client running Nexus.lua, as far as Account Control can tell."""
 
-    def __init__(self, name, ping=True):
+    def __init__(self, name, ping=True, port=PORT, user_id=None):
+        self.port, self.user_id = port, user_id
         self.name, self.inbox, self.rid, self.pinging, self.ws = name, [], 0, ping, None
 
     async def open(self):
-        self.ws = await websockets.connect(url(self.name), max_size=None)
+        self.ws = await websockets.connect(url(self.name, user_id=self.user_id, port=self.port), max_size=None)
         await self.send("ping")  # in the instant of connecting, like Nexus.lua (this used to get clients dropped)
         asyncio.create_task(self._pump())
         asyncio.create_task(self._ping(self.ws))
@@ -85,7 +106,7 @@ class Client:
     async def ask(self, name, **payload):
         """Sends a request and returns its id straight away; `answer(id)` picks the reply up later."""
         self.rid += 1
-        rid = str(self.rid)
+        rid = ("T" if name.startswith("Hive.") else "") + str(self.rid)  # as Nexus.lua marks what it asks the team
         await self.send(name, Id=rid, **payload)
         return rid
 

@@ -1,13 +1,14 @@
 """Writes a fresh data folder for one test: settings, accounts (made up, never signed in) and their Account Control switches.
 
-usage: seed.py <folder> <team|team-relaunch|team-loose|team-noid|crowd> [Setting=value ...]   (settings go under [AccountControl], General.Setting=value under [General])"""
-import json, os, sys
+usage: seed.py <folder> <member|team|team-relaunch|team-loose|team-noid|crowd> [Setting=value ...]   (settings go under [AccountControl], General.Setting=value under [General])"""
+import json, os, shutil, sys
 
 folder, kind, extra = sys.argv[1], sys.argv[2], dict(a.split("=", 1) for a in sys.argv[3:])
 
 for name in os.listdir(folder):
-    if name.startswith("AccountData.json") or ".json.changes-" in name or name in ("AccountControlData.json", "AccountControlLocks.json", "AccountControlShared.json", "AccountControlState.json", "AccountControlJobs.json", "log.txt", "RAMSettings.ini", "ScriptSettings.json", "StatRules.json", "ids.json", "Nexus.lua", "NexusDocs.html", "test_discord.txt"):
+    if name.startswith("AccountData.json") or ".json.changes-" in name or name in ("AccountControlData.json", "AccountControlLocks.json", "AccountControlShared.json", "AccountControlState.json", "AccountControlJobs.json", "Team.dat", "log.txt", "RAMSettings.ini", "ScriptSettings.json", "StatRules.json", "ids.json", "Nexus.lua", "NexusDocs.html", "test_discord.txt"):
         os.remove(os.path.join(folder, name))
+shutil.rmtree(os.path.join(folder, "Stat History"), ignore_errors=True)
 
 # Launch ids of this run only, so two runs side by side (-Slot) never close each other's stand-ins
 TRACKER = "9900" + os.environ.get("RAM_TEST_PORT", "5299").zfill(5)
@@ -35,6 +36,13 @@ if kind in ("team", "team-relaunch", "team-loose", "team-noid"):
     if kind == "team-noid":  # copied from a file that had no user ids
         accounts += [{"Username": "noid1", "Group": "Loose"}, {"Username": "noid2", "Group": "Loose"}]
         control += [{"Username": "noid1"}, {"Username": "noid2"}]
+elif kind == "member":
+    # the second PC of a team: may may use others, sue is shared, gus takes no part, and beta is also on the main PC
+    accounts = [{"Username": "may", "UserID": 501, "Group": "Mains"},
+                {"Username": "sue", "UserID": 502, "Group": "Laptop", "Alias": "Suzy", "Description": "gold farmer", "BrowserTrackerID": TRACKER + "001"},
+                {"Username": "gus", "UserID": 503},
+                {"Username": "beta", "UserID": 102, "BrowserTrackerID": TRACKER + "002"}]
+    control = [{"Username": "may", "CanUseOthers": True}, {"Username": "sue", "Shared": True}, {"Username": "gus"}, {"Username": "beta", "Shared": True}]
 else:
     # ten accounts that may use others, three shared farmers and one more shared account
     accounts = [{"Username": f"w{i}", "UserID": 200 + i, "Group": "Mains"} for i in range(1, 11)] \
@@ -54,19 +62,36 @@ with open(os.path.join(folder, "RAMSettings.ini"), "w", newline="\r\n") as ini:
     ini.writelines(f"{k}={v}\n" for k, v in settings.items())
     ini.write(f"[WebServer]\nPassword=test pass 99\nWebServerPort={os.environ.get('RAM_TEST_WEB', '7999')}\nAllowLaunchAccount=true\nAllowGetAccounts=true\n")
 
+shutil.rmtree(os.path.join(folder, "Roblox Scripts"), ignore_errors=True)
+
 if "Scripts" in extra:  # what test_library loads
     os.makedirs(os.path.join(folder, "Roblox Scripts"), exist_ok=True)
-    for name, code in {"Adds": "local a, b = ...\nreturn a + b, Player.Name", "Breaks": "local x\nreturn x.y", "Mistake": "return return", "Too Large": "--" + "x" * 1024 * 1024}.items():
+    for name, code in {"Adds": "local a, b = ...\nreturn a + b, Player.Name", "Breaks": "local x\nreturn x.y", "Mistake": "return return", "Tools": "return { Sell = function() return Player.Name .. ' sold' end }",
+                       "Waits": "task.wait(0.2)\nlocal ok, sum = Nexus:Load('Adds', 2, 3)\nreturn ..., nil, sum, nil, 'last'", "Fails Late": "task.wait(0.1)\nerror('late')", "Never Ends": "while true do print('on') warn('and on') Nexus.Rounds = (Nexus.Rounds or 0) + 1 task.wait(0.1) end",
+                       "Too Large": "--" + "x" * 1024 * 1024}.items():
         open(os.path.join(folder, "Roblox Scripts", name + ".lua"), "w").write(code)
 
-if "StatRules" in extra:  # what test_35_rules starts with
+if "StatRules" in extra:  # what the tests test_35... start with
     os.makedirs(os.path.join(folder, "Roblox Scripts"), exist_ok=True)
-    open(os.path.join(folder, "Roblox Scripts", "Sell.lua"), "w").write("print('from the rule')")
-    json.dump([{"Stat": "Gold", "When": 0, "Value": "1000", "Then": 3, "Script": "Sell", "For": "a:101/"},
-               {"Stat": "State", "When": 2, "Value": "stuck", "Then": 1, "For": "a:102/"},
-               {"Stat": "Gold", "When": 0, "Value": "1", "Then": 1, "For": "*", "On": False},
-               {"Stat": "Level", "When": 0, "Value": "0", "Then": 2, "For": "g:nobody"},
-               {"Stat": "Gold", "When": 77, "Value": "1", "Then": 1}, "x", {"Stat": "", "When": 0}, {"When": {}}, None], open(os.path.join(folder, "StatRules.json"), "w"))
+    for name, says in {"Sell": "from the rule", "Flat": "Flat", "Still": "Still"}.items():
+        open(os.path.join(folder, "Roblox Scripts", name + ".lua"), "w").write(f"print('{says}')")
+    rules = {
+        "1": [{"Stat": "Gold", "When": 0, "Value": "1000", "Then": 3, "Script": "Sell", "For": "a:101/"},
+              {"Stat": "State", "When": 2, "Value": "stuck", "Then": 1, "For": "a:102/"},
+              {"Stat": "Gold", "When": 0, "Value": "1", "Then": 1, "For": "*", "On": False},
+              {"Stat": "Level", "When": 0, "Value": "0", "Then": 2, "For": "g:nobody"},
+              {"Stat": "Gold", "When": 77, "Value": "1", "Then": 1}, "x", {"Stat": "", "When": 0}, {"When": {}}, None],
+        "time": [{"Stat": "Gold", "When": 3, "Minutes": 3, "Then": 3, "Script": "Flat"},
+                 {"Stat": "Area", "When": 4, "Minutes": 3, "Then": 3, "Script": "Still"}],
+        "launching": [{"Stat": "Mood", "When": 2, "Value": "bad", "Then": 1}, {"Stat": "Gold", "When": 1, "Value": "10", "Then": 1}],
+        "close": [{"Stat": "Level", "When": 0, "Value": "50", "Then": 2}],
+        "hostile": [{"Stat": "State", "When": 2, "Value": "x", "Minutes": 10 ** 30, "Then": 0},
+                    {"Stat": "State", "When": 2, "Value": "stuck", "Then": 1, "For": "a:102/"},
+                    {"Stat": "Gold", "When": 0, "Value": "1000", "Then": 1, "For": "a:102/"},
+                    {"Stat": "Gold", "When": 0, "Value": "1000", "Then": 3, "Script": "Sell", "For": "a:101/"},
+                    {"Stat": "Gold", "When": 0, "Value": "1000", "Then": 0, "For": "a:103/"}],
+    }
+    json.dump(rules[extra["StatRules"]], open(os.path.join(folder, "StatRules.json"), "w"))
 
 if "StatHistory" in extra:  # three days of gold for alpha and two for beta, and what a crash or a stranger may leave in the files
     import time
@@ -85,7 +110,7 @@ if "StatHistory" in extra:  # three days of gold for alpha and two for beta, and
 
 if "ScriptSettings" in extra:  # what test_34_settings starts with
     values = {"*": {"At": 60, "Area": "Nowhere", "Gone": 1}, "g:Farmers": {"At": 70, "On": "yes"}, "a:102/": {"At": 8000}, "a:999/": None}
-    json.dump({"Farm": {"List": [{"Name": "At", "Default": 1}], "Values": values}, "Broken": {"List": 5}, "Old": {"List": [{"Name": "x", "Default": True}], "Values": None}}, open(os.path.join(folder, "ScriptSettings.json"), "w"))
+    json.dump({"Farm": {"List": [{"Name": "At", "Default": 1}], "Values": values}, "Broken": {"List": 5}, "Nothing": None, "Old": {"List": [{"Name": "x", "Default": True}], "Values": None}}, open(os.path.join(folder, "ScriptSettings.json"), "w"))
 
 json.dump(accounts, open(os.path.join(folder, "AccountData.json"), "w"))
 json.dump(control, open(os.path.join(folder, "AccountControlData.json"), "w"))

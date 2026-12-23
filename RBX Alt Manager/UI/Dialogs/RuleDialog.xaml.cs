@@ -79,7 +79,7 @@ namespace RBX_Alt_Manager.UI
             ScriptRow.Visibility = Now.Then == RuleThen.Run ? Visibility.Visible : Visibility.Collapsed;
 
             Accept.IsEnabled = Problem == null;
-            Summary.Text = Problem ?? HiddenNames.Hide($"When {Now.Condition}, {Now.Action}.") + (Now.Timed && Now.Then == RuleThen.Relaunch ? " It counts from when the account connects." : "");
+            Summary.Text = Problem ?? HiddenNames.Hide($"When {Now.Condition}, {Now.Action}.") + (Now.Timed ? " It counts from when the account connects." : "");
         }
 
         private void Accept_Click(object sender, RoutedEventArgs e)

@@ -152,13 +152,15 @@ namespace RBX_Alt_Manager.UI
 
             string Change = "";
 
-            if (Line.Seconds >= 60 && double.IsFinite(Line.Change))
+            if (Line.Seconds >= 30 && double.IsFinite(Line.Change))
             {
                 string Signed(double Number) => (Number < 0 ? "" : "+") + NexusServer.StatText(Number);
 
+                double Rounded(double Number) => Math.Abs(Number) < 100 ? Number : Math.Round(Number); // "+639.58 an hour" says no more than "+640"
+
                 Change = $"  ·  {Signed(Line.Change)} in {(Line.Seconds < 2 * 3600 ? $"{Line.Seconds / 60:0} min" : $"{Line.Seconds / 3600:0.#} hours")}";
 
-                if (Line.Seconds >= 600) Change += $"  ·  {Signed(Line.Change / Line.Seconds * 3600)} an hour";
+                if (Line.Seconds >= 600) Change += $"  ·  {Signed(Rounded(Line.Change / Line.Seconds * 3600))} an hour";
             }
 
             GraphTitle.Text = Of?.ShownName ?? "All connected accounts together";

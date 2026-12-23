@@ -8,7 +8,7 @@ namespace RBX_Alt_Manager.Nexus
     // runs by name with Nexus:Load. A script in Roblox can read them, not change them: it would make other accounts run its code.
     public partial class ControlledAccount
     {
-        private bool HandleLibrary(string Command, Func<string, string> Value, NexusConnection From, Action<bool, string, Dictionary<string, object>> Reply)
+        private bool HandleLibrary(string Command, Func<string, string> Value, Action<bool, string, Dictionary<string, object>> Reply)
         {
             if (Command == "Script.List")
             {
@@ -20,8 +20,8 @@ namespace RBX_Alt_Manager.Nexus
 
             string Name = Value("Name");
 
-            if ((From ?? Context)?.IsBehind != false) Reply(false, "Too many scripts were asked for at once.", null); // up to 1 MB each
-            else if (!ScriptFolder.IsName(Name) || !NexusServer.Library.Exists(Name)) Reply(false, "There is no saved script with that name in the Executor tab.", null);
+            // Up to 1 MB each, but never many at once: the connection reads its next request when most of the last answer has left
+            if (!NexusServer.Library.Exists(Name)) Reply(false, "There is no saved script with that name in the Executor tab.", null);
             else
             {
                 string Code;

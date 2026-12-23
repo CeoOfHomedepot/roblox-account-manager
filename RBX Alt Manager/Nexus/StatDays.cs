@@ -12,13 +12,15 @@ namespace RBX_Alt_Manager.Nexus
     /// <summary>
     /// What the numbers of Nexus:SetStat were over the last week, one every ten minutes, also after a restart. There is a file for each
     /// day, which is only added to: a line "+3 {account and name}" says what 3 stands for from there on, and "2981234 3=500 4=7 ." what
-    /// those were in that part of ten minutes (counted from 1970). A line without its dot was cut off when the PC went off.
+    /// those were in that part of ten minutes (counted from 1970). A line without its dot was cut off when the PC went off. "- {account}"
+    /// means that account was removed: nothing before that line counts for it.
     /// </summary>
     public static class StatDays
     {
         public const int StepSeconds = 600, Steps = 7 * 24 * 6;
 
         private const int MostEach = 30, MostSeries = 2000, StepsADay = 24 * 6;
+        private const int MostNewADay = 300; // names of one account: with this many from everyone, a day still fits in its file
         private const long MostADay = 16 * 1024 * 1024;
 
         private sealed class Series
@@ -51,9 +53,11 @@ namespace RBX_Alt_Manager.Nexus
         private static readonly object Sync = new object(); // nothing else is locked while it is held
         private static readonly object FileSync = new object(); // the files; taken before Sync
         private static readonly Dictionary<string, Dictionary<string, Series>> All = new Dictionary<string, Dictionary<string, Series>>(StringComparer.Ordinal); // by account (NexusServer.StateKey), then by name
+        private static readonly Dictionary<string, int> NewToday = new Dictionary<string, int>(StringComparer.Ordinal); // how many names each account came up with
         private static readonly StringBuilder Unwritten = new StringBuilder();
-        private static string UnwrittenTo;
+        private static string UnwrittenTo, Today;
         private static int Count, LastId;
+        private static long LastStep;
         private static Task Loading;
         private static bool Told;
 
@@ -83,6 +87,7 @@ namespace RBX_Alt_Manager.Nexus
                         try
                         {
                             if (string.CompareOrdinal(Each, Oldest) < 0) File.Delete(Each);
+                            else if (new FileInfo(Each).Length > MostADay * 2) Program.Logger.Error($"The stats of {Path.GetFileNameWithoutExtension(Each)} were left out: the file is far too large to be right.");
                             else Read(Each);
                         }
                         catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Error($"The stats of {Path.GetFileNameWithoutExtension(Each)} could not be read: {x.Message}"); }
@@ -91,9 +96,18 @@ namespace RBX_Alt_Manager.Nexus
             finally { NexusServer.StatsChanged(); }
         }
 
+        // Of days that are too old, or with null of all days. One that is locked is no reason to keep the others, or to write nothing down.
+        private static void Delete(string Before)
+        {
+            foreach (string Each in Directory.GetFiles(Folder, "????-??-??.txt"))
+                if (Before == null || string.CompareOrdinal(Each, Before) < 0)
+                    try { File.Delete(Each); }
+                    catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Error($"The stats of {Path.GetFileNameWithoutExtension(Each)} could not be deleted: {x.Message}"); }
+        }
+
         private static void Read(string From)
         {
-            Dictionary<string, Series> Ids = new Dictionary<string, Series>(StringComparer.Ordinal);
+            Dictionary<string, Known> Ids = new Dictionary<string, Known>(StringComparer.Ordinal);
             long First = StepNow - Steps, Last = StepNow;
 
             foreach (string Line in File.ReadLines(From))
@@ -104,9 +118,17 @@ namespace RBX_Alt_Manager.Nexus
 
                 string Start = Line.Substring(0, Space);
 
+                if (Start == "-")
+                {
+                    try { if (JsonConvert.DeserializeObject<string>(Line.Substring(Space)) is string Gone) lock (Sync) Drop(Gone); }
+                    catch (JsonException) { }
+
+                    continue;
+                }
+
                 if (Start[0] == '+')
                 {
-                    try { Ids[Start.Substring(1)] = JsonConvert.DeserializeObject<Known>(Line.Substring(Space)) is { Of: not null, Name: not null } Said ? Of(Said.Of, Said.Name) : null; }
+                    try { Ids[Start.Substring(1)] = JsonConvert.DeserializeObject<Known>(Line.Substring(Space)) is { Of: not null, Name: not null } Said && NexusServer.CleanText(Said.Name, NexusServer.MaxStatName) is { Length: > 0 } Name ? new Known { Of = Said.Of, Name = Name } : null; }
                     catch (JsonException) { Ids.Remove(Start.Substring(1)); }
 
                     continue;
@@ -119,10 +141,16 @@ namespace RBX_Alt_Manager.Nexus
                     {
                         int Is = Each.IndexOf('=');
 
-                        if (Is > 0 && Ids.TryGetValue(Each.Substring(0, Is), out Series Mine) && Mine != null
-                            && double.TryParse(Each.AsSpan(Is + 1), NumberStyles.Float, CultureInfo.InvariantCulture, out double Value) && double.IsFinite(Value)) Mine.Add(Step, Value);
+                        if (Is > 0 && Ids.TryGetValue(Each.Substring(0, Is), out Known Mine) && Mine != null
+                            && double.TryParse(Each.AsSpan(Is + 1), NumberStyles.Float, CultureInfo.InvariantCulture, out double Value) && double.IsFinite(Value)) Of(Mine.Of, Mine.Name)?.Add(Step, Value); // not made before it has a number: it would be the first to make room for another
                     }
             }
+        }
+
+        // Call inside Sync
+        private static void Drop(string Account)
+        {
+            if (All.Remove(Account, out Dictionary<string, Series> Its)) Count -= Its.Count;
         }
 
         // Null when there are too many already. Scripts can make up names without end: an account's oldest one makes room for a new one.
@@ -130,20 +158,52 @@ namespace RBX_Alt_Manager.Nexus
         {
             lock (Sync)
             {
-                if (!All.TryGetValue(Account, out Dictionary<string, Series> Mine)) All[Account] = Mine = new Dictionary<string, Series>(StringComparer.Ordinal);
+                if (!All.TryGetValue(Account, out Dictionary<string, Series> Mine)) Mine = new Dictionary<string, Series>(StringComparer.Ordinal);
                 if (Mine.TryGetValue(Name, out Series Found)) return Found;
 
                 if (Mine.Count >= MostEach)
                 {
-                    Mine.Remove(Mine.Values.MinBy(Each => Each.Points.Count > 0 ? Each.Points[^1].Step : 0).Name);
+                    Mine.Remove(Mine.Values.MinBy(Each => Each.Points.Count > 0 ? Each.Points[^1].Step : long.MaxValue).Name); // one without any was only just named: its numbers come next
                     Count--;
                 }
                 else if (Count >= MostSeries) return null;
 
                 Count++;
+                All[Account] = Mine;
 
                 return Mine[Name] = new Series { Of = Account, Name = Name };
             }
+        }
+
+        // What is more than a week old, while the app stays open that long: it would take the place of others. Under Sync.
+        private static void ForgetOld(long Until)
+        {
+            foreach ((string Account, Dictionary<string, Series> Mine) in All.ToList())
+            {
+                foreach (Series Each in Mine.Values.ToList())
+                {
+                    int Old = Each.Points.FindIndex(Point => Point.Step > Until);
+
+                    if (Old > 0) Each.Points.RemoveRange(0, Old);
+                    else if (Old < 0) { Mine.Remove(Each.Name); Count--; }
+                }
+
+                if (Mine.Count == 0) All.Remove(Account);
+            }
+        }
+
+        // Whether this account may have one more name today. One that makes up names all the time would fill the day's file, and then nobody's numbers are kept.
+        private static bool MayAdd(string Account, string Name) // under Sync
+        {
+            if (All.TryGetValue(Account, out Dictionary<string, Series> Mine) && Mine.ContainsKey(Name)) return true;
+
+            int Before = NewToday.GetValueOrDefault(Account);
+
+            if (Before >= MostNewADay) return false;
+
+            NewToday[Account] = Before + 1;
+
+            return true;
         }
 
         /// <summary>What each connected account's numbers are now. Of every ten minutes the first is kept. Call it now and then, from one thread.</summary>
@@ -158,9 +218,14 @@ namespace RBX_Alt_Manager.Nexus
             {
                 StringBuilder New = new StringBuilder(), Values = new StringBuilder();
 
-                foreach ((string Account, string Name, double Value) in Numbers)
+                if (Step != LastStep) ForgetOld(Step - Steps);
+                if (Today != To) NewToday.Clear();
+
+                (LastStep, Today) = (Step, To);
+
+                foreach ((string Account, string Name, double Value) in Numbers.OrderBy(Each => !All.TryGetValue(Each.Account, out Dictionary<string, Series> Has) || !Has.ContainsKey(Each.Name))) // new names last: they take the place of one that is not among these
                 {
-                    Series Mine = double.IsFinite(Value) ? Of(Account, Name) : null;
+                    Series Mine = double.IsFinite(Value) && MayAdd(Account, Name) ? Of(Account, Name) : null;
 
                     if (Mine == null || (Mine.Points.Count > 0 && Mine.Points[^1].Step == Step)) continue;
 
@@ -178,13 +243,19 @@ namespace RBX_Alt_Manager.Nexus
 
                 if (Values.Length == 0) return;
 
-                if (UnwrittenTo != To) Unwritten.Clear(); // of the day before, and could not be written until now
-
-                UnwrittenTo = To;
-                Unwritten.Append('\n').Append(New).Append(Step).Append(Values).Append(" .\n"); // begins a line of its own: the last one may have been cut off
+                Plan(To, New.Append(Step).Append(Values).Append(" .\n"));
             }
 
             Task.Run(Write);
+        }
+
+        // Call inside Sync, then Write outside of it
+        private static void Plan(string To, StringBuilder Lines)
+        {
+            if (UnwrittenTo != To) Unwritten.Clear(); // of the day before, and could not be written until now
+
+            UnwrittenTo = To;
+            Unwritten.Append('\n').Append(Lines); // begins a line of its own: the last one may have been cut off
         }
 
         private static void Write()
@@ -208,10 +279,7 @@ namespace RBX_Alt_Manager.Nexus
                     if (!There.Exists)
                     {
                         Directory.CreateDirectory(Folder);
-
-                        string Oldest = FileOf(StepNow - Steps);
-
-                        foreach (string Each in Directory.GetFiles(Folder, "????-??-??.txt")) if (string.CompareOrdinal(Each, Oldest) < 0) File.Delete(Each);
+                        Delete(FileOf(StepNow - Steps));
                     }
                     else if (There.Length > MostADay) return; // names that change all the time
 
@@ -229,6 +297,31 @@ namespace RBX_Alt_Manager.Nexus
             }
         }
 
+        /// <summary>Forgets those of the accounts (<see cref="NexusServer.StateKey"/>) that were removed, on a thread of its own.</summary>
+        internal static void Forget(Func<string, bool> Removed) => Task.Run(() =>
+        {
+            Ready();
+            Loading.Wait();
+
+            lock (Sync)
+            {
+                StringBuilder Lines = new StringBuilder();
+
+                foreach (string Each in All.Keys.Where(Removed).ToList())
+                {
+                    Drop(Each);
+                    Lines.Append("- ").Append(JsonConvert.SerializeObject(Each)).Append('\n');
+                }
+
+                if (Lines.Length == 0) return;
+
+                Plan(FileOf(StepNow), Lines);
+            }
+
+            Write();
+            NexusServer.StatsChanged();
+        });
+
         /// <summary>Forgets all of it, also in the files. On another thread than the window's.</summary>
         internal static void Clear()
         {
@@ -241,7 +334,7 @@ namespace RBX_Alt_Manager.Nexus
                     Count = 0;
                 }
 
-                try { if (Directory.Exists(Folder)) foreach (string Each in Directory.GetFiles(Folder, "????-??-??.txt")) File.Delete(Each); }
+                try { if (Directory.Exists(Folder)) Delete(null); }
                 catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Error($"The stats of the last days could not be deleted: {x.Message}"); }
             }
 
@@ -314,9 +407,18 @@ namespace RBX_Alt_Manager.Nexus
 
             string Cell(string Text)
             {
-                if (Text.Length > 0 && "=+-@\t".Contains(Text[0])) Text = "'" + Text; // a script chose it: a spreadsheet would run it as a formula
+                // A script chose it: a spreadsheet would run it as a formula. Some skip what can't be seen in front, or take the wide signs of Asian keyboards as well
+                if (Text.SkipWhile(Each => char.IsWhiteSpace(Each) || char.IsControl(Each) || char.GetUnicodeCategory(Each) == UnicodeCategory.Format).Take(1).Any(Each => "=+-@＝＋－＠".Contains(Each))) Text = "'" + Text;
 
-                return Text.Contains(Between) || Text.IndexOfAny(new[] { '"', '\n', '\r', ',', ';' }) >= 0 ? "\"" + Text.Replace("\"", "\"\"") + "\"" : Text;
+                return Text.Contains(Between) || Text.IndexOfAny(new[] { '"', '\n', '\r', ',', ';', '\t' }) >= 0 ? "\"" + Text.Replace("\"", "\"\"") + "\"" : Text;
+            }
+
+            // In quotes when Windows is set to the same sign between numbers and in them: it is a number to a spreadsheet all the same
+            string Number(double Value)
+            {
+                string Written = Value.ToString("R", Here);
+
+                return Written.Contains(Between) ? $"\"{Written}\"" : Written;
             }
 
             StringBuilder Text = new StringBuilder("Time").Append(Between).Append("Account");
@@ -344,7 +446,7 @@ namespace RBX_Alt_Manager.Nexus
                 {
                     Text.Append(DateTimeOffset.FromUnixTimeSeconds(Step * StepSeconds).LocalDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).Append(Between).Append(Cell(Shown));
 
-                    foreach (double? Each in Row) Text.Append(Between).Append(Each is double Value ? Value.ToString("R", Here) : "");
+                    foreach (double? Each in Row) Text.Append(Between).Append(Each is double Value ? Number(Value) : "");
 
                     Text.Append("\r\n");
                 }

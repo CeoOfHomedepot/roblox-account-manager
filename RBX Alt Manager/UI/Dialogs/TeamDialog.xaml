@@ -1,0 +1,81 @@
+<Window x:Class="RBX_Alt_Manager.UI.TeamDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Several PCs"
+        Width="520" SizeToContent="Height"
+        ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="24,20,24,20">
+        <TextBlock x:Name="Heading" Text="Several PCs as one team" Style="{StaticResource SubtitleTextBlockStyle}" />
+        <TextBlock x:Name="About" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,16" />
+
+        <!-- In no team -->
+        <StackPanel x:Name="NonePart">
+            <DockPanel Style="{StaticResource SettingRow}">
+                <Button DockPanel.Dock="Right" Content="Make main PC" MinWidth="120" VerticalAlignment="Center" Click="Main_Click" />
+                <StackPanel>
+                    <TextBlock Text="This is the main PC" />
+                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,16,0" Text="It keeps the team together, so choose one that stays on." />
+                </StackPanel>
+            </DockPanel>
+            <DockPanel Style="{StaticResource SettingRow}">
+                <Button DockPanel.Dock="Right" Content="Join a team" MinWidth="120" VerticalAlignment="Center" Click="Join_Click" />
+                <StackPanel>
+                    <TextBlock Text="Another PC is the main one" />
+                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,16,0" Text="Type in the code it shows." />
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
+
+        <!-- The main PC -->
+        <StackPanel x:Name="MainPart">
+            <Border Style="{StaticResource Card}" Padding="12,4">
+                <Grid>
+                    <StackPanel x:Name="Rows" />
+                    <TextBlock x:Name="Empty" Text="No other PC has joined yet." Style="{StaticResource Hint}" HorizontalAlignment="Center" Margin="0,20" />
+                </Grid>
+            </Border>
+            <DockPanel Style="{StaticResource SettingRow}" Margin="0,12,0,0">
+                <ComboBox x:Name="Reach" DockPanel.Dock="Right" MinWidth="190" VerticalAlignment="Center" SelectionChanged="Reach_SelectionChanged" AutomationProperties.Name="Where the other PCs are">
+                    <ComboBoxItem Content="On my home network" />
+                    <ComboBoxItem Content="Anywhere, with Tailscale" />
+                </ComboBox>
+                <TextBlock Text="The other PCs are" Style="{StaticResource FieldLabel}" />
+            </DockPanel>
+            <DockPanel x:Name="WallRow" Style="{StaticResource SettingRow}">
+                <Button x:Name="Wall" DockPanel.Dock="Right" Content="Allow" MinWidth="96" VerticalAlignment="Center" Click="Wall_Click" />
+                <TextBlock Text="Windows Firewall does not let the other PCs in yet. Windows asks for an administrator." Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,16,0" VerticalAlignment="Center" />
+            </DockPanel>
+        </StackPanel>
+
+        <!-- The code, at the main PC -->
+        <StackPanel x:Name="CodePart">
+            <TextBox x:Name="Code" IsReadOnly="True" FontFamily="Consolas" FontSize="16" TextWrapping="Wrap" TextAlignment="Center" AutomationProperties.Name="Code" />
+            <TextBlock x:Name="CodeState" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,8,0,0" />
+        </StackPanel>
+
+        <!-- Typing it in, at the other PC -->
+        <StackPanel x:Name="JoinPart">
+            <TextBox x:Name="Typed" FontFamily="Consolas" FontSize="16" TextWrapping="Wrap" MaxLength="200" MinHeight="56" AutomationProperties.Name="Code from the main PC" TextChanged="Typed_TextChanged" />
+        </StackPanel>
+
+        <!-- The number both show -->
+        <StackPanel x:Name="NumberPart">
+            <TextBlock x:Name="Who" TextWrapping="Wrap" TextAlignment="Center" />
+            <TextBlock x:Name="Number" FontSize="56" FontWeight="Bold" TextAlignment="Center" Margin="0,4,0,4" AutomationProperties.LiveSetting="Assertive" />
+            <TextBlock x:Name="NumberHint" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <TextBlock x:Name="State" AutomationProperties.LiveSetting="Polite" Margin="0,12,0,0" TextWrapping="Wrap" />
+
+        <DockPanel Margin="0,20,0,0" LastChildFill="False">
+            <Button x:Name="Quit" DockPanel.Dock="Left" Content="Leave the team" MinWidth="120" Click="Quit_Click" />
+            <Button x:Name="Done" DockPanel.Dock="Right" Content="Close" MinWidth="96" IsCancel="True" />
+            <Button x:Name="Back" DockPanel.Dock="Right" Content="Back" MinWidth="96" Margin="0,0,8,0" Click="Back_Click" />
+            <Button x:Name="Deny" DockPanel.Dock="Right" Content="Don't allow" MinWidth="96" Margin="0,0,8,0" Click="Deny_Click" />
+            <Button x:Name="Permit" DockPanel.Dock="Right" Content="Allow this PC" MinWidth="96" Margin="0,0,8,0" Style="{StaticResource AccentButton}" Click="Permit_Click" />
+            <Button x:Name="Copy" DockPanel.Dock="Right" Content="Copy" MinWidth="96" Margin="0,0,8,0" Click="Copy_Click" />
+            <Button x:Name="Ask" DockPanel.Dock="Right" Content="Join" MinWidth="96" IsDefault="True" Margin="0,0,8,0" Style="{StaticResource AccentButton}" Click="Ask_Click" />
+            <Button x:Name="Add" DockPanel.Dock="Right" Content="Add a PC" MinWidth="96" Margin="0,0,8,0" Style="{StaticResource AccentButton}" Click="Add_Click" />
+        </DockPanel>
+    </StackPanel>
+</Window>

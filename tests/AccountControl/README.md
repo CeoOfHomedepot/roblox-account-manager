@@ -17,4 +17,4 @@ What they cannot check: a real Roblox launch and join (the accounts are not sign
 
 The first lines of each `test_*.py` say what it needs: `# seed:` the accounts and settings (see `seed.py`),
 `# launch:` how launches end (`1` work, `fail`, `flaky` first one per account fails, `joinsoff` and `nofollow` work but nobody can be followed), `# phases:` how many times the app
-is started on the same data (the restart test).
+is started on the same data (the restart test), `# minute:` how many milliseconds a minute of the Stats tab's rules takes.

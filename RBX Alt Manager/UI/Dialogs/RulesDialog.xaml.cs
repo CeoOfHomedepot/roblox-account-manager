@@ -37,7 +37,7 @@ namespace RBX_Alt_Manager.UI
                 Words.Children.Add(new TextBlock { Text = Whom, Style = (Style)FindResource("Hint") });
 
                 CheckBox On = new CheckBox { Content = Words, IsChecked = Each.On, MinWidth = 0, VerticalContentAlignment = VerticalAlignment.Center };
-                Button Change = Icon("\uE70F", "Change"), Delete = Icon("\uE74D", "Delete");
+                Button Change = RowButton("\uE70F", "Change"), Delete = RowButton("\uE74D", "Delete");
 
                 System.Windows.Automation.AutomationProperties.SetName(On, HiddenNames.Hide($"When {Each.Condition}, {Each.Action}"));
                 On.Checked += (s, e) => Rules.Switch(Each, true);
@@ -54,7 +54,7 @@ namespace RBX_Alt_Manager.UI
             }
         }
 
-        private Button Icon(string Glyph, string Name)
+        private Button RowButton(string Glyph, string Name)
         {
             Button Made = new Button { Content = Glyph, ToolTip = Name, Style = (Style)FindResource("IconButton"), VerticalAlignment = VerticalAlignment.Center };
 

@@ -82,6 +82,7 @@ internal static class Runner
             Numbers();
             TakingAway();
             Floods();
+            Settings();
         }
         finally
         {
@@ -286,6 +287,118 @@ internal static class Runner
         Flood.Join();
         Pump();
         Check("the window answers while a script floods it", Longest < 500, Longest + " ms");
+    }
+
+    // What scripts listed with Nexus:Settings, set in the same tab. It types, so it fails when another window takes the keyboard meanwhile
+    private static void Settings()
+    {
+        void Listed(string Json) // as if a script had just listed it
+        {
+            File.WriteAllText("ScriptSettings.json", Json);
+            typeof(ScriptSettings).GetField("Scripts", Any).SetValue(null, null);
+            Changed();
+        }
+
+        void Changed()
+        {
+            FieldInfo Version = typeof(ScriptSettings).GetField("Version", Any);
+            Version.SetValue(null, (long)Version.GetValue(null) + 1);
+            Look();
+        }
+
+        void Look() { typeof(ControlPage).GetMethod("RefreshSettings", Any).Invoke(Page, new object[] { false }); Pump(); }
+
+        StackPanel Rows = (StackPanel)typeof(ControlPage).GetField("SettingsHost", Any).GetValue(Page);
+        T Box<T>(int Row) where T : FrameworkElement => Find<T>(Rows.Children[Row]).First();
+        object Now(int Row) => ScriptSettings.Of("Farm", ScriptSettings.Everyone)[Row].Value.Value;
+        void Phone(int Row, Newtonsoft.Json.Linq.JToken To) => ScriptSettings.Set("Farm", ScriptSettings.Everyone, ScriptSettings.Of("Farm", ScriptSettings.Everyone)[Row].Setting.Name, To);
+
+        const string Farm = "\"Farm\":{\"List\":[{\"Name\":\"At\",\"Default\":0.5,\"Step\":0.5},{\"Name\":\"Says\",\"Default\":\"hi\"},{\"Name\":\"On\",\"Default\":false},{\"Name\":\"Area\",\"Default\":\"A\",\"Options\":[\"A\",\"B\"]},{\"Name\":\"Whole\",\"Default\":5}]}";
+
+        File.WriteAllText("ScriptSettings.json", "{" + Farm.Replace("Farm", "Kept") + "}");
+        typeof(ScriptSettings).GetField("Scripts", Any).SetValue(null, null);
+        using (new FileStream("ScriptSettings.json", FileMode.Open, FileAccess.Read, FileShare.None)) Check("a file another program has open cannot be read", ScriptSettings.Names().Count == 0);
+        typeof(ScriptSettings).GetMethod("Save", Any).Invoke(null, null);
+        Check("and is put aside, not written over", Directory.GetFiles(".", "ScriptSettings.json.unread*") is { Length: 1 } Aside && File.ReadAllText(Aside[0]).Contains("Kept"));
+
+        Listed("{" + Farm + "}");
+        Check("settings are shown", Rows.Children.Count == 5 && Box<NumberBox>(0).Value == .5m && Box<TextBox>(1).Text == "hi" && ScriptSettings.Of("Farm", ScriptSettings.Everyone).All(Each => Each.From == null), Rows.Children.Count);
+
+        TextBox Says = Box<TextBox>(1);
+        Says.Focus();
+        Says.Text = "half";
+        Phone(4, 6);
+        Look();
+        Check("a value set on the phone does not end typing", Says.IsKeyboardFocused && Says.Text == "half" && (string)Now(1) == "hi", Now(1));
+
+        CheckBox On = Box<CheckBox>(2);
+        On.Focus();
+        Pump(50);
+        Check("leaving the box sets it, and what was gone to is still there", (string)Now(1) == "half" && On.IsKeyboardFocused && Box<CheckBox>(2) == On, Now(1));
+        Check("the value from the phone is shown then", Box<NumberBox>(4).Value == 6);
+        On.IsChecked = true;
+        Pump();
+        Check("a switch", Now(2) is true && On.IsKeyboardFocused);
+        Box<ComboBox>(3).SelectedItem = "B";
+        Pump();
+        Check("a choice", (string)Now(3) == "B");
+        Check("Reset is there for each that is set", Rows.Children.OfType<Panel>().Select(Row => Row.Children.OfType<Button>().Single().Visibility == Visibility.Visible).SequenceEqual(new[] { false, true, true, true, true }));
+
+        Phone(4, 2.5);
+        Phone(2, null);
+        Look();
+        Check("other values are shown as they are, not set", Box<NumberBox>(4).Value == 2.5m && On.IsChecked == false && ScriptSettings.Of("Farm", ScriptSettings.Everyone)[2].From == null, Box<NumberBox>(4).Text);
+        Phone(4, null);
+        Look();
+        Check("and after a reset too", Box<NumberBox>(4).Text == "5" && ScriptSettings.Of("Farm", ScriptSettings.Everyone)[4].From == null, Box<NumberBox>(4).Text);
+
+        bool Points = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator == ".";
+
+        foreach ((string Typed, double Is) in new[] { ("1.5", 1.5), ("2,5", 2.5), ("0,125", .1), ("0.125", .1), (Points ? "50,000" : "50.000", 50000), (Points ? "1,234.5" : "1.234,5", 1234.5), ("-3", -3), (",5", .5), ("-.5", -.5) })
+        {
+            NumberBox At = Box<NumberBox>(0);
+            At.Focus();
+            At.Text = Typed;
+            On.Focus();
+            Pump();
+            Check($"{Typed} is {Is}", Convert.ToDouble(Now(0)) == Is, Now(0));
+        }
+
+        // The accounts change group: what counts for one of them is another value
+        FieldInfo Accounts = typeof(NexusServer).GetFields(Any).Single(Each => Each.Name == "Accounts");
+        Script.LinkedAccount.Group = "One";
+        ((System.Collections.IList)Accounts.GetValue(null)).Add(Script);
+        ControlledAccount Other = new ControlledAccount(new Account { Username = "beta", UserID = 2, Group = "Two" }), Third = new ControlledAccount(new Account { Username = "gamma", UserID = 3, Group = "One" });
+        ((System.Collections.IList)Accounts.GetValue(null)).Add(Other);
+        ((System.Collections.IList)Accounts.GetValue(null)).Add(Third);
+        ScriptSettings.Set("Farm", ScriptSettings.OfGroup("Two"), "Says", "for Two");
+        Look();
+        ComboBox For = (ComboBox)typeof(ControlPage).GetField("SettingsFor", Any).GetValue(Page);
+        For.SelectedItem = For.Items.Cast<object>().Single(Each => Each.ToString() == Script.ShownName);
+        Pump();
+        Check("an account shows everyone's value", Box<TextBox>(1).Text == "half", Box<TextBox>(1).Text);
+        Script.LinkedAccount.Group = "Two";
+        Look();
+        Check("and its new group's once it is in one", Box<TextBox>(1).Text == "for Two", Box<TextBox>(1).Text);
+        For.SelectedIndex = 0;
+        Pump();
+
+        (Script.LinkedAccount.Group, Other.LinkedAccount.Group, Third.LinkedAccount.Group) = ("1 Farm", "2 Farm", "3 Trade");
+        Look();
+        Check("groups go by their full name where the short one is another's too", For.Items.Cast<object>().Take(4).Select(Each => Each.ToString()).SequenceEqual(new[] { "Every account", "Group 1 Farm", "Group 2 Farm", "Group Trade" }), string.Join(", ", For.Items.Cast<object>()));
+
+        ComboBox Area = Box<ComboBox>(3);
+        Area.IsDropDownOpen = true;
+        Listed("{" + Farm.Replace("\"B\"", "\"C\"") + "}");
+        Check("a list that is open stays while a script lists other settings", Area.IsDropDownOpen && Box<ComboBox>(3) == Area);
+        Area.IsDropDownOpen = false;
+        Look();
+        Check("and shows them when it is closed", Box<ComboBox>(3).Items.Contains("C"));
+
+        Box<TextBox>(1).Focus();
+        Box<TextBox>(1).Text = "typed last";
+        System.Windows.Input.Keyboard.ClearFocus(); // as the main window does when it closes
+        Check("what is typed when the window closes is saved", File.ReadAllText("ScriptSettings.json").Contains("typed last"), Now(1));
     }
 
     // How the page looks: the names in each row

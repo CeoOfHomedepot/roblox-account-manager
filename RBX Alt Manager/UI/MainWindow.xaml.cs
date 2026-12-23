@@ -497,6 +497,10 @@ namespace RBX_Alt_Manager.UI
             if (General.Get<bool>("WindowMaximized")) WindowState = OpenState = WindowState.Maximized;
         }
 
+        // Asks the user when something would be lost
+        private bool MayClose() =>
+            (!Pages.TryGetValue(AppPage.Control, out UserControl Control) || ((ControlPage)Control).MayClose()) && AccountManager.MayClose();
+
         protected override void OnClosing(CancelEventArgs e)
         {
             if (!Exiting && TrayIcon.CloseHides)
@@ -511,13 +515,15 @@ namespace RBX_Alt_Manager.UI
 
             if (e.Cancel) return;
 
-            if (!SigningOut && !AccountManager.MayClose()) // Windows does not wait for an answer
+            if (!SigningOut && !MayClose()) // Windows does not wait for an answer
             {
                 e.Cancel = true;
                 Exiting = false;
                 Ui.Post(BringUp); // a window can't be shown while it is closing
                 return;
             }
+
+            System.Windows.Input.Keyboard.ClearFocus(); // what is still being typed in a box counts, as when it is left
 
             IniSection General = AccountManager.General;
 

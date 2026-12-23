@@ -174,7 +174,9 @@ namespace RBX_Alt_Manager.Nexus
 
             RelaunchTimer.Start();
 
+            TeamLink.Prepare();
             StartLocks();
+            TeamLink.Start();
 
             RunningChanged?.Invoke();
 
@@ -213,6 +215,7 @@ namespace RBX_Alt_Manager.Nexus
             MinimizeTimer.Dispose();
             CloseTimer.Dispose();
 
+            TeamLink.Stop();
             StopLocks();
 
             try
@@ -488,6 +491,7 @@ namespace RBX_Alt_Manager.Nexus
                 States.RemoveWhere(account.OwnsState);
             }
 
+            StatDays.Forget(Removed.Select(Each => StateKey(Each.LinkedAccount, Each.Username)).ToHashSet().Contains);
             StatsChanged();
 
             SaveAccounts();
@@ -501,12 +505,12 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>Adds a line to the output (and to the output file when that is turned on). Safe from any thread.</summary>
         public static void LogMessage(string Message) => LogMessage(OutputKind.Information, Message);
 
-        public static void LogMessage(OutputKind Kind, string Message)
+        public static void LogMessage(OutputKind Kind, string Message, ControlledAccount By = null)
         {
             if (Message == null) return;
 
             WriteOutput(Message);
-            ShowLine(new OutputLine(CleanLines(Message, MaxOutputLineLength) + (Message.Length > MaxOutputLineLength ? "..." : ""), Kind)); // the output file keeps all of it
+            ShowLine(new OutputLine(CleanLines(Message, MaxOutputLineLength) + (Message.Length > MaxOutputLineLength ? "..." : ""), Kind, By)); // the output file keeps all of it
         }
 
         private static void WriteOutput(string Message)
@@ -536,9 +540,11 @@ namespace RBX_Alt_Manager.Nexus
         {
             lock (WaitingOutput)
             {
-                if (WaitingOutput.Count >= MaxOutputLines) WaitingOutput.Dequeue(); // the newer lines would have pushed it out anyway
+                if (Line.Error != null) WaitingOutput.Remove(Line); // once is enough: one error that comes without end does not take the place of the others
 
-                WaitingOutput.Enqueue(Line);
+                if (WaitingOutput.Count >= MaxOutputLines) WaitingOutput.RemoveAt(ToDrop(WaitingOutput)); // the newer lines would have pushed it out anyway
+
+                WaitingOutput.Add(Line);
 
                 if (OutputPlanned) return;
 
@@ -548,10 +554,16 @@ namespace RBX_Alt_Manager.Nexus
             PlanOutput();
         }
 
+        // Which line goes when there are too many: the oldest of whoever has the most, so one account that logs without end pushes out its own and not what the others have
+        private static int ToDrop(IList<OutputLine> Of) => Of.IndexOf(Of.GroupBy(Each => Each.By).MaxBy(Each => Each.Count()).First());
+
         // Lines the output does not show yet. The window takes some at a time, after what the user does: a script that logs
         // without end neither freezes it nor fills the memory.
-        private static readonly Queue<OutputLine> WaitingOutput = new Queue<OutputLine>();
+        private static readonly List<OutputLine> WaitingOutput = new List<OutputLine>();
         private static bool OutputPlanned;
+
+        /// <summary>The line that comes to the end right now: a list takes the selection off it for that. On the interface thread.</summary>
+        internal static OutputLine MovingLine { get; private set; }
 
         private static void PlanOutput() => Ui.Dispatcher?.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(ShowOutput));
 
@@ -564,15 +576,30 @@ namespace RBX_Alt_Manager.Nexus
                 OutputLine Line;
 
                 lock (WaitingOutput)
-                    if (!WaitingOutput.TryDequeue(out Line)) { OutputPlanned = false; return; }
+                {
+                    if (WaitingOutput.Count == 0) { OutputPlanned = false; return; }
+
+                    Line = WaitingOutput[0];
+                    WaitingOutput.RemoveAt(0);
+                }
 
                 int Shown = Line.Error == null ? -1 : Output.IndexOf(Line);
 
-                if (Shown >= 0) { Output.Move(Shown, Output.Count - 1); continue; }
+                if (Shown >= 0)
+                {
+                    MovingLine = Line;
 
-                while (Output.Count >= MaxOutputLines) Output.RemoveAt(0);
+                    try { Output.Move(Shown, Output.Count - 1); }
+                    finally { MovingLine = null; }
+
+                    continue;
+                }
+
+                while (Output.Count >= MaxOutputLines) Output.RemoveAt(ToDrop(Output));
 
                 Output.Add(Line);
+
+                if (Line.Error != null) lock (ErrorList) ErrorVersion++; // it may have happened again while it waited: its count is looked at once more
             }
 
             PlanOutput();
@@ -760,7 +787,7 @@ namespace RBX_Alt_Manager.Nexus
 
                     // An account another account holds is that account's to launch, and a shared one is launched when it is
                     // asked for: relaunching either here would fight its owner, or undo closing it when it was freed.
-                    if (account.Shared || account.LockedBy != null) continue;
+                    if (account.Shared || account.LockedBy != null || account.Launching) continue; // Launching: a rule of the Stats tab is at it
 
                     if (UsePresence && account.LinkedAccount.Presence?.userPresenceType == UserPresenceType.InGame) account.RelaunchTold = null;
 

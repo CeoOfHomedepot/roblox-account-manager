@@ -19,21 +19,25 @@ namespace RBX_Alt_Manager.UI
         }
 
         private long ShownSettings = -1;
-        private string ShownScopes;
-        private bool FillingSettings;
+        private List<SettingScope> ShownScopes = new List<SettingScope>();
+        private bool FillingSettings; // values are being shown, not set
+        private readonly List<ShownSetting> SettingRows = new List<ShownSetting>();
+        private (string Script, string Scope) SettingRowsOf;
+
+        // Show: puts a value in the row. Busy: a list is open there, or something is typed that is not set yet
+        private sealed record ShownSetting(ScriptSetting Setting, Action<JValue, string> Show, Func<bool> Busy);
 
         // Every second while the tab is open. Does nothing while no list, value, account or group changed.
         private void RefreshSettings(bool Always = false)
         {
             long Version = ScriptSettings.Changes;
             List<SettingScope> Scopes = SettingScopes();
-            string ScopeText = string.Join("\n", Scopes);
 
-            if (!Always && Version == ShownSettings && ScopeText == ShownScopes) return;
-            if (!Always && SettingsHost.IsKeyboardFocusWithin && Version == ShownSettings) return; // typing: the accounts can wait
+            if (!Always && Version == ShownSettings && Scopes.SequenceEqual(ShownScopes)) return;
+            if (!Always && (SettingsScript.IsDropDownOpen || SettingsFor.IsDropDownOpen || SettingRows.Exists(Each => Each.Busy()))) return; // looked at again when that is done: it would be cut off, and what is typed so far set
 
             ShownSettings = Version;
-            ShownScopes = ScopeText;
+            ShownScopes = Scopes;
 
             List<string> Scripts = ScriptSettings.Names();
 
@@ -51,108 +55,139 @@ namespace RBX_Alt_Manager.UI
 
             FillingSettings = false;
 
-            ShowScriptSettings();
+            ShowScriptSettings(Always);
         }
 
         private static List<SettingScope> SettingScopes()
         {
-            List<SettingScope> Scopes = new List<SettingScope> { new SettingScope(ScriptSettings.Everyone, null, "Every account") };
-            ControlledAccount[] Accounts = NexusServer.Everyone();
+            List<SettingScope> Scopes = ScriptSettings.SharedScopes().Select(Each => new SettingScope(Each.Key, null, Each.Title)).ToList();
 
-            Scopes.AddRange(Accounts.Select(Each => Each.LinkedAccount?.Group).Where(Each => !string.IsNullOrEmpty(Each)).Distinct().OrderBy(Each => Each)
-                .Select(Each => new SettingScope(ScriptSettings.OfGroup(Each), null, "Group " + GroupTitleConverter.Title(Each))));
-            Scopes.AddRange(Accounts.Select(Each => new SettingScope(ScriptSettings.OfAccount(Each), Each.LinkedAccount?.Group, Each.ShownName)));
+            Scopes.AddRange(NexusServer.Everyone().Select(Each => new SettingScope(ScriptSettings.OfAccount(Each), Each.LinkedAccount?.Group, Each.ShownName)));
 
             return Scopes;
         }
 
         private void SettingsChoice_Changed(object sender, SelectionChangedEventArgs e)
         {
-            if (!FillingSettings) ShowScriptSettings();
+            if (!FillingSettings) ShowScriptSettings(true);
         }
 
-        private void ShowScriptSettings()
+        private void ShowScriptSettings(bool Anew)
         {
-            SettingsHost.Children.Clear();
+            string Script = SettingsScript.SelectedItem as string;
+            SettingScope Scope = SettingsFor.SelectedItem as SettingScope;
+            List<(ScriptSetting Setting, JValue Value, string From)> Now = Script == null || Scope == null ? new List<(ScriptSetting, JValue, string)>() : ScriptSettings.Of(Script, Scope.Key, Scope.Group);
 
-            if (SettingsScript.SelectedItem is not string Script || SettingsFor.SelectedItem is not SettingScope Scope) return;
-
-            foreach ((ScriptSetting Setting, JValue Value, string From) in ScriptSettings.Of(Script, Scope.Key, Scope.Group))
+            // The same rows stay: made again, the box or button that is just being used would be gone
+            if (Anew || SettingRowsOf != (Script, Scope?.Key) || !Now.Select(Each => Each.Setting).SequenceEqual(SettingRows.Select(Each => Each.Setting)))
             {
-                DockPanel Row = new DockPanel { Style = (Style)FindResource("SettingRow") };
-                Button Reset = new Button { Content = "Reset", Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = From == Scope.Key ? Visibility.Visible : Visibility.Hidden };
+                SettingRowsOf = (Script, Scope?.Key);
+                SettingsHost.Children.Clear();
+                SettingRows.Clear();
 
-                Reset.Click += (s, e) => SetSetting(Script, Scope, Setting, null);
-                System.Windows.Automation.AutomationProperties.SetName(Reset, $"Reset {HiddenNames.Hide(Setting.Text)}");
-
-                FrameworkElement Editor = SettingEditor(Setting, Value, To => SetSetting(Script, Scope, Setting, To));
-
-                Editor.VerticalAlignment = VerticalAlignment.Center;
-                System.Windows.Automation.AutomationProperties.SetName(Editor, HiddenNames.Hide(Setting.Text));
-
-                DockPanel.SetDock(Reset, Dock.Right);
-                DockPanel.SetDock(Editor, Dock.Right);
-                Row.Children.Add(Reset);
-                Row.Children.Add(Editor);
-
-                string Source = From == null ? "The script's default" : From == Scope.Key ? null : From == ScriptSettings.Everyone ? "Set for every account" : "Set for its group";
-                StackPanel Words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 4, 12, 4) };
-
-                Words.Children.Add(new TextBlock { Text = HiddenNames.Hide(Setting.Text), Style = (Style)FindResource("FieldLabel"), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = HiddenNames.Hide(Setting.Text) });
-                if (Source != null) Words.Children.Add(new TextBlock { Text = Source, Style = (Style)FindResource("Hint") });
-
-                Row.Children.Add(Words);
-                SettingsHost.Children.Add(Row);
+                foreach ((ScriptSetting Setting, _, _) in Now) AddSettingRow(Script, Scope, Setting);
             }
+
+            FillingSettings = true;
+
+            for (int i = 0; i < Now.Count; i++) SettingRows[i].Show(Now[i].Value, Now[i].From);
+
+            FillingSettings = false;
+        }
+
+        private void AddSettingRow(string Script, SettingScope Scope, ScriptSetting Setting)
+        {
+            DockPanel Row = new DockPanel { Style = (Style)FindResource("SettingRow") };
+            Button Reset = new Button { Content = "Reset", Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+
+            Reset.Click += (s, e) => SetSetting(Script, Scope, Setting, null);
+            System.Windows.Automation.AutomationProperties.SetName(Reset, $"Reset {HiddenNames.Hide(Setting.Text)}");
+
+            (FrameworkElement Editor, Action<JValue> ShowValue, Func<bool> Busy) = SettingEditor(Setting, To => { if (!FillingSettings) SetSetting(Script, Scope, Setting, To); });
+
+            Editor.VerticalAlignment = VerticalAlignment.Center;
+            System.Windows.Automation.AutomationProperties.SetName(Editor, HiddenNames.Hide(Setting.Text));
+
+            DockPanel.SetDock(Reset, Dock.Right);
+            DockPanel.SetDock(Editor, Dock.Right);
+            Row.Children.Add(Reset);
+            Row.Children.Add(Editor);
+
+            TextBlock Source = new TextBlock { Style = (Style)FindResource("Hint") };
+            StackPanel Words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 4, 12, 4) };
+
+            Words.Children.Add(new TextBlock { Text = HiddenNames.Hide(Setting.Text), Style = (Style)FindResource("FieldLabel"), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = HiddenNames.Hide(Setting.Text) });
+            Words.Children.Add(Source);
+
+            Row.Children.Add(Words);
+            SettingsHost.Children.Add(Row);
+
+            SettingRows.Add(new ShownSetting(Setting, (Value, From) =>
+            {
+                ShowValue(Value);
+                Reset.Visibility = From == Scope.Key ? Visibility.Visible : Visibility.Hidden;
+                Source.Text = From == null ? "The script's default" : From == ScriptSettings.Everyone ? "Set for every account" : "Set for its group";
+                Source.Visibility = From == Scope.Key ? Visibility.Collapsed : Visibility.Visible;
+            }, Busy));
         }
 
         private void SetSetting(string Script, SettingScope Scope, ScriptSetting Setting, JToken Value)
         {
             ScriptSettings.Set(Script, Scope.Key, Setting.Name, Value);
 
-            // Later: this comes from a control that is about to be made again
+            // Later: this comes from a control that is in the middle of its change
             Dispatcher.BeginInvoke(new Action(() => RefreshSettings()));
         }
 
-        private static FrameworkElement SettingEditor(ScriptSetting Setting, JValue Value, Action<JToken> Set)
+        private static (FrameworkElement Editor, Action<JValue> Show, Func<bool> Busy) SettingEditor(ScriptSetting Setting, Action<JToken> Set)
         {
             if (Setting.Default.Type == JTokenType.Boolean)
             {
-                CheckBox Box = new CheckBox { IsChecked = (bool)Value, MinWidth = 0 };
+                CheckBox Box = new CheckBox { MinWidth = 0 };
 
                 Box.Checked += (s, e) => Set(true);
                 Box.Unchecked += (s, e) => Set(false);
 
-                return Box;
+                return (Box, Value => Box.IsChecked = (bool)Value, () => false);
             }
 
             if (Setting.Options != null)
             {
-                ComboBox List = new ComboBox { ItemsSource = Setting.Options, SelectedItem = (string)Value, ItemTemplate = OptionTemplate(), MinWidth = 130, MaxWidth = 240 };
+                ComboBox List = new ComboBox { ItemsSource = Setting.Options, ItemTemplate = OptionTemplate(), MinWidth = 130, MaxWidth = 240 };
 
                 List.SelectionChanged += (s, e) => { if (List.SelectedItem is string Picked) Set(Picked); };
 
-                return List;
+                return (List, Value => List.SelectedItem = (string)Value, () => List.IsDropDownOpen);
             }
+
+            string Was = null; // the text of the box when nothing is typed
 
             if (Setting.Default.Type == JTokenType.String)
             {
-                TextBox Box = new TextBox { Text = (string)Value, Width = 200, MaxLength = ScriptSettings.MaxText };
+                TextBox Box = new TextBox { Width = 200, MaxLength = ScriptSettings.MaxText };
 
-                void Done() { if (Box.Text != (string)Value) Set(Box.Text); }
+                void Done() { if (Box.Text != Was) Set(Was = Box.Text); }
 
                 Box.LostKeyboardFocus += (s, e) => Done();
                 Box.KeyDown += (s, e) => { if (e.Key == Key.Enter) Done(); };
 
-                return Box;
+                return (Box, Value => { if (Box.Text != (string)Value) Box.Text = (string)Value; Was = Box.Text; }, () => Box.IsKeyboardFocused && Box.Text != Was);
             }
 
-            decimal Step = (decimal)Math.Min(Setting.Step, ScriptSettings.MaxNumber), Now = (decimal)(double)Value;
-            NumberBox Number = new NumberBox { Minimum = (decimal)(Setting.Min ?? -ScriptSettings.MaxNumber), Maximum = (decimal)(Setting.Max ?? ScriptSettings.MaxNumber), Decimals = Math.Min(10, Math.Max(Places(Step), Math.Max(Places(Now), Places((decimal)(double)Setting.Default)))), Increment = Step, Value = Now, MinWidth = 110 };
+            decimal Step = (decimal)Math.Min(Setting.Step, ScriptSettings.MaxNumber);
+            int Least = Math.Max(Places(Step), Places((decimal)(double)Setting.Default));
+            NumberBox Number = new NumberBox { Minimum = (decimal)(Setting.Min ?? -ScriptSettings.MaxNumber), Maximum = (decimal)(Setting.Max ?? ScriptSettings.MaxNumber), Increment = Step, MinWidth = 110 };
 
-            Number.ValueChanged += (s, e) => Set((double)Number.Value);
+            Number.ValueChanged += (s, e) => { Was = Number.Text; Set((double)Number.Value); };
 
-            return Number;
+            return (Number, Value =>
+            {
+                decimal Now = (decimal)(double)Value;
+
+                Number.Decimals = Math.Min(10, Math.Max(Least, Places(Now)));
+                Number.Value = Now;
+                Was = Number.Text;
+            }, () => Number.IsKeyboardFocused && Number.Text != Was);
         }
 
         // How many digits a number has after the point

@@ -80,6 +80,7 @@ namespace RBX_Alt_Manager.UI
             ListScripts(OpenScript ?? FailedScript);
             TakeDiskChanges();
             ShowScriptState();
+            ShowLibrary();
         }
 
         private void ScriptsHidden()
@@ -109,6 +110,7 @@ namespace RBX_Alt_Manager.UI
 
             ListScripts(OpenScript ?? FailedScript);
             TakeDiskChanges();
+            ShowLibrary();
         }
 
         // The open script was changed outside the app (the Scripts folder is there to be used): show that version, unless

@@ -275,18 +275,21 @@
 
             <TabItem Style="{StaticResource PageTab}" x:Name="ExecutorTab" Header="Executor">
                 <DockPanel Style="{StaticResource TabBody}">
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-                        <Button DockPanel.Dock="Right" Content="Open folder" Margin="8,0,0,0" Click="LibraryFolder_Click"
-                                ToolTip="Saved scripts are .lua files in the Roblox Scripts folder next to the app. Files you put there show up here." />
-                        <Button x:Name="DeleteLibraryButton" DockPanel.Dock="Right" Content="Delete" Margin="8,0,0,0" IsEnabled="False" Click="DeleteLibrary_Click" />
-                        <Button DockPanel.Dock="Right" Content="New" Margin="8,0,0,0" Click="NewLibrary_Click" />
-                        <Button DockPanel.Dock="Right" Content="Save" Margin="8,0,0,0" Click="SaveLibrary_Click" ToolTip="Any account can then run this script by its name with Nexus:Load" />
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                         <TextBlock DockPanel.Dock="Left" Text="Saved script" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,12,0" />
                         <ComboBox x:Name="LibraryPicker" HorizontalAlignment="Stretch" VerticalAlignment="Center" DropDownOpened="LibraryPicker_Opened" SelectionChanged="LibraryPicker_Changed" />
                     </DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                        <Button Content="Save" Click="SaveLibrary_Click" ToolTip="Any account can then run this script by its name with Nexus:Load" />
+                        <Button Content="New" Margin="8,0,0,0" Click="NewLibrary_Click" />
+                        <Button x:Name="DeleteLibraryButton" Content="Delete" Margin="8,0,0,0" IsEnabled="False" Click="DeleteLibrary_Click" />
+                        <Button Content="Open folder" Margin="8,0,0,0" Click="LibraryFolder_Click"
+                                ToolTip="Saved scripts are .lua files in the Roblox Scripts folder next to the app. Files you put there show up here." />
+                    </StackPanel>
                     <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="True">
                         <Button DockPanel.Dock="Left" Content="Execute" Style="{StaticResource AccentButton}" MinWidth="88" Click="Execute_Click" />
-                        <Button DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" Click="ClearScript_Click" />
+                        <Button DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" Click="ClearScript_Click"
+                                ToolTip="Empties the box. A saved script stays as it was saved. Ctrl+Z brings the text back." />
                         <TextBlock x:Name="LibraryState" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"
                                    Text="Runs on the ticked accounts through your own executor. This is only a proxy." />
                     </DockPanel>
@@ -489,7 +492,11 @@
             <TabItem Style="{StaticResource PageTab}" x:Name="TeamworkTab" Header="Teamwork">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                     <StackPanel Style="{StaticResource TabBody}">
-                        <TextBlock Text="Accounts working together" Style="{StaticResource SectionTitle}" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Several PCs…" VerticalAlignment="Center" Click="Pcs_Click" ToolTip="Lets accounts on two or more PCs work as one team" />
+                            <TextBlock Text="Accounts working together" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock x:Name="PcsText" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed" />
                         <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,8"
                                    Text="Accounts that can use other accounts, and the shared accounts they can lock, launch and close. Turn either on for the selected accounts on the Control tab." />
                         <Border Style="{StaticResource Card}" Padding="4">
@@ -508,14 +515,21 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="Role" Width="84">
+                                            <GridViewColumn x:Name="PcColumn" Header="PC" Width="84">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Pc}" ToolTip="{Binding Pc}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn Header="Role" Width="90">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding Role}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="State" Width="116">
+                                            <GridViewColumn Header="State" Width="124">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding State, Converter={x:Static ui:HideNamesConverter.Instance}}" ToolTip="{Binding State, Converter={x:Static ui:HideNamesConverter.Instance}}" TextTrimming="CharacterEllipsis" />
@@ -529,14 +543,14 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="Held for" Width="72">
+                                            <GridViewColumn Header="Held" Width="60">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding Held}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="Time left" Width="74">
+                                            <GridViewColumn x:Name="LeftColumn" Header="Left" Width="60">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding Left}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -701,11 +715,9 @@
                                     <ComboBoxItem Content="Last day" />
                                     <ComboBoxItem Content="Last week" />
                                 </ComboBox>
-                                <StackPanel>
-                                    <TextBlock x:Name="GraphTitle" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock x:Name="GraphNow" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
+                                <TextBlock x:Name="GraphTitle" Style="{StaticResource Hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </DockPanel>
+                            <TextBlock x:Name="GraphNow" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
                             <ui:StatGraph x:Name="Graph" Height="150" Margin="0,8,0,0" />
                         </StackPanel>
                     </Border>

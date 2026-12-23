@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace RBX_Alt_Manager.Nexus
@@ -19,7 +20,7 @@ namespace RBX_Alt_Manager.Nexus
     {
         internal sealed class State
         {
-            public NexusConnection Connection;
+            public NexusConnection Connection;  // null: the figure was gone, so its time starts again
             public string Text;                 // the figure at the last look
             public double? Number;
             public long Since, ActedAt = -1;    // TickCount64: when it last rose or changed, and when the rule last did something for this account
@@ -40,6 +41,9 @@ namespace RBX_Alt_Manager.Nexus
         [JsonIgnore] public bool Timed => When is RuleWhen.NotRisen or RuleWhen.NotChanged;
 
         [JsonIgnore] public double? Number => double.TryParse(Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double Found) && double.IsFinite(Found) ? Found : null;
+
+        /// <summary>What a number has to be for "is exactly": typed as it is shown on this PC ("1.000" is a thousand where a comma is the decimal point), or as scripts write it.</summary>
+        [JsonIgnore] public double? Exactly => double.TryParse(Value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out double Found) && NexusServer.StatText(Found) == Value.Trim() ? Found : Number;
 
         /// <summary>Why it can't work as it is, or null.</summary>
         public string Problem() =>
@@ -68,14 +72,27 @@ namespace RBX_Alt_Manager.Nexus
         };
     }
 
+    public partial class ControlledAccount
+    {
+        [JsonIgnore] internal long? RuleLaunchedAt; // TickCount64: when a rule last launched it again, whichever rule that was. Under Rules.Sync
+    }
+
     public static class Rules
     {
         public const int Most = 50;
 
         internal static readonly object Sync = new object(); // the list and the states; StatLock may be taken inside it, nothing else
+        private static readonly object SaveSync = new object(); // the file; taken before Sync
         private static readonly string FilePath = Path.Combine(Program.DataFolder, "StatRules.json");
         private static List<Rule> List;
         private static long LastSweep = Environment.TickCount64;
+
+#if DEBUG
+        // Debug builds only: how many milliseconds a minute of a rule takes, so tests do not wait for real ones
+        private static readonly long Minute = long.TryParse(Environment.GetEnvironmentVariable("RAM_TEST_MINUTE"), out long Asked) && Asked > 0 ? Asked : 60000;
+#else
+        private const long Minute = 60000;
+#endif
 
         #region The list
 
@@ -91,7 +108,7 @@ namespace RBX_Alt_Manager.Nexus
             {
                 foreach (Newtonsoft.Json.Linq.JToken Each in JsonConvert.DeserializeObject<List<Newtonsoft.Json.Linq.JToken>>(File.ReadAllText(FilePath)) ?? new List<Newtonsoft.Json.Linq.JToken>())
                     try { if (Each.ToObject<Rule>() is Rule Read && Read.Problem() == null && List.Count < Most) List.Add(Read); }
-                    catch (Exception x) when (x is JsonException || x is ArgumentException) { Program.Logger.Error($"A rule could not be read: {x.Message}"); } // the others still can
+                    catch (Exception x) when (x is JsonException || x is ArgumentException || x is OverflowException) { Program.Logger.Error($"A rule could not be read: {x.Message}"); } // the others still can
             }
             catch (Exception x) when (x is IOException || x is UnauthorizedAccessException || x is JsonException)
             {
@@ -116,6 +133,8 @@ namespace RBX_Alt_Manager.Nexus
             {
                 int At = Old == null ? -1 : All().IndexOf(Old);
 
+                Old?.States.Clear(); // launches it still waits for are off
+
                 if (At >= 0 && New != null) List[At] = New;
                 else if (At >= 0) List.RemoveAt(At);
                 else if (New != null && All().Count < Most) List.Add(New);
@@ -135,21 +154,24 @@ namespace RBX_Alt_Manager.Nexus
             Save();
         }
 
-        private static void Save() // on the interface thread
+        private static void Save() // trying again after a failure comes from another thread
         {
-            string Json;
-
-            lock (Sync) Json = JsonConvert.SerializeObject(All(), Formatting.Indented);
-
-            try
+            lock (SaveSync)
             {
-                WholeFile.Write(FilePath, Target => Target.Write(Json));
-                SaveProblems.Saved("the rules");
-            }
-            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
-            {
-                Program.Logger.Error($"Failed to save the rules: {x.Message}");
-                SaveProblems.Failed("the rules", x.Message, Save);
+                string Json;
+
+                lock (Sync) Json = JsonConvert.SerializeObject(All(), Formatting.Indented);
+
+                try
+                {
+                    WholeFile.Write(FilePath, Target => Target.Write(Json));
+                    SaveProblems.Saved("the rules");
+                }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+                {
+                    Program.Logger.Error($"Failed to save the rules: {x.Message}");
+                    SaveProblems.Failed("the rules", x.Message, Save);
+                }
             }
         }
 
@@ -191,22 +213,31 @@ namespace RBX_Alt_Manager.Nexus
 
             string Text;
             double? Number;
+            Rule.State State;
 
             lock (NexusServer.StatLock)
             {
-                if (Account.Stats == null || !Account.Stats.TryGetValue(Rule.Stat, out ControlledAccount.Stat Stat)) { Rule.States.Remove(Account); return null; }
+                if (Account.Stats == null || !Account.Stats.TryGetValue(Rule.Stat, out ControlledAccount.Stat Stat))
+                {
+                    // It starts over when the figure is there again, but for the pause: a script could make it act without end otherwise
+                    if (Rule.States.TryGetValue(Account, out State)) (State.Connection, State.Done) = (null, false);
+
+                    return null;
+                }
+
+                if (!Rule.Timed && Stat.From != Account.Context) return null; // from before it connected: its script has not said how it is now
 
                 Text = Stat.Text;
                 Number = Stat.Number;
             }
 
-            if (!Rule.States.TryGetValue(Account, out Rule.State State)) Rule.States[Account] = State = new Rule.State { Since = Now, Text = Text, Number = Number, Connection = Account.Context };
+            if (!Rule.States.TryGetValue(Account, out State)) Rule.States[Account] = State = new Rule.State { Since = Now, Text = Text, Number = Number, Connection = Account.Context };
 
             bool Is;
 
             if (Rule.Timed)
             {
-                if (Gap > 10000) State.Since += Gap; // the PC slept: that time does not count
+                if (Gap > 10000) State.Since = Math.Min(Now, State.Since + Gap); // the PC slept, or Account Control was stopped: that time does not count
 
                 if (State.Connection != Account.Context || (Rule.When == RuleWhen.NotRisen ? Number > State.Number || (State.Number == null && Number != null) : Text != State.Text))
                 {
@@ -214,28 +245,41 @@ namespace RBX_Alt_Manager.Nexus
                     State.Done = false;
                 }
 
-                Is = (Rule.When == RuleWhen.NotChanged || Number != null) && Now - State.Since >= Rule.Minutes * 60000L;
+                Is = Now - State.Since >= Rule.Minutes * Minute;
             }
             else
                 Is = Rule.When switch
                 {
                     RuleWhen.Above => Number > Rule.Number,
                     RuleWhen.Below => Number < Rule.Number,
-                    _ => string.Equals(Text, Rule.Value.Trim(), StringComparison.OrdinalIgnoreCase) || (Number != null && Number == Rule.Number),
+                    _ => string.Equals(Text, Rule.Value.Trim(), StringComparison.OrdinalIgnoreCase) || (Number != null && Number == Rule.Exactly),
                 };
 
             State.Connection = Account.Context;
             State.Text = Text;
+
+            // A number can be text for a moment ("loading"): it did not go up then, and is compared with what it was
+            if (Rule.When == RuleWhen.NotRisen && Number == null) return null;
+
             State.Number = Number;
 
             if (!Is) { State.Done = false; return null; }
             if (State.Done) return null;
 
             // One that goes back and forth does not act each time, and a launch gets the time to load
-            long Pause = Rule.Then is RuleThen.Relaunch or RuleThen.Close ? 300000 : 60000;
+            long Pause = Rule.Then is RuleThen.Relaunch or RuleThen.Close ? 5 * Minute : Minute;
 
             if (State.ActedAt >= 0 && Now - State.ActedAt < Pause) return null;
             if (Rule.Then != RuleThen.Tell && AccountManager.Halted) return null; // the panic stop: when it is over, if it still applies
+
+            if (Rule.Then is RuleThen.Relaunch or RuleThen.Close && (Account.Launching || Account.Closing)) return null; // when that is done, if it still applies
+
+            if (Rule.Then == RuleThen.Relaunch)
+            {
+                if (Now - Account.RuleLaunchedAt < Pause) return null; // by another rule: it gets the time to load as well
+
+                Account.RuleLaunchedAt = Now;
+            }
 
             State.Done = true;
             State.ActedAt = Now;
@@ -260,11 +304,11 @@ namespace RBX_Alt_Manager.Nexus
                     byte[] None = null;
 
                     ClientAlerts.FromScript(Owner, Account.ShownName, HiddenNames.Hide(Said), ref None);
-                    Notifier.Show("Account Control", () => $"{(Owner == null ? Account.ShownName : Notifier.NameOf(Owner))}: {HiddenNames.Hide(Said)}", "rule");
+                    Notifier.Show("Account Control", () => $"{(Owner == null ? Account.ShownName : Notifier.NameOf(Owner))}: {ControlledAccount.TextFor(Owner, Said)}", "rule");
                     break;
 
                 case RuleThen.Close:
-                    Task.Run(() => NexusServer.CloseClientFully(Account));
+                    Task.Run(() => Close(Account));
                     break;
 
                 case RuleThen.Run:
@@ -277,33 +321,67 @@ namespace RBX_Alt_Manager.Nexus
                     break;
 
                 case RuleThen.Relaunch:
-                    Task.Run(() => Relaunch(Account));
+                    Task.Run(() => Relaunch(Rule, Account));
                     break;
             }
         }
 
-        private static async Task Relaunch(ControlledAccount Account)
+        private static async Task Close(ControlledAccount Account)
+        {
+            if (!await NexusServer.CloseAlone(Account)) NexusServer.LogMessage(OutputKind.Warning, $"{Account.Username}'s Roblox was not closed: it was not launched from the app.");
+        }
+
+        private static readonly SemaphoreSlim RelaunchTurn = new SemaphoreSlim(1, 1);
+
+        // One after the other: when many accounts meet a rule at once, each stays in its game until its launch can start
+        private static async Task Relaunch(Rule Rule, ControlledAccount Account)
         {
             DateTime Asked = DateTime.UtcNow;
+            NexusConnection On = Account.Context;
+
+            await RelaunchTurn.WaitAsync();
+
+            try
+            {
+                lock (Sync)
+                {
+                    if (!Rule.States.TryGetValue(Account, out Rule.State State) || !State.Done) return; // it no longer applies
+
+                    // It left meanwhile, or was launched for another reason: when it is back the rule looks again
+                    if (!Account.IsOnline || Account.Context != On) { State.Done = false; return; }
+                }
+
+                await RelaunchNow(Account, Asked);
+            }
+            finally { RelaunchTurn.Release(); }
+        }
+
+        private static async Task RelaunchNow(ControlledAccount Account, DateTime Asked)
+        {
             PerformanceManager.JoinInfo Last = Account.LinkedAccount == null ? null : PerformanceManager.LastJoin(Account.LinkedAccount.UserID);
             string Result;
 
-            // Where its Auto Relaunch goes, or else where the app launched it to last
-            (long Place, string Job, bool Follow) = Account.PlaceId > 0 ? (Account.PlaceId, Account.JobId, false) : Last != null ? (Last.PlaceID, Last.JobID, Last.FollowUser) : (0, null, false);
+            // Where its Auto Relaunch goes, or else where the app launched it to last. One that another account holds: to where that one launched it
+            bool Own = Account.PlaceId > 0 && (Account.LockedBy == null || Last == null);
+            (long Place, string Job, bool Follow) = Own ? (Account.PlaceId, Account.JobId, false) : Last != null ? (Last.PlaceID, Last.JobID, Last.FollowUser) : (0, null, false);
 
             if (Account.LinkedAccount == null || !AccountManager.IsListed(Account.LinkedAccount)) Result = "it is not in the account list";
             else if (Place <= 0) Result = "it has no Place ID in the Control tab, and was not launched from the app since it started";
             else
                 try
                 {
-                    Account.LastPing = Account.LastRelaunch = DateTime.Now; // or its Auto Relaunch would launch it as well
+                    Result = await NexusServer.LaunchAlone(Account, async () =>
+                    {
+                        Account.ScriptRelaunchDelay = null; // the new script asks again if it wants its own
 
-                    await NexusServer.CloseClientFully(Account);
+                        string Launched = AccountManager.WhyStopped(Asked) ?? (!Own && Last.JoinVIP
+                            ? await NexusServer.GatedJoin(Account.LinkedAccount, Place, Job, false, true) // a private server
+                            : await NexusServer.Launcher(Account.LinkedAccount, Place, Job ?? "", Follow));
 
-                    Result = AccountManager.WhyStopped(Asked) ?? (Account.PlaceId <= 0 && Last.JoinVIP
-                        ? await Account.LinkedAccount.JoinServer(Place, Job, false, true, Quiet: true) // a private server
-                        : await NexusServer.Launcher(Account.LinkedAccount, Place, Job ?? "", Follow));
-                    Account.LastPing = Account.LastRelaunch = DateTime.Now;
+                        Account.LastPing = Account.LastRelaunch = DateTime.Now; // its Auto Relaunch gives it the time to load
+
+                        return Launched;
+                    });
                 }
                 catch (Exception x)
                 {

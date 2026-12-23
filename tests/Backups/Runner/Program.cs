@@ -97,7 +97,7 @@ internal static class Runner
 
     private static void Names()
     {
-        foreach (string Good in new[] { "RAMSettings.ini", "Widgets.json", "Themes/My theme.json", "Themes/Images/a-12.png", "Scripts/farm v2.lua", "Scripts/Conquer.lua" })
+        foreach (string Good in new[] { "RAMSettings.ini", "Widgets.json", "Themes/My theme.json", "Themes/Images/a-12.png", "Scripts/farm v2.lua", "Scripts/Conquer.lua", "Roblox Scripts/farm v2.lua" })
             Check("allows " + Good, (bool)Call("Allowed", Good));
 
         foreach (string Bad in new[] { "", "AccountData.json", "x.exe", "../RAMSettings.ini", "Themes/../RAMSettings.ini", "Themes/..\\evil.json", "Scripts/../../evil.lua", "Scripts/a.lua/../../x.lua", "C:/x.lua", "/Scripts/a.lua", "Scripts\\a.lua",
@@ -120,6 +120,7 @@ internal static class Runner
         File.WriteAllBytes("Themes/Images/p.png", new byte[] { 1, 2, 3 });
         File.WriteAllText("Playtime.json", "{\"Accounts\":{}}");
         File.WriteAllText("Widgets.json", "[]");
+        File.WriteAllText("ScriptSettings.json", "{\"Farm\":{}}"); File.WriteAllText("StatRules.json", "[1]");
         File.WriteAllText("PerformanceSettings.json", "{\"MainCoreShare\":70,\"FpsFlagWritten\":false,\"PlayerFlags\":{\"F\":\"other\"},\"FlagsFolder\":\"other\",\"LeftoverFlagsCleaned\":true,\"NormalGraphics\":{}}");
         AccountManager.IniSettings.Section("AccountControl").Set("ConnectionSalt", "there");
         AccountManager.IniSettings.Section("AccountControl").Set("StartOnLaunch", "true");
@@ -146,6 +147,7 @@ internal static class Runner
 
             Check("accounts come back whole", AccountsIn(Found).Count == 2 && A.Username == "Alpha" && A.SecurityToken == "COOKIE-A" && A.Alias == "Main" && A.Password == "pw-horse" && A.Fields["SavedPlaceId"] == "123");
             Check("files come back", Encoding.UTF8.GetString(Files["Scripts/a.lua"]) == "print(1)" && Files["Themes/Images/p.png"].Length == 3 && Files.ContainsKey("Widgets.json") && !Files.ContainsKey("Scripts/skip.exe"));
+            Check("so do what the user set for scripts, and the rules", Encoding.UTF8.GetString(Files["ScriptSettings.json"]) == "{\"Farm\":{}}" && Encoding.UTF8.GetString(Files["StatRules.json"]) == "[1]");
             Check("settings are in it, without the backup's key", Ini.Contains("AccountJoinDelay=17") && !Ini.Contains("SECRETKEY"));
             Check("the webhook is in a form another PC can read", Ini.Contains(Hook));
 

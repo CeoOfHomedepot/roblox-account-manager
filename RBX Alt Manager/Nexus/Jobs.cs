@@ -213,6 +213,14 @@ namespace RBX_Alt_Manager.Nexus
             {
                 if (New.Once != null && OnceJobs.TryGetValue((New.Queue, New.Once), out Job There))
                 {
+                    // Its queue was cleared while an account was at it, or it did not repeat before: it comes back from now on
+                    if (There.TakenBy != null && There.Every == 0 && New.Every > 0)
+                    {
+                        There.Every = New.Every;
+                        WriteDown(There, false);
+                        JobFile.Changed();
+                    }
+
                     Reply(true, null, new Dictionary<string, object> { ["Job"] = IdText(There.Id), ["Existed"] = true });
                     return;
                 }
@@ -374,14 +382,14 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (!WaitingFor.Remove(Id, out HashSet<Job> Those)) return;
 
-            foreach (Job Each in Those.OrderBy(Each => Each.Id))
+            foreach (Job Each in Those.OrderByDescending(Each => Each.Priority).ThenBy(Each => Each.Id)) // in the order they are handed out: somebody may wait for one
             {
                 Each.After.Remove(Id);
 
                 if (Each.After.Count == 0) Each.After = null;
 
                 if (Each.After == null && Each.NotBefore == null) OfferIfReady(Each);
-                else WriteDown(Each, false);
+                else if (Jobs.ContainsKey(Id)) WriteDown(Each, false); // one that is gone is not waited for after a restart anyway, and the list can be long
             }
         }
 
@@ -406,25 +414,22 @@ namespace RBX_Alt_Manager.Nexus
         // Not one inside the other: a chain of them can be thousands long.
         private static int GiveUp(Job Lost, string Reason)
         {
-            Queue<(Job Which, string Reason)> Over = new Queue<(Job, string)>();
-            int Others = -1;
+            if (!Jobs.ContainsKey(Lost.Id)) return 0;
 
-            Over.Enqueue((Lost, Reason));
+            List<Job> Over = new List<Job> { Lost };
+            HashSet<Job> Known = new HashSet<Job> { Lost }; // one can wait for two of them
 
-            while (Over.TryDequeue(out (Job Which, string Reason) Next))
-            {
-                if (!Jobs.ContainsKey(Next.Which.Id)) continue; // it waited for two of them
+            for (int i = 0; i < Over.Count; i++)
+                if (WaitingFor.TryGetValue(Over[i].Id, out HashSet<Job> Those)) Over.AddRange(Those.Where(Known.Add));
 
-                Others++;
-                WaitingFor.Remove(Next.Which.Id, out HashSet<Job> Those);
-                Forget(Next.Which);
+            // The last first: one that is gone counts as done, so if the app ends in between, what waited for it may not be there still
+            for (int i = Over.Count - 1; i >= 0; i--) Forget(Over[i]);
 
-                if (Next.Reason != null) TellAdder(Next.Which, false, null, Next.Reason);
+            if (Reason != null) TellAdder(Lost, false, null, Reason);
 
-                foreach (Job Each in Those ?? Enumerable.Empty<Job>()) Over.Enqueue((Each, "a job it waited for was not done"));
-            }
+            foreach (Job Each in Over.Skip(1)) TellAdder(Each, false, null, "a job it waited for was not done");
 
-            return Others;
+            return Over.Count - 1;
         }
 
         // Call inside JobLock.
@@ -523,8 +528,17 @@ namespace RBX_Alt_Manager.Nexus
                 if (Done)
                 {
                     TellAdder(Mine, true, Result, null);
-                    Kept = Mine.Every > 0 ? NextRound(Mine) : Forget(Mine);
-                    ReleaseAfter(Id);
+
+                    if (Mine.Every > 0)
+                    {
+                        ReleaseAfter(Id); // first: if the app ends in between, they would wait for the next round as well
+                        Kept = NextRound(Mine);
+                    }
+                    else
+                    {
+                        Kept = Forget(Mine); // first: then nothing has to be written for those that wait for others too
+                        ReleaseAfter(Id);
+                    }
                 }
                 else GiveBack(Mine, Reason, true); // when that is not written, a crash gives it back as well
 
@@ -622,8 +636,16 @@ namespace RBX_Alt_Manager.Nexus
             return Cleared;
         }
 
-        /// <summary>For the Teamwork tab: how many jobs wait and how many are being done.</summary>
-        public static (int Waiting, int Taken) JobTotals() { lock (JobLock) return (Jobs.Count - TakenJobs.Count, TakenJobs.Count); }
+        /// <summary>For the Teamwork tab: how many jobs can be taken, how many are being done and how many cannot be taken yet.</summary>
+        public static (int Waiting, int Taken, int Later) JobTotals()
+        {
+            lock (JobLock)
+            {
+                int Later = JobQueues.Values.Sum(Each => Each.Later.Count);
+
+                return (Jobs.Count - TakenJobs.Count - Later, TakenJobs.Count, Later);
+            }
+        }
 
         #endregion
 
@@ -746,7 +768,7 @@ namespace RBX_Alt_Manager.Nexus
                     DropIfEmpty(Name);
                 }
 
-                foreach (Job Each in TimedJobs.Where(Each => Each.NotBefore <= Now).OrderBy(Each => Each.NotBefore).ToList())
+                foreach (Job Each in TimedJobs.Where(Each => Each.NotBefore <= Now).OrderByDescending(Each => Each.Priority).ThenBy(Each => Each.NotBefore).ToList())
                 {
                     Each.NotBefore = null;
                     TimedJobs.Remove(Each);

@@ -82,9 +82,10 @@ internal static class Runner
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
                 Ours.DispatcherUnhandledException += (s, e) => { Check("the page threw " + e.Exception, false); e.Handled = true; };
 
+                Days();
                 Page();
 
-                string Errors = string.Join("\n", File.ReadAllLines("log.txt").Where(Line => Line.StartsWith("ERROR")));
+                string Errors = string.Join("\n", File.ReadAllLines("log.txt").Where(Line => Line.StartsWith("ERROR") && !Line.Contains("The stats of 2020-01-01 could not be deleted")));
                 Check("nothing was logged as an error: " + Errors, Errors.Length == 0);
             }
         }
@@ -133,6 +134,11 @@ internal static class Runner
         double[] All = Odd.Where(Each => CanDraw == null ? Math.Abs(Each) <= 1e300 : (bool)CanDraw.Invoke(null, new object[] { Each })).ToArray();
         string At = "", Wrong = null;
 
+        string Since(double Seconds) => (string)typeof(StatGraph).GetMethod("Since", Any).Invoke(null, new object[] { Seconds });
+        DateTime Then = DateTime.Now.AddDays(-1);
+        Check("a day ago has its whole time: " + Since(24 * 3600), new[] { Then, Then.AddMinutes(1) }.Any(Each => Since(24 * 3600) == $"{Each:ddd} {Each:t}"));
+        Check("a week ago does not look like today: " + Since(7 * 24 * 3600), Since(7 * 24 * 3600).Contains(DateTime.Now.AddDays(-7).ToString("M")));
+
         Thread Work = new Thread(() =>
         {
             foreach (double Least in All)
@@ -152,6 +158,132 @@ internal static class Runner
         bool Ended = Work.Join(10000);
         Check("the scale never ends for " + At, Ended);
         Check("a wrong scale: " + Wrong, Wrong == null);
+    }
+
+    // What is kept for a week (Nexus\StatDays.cs): its files, odd ones too, what a new start makes of them, and the file for a spreadsheet
+    private static void Days()
+    {
+        const int Size = StatDays.StepSeconds;
+        Type Days = typeof(StatDays);
+        string Folder = (string)Days.GetField("Folder", Any).GetValue(null);
+        long Now() => DateTimeOffset.UtcNow.ToUnixTimeSeconds() / Size;
+        string FileOf(long Step) => (string)Days.GetMethod("FileOf", Any).Invoke(null, new object[] { Step });
+        object Call(string Name, params object[] With) => Days.GetMethods(Any).First(Each => Each.Name == Name && Each.GetParameters().Length == With.Length && Each.GetParameters()[^1].ParameterType.IsInstanceOfType(With[^1])).Invoke(null, With);
+        void Clear() => Days.GetMethod("Clear", Any).Invoke(null, null);
+        int Known(string Account) => ((double[][])Enumerable.Range(0, 100).Select(i => (double[])Call("Of", Account, $"n{i}", StatDays.Steps)).ToArray()).Count(Each => Each != null && Each.Any(double.IsFinite));
+        System.Collections.IDictionary Kept() => (System.Collections.IDictionary)Days.GetField("All", Any).GetValue(null);
+
+        void Start() // as a new start of the app
+        {
+            Kept().Clear();
+            Days.GetField("Count", Any).SetValue(null, 0);
+            Days.GetField("LastId", Any).SetValue(null, 0);
+            Days.GetField("Loading", Any).SetValue(null, null);
+            for (int i = 0; i < 500 && !StatDays.Ready(); i++) Thread.Sleep(10);
+        }
+
+        void Add(string Account, IEnumerable<string> Names, double Value)
+        {
+            Days.GetMethod("Add", Any).Invoke(null, new object[] { Names.Select(Name => (Account, Name, Value)).ToList() });
+            for (int i = 0; i < 200 && ((System.Text.StringBuilder)Days.GetField("Unwritten", Any).GetValue(null)).Length > 0; i++) Thread.Sleep(5);
+            lock (Days.GetField("FileSync", Any).GetValue(null)) { }
+        }
+
+        void Write(long Step, string Id, string Account, IEnumerable<string> Names)
+        {
+            string[] All = Names.ToArray();
+            File.AppendAllText(FileOf(Step), string.Concat(All.Select((Name, i) => $"+{Id}{i} {{\"Of\":\"{Account}\",\"Name\":\"{Name}\"}}\n")) + Step + string.Concat(All.Select((Name, i) => $" {Id}{i}=5")) + " .\n");
+        }
+
+        IEnumerable<string> Range(int From, int Count) => Enumerable.Range(From, Count).Select(i => "n" + i);
+
+        Directory.CreateDirectory(Folder);
+
+        // An account whose script changed the names of its figures: the oldest make room, not the new ones for each other
+        Write(Now() - 300, "a", "1/", Range(0, 30));
+        Write(Now() - 3, "b", "1/", Range(30, 20));
+        Start();
+        Check($"{Range(30, 20).Count(Name => Call("Of", "1/", Name, 144) != null)} of 20 new names are there after a start", Range(30, 20).All(Name => Call("Of", "1/", Name, 144) != null));
+        Check($"{Known("1/")} names of an account", Known("1/") == 30);
+        Clear();
+
+        // Names it had before are not thrown out to make room for the first of them
+        Write(Now() - 300, "a", "1/", Range(0, 16).Skip(2));
+        Write(Now() - 200, "b", "1/", Range(16, 16));
+        Start();
+        Add("1/", Range(0, 16), 6);
+        Check("coming back to other names keeps what those were", Range(2, 14).All(Name => ((double[])Call("Of", "1/", Name, StatDays.Steps)).Count(double.IsFinite) == 2));
+        Clear();
+
+        // The same ten minutes again after a start, and ids that begin at 1 again
+        Add("1/", new[] { "Gold" }, 1);
+        Add("2/", new[] { "Wood" }, 2);
+        Start();
+        Add("3/", new[] { "Iron" }, 3);
+        Add("1/", new[] { "Gold" }, 9);
+        Start();
+        Check("each number is its own after two starts", new[] { ("1/", "Gold", 1), ("2/", "Wood", 2), ("3/", "Iron", 3) }.All(Each => ((double[])Call("Of", Each.Item1, Each.Item2, 6)).Where(double.IsFinite).SequenceEqual(new double[] { Each.Item3 })));
+
+        // A file of days ago that cannot be deleted
+        string Old = Path.Combine(Folder, "2020-01-01.txt");
+        Clear();
+        File.WriteAllText(Old, "old");
+        File.SetAttributes(Old, FileAttributes.ReadOnly); // it is in the log then: see Run
+        Add("1/", new[] { "Gold" }, 1);
+        Check("is no reason to write nothing down", File.Exists(FileOf(Now())));
+        File.WriteAllText(FileOf(Now() - 144), "x");
+        Clear();
+        Check("nor to keep the others when all are cleared: " + string.Join(", ", Directory.GetFiles(Folder).Select(Path.GetFileName)), Directory.GetFiles(Folder).Length == 1);
+        File.SetAttributes(Old, FileAttributes.Normal);
+        File.Delete(Old);
+
+        // The app stays open for longer than a week
+        Add("1/", new[] { "Gold", "Wood" }, 1);
+        foreach (System.Collections.IDictionary Mine in Kept().Values)
+        {
+            object Points = Mine["Gold"].GetType().GetField("Points", Any).GetValue(Mine["Gold"]);
+            ((List<(long, double)>)Points)[0] = (Now() - StatDays.Steps - 1, 1);
+        }
+        Days.GetField("LastStep", Any)?.SetValue(null, 0L); // ten minutes later
+        Add("1/", new[] { "Iron" }, 1);
+        (HashSet<string> _, List<string> Names) = ((HashSet<string>, List<string>))Call("Kept", (object)new[] { "1/" });
+        Check("a number of more than a week ago is gone: " + string.Join(", ", Names), !Names.Contains("Gold") && Names.Contains("Wood"));
+        Clear();
+
+        // How long the change to now took
+        ControlledAccount One = Runner.Add("Timed", 7);
+        Add("7/", new[] { "Gold" }, 100);
+        Send(One, "Gold", 160);
+        StatLine Line = NexusServer.StatHistory(One, "Gold", StatSpan.Day);
+        double Since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() % Size;
+        Check($"{Line.Change} in {Line.Seconds} seconds, {Since} after it was written down", Line.Change == 60 && Math.Abs(Line.Seconds - Since) < 5);
+        lock (NexusServer.Accounts) NexusServer.Accounts.Remove(One);
+        lock (AccountManager.AccountsList) AccountManager.AccountsList.Clear();
+        Clear();
+
+        // The label of a time days ago names the day and the time
+        System.Globalization.CultureInfo Was = Thread.CurrentThread.CurrentCulture;
+        foreach (string Culture in new[] { "en-US", "de-DE" })
+        {
+            Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(Culture);
+            string Label = (string)typeof(StatGraph).GetMethod("Since", Any).Invoke(null, new object[] { 2 * 86400.0 });
+            Check($"two days ago is called '{Label}'", Label.Contains(':'));
+        }
+
+        // A spreadsheet file: read back as Excel does
+        Add("1/", new[] { "Gold", "=1+1", "a;b,\"c" }, -1234.5);
+        System.Globalization.CultureInfo Odd = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.GetCultureInfo("en-US").Clone();
+        Odd.NumberFormat.NumberDecimalSeparator = ","; // changed in Windows' settings, while the list separator is a comma too
+        foreach (System.Globalization.CultureInfo Culture in new[] { System.Globalization.CultureInfo.GetCultureInfo("en-US"), System.Globalization.CultureInfo.GetCultureInfo("de-DE"), Odd })
+        {
+            Thread.CurrentThread.CurrentCulture = Culture;
+            string Table = (string)Call("Table", new List<(string, string)> { ("1/", "Me") }, (Func<string, string>)(Each => Each));
+            string[] Lines = Table.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+            List<int> Cells = Lines.Select(Each => { int Found = 1; bool In = false; string Sep = Culture.TextInfo.ListSeparator; for (int i = 0; i < Each.Length; i++) if (Each[i] == '"') In = !In; else if (!In && Each[i] == Sep[0]) Found++; return Found; }).ToList();
+            Check($"{Culture.Name} with '{Culture.NumberFormat.NumberDecimalSeparator}': {string.Join(" | ", Lines)}", Cells.SequenceEqual(new[] { 5, 5 }) && Lines[1].Contains(Culture.NumberFormat.NumberDecimalSeparator == "," ? "1234,5" : "1234.5") && Lines[0].Contains("'=1+1"));
+        }
+        Thread.CurrentThread.CurrentCulture = Was;
+        Clear();
     }
 
     private static ControlledAccount Add(string Name, long Id)

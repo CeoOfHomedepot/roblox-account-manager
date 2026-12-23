@@ -218,37 +218,37 @@ namespace RBX_Alt_Manager.Classes
         }
 
         // Single accounts are set at the PC: with many of them this would be a lot to send each time
-        private static List<(string Key, string Name)> SettingScopes()
-        {
-            List<(string, string)> Scopes = new List<(string, string)> { (ScriptSettings.Everyone, "Every account") };
+        private static List<(string Key, string Title)> SettingScopes() => ScriptSettings.SharedScopes().Take(31).ToList();
 
-            Scopes.AddRange(NexusServer.Everyone().Select(Each => Each.LinkedAccount?.Group).Where(Each => !string.IsNullOrEmpty(Each)).Distinct().OrderBy(Each => Each).Take(30)
-                .Select(Each => (ScriptSettings.OfGroup(Each), "Group " + UI.GroupTitleConverter.Title(Each))));
-
-            return Scopes;
-        }
+        private const int MostSettings = 512 * 1024; // of all scripts together: what scripts list can be long, and it is there once for each group
 
         private static ulong SettingId(string Kind, string Name) => Id(Encoding.UTF8.GetBytes(Kind + Name));
 
-        // "c":[[script id,name,[[id,text,kind,more]],[[for whom id,name,[[value,set for exactly them]]]]]]   kind: b switch, n number (more: [min,max,step]), t text, o one of more
-        private static void WriteSettings(Utf8JsonWriter Json)
+        // "c":[[script id,name,[[id,text,kind,more]],[[for whom id,name,[[value,set for exactly them]]]]]]   kind: b switch, n number (more: [min,max,step]), t text, o one of more ([[id,name]]; the value is an id)
+        private static void WriteSettings(Utf8JsonWriter All)
         {
-            List<(string Key, string Name)> Scopes = SettingScopes();
+            List<(string Key, string Title)> Scopes = SettingScopes();
 
-            void WriteValue(Newtonsoft.Json.Linq.JValue Value)
+            void WriteValue(Utf8JsonWriter Json, ScriptSetting Setting, Newtonsoft.Json.Linq.JValue Value)
             {
-                if (Value.Type == Newtonsoft.Json.Linq.JTokenType.Boolean) Json.WriteBooleanValue((bool)Value);
+                if (Setting.Options != null) WriteId(Json, SettingId("o", (string)Value)); // by its id: what it is called may be hidden
+                else if (Value.Type == Newtonsoft.Json.Linq.JTokenType.Boolean) Json.WriteBooleanValue((bool)Value);
                 else if (Value.Type == Newtonsoft.Json.Linq.JTokenType.String) Json.WriteStringValue(Whole((string)Value));
                 else Json.WriteNumberValue((double)Value);
             }
 
-            Json.WriteStartArray("c"u8);
+            All.WriteStartArray("c"u8);
+
+            int Room = MostSettings;
 
             foreach (string Script in ScriptSettings.Names().Take(20))
             {
                 var PerScope = Scopes.Select(Each => ScriptSettings.Of(Script, Each.Key)).ToList();
 
                 if (PerScope.Exists(Each => Each.Count == 0 || Each.Count != PerScope[0].Count)) continue; // changed this very moment: the next look has it
+
+                ArrayBufferWriter<byte> Into = new ArrayBufferWriter<byte>(1024);
+                using Utf8JsonWriter Json = new Utf8JsonWriter(Into);
 
                 Json.WriteStartArray();
                 WriteId(Json, SettingId("c", Script));
@@ -257,6 +257,8 @@ namespace RBX_Alt_Manager.Classes
 
                 foreach ((ScriptSetting Setting, _, _) in PerScope[0])
                 {
+                    if (Json.BytesCommitted + Json.BytesPending > Room) break; // left out as a whole, below
+
                     Json.WriteStartArray();
                     WriteId(Json, SettingId("n", Setting.Name));
                     Json.WriteStringValue(Short(HiddenNames.Hide(Setting.Text)));
@@ -265,7 +267,15 @@ namespace RBX_Alt_Manager.Classes
                     {
                         Json.WriteStringValue("o"u8);
                         Json.WriteStartArray();
-                        foreach (string Option in Setting.Options) Json.WriteStringValue(Whole(Option));
+
+                        foreach (string Option in Setting.Options)
+                        {
+                            Json.WriteStartArray();
+                            WriteId(Json, SettingId("o", Option));
+                            Json.WriteStringValue(Whole(HiddenNames.Hide(Option)));
+                            Json.WriteEndArray();
+                        }
+
                         Json.WriteEndArray();
                     }
                     else if (Setting.Default.Type == Newtonsoft.Json.Linq.JTokenType.Boolean) Json.WriteStringValue("b"u8);
@@ -286,17 +296,17 @@ namespace RBX_Alt_Manager.Classes
                 Json.WriteEndArray();
                 Json.WriteStartArray();
 
-                for (int i = 0; i < Scopes.Count; i++)
+                for (int i = 0; i < Scopes.Count && Json.BytesCommitted + Json.BytesPending <= Room; i++)
                 {
                     Json.WriteStartArray();
                     WriteId(Json, SettingId("g", Scopes[i].Key));
-                    Json.WriteStringValue(Short(HiddenNames.Hide(Scopes[i].Name)));
+                    Json.WriteStringValue(Short(HiddenNames.Hide(Scopes[i].Title)));
                     Json.WriteStartArray();
 
-                    foreach ((_, Newtonsoft.Json.Linq.JValue Value, string From) in PerScope[i])
+                    foreach ((ScriptSetting Setting, Newtonsoft.Json.Linq.JValue Value, string From) in PerScope[i])
                     {
                         Json.WriteStartArray();
-                        WriteValue(Value);
+                        WriteValue(Json, Setting, Value);
                         Json.WriteBooleanValue(From == Scopes[i].Key);
                         Json.WriteEndArray();
                     }
@@ -307,9 +317,15 @@ namespace RBX_Alt_Manager.Classes
 
                 Json.WriteEndArray();
                 Json.WriteEndArray();
+                Json.Flush();
+
+                if (Into.WrittenCount > Room) continue; // too much for a phone, and to make every second: only at the PC
+
+                Room -= Into.WrittenCount;
+                All.WriteRawValue(Into.WrittenSpan, true);
             }
 
-            Json.WriteEndArray();
+            All.WriteEndArray();
         }
 
         // Text as it is, but for half characters, which cannot be written
@@ -411,6 +427,16 @@ namespace RBX_Alt_Manager.Classes
                 ScriptSetting Found = Known == null || Scope == null ? null : ScriptSettings.Of(Known, Scope).Find(Each => SettingId("n", Each.Setting.Name) == What).Setting;
 
                 if (Found == null) return Message(409, "e", "That setting is not there any more.");
+
+                if (Found.Options != null && Value != null)
+                {
+                    string Picked = TextId(Value.Value as string, out ulong Choice) ? Found.Options.Find(Each => SettingId("o", Each) == Choice) : null;
+
+                    if (Picked == null) return Message(409, "e", "That value does not fit.");
+
+                    Value = new Newtonsoft.Json.Linq.JValue(Picked);
+                }
+
                 if (!ScriptSettings.Set(Known, Scope, Found.Name, Value)) return Message(409, "e", "That value does not fit.");
 
                 Program.Logger.Info($"Phone control: \"{Phone.Name}\" changed the setting {Found.Name} of {Known}");
