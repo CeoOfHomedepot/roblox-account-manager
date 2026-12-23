@@ -1268,11 +1268,11 @@ namespace RBX_Alt_Manager.UI
 
             if (string.IsNullOrWhiteSpace(Combos)) return;
 
-            string[] ComboList = Combos.Split('\n').Select(Line => Line.Trim()).Where(Line => Line.Contains(':')).ToArray();
+            List<(string Username, string Password)> ComboList = LoginCombo.ParseList(Combos);
 
             var Size = new System.Numerics.Vector2(455, 485);
 
-            if (ComboList.Length == 0) return;
+            if (ComboList.Count == 0) return;
 
             if (!AccountBrowser.IsRuntimeAvailable(out _)) { await new AccountBrowser().LaunchBrowser(); return; } // says what is missing, once rather than per line
 
@@ -1280,19 +1280,19 @@ namespace RBX_Alt_Manager.UI
 
             // Two browsers at a time: the next one opens only once one of them has signed in (it then closes itself) or was closed.
             // Login alone returns as soon as the form is submitted, which let every window open at once.
-            async Task SignIn(int Index, string Combo)
+            async Task SignIn(int Index, string Username, string Password)
             {
-                try { await new AccountBrowser() { Index = Index, Size = Size }.LoginAndWait(Combo.Substring(0, Combo.IndexOf(':')), Combo.Substring(Combo.IndexOf(':') + 1)); }
+                try { await new AccountBrowser() { Index = Index, Size = Size }.LoginAndWait(Username, Password); }
                 catch (Exception x) { Program.Logger.Error($"[AddUserPass_Click] A login browser failed: {x.Message}"); } // never the combo: it holds the password
             }
 
             List<Task> Open = new List<Task>();
 
-            for (int i = 0; i < ComboList.Length; i++)
+            for (int i = 0; i < ComboList.Count; i++)
             {
                 if (Open.Count >= 2) Open.Remove(await Task.WhenAny(Open));
 
-                Open.Add(SignIn(i, ComboList[i]));
+                Open.Add(SignIn(i, ComboList[i].Username, ComboList[i].Password));
             }
 
             await Task.WhenAll(Open);
