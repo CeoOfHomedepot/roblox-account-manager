@@ -80,6 +80,7 @@ label.row{cursor:pointer}
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var lists = null, choices = null, live = null, marks = { a: "", c: "", l: "" }, picked = new Set(), turn = 0, stopper = null, timer = 0, wait = 0, saidTimer = 0, ended = false, pairing = false;
+  var edition = "0000000000000000"; // which page this is: the app writes it in here
   var unpaired = ["This phone is not paired", "Open the app's settings on the PC, choose Phone control, and scan the QR code."], refused = unpaired;
 
   function make(tag, cls, text) {
@@ -234,6 +235,19 @@ label.row{cursor:pointer}
     for (var i = 0; i < lists.i.length && i < rows.length; i++) rows[i].hidden = text !== "" && lists.n[i].toLowerCase().indexOf(text) < 0;
   }
 
+  // The app on the PC was updated while this page was open: load its new page. Only once for each, so a page that
+  // for some reason comes back unchanged is used as it is instead of loading over and over.
+  function renew(to) {
+    var again = false;
+    try {
+      again = sessionStorage.getItem("renewed") !== to;
+      if (again) sessionStorage.setItem("renewed", to);
+    } catch (e) { again = false; }
+    if (again) { location.reload(); return; }
+    edition = "";
+    poll(true);
+  }
+
   // Asks what is new. The PC answers at once when there is something, otherwise it keeps the question for up to 25 seconds.
   function poll(now) {
     var mine = ++turn;
@@ -241,7 +255,7 @@ label.row{cursor:pointer}
     if (stopper) stopper.abort();
     if (ended || pairing || document.hidden) return; // not while pairing: the key is not here yet, and asking without it would be refused
     stopper = new AbortController();
-    fetch("/api/s?a=" + marks.a + "&c=" + marks.c + "&l=" + marks.l + (lists && !now ? "&w=1" : ""), { headers: { "X-Phone": "1" }, signal: stopper.signal, cache: "no-store", credentials: "same-origin" })
+    fetch("/api/s?a=" + marks.a + "&c=" + marks.c + "&l=" + marks.l + "&p=" + edition + (lists && !now ? "&w=1" : ""), { headers: { "X-Phone": "1" }, signal: stopper.signal, cache: "no-store", credentials: "same-origin" })
       .then(function (r) {
         if (mine !== turn) return;
         if (r.status === 401) { gate(refused[0], refused[1]); return; }
@@ -263,6 +277,7 @@ label.row{cursor:pointer}
         if (r.status !== 200 && r.status !== 204) throw 0;
         return (r.status === 200 ? r.json() : Promise.resolve(null)).then(function (j) {
           if (mine !== turn) return;
+          if (j && j.r) { renew(j.r); return; }
           if (j) {
             if (j.f) lists = j.f;
             if (j.k) choices = j.k;

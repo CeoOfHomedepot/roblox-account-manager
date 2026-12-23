@@ -34,7 +34,7 @@ namespace RBX_Alt_Manager.Classes
     ///
     /// Answers are kept small: the lists and the live part each have a mark, a phone says which marks it holds and gets only
     /// what differs (nothing at all when nothing does, after being kept waiting up to 25 seconds for news), and larger
-    /// answers are compressed. Looking at the open games happens at most every 3 seconds, and only while a phone is asking.
+    /// answers are compressed. A page that is still open from before the app was updated is told to load itself again. Looking at the open games happens at most every 3 seconds, and only while a phone is asking.
     /// </summary>
     internal static class PhoneApi
     {
@@ -99,6 +99,8 @@ namespace RBX_Alt_Manager.Classes
 
         // The page, kept while the server runs
         private static byte[] Page, PageBr, PageHeaders, PageTag;
+        private static ulong PageMark; // which page this app has; the page carries it and sends it along when it asks what is new
+        private const string PageMarkSpot = "0000000000000000"; // where the page carries it
 
         // What phones are shown, kept while one is connected. All under Sync.
         private static ArrayBufferWriter<byte> ListsDraft, ChoicesDraft, LiveDraft;
@@ -267,7 +269,9 @@ namespace RBX_Alt_Manager.Classes
                 {
                     if (Head.Post) return PhoneReply.Empty(405);
 
-                    ReadMarks(Head.Query.In(Buffer), out Wait.Lists, out Wait.Choices, out Wait.Live, out Wait.Hold);
+                    ReadMarks(Head.Query.In(Buffer), out Wait.Lists, out Wait.Choices, out Wait.Live, out ulong PageHeld, out Wait.Hold);
+
+                    if (NewerPage(PageHeld) is string Newer) { Wait = default; return Message(200, "r", Newer); } // the app was updated while the page was open
 
                     Wait.Needed = true;
                     Wait.Brotli = Head.Brotli;
@@ -319,9 +323,9 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        private static void ReadMarks(ReadOnlySpan<byte> Query, out ulong ListsHeld, out ulong ChoicesHeld, out ulong LiveHeld, out bool Hold)
+        private static void ReadMarks(ReadOnlySpan<byte> Query, out ulong ListsHeld, out ulong ChoicesHeld, out ulong LiveHeld, out ulong PageHeld, out bool Hold)
         {
-            ListsHeld = ChoicesHeld = LiveHeld = 0;
+            ListsHeld = ChoicesHeld = LiveHeld = PageHeld = 0;
             Hold = false;
 
             while (Query.Length > 0)
@@ -339,6 +343,7 @@ namespace RBX_Alt_Manager.Classes
                         if (Each[0] == 'a') ListsHeld = Mark;
                         else if (Each[0] == 'c') ChoicesHeld = Mark;
                         else if (Each[0] == 'l') LiveHeld = Mark;
+                        else if (Each[0] == 'p') PageHeld = Mark;
                     }
                 }
 
@@ -1022,6 +1027,21 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
+        // The mark of the page this app has when the phone shows another one, otherwise null. 0 is a phone that doesn't say.
+        private static string NewerPage(ulong Held)
+        {
+            if (Held == 0) return null;
+
+            lock (Sync)
+            {
+                if (Secret == null) return null;
+
+                if (Page == null) LoadPage();
+
+                return Held == PageMark ? null : PageMark.ToString("x16");
+            }
+        }
+
         /// <summary>
         /// Reads the page out of the app and works out its rules: the browser may run the one script and use the one style
         /// sheet that are in it (named by their fingerprints), talk to this server, and nothing else. No other site can put
@@ -1042,9 +1062,15 @@ namespace RBX_Alt_Manager.Classes
                 Page = Raw.AsSpan(0, Kept).ToArray();
             }
 
+            PageMark = MarkOf(Page); // taken before it is written into the page
+
+            string Mark = PageMark.ToString("x16");
+
+            Encoding.ASCII.GetBytes(Mark, Page.AsSpan(Page.AsSpan().IndexOf(Encoding.ASCII.GetBytes(PageMarkSpot))));
+
             PageBr = Compress(Page);
 
-            string Tag = "\"" + Convert.ToHexString(SHA256.HashData(Page), 0, 8) + "\"";
+            string Tag = "\"" + Mark + "\"";
 
             PageTag = Encoding.ASCII.GetBytes(Tag);
             PageHeaders = Encoding.ASCII.GetBytes(

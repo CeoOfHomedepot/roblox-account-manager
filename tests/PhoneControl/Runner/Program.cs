@@ -1320,6 +1320,20 @@ internal static class Runner
         Check("the page loads nothing from elsewhere", !Page.Text.Contains("http://") && !Page.Text.Contains("https://") && !Page.Text.Contains("src=") && !Page.Text.Contains("innerHTML") && !Page.Text.Contains("eval("));
         Check("an unchanged page is not sent again", Page.Tag != null && Ask("/", Match: Page.Tag).Status == 304 && Ask("/", Match: Page.Tag).Text.Length == 0);
 
+        // A page that was open while the app was updated
+        string Edition = Page.Tag?.Trim('"');
+
+        Check("the page carries its own mark", Edition?.Length == 16 && Page.Text.Contains($"var edition = \"{Edition}\"") && !Page.Text.Contains("0000000000000000"));
+
+        Answer Outdated = Ask("/api/s?a=&c=&l=&p=00000000000000ab&w=1", Key: Key), Current = Ask($"/api/s?a=&c=&l=&p={Edition}", Key: Key);
+
+        Check("an older page is told to load the new one, at once", Outdated.Status == 200 && Outdated.Text == $"{{\"r\":\"{Edition}\"}}");
+        Check("the current page is not", Current.Status == 200 && Current.Json.TryGetProperty("f", out _) && !Current.Json.TryGetProperty("r", out _));
+        Check("nor is a page that doesn't say which it is", !Ask("/api/s?a=&c=&l=&p=", Key: Key).Json.TryGetProperty("r", out _) && !Ask("/api/s", Key: Key).Json.TryGetProperty("r", out _));
+        Check("a phone that is not paired is not told either", Ask("/api/s?p=00000000000000ab").Status == 401);
+
+        Pardon();
+
         Answer Small = Ask("/", Brotli: true);
 
         Check("the page is sent compressed", Small.Encoding == "br" && Small.Text == Page.Text);
