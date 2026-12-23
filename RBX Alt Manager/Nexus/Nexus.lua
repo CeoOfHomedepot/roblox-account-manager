@@ -106,6 +106,9 @@ do -- Nexus
             Payload = Payload
         }
 
+        -- Account Control drops a connection that sends more than this in one message, and everything else on it with it
+        assert(#Message <= 256 * 1024, 'the message is too large (at most 256 KB)')
+
         self.Socket:Send(Message)
     end
 
@@ -326,11 +329,13 @@ do -- Nexus
     -- Whatever is still waiting for an answer when the connection drops will never get one: Account Control takes a
     -- disconnected account out of the line. So every waiting script gets nil and this reason instead of hanging.
     Nexus.Disconnected:Connect(function()
-        for Id, Thread in pairs(Pending) do
-            Pending[Id] = nil
+        for Id, Thread in pairs(table.clone(Pending)) do -- a copy: a script that goes on may ask for the next thing at once
+            if Pending[Id] == Thread then
+                Pending[Id] = nil
 
-            -- pcall: a script that was stopped while it waited cannot be resumed, and that must not keep the others waiting
-            pcall(task.spawn, Thread, { Ok = false, Error = 'Disconnected from Account Control' })
+                -- pcall: a script that was stopped while it waited cannot be resumed, and that must not keep the others waiting
+                pcall(task.spawn, Thread, { Ok = false, Error = 'Disconnected from Account Control' })
+            end
         end
     end)
 
@@ -1119,7 +1124,9 @@ do -- Questions between accounts, and channels
         local function Answer(Payload)
             Payload.Ticket = Question.Ticket
 
-            pcall(Nexus.Send, Nexus, 'Hive.Answer', Payload)
+            if not pcall(Nexus.Send, Nexus, 'Hive.Answer', Payload) then -- a very long error, or one that is not text
+                pcall(Nexus.Send, Nexus, 'Hive.Answer', { Ticket = Question.Ticket, Ok = 'false', Error = 'the answer could not be sent' })
+            end
         end
 
         if not Handler then
@@ -1129,7 +1136,14 @@ do -- Questions between accounts, and channels
         task.spawn(function() -- the function may take its time; other messages go on meanwhile
             local Success, Result = pcall(Handler, Question.From, Question.Data)
 
-            if not Success then return Answer { Ok = 'false', Error = tostring(Result) } end
+            if not Success then
+                local Error = tostring(Result)
+
+                -- Cut (between two characters): a message that is too long would end this account's connection
+                if #Error > 1000 then Error = Error:sub(1, 1000):gsub('[\192-\255][\128-\191]*$', '') end
+
+                return Answer { Ok = 'false', Error = Error }
+            end
             if Result == nil then return Answer { Ok = 'true' } end
 
             local Json, Problem = Nexus.Encode(Result)
@@ -1166,9 +1180,8 @@ do -- Questions between accounts, and channels
             assert(typeof(Callback) == 'function', 'function expected on argument #1, got ' .. typeof(Callback))
 
             local Listened = Channels[Key]
-            local New = not Listened
 
-            if New then
+            if not Listened then
                 Listened = { Name = Name, Callbacks = {} }
                 Channels[Key] = Listened
             end
@@ -1189,7 +1202,8 @@ do -- Questions between accounts, and channels
                 end
             end
 
-            if New and Nexus.IsConnected then -- otherwise as soon as it is connected
+            -- Also when another function listens already: joining twice does no harm, and that one may still be waiting to hear it cannot
+            if Nexus.IsConnected then -- otherwise as soon as it is connected
                 local Answer = Nexus:Request('Hive.Channel.Join', { Channel = Name })
 
                 if not Answer.Ok and Nexus.IsConnected then
@@ -1399,6 +1413,58 @@ do -- State: where this account's script was, kept by Account Control so it can 
 
         return Answer.Ok, Answer.Error
     end
+end
+
+do -- Stats: figures this account's script shows in the Stats tab
+    local Shown, Changed, Planned = {}, {}, false
+    local Nothing = {} -- in Changed: this one was taken away
+
+    local function Tell()
+        Planned = false
+
+        if not Nexus.IsConnected or next(Changed) == nil then return end -- all of them are sent on connecting
+
+        -- Written out here: a value that was taken away is null, which a table cannot hold
+        local Parts = {}
+
+        for Name, Value in pairs(Changed) do
+            Parts[#Parts + 1] = HttpService:JSONEncode(Name) .. ':' .. (Value == Nothing and 'null' or HttpService:JSONEncode(Value))
+        end
+
+        Changed = {}
+
+        pcall(Nexus.Send, Nexus, 'Stats', { Stats = '{' .. table.concat(Parts, ',') .. '}' })
+    end
+
+    -- Shows a figure under a name: a number, text or true/false. nil takes it away. It may be called as often as you like:
+    -- what changed is sent at most twice a second.
+    function Nexus:SetStat(Name, Value)
+        assert(typeof(Name) == 'string', 'string expected on argument #1, got ' .. typeof(Name))
+
+        if typeof(Value) == 'number' and (Value ~= Value or Value == math.huge or Value == -math.huge) then Value = tostring(Value) end
+        if Value ~= nil and typeof(Value) ~= 'number' and typeof(Value) ~= 'boolean' then Value = tostring(Value):sub(1, 400) end
+        if Shown[Name] == Value then return end
+
+        Shown[Name] = Value
+        Changed[Name] = Value == nil and Nothing or Value
+
+        if Planned then return end
+
+        Planned = true
+
+        task.delay(0.5, Tell)
+    end
+
+    -- Several at once: { Gold = 5, Area = 'Forest' }
+    function Nexus:SetStats(Values)
+        for Name, Value in pairs(Values) do self:SetStat(Name, Value) end
+    end
+
+    Nexus.Connected:Connect(function()
+        for Name, Value in pairs(Shown) do Changed[Name] = Value end
+
+        Tell()
+    end)
 end
 
 do -- Connections

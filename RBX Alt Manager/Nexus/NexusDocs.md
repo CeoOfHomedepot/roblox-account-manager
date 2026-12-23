@@ -270,10 +270,10 @@ for _, Each in ipairs(Nexus:GetAccounts()) do
 end
 ```
 
-## \<bool\> Nexus:SendTo(\<string\> Account, \<string\> Message)
-### Sends a message to one account
+## \<bool\> Nexus:SendTo(\<string\> Account, \<string or table\> Message)
+### Sends a message to one account. Returns true, or false and the reason
 
-## \<number\> Nexus:Broadcast(\<string\> Message)
+## \<number\> Nexus:Broadcast(\<string or table\> Message)
 ### Sends a message to every other connected account that works with others. Returns how many got it
 
 ## \<signal\> Nexus.AccountMessage
@@ -432,13 +432,13 @@ end)
 These need "Can use other accounts" or "Other accounts can use it" ticked too, on both sides.
 
 `Nexus:SendTo` and `Nexus:Broadcast` also take a table instead of text. It arrives in `Nexus.AccountMessage` as a table. What a
-table may hold is the same as for the shared memory above.
+table may hold is the same as for the shared memory above, and so is its size: 64 KB. Text may be a little under 256 KB.
 
 ## \<void\> Nexus:Handle(\<string\> Name, \<function\> Function)
 ### Answers what other accounts ask for by this name. The function gets (From, Data), may take its time, and what it returns is the answer. nil instead of a function takes it away
 
 ## \<value\> Nexus:Ask(\<string\> Account, \<string\> Name, \<value\> [optional] Data, \<number\> [optional] Seconds = 15)
-### Asks another account and waits for its answer, for at most Seconds (600 at most). Returns the answer, or nil and why there is none: it is not connected, it does not answer to that name, its function had an error, it disconnected, or the time ran out
+### Asks another account and waits for its answer, for at most Seconds (600 at most). Returns the answer, or nil and why there is none: it is not connected, it does not answer to that name, its function had an error, it disconnected, or the time ran out. An account can wait for at most 100 answers at once
 ```lua
 -- on Bob
 Nexus:Handle('Gold', function(From, Data) return { Gold = 1500, Area = 'Forest' } end)
@@ -450,9 +450,9 @@ if Answer then print(Answer.Gold) else print('No answer:', Why) end
 ```
 
 ## \<channel\> Nexus:Channel(\<string\> Name)
-### A channel is a name accounts can listen to, so a message only reaches those it is meant for. Capital letters in the name do not matter
+### A channel is a name accounts can listen to, so a message only reaches those it is meant for. Capital letters (A to Z) in the name do not matter. A name may have 100 characters and no *
 * `Channel:Send(Message)` sends text or a table to every other account that listens, and returns how many got it. The sender does not have to listen itself
-* `Channel:OnMessage(Function)` listens: Function gets (From, Message). It returns a connection; `:Disconnect()` stops it. It goes on by itself after a lost connection
+* `Channel:OnMessage(Function)` listens: Function gets (From, Message). It returns a connection, or nil and the reason; `:Disconnect()` stops it. An account can listen to at most 50 channels. It goes on by itself after a lost connection
 ```lua
 local Boss = Nexus:Channel('Boss')
 
@@ -559,6 +559,26 @@ Nexus:ClearState()
 ### Every text is also in the Output tab. An account can send 10 a minute and all accounts together 30; a text is cut at 500 characters. Nobody is pinged by an @ in it. Windows shows none while the account manager is in front
 ```lua
 Nexus:Notify('Found a Dragon Egg!', { Screenshot = true })
+```
+
+
+# Showing figures
+
+What a script shows with these is in the Stats tab of Account Control: a row for each account, and a graph of a number over the
+last hour, for one account or for all of them together. No tick boxes are needed.
+
+## \<void\> Nexus:SetStat(\<string\> Name, \<value\> Value)
+### Shows a number, text, or true or false under a name. nil takes it away. Call it as often as you like: only changes are sent, at most twice a second. An account can show 30; a name can have 40 characters and a text 100
+```lua
+while task.wait(1) do
+	Nexus:SetStat('Gold', Player.leaderstats.Gold.Value)
+end
+```
+
+## \<void\> Nexus:SetStats(\<table\> Values)
+### Several at once
+```lua
+Nexus:SetStats({ Gold = 1500, Area = 'Forest', Boss = true })
 ```
 
 

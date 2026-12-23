@@ -48,6 +48,10 @@ async def main():
     await asyncio.sleep(0.3)
     check("they are cleared away once their time is over", len(asked(beta)) == 1 and alpha.answer(ask) is None)
 
+    await alpha.send("Hive.Ask", Id="i" * 200000, To="beta", Name="Pet")
+    await asyncio.sleep(0.3)
+    check("a question with a huge request id is not kept", asked(beta) == [] and "too long" in (alpha.answer("i" * 200000) or {}).get("Error", ""))
+
     for i in range(50):
         await beta.ask("Hive.Channel.Join", Channel=f"c{i}")
     check("at most 50 channels", "at most 50" in (await beta.req("Hive.Channel.Join", Channel="more")).get("Error", ""))

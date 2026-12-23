@@ -19,7 +19,9 @@ namespace RBX_Alt_Manager.Nexus
                 case "Hive.Ask":
                 {
                     string Topic = Value("Name"), Data = Value("Data");
-                    string Wrong = NexusServer.NameProblem(Topic, "The name of what you ask for") ?? (Data == null ? null : NexusJson.Problem(Data));
+                    string Wrong = string.IsNullOrEmpty(Value("To")) ? "Who to ask is needed." : NexusServer.NameProblem(Topic, "The name of what you ask for") ?? (Data == null ? null : NexusJson.Problem(Data));
+
+                    if (Value("Id")?.Length > NexusServer.MaxNameLength) Wrong ??= "The request's id is too long."; // it is kept until the answer comes
 
                     if (Wrong != null) { Reply(false, Wrong, null); return true; }
 
@@ -83,6 +85,7 @@ namespace RBX_Alt_Manager.Nexus
         private sealed class Question
         {
             public NexusConnection Asker, Asked;
+            public ControlledAccount AskerAccount;
             public string AskedName;
             public DateTime GiveUpAt;
             public Action<bool, string, Dictionary<string, object>> Reply;
@@ -93,7 +96,7 @@ namespace RBX_Alt_Manager.Nexus
 
         internal static void AskAccount(ControlledAccount Asker, NexusConnection From, string To, string Topic, string Data, double Seconds, Action<bool, string, Dictionary<string, object>> Reply)
         {
-            ControlledAccount Target = string.IsNullOrEmpty(To) ? null : Everyone().FirstOrDefault(Each => Each != Asker && Each.InHive && string.Equals(Each.Username, To, StringComparison.OrdinalIgnoreCase));
+            ControlledAccount Target = Everyone().FirstOrDefault(Each => Each != Asker && Each.InHive && string.Equals(Each.Username, To, StringComparison.OrdinalIgnoreCase));
             NexusConnection Asked = Target?.IsOnline == true ? Target.Context : null;
 
             if (Asked == null || Asked.IsClosed)
@@ -109,7 +112,7 @@ namespace RBX_Alt_Manager.Nexus
             {
                 Full = Questions.Values.Count(Each => Each.Asker == From) >= MaxAsksEach;
 
-                if (!Full) Questions[Ticket] = new Question { Asker = From, Asked = Asked, AskedName = Target.Username, GiveUpAt = DateTime.UtcNow.AddSeconds(Seconds + AskSpareSeconds), Reply = Reply };
+                if (!Full) Questions[Ticket] = new Question { Asker = From, AskerAccount = Asker, Asked = Asked, AskedName = Target.Username, GiveUpAt = DateTime.UtcNow.AddSeconds(Seconds + AskSpareSeconds), Reply = Reply };
             }
 
             if (Full) { Reply(false, $"This account is already waiting for {MaxAsksEach} answers.", null); return; }
@@ -137,6 +140,9 @@ namespace RBX_Alt_Manager.Nexus
 
                 Questions.Remove(Ticket);
             }
+
+            // Its switches may have been turned off since it asked
+            if (!Answered.AskerAccount.InHive) { Answered.Reply(false, $"{Answered.AskerAccount.Username} is not allowed to work with other accounts any more.", null); return; }
 
             Answered.Reply(Ok, Error, Data == null ? null : new Dictionary<string, object> { ["Data"] = new JRaw(Data) });
         }
@@ -175,18 +181,24 @@ namespace RBX_Alt_Manager.Nexus
 
         private const int MaxChannelsEach = 50;
 
+        // Capital A to Z do not matter in a channel's name, any other letter does. That is what Lua's lower knows: were more names
+        // the same here, a client would get messages for a spelling it does not recognise as a channel it listens to.
+        private static string ChannelKey(string Channel) => string.Concat(Channel.Select(Each => char.IsAsciiLetterUpper(Each) ? char.ToLowerInvariant(Each) : Each));
+
         // Who listens to which channel. Under ChannelLock; nothing is sent while it is held.
         private static readonly object ChannelLock = new object();
-        private static readonly Dictionary<string, HashSet<NexusConnection>> Channels = new Dictionary<string, HashSet<NexusConnection>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, HashSet<NexusConnection>> Channels = new Dictionary<string, HashSet<NexusConnection>>();
         private static readonly Dictionary<NexusConnection, HashSet<string>> Listening = new Dictionary<NexusConnection, HashSet<string>>();
 
         internal static string JoinChannel(NexusConnection Listener, string Channel)
         {
             if (Listener == null || Listener.IsClosed) return "Not connected.";
 
+            Channel = ChannelKey(Channel);
+
             lock (ChannelLock)
             {
-                if (!Listening.TryGetValue(Listener, out HashSet<string> Mine)) Listening[Listener] = Mine = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (!Listening.TryGetValue(Listener, out HashSet<string> Mine)) Listening[Listener] = Mine = new HashSet<string>();
 
                 if (Mine.Contains(Channel)) return null;
                 if (Mine.Count >= MaxChannelsEach) return $"An account can listen to at most {MaxChannelsEach} channels.";
@@ -210,7 +222,7 @@ namespace RBX_Alt_Manager.Nexus
             {
                 if (!Listening.TryGetValue(Listener, out HashSet<string> Mine)) return;
 
-                foreach (string Each in Channel != null ? new List<string> { Channel } : Mine.ToList())
+                foreach (string Each in Channel != null ? new List<string> { ChannelKey(Channel) } : Mine.ToList())
                 {
                     if (!Mine.Remove(Each) || !Channels.TryGetValue(Each, out HashSet<NexusConnection> Listeners)) continue;
 
@@ -227,8 +239,9 @@ namespace RBX_Alt_Manager.Nexus
         internal static int SendToChannel(ControlledAccount Sender, NexusConnection From, string Channel, object Content)
         {
             NexusConnection[] Listeners;
+            string Key = ChannelKey(Channel);
 
-            lock (ChannelLock) Listeners = Channels.TryGetValue(Channel, out HashSet<NexusConnection> Found) ? Found.ToArray() : Array.Empty<NexusConnection>();
+            lock (ChannelLock) Listeners = Channels.TryGetValue(Key, out HashSet<NexusConnection> Found) ? Found.ToArray() : Array.Empty<NexusConnection>();
 
             string Message = null;
             int Delivered = 0;

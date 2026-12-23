@@ -413,6 +413,58 @@
                 </ScrollViewer>
             </TabItem>
 
+            <TabItem x:Name="StatsTab" Header="Stats">
+                <Grid Style="{StaticResource TabBody}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Border x:Name="GraphCard" Style="{StaticResource Card}" Padding="12,10" Margin="0,0,0,12" Visibility="Collapsed">
+                        <StackPanel>
+                            <DockPanel>
+                                <ComboBox x:Name="StatChoice" DockPanel.Dock="Right" MinWidth="130" MaxWidth="220" Margin="12,0,0,0" VerticalAlignment="Center" SelectionChanged="StatChoice_Changed" ToolTip="The number the graph shows" />
+                                <StackPanel>
+                                    <TextBlock x:Name="GraphTitle" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="GraphNow" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DockPanel>
+                            <ui:StatGraph x:Name="Graph" Height="150" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4">
+                        <Grid>
+                            <ListView x:Name="StatsView" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Single" SelectionChanged="StatsView_SelectionChanged"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <ListView.View>
+                                    <GridView AllowsColumnReorder="False">
+                                        <GridViewColumn Header="Account" Width="130">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Ellipse Style="{StaticResource StatusDot}" DataContext="{Binding Account}" Margin="0,0,8,0" />
+                                                        <TextBlock Text="{Binding Account.ShownName, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                    </GridView>
+                                </ListView.View>
+                            </ListView>
+                            <TextBlock x:Name="StatsHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="24,0" IsHitTestVisible="False"
+                                       Text="Nothing yet. What your scripts show with Nexus:SetStat('Gold', 500) appears here, a row for each account and a graph of the last hour." />
+                        </Grid>
+                    </Border>
+
+                    <DockPanel Grid.Row="2" Margin="0,8,0,0" LastChildFill="False">
+                        <Button Content="Show all together" Click="ShowAllStats_Click" ToolTip="The graph adds up every connected account. Click an account to see only that one." />
+                        <Button Content="Clear" Margin="8,0,0,0" Click="ClearStats_Click" ToolTip="Forgets every figure and its history. Scripts that are running show their next ones again." />
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
             <TabItem x:Name="ScriptsTab" Header="Scripts">
                 <Grid Style="{StaticResource TabBody}">
                     <Grid.ColumnDefinitions>

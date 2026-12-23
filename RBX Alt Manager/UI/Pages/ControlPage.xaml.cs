@@ -58,10 +58,13 @@ namespace RBX_Alt_Manager.UI
             AccountsView.ItemsSource = Rows;
             TeamView.ItemsSource = TeamRows;
             LineView.ItemsSource = LineRows;
+            StatsView.ItemsSource = StatRows;
             ScriptBox.Text = DefaultScript;
 
-            TeamTimer.Tick += (s, e) => { if (Tabs.SelectedItem == TeamworkTab) RefreshTeam(); }; // the times shown count up
+            TeamTimer.Tick += (s, e) => { if (Tabs.SelectedItem == TeamworkTab) RefreshTeam(); else if (Tabs.SelectedItem == StatsTab) RefreshStats(); }; // the times shown count up
             Tabs.SelectionChanged += (s, e) => { if (ReferenceEquals(e.OriginalSource, Tabs) && Tabs.SelectedItem == TeamworkTab) RefreshTeam(); };
+
+            Tabs.SelectionChanged += (s, e) => { if (ReferenceEquals(e.OriginalSource, Tabs) && Tabs.SelectedItem == StatsTab) RefreshStats(true); };
 
             SelectStartTab();
 
@@ -118,6 +121,7 @@ namespace RBX_Alt_Manager.UI
                 AccountsView.Items.Refresh();
                 TeamView.Items.Refresh();
                 LineView.Items.Refresh();
+                StatsView.Items.Refresh();
 
                 foreach (FrameworkElement Each in ElementsHost.Children.OfType<Panel>().SelectMany(Row => Row.Children.OfType<FrameworkElement>())) // what scripts made
                     if (Each is Button { Tag: NexusElement Made } Pressed) Pressed.Content = HiddenNames.Hide(Made.Text);
@@ -131,6 +135,7 @@ namespace RBX_Alt_Manager.UI
             ShowOutputHint();
             ShowActivityHint();
             RefreshTeam();
+            RefreshStats(true);
             ScriptsShown();
 
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => FindOutputScroller()?.ScrollToEnd()));

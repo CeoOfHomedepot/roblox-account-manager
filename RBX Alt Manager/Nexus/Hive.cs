@@ -894,6 +894,7 @@ namespace RBX_Alt_Manager.Nexus
                 ControlledAccount[] All = Everyone();
 
                 SweepJobs(All);
+                SampleStats(All);
 
                 DateTime Now = DateTime.Now;
                 int Grace = LockGraceSeconds, JoinTimeout = JoinTimeoutSeconds;

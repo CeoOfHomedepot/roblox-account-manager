@@ -200,9 +200,9 @@ namespace RBX_Alt_Manager.Nexus
             {
                 if (NexusServer.ContextList.TryGetValue(this, out ControlledAccount Mine)) Mine.Disconnect(this); // does nothing if a newer connection has replaced this one
 
-                NexusServer.ConnectionEnded(this);
+                Close(); // first, so whoever still counted on this connection sees that it is closed, or is found by the cleaning up
 
-                Close();
+                NexusServer.ConnectionEnded(this);
             }
         }
 
