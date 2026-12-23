@@ -244,7 +244,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Data.Accounts.Count == 0 && !File.Exists(FileName)) Dirty = false; // nothing to keep, now or at the next look
 
-                if (!Dirty) return true;
+                if (!Dirty) { SaveProblems.Saved("the playtime"); return true; }
 
                 Data.CountedTo = CountedTo ?? Data.CountedTo;
 
@@ -255,12 +255,14 @@ namespace RBX_Alt_Manager.Classes
                 File.Move(Part, FileName, true);
 
                 Dirty = SaveFailed = false;
+                SaveProblems.Saved("the playtime");
                 return true;
             }
             catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
             {
                 Program.Logger.Warn($"Playtime.json could not be saved, it is tried again later: {x.Message}");
                 SaveFailed = true;
+                SaveProblems.Failed("the playtime", x.Message, () => Save());
                 return false;
             }
         }

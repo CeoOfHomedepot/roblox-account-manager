@@ -87,6 +87,8 @@ namespace RBX_Alt_Manager.UI
                 }
         }
 
+        private bool NamesHidden = AccountManager.State.HideUsernames;
+
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
             if (Listening) return;
@@ -109,6 +111,21 @@ namespace RBX_Alt_Manager.UI
 
             LoadSettings();
             SyncRows();
+
+            if (NamesHidden != AccountManager.State.HideUsernames) // changed on the Accounts page meanwhile
+            {
+                NamesHidden = !NamesHidden;
+                AccountsView.Items.Refresh();
+                TeamView.Items.Refresh();
+                LineView.Items.Refresh();
+
+                foreach (FrameworkElement Each in ElementsHost.Children.OfType<Panel>().SelectMany(Row => Row.Children.OfType<FrameworkElement>())) // what scripts made
+                    if (Each is Button { Tag: NexusElement Made } Pressed) Pressed.Content = HiddenNames.Hide(Made.Text);
+                    else if (Each is TextBlock) Each.GetBindingExpression(TextBlock.TextProperty)?.UpdateTarget();
+
+                ShowSelection();
+            }
+
             SyncElements();
             ShowStatus();
             ShowOutputHint();
@@ -307,7 +324,7 @@ namespace RBX_Alt_Manager.UI
             ShowStatus();
 
             if (Added == 0)
-                MessageBox.Show(Picked.Count == 1 ? $"{Picked[0].Username} is already under Account Control." : "Those accounts are already under Account Control.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(Picked.Count == 1 ? $"{AccountManager.DisplayName(Picked[0])} is already under Account Control." : "Those accounts are already under Account Control.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void Remove_Click(object sender, RoutedEventArgs e)
@@ -322,7 +339,7 @@ namespace RBX_Alt_Manager.UI
         {
             List<ControlledAccount> Picked = SelectedRows;
 
-            string Question = Picked.Count == 1 ? $"Remove {Picked[0].Username} from Account Control?" : $"Remove {Picked.Count} accounts from Account Control?";
+            string Question = Picked.Count == 1 ? $"Remove {Picked[0].ShownName} from Account Control?" : $"Remove {Picked.Count} accounts from Account Control?";
 
             if (MessageBox.Show(Question, "Account Control", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
@@ -343,7 +360,7 @@ namespace RBX_Alt_Manager.UI
             bool Any = Editing.Count > 0;
             ControlledAccount First = Any ? Editing[0] : null;
 
-            SelectionTitle.Text = !Any ? "No account selected" : Editing.Count == 1 ? First.Username : $"{Editing.Count} accounts selected";
+            SelectionTitle.Text = !Any ? "No account selected" : Editing.Count == 1 ? First.ShownName : $"{Editing.Count} accounts selected";
 
             AccountSettings.IsEnabled = Any;
             AutoExecBox.IsEnabled = Any;
@@ -365,8 +382,8 @@ namespace RBX_Alt_Manager.UI
             FillingBoxes = false;
 
             AutoExecTitle.Text = !Any ? "Select an account to edit the script it runs each time it connects."
-                : Editing.Count == 1 ? $"{First.Username} runs this script each time it connects."
-                : $"Showing {First.Username}'s script. Save applies it to all {Editing.Count} selected accounts.";
+                : Editing.Count == 1 ? $"{First.ShownName} runs this script each time it connects."
+                : $"Showing {First.ShownName}'s script. Save applies it to all {Editing.Count} selected accounts.";
 
             ShowAutoExecState();
         }
@@ -570,7 +587,7 @@ namespace RBX_Alt_Manager.UI
             {
                 case CommandCreateElement.CreateButton:
                     {
-                        Button Made = new Button { Content = Element.Text, Tag = Element, MinWidth = Element.Width, MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
+                        Button Made = new Button { Content = HiddenNames.Hide(Element.Text), Tag = Element, MinWidth = Element.Width, MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
 
                         Made.Click += ElementButton_Click;
 
@@ -609,7 +626,7 @@ namespace RBX_Alt_Manager.UI
                     {
                         TextBlock Made = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
 
-                        Made.SetBinding(TextBlock.TextProperty, new Binding(nameof(NexusElement.Text)) { Source = Element, Mode = BindingMode.OneWay });
+                        Made.SetBinding(TextBlock.TextProperty, new Binding(nameof(NexusElement.Text)) { Source = Element, Mode = BindingMode.OneWay, Converter = HideNamesConverter.Instance });
 
                         return Made;
                     }
@@ -653,14 +670,14 @@ namespace RBX_Alt_Manager.UI
 
         private void ClearOutput_Click(object sender, RoutedEventArgs e) => NexusServer.Output.Clear();
 
-        private void CopyOutput_Click(object sender, RoutedEventArgs e) => Ui.Copy(string.Join(Environment.NewLine, NexusServer.Output));
+        private void CopyOutput_Click(object sender, RoutedEventArgs e) => Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, NexusServer.Output)));
 
         private void CopyOutputLines_Click(object sender, RoutedEventArgs e)
         {
             // SelectedItems is in click order; copy the lines in the order they were logged.
             HashSet<string> Picked = new HashSet<string>(OutputList.SelectedItems.Cast<string>());
 
-            Ui.Copy(string.Join(Environment.NewLine, NexusServer.Output.Where(Picked.Contains)));
+            Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, NexusServer.Output.Where(Picked.Contains))));
         }
 
         #endregion
@@ -931,7 +948,7 @@ namespace RBX_Alt_Manager.UI
 
         private void ClearActivity_Click(object sender, RoutedEventArgs e) => NexusServer.Activity.Clear();
 
-        private void CopyActivity_Click(object sender, RoutedEventArgs e) => Ui.Copy(string.Join(Environment.NewLine, NexusServer.Activity));
+        private void CopyActivity_Click(object sender, RoutedEventArgs e) => Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, NexusServer.Activity)));
 
         private void CopyActivityLines_Click(object sender, RoutedEventArgs e)
         {
@@ -939,7 +956,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Picked.Count == 0) return;
 
-            Ui.Copy(string.Join(Environment.NewLine, NexusServer.Activity.Where(Picked.Contains))); // in the order shown, not the order clicked
+            Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, NexusServer.Activity.Where(Picked.Contains)))); // in the order shown, not the order clicked
         }
 
         #endregion

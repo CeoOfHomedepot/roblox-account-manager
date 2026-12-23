@@ -325,7 +325,16 @@ namespace RBX_Alt_Manager.Nexus
 
                 lock (Accounts) Json = JsonConvert.SerializeObject(Accounts);
 
-                File.WriteAllText(ACFile, Json);
+                try
+                {
+                    File.WriteAllText(ACFile, Json);
+                    SaveProblems.Saved("the Account Control list");
+                }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+                {
+                    Program.Logger.Error($"Failed to save the Account Control list: {x.Message}");
+                    SaveProblems.Failed("the Account Control list", x.Message, SaveAccounts);
+                }
             }
         }
 
@@ -478,7 +487,7 @@ namespace RBX_Alt_Manager.Nexus
                             OutputWriter.AutoFlush = true;
                         }
 
-                        OutputWriter.WriteLine(Message);
+                        OutputWriter.WriteLine(HiddenNames.Hide(Message));
                     }
                 }
                 catch (Exception x) { Program.Logger.Error($"Failed to write Nexus output: {x.Message}"); }

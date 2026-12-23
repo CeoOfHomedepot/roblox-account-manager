@@ -68,6 +68,7 @@ namespace RBX_Alt_Manager.UI
         private readonly DispatcherTimer ForgetRows; // after a while away, the shown rows (each with its own copies of the text) go; they are built again from Kept on return
         private long Seen;
         private int Pending;
+        private bool NamesHidden = AccountManager.State.HideUsernames;
 
         public LogsPage()
         {
@@ -85,7 +86,10 @@ namespace RBX_Alt_Manager.UI
             {
                 LiveLog.Added += OnAdded;
                 ForgetRows.Stop();
-                if (Rows.Count == 0 && Kept.Count > 0) Rebuild(); // the rows were let go while the page was away
+
+                // The rows were let go while the page was away, or hold names the way they were shown before
+                if ((Rows.Count == 0 && Kept.Count > 0) || NamesHidden != AccountManager.State.HideUsernames) { NamesHidden = AccountManager.State.HideUsernames; Rebuild(); }
+
                 Fetch();
                 UpdateCount();
                 Pump.Start();
@@ -114,10 +118,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Kept.Count > LiveLog.Capacity) Kept.RemoveRange(0, Kept.Count - LiveLog.Capacity);
 
-            Func<string, string> Mask = Masker();
-
-            foreach (LogLine Line in Fresh)
-                if (Passes(Line)) Rows.Add(new LogRow(Line, Mask(Line.Message)));
+            foreach (LogLine Line in Fresh) Add(Line);
 
             while (Rows.Count > LiveLog.Capacity) Rows.RemoveAt(0);
 
@@ -128,19 +129,23 @@ namespace RBX_Alt_Manager.UI
 
         private void Rebuild()
         {
-            Func<string, string> Mask = Masker();
-
             Rows.Clear();
 
-            foreach (LogLine Line in Kept)
-                if (Passes(Line)) Rows.Add(new LogRow(Line, Mask(Line.Message)));
+            foreach (LogLine Line in Kept) Add(Line);
 
             UpdateCount();
 
             if (FollowButton.IsChecked == true) ScrollToEnd();
         }
 
-        private bool Passes(LogLine Line)
+        private void Add(LogLine Line)
+        {
+            string Shown = HiddenNames.Hide(Line.Message); // with usernames hidden, each account the way the rest of the app shows it
+
+            if (Passes(Line, Shown)) Rows.Add(new LogRow(Line, Shown));
+        }
+
+        private bool Passes(LogLine Line, string Shown)
         {
             int Wanted = LevelBox?.SelectedIndex ?? 0;
 
@@ -149,37 +154,10 @@ namespace RBX_Alt_Manager.UI
 
             string Filter = FilterBox?.Text;
 
-            return string.IsNullOrWhiteSpace(Filter) || Line.Message.IndexOf(Filter.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
+            return string.IsNullOrWhiteSpace(Filter) || Shown.IndexOf(Filter.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static bool IsError(string Level) => Level == "ERROR" || Level == "FATAL" || Level == "CRITICAL" || Level == "EMERGENCY" || Level == "ALERT" || Level == "SEVERE";
-
-        /// <summary>With usernames hidden, the console shows each account the way the rest of the app does.</summary>
-        private static Func<string, string> Masker()
-        {
-            if (AccountManager.General == null || !AccountManager.General.Get<bool>("HideUsernames")) return Message => Message;
-
-            List<(string Name, string Shown)> Names;
-
-            try
-            {
-                Names = AccountManager.AccountsList?
-                    .Where(Each => !string.IsNullOrEmpty(Each.Username) && Each.Username.Length > 2)
-                    .Select(Each => (Each.Username, AccountManager.DisplayName(Each)))
-                    .OrderByDescending(Each => Each.Username.Length) // a name inside a longer one must not be masked first
-                    .ToList() ?? new List<(string, string)>();
-            }
-            catch (InvalidOperationException) { Names = new List<(string, string)>(); } // the list changed while we read it
-
-            return Message =>
-            {
-                foreach ((string Name, string Shown) in Names)
-                    if (Message.IndexOf(Name, StringComparison.OrdinalIgnoreCase) >= 0)
-                        Message = Message.Replace(Name, Shown, StringComparison.OrdinalIgnoreCase);
-
-                return Message;
-            };
-        }
 
         private void UpdateCount()
         {

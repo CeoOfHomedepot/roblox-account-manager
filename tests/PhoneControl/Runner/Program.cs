@@ -1447,7 +1447,7 @@ internal static class Runner
         Check("who is in a game is shown", Live.GetProperty("o").GetArrayLength() == 1 && Live.GetProperty("o")[0].GetInt32() == 1 && !Live.GetProperty("h").GetBoolean());
 
         foreach (string Secret in new[] { "COOKIE-SECRET", "PASSWORD-SECRET", "PRIVATE-LINK-SECRET", "VIP:", "111", "222", "333", "1234", "5678", "SecurityToken", "Password" })
-            Check($"nothing private is in what the phone gets ({Secret})", !First.Text.Contains(Secret));
+            Check($"nothing private is in what the phone gets ({Secret})", !(Secret.All(char.IsDigit) ? System.Text.RegularExpressions.Regex.IsMatch(First.Text, $@"(?<![\w-]){Secret}(?![\w-])") : First.Text.Contains(Secret))); // a number on its own: the random ids can hold any digits
 
         Check("ids say nothing about what they name", Lists.GetProperty("i")[0].GetString().Length == 11 && Lists.GetProperty("i")[0].GetString() != Lists.GetProperty("i")[1].GetString());
 

@@ -1064,10 +1064,13 @@ namespace RBX_Alt_Manager.Classes
 
                 File.WriteAllBytes(Part, ProtectedData.Protect(Plain, Entropy, DataProtectionScope.CurrentUser));
                 File.Move(Part, FileName, true); // never half a file
+                SaveProblems.Saved("the phone control settings");
             }
             catch (Exception x) when (x is IOException || x is UnauthorizedAccessException || x is CryptographicException)
             {
                 Program.Logger.Error($"Phone control: its settings could not be saved: {x.Message}");
+                Unsaved = true;
+                SaveProblems.Failed("the phone control settings", x.Message, () => { lock (Sync) if (Unsaved) Save(Data ?? Now); });
             }
             finally { CryptographicOperations.ZeroMemory(Plain); }
         }

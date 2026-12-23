@@ -354,8 +354,13 @@ namespace RBX_Alt_Manager.Classes
 
                     File.WriteAllText(Temp, Json);
                     File.Move(Temp, FilePath, true);
+                    SaveProblems.Saved("the performance settings");
                 }
-                catch (Exception x) { Program.Logger.Error($"Failed to save PerformanceSettings.json: {x.Message}"); }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Failed to save PerformanceSettings.json: {x.Message}");
+                    SaveProblems.Failed("the performance settings", x.Message, Save);
+                }
             }
         }
 

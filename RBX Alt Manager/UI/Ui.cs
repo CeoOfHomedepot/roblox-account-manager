@@ -201,6 +201,15 @@ namespace RBX_Alt_Manager.UI
         public object ConvertBack(object Value, Type TargetType, object Parameter, CultureInfo Culture) => throw new NotSupportedException();
     }
 
+    /// <summary>Text that may name an account, with its name hidden while usernames are.</summary>
+    public sealed class HideNamesConverter : IValueConverter
+    {
+        public static readonly HideNamesConverter Instance = new HideNamesConverter();
+
+        public object Convert(object Value, Type TargetType, object Parameter, CultureInfo Culture) => HiddenNames.Hide(Value as string);
+        public object ConvertBack(object Value, Type TargetType, object Parameter, CultureInfo Culture) => throw new NotSupportedException();
+    }
+
     /// <summary>Group names may start with a number that only exists to order them ("001 Mains"); it is not shown.</summary>
     public sealed class GroupTitleConverter : IValueConverter
     {

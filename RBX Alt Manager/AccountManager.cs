@@ -91,14 +91,18 @@ namespace RBX_Alt_Manager
 
         private AccountManager() { }
 
-        public static void RaiseAccountsChanged() => AccountsChanged?.Invoke();
+        public static void RaiseAccountsChanged()
+        {
+            HiddenNames.ListChanged();
+            AccountsChanged?.Invoke();
+        }
 
         /// <summary>
         /// What an account is called while usernames are hidden: its alias, or the first two letters of its username and "****".
         /// The one copy of the masking rule: <see cref="DisplayName"/> uses it, and so should anything that only has the texts (the account cards' converter).
         /// </summary>
         public static string MaskedName(string Username, string Alias) =>
-            !string.IsNullOrEmpty(Alias) ? Alias : (Username != null && Username.Length > 2 ? Username.Substring(0, 2) : "") + "****";
+            !string.IsNullOrEmpty(Alias) && !string.Equals(Alias.Trim(), Username, StringComparison.OrdinalIgnoreCase) ? Alias : (Username != null && Username.Length > 2 ? Username.Substring(0, 2) : "") + "****";
 
         /// <summary>Whether the Account Control page is in the sidebar (see <see cref="UI.MainWindow.SetAccountControlShown"/>).</summary>
         public const string ShowAccountControlKey = "ShowAccountControl";
@@ -106,7 +110,22 @@ namespace RBX_Alt_Manager
         /// <summary>Whether Settings shows its Watcher and Developer tabs (see SettingsPage.ShowAdvancedTabs).</summary>
         public const string ShowAdvancedSettingsKey = "ShowAdvancedSettings";
 
-        public static void SaveSettings() => IniSettings.Save("RAMSettings.ini");
+        /// <summary>Saves RAMSettings.ini. When that fails the main window says so, and the settings stay as they are until the app closes.</summary>
+        public static void SaveSettings()
+        {
+            const string What = "your settings";
+
+            try
+            {
+                IniSettings.Save("RAMSettings.ini");
+                SaveProblems.Saved(What);
+            }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+            {
+                Program.Logger.Error($"Failed to save the settings: {x.Message}");
+                SaveProblems.Failed(What, x.Message, SaveSettings);
+            }
+        }
 
         #region Start-up and shutdown
 
@@ -164,6 +183,7 @@ namespace RBX_Alt_Manager
             if (!General.Exists(Notifier.SettingKey)) General.Set(Notifier.SettingKey, "true", "Windows notifications while you are not looking at the app (they need the icon next to the clock)");
             if (!General.Exists(WindowNames.SettingKey)) General.Set(WindowNames.SettingKey, "false"); // opt-in: some macros and tools look for a window titled exactly "Roblox"
             WindowNames.LoadSetting();
+            HiddenNames.LoadSetting();
             if (!General.Exists(AntiAfk.SettingKey)) General.Set(AntiAfk.SettingKey, "false", "Keep idle Roblox accounts from being kicked after 20 minutes");
             if (!General.Exists(AntiAfk.MinutesKey)) General.Set(AntiAfk.MinutesKey, AntiAfk.DefaultMinutes.ToString());
             if (!General.Exists(AntiAfk.KeyKey)) General.Set(AntiAfk.KeyKey, nameof(AntiAfk.NudgeKey.Camera), "Camera (turn the camera a little and back) or Jump");
@@ -939,8 +959,14 @@ namespace RBX_Alt_Manager
 
                 lock (rgSaveLock)
                     File.WriteAllText(RecentGamesFilePath, Json);
+
+                SaveProblems.Saved("the recent games");
             }
-            catch (Exception x) { Program.Logger.Error($"Failed to save recent games: {x.Message}"); }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Failed to save recent games: {x.Message}");
+                SaveProblems.Failed("the recent games", x.Message, SaveRecentGames);
+            }
         }
 
         private static async Task AddRecentGame(Game RG)
@@ -1086,6 +1112,7 @@ namespace RBX_Alt_Manager
 
                 AccountManager.General.Set("HideUsernames", value ? "true" : "false");
                 WindowNames.LoadSetting();
+                HiddenNames.LoadSetting();
 
                 Changed(nameof(HideUsernames));
             }

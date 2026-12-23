@@ -619,8 +619,18 @@ namespace RBX_Alt_Manager.Nexus
 
                     if (Json == null) return; // a later save already wrote this state or a newer one
 
-                    try { File.WriteAllText(LocksFile, Json); }
-                    catch (Exception x) { Program.Logger.Error($"Account Control: could not save the locks: {x.Message}"); }
+                    const string What = "the Account Control locks";
+
+                    try
+                    {
+                        File.WriteAllText(LocksFile, Json);
+                        SaveProblems.Saved(What);
+                    }
+                    catch (Exception x)
+                    {
+                        Program.Logger.Error($"Account Control: could not save the locks: {x.Message}");
+                        SaveProblems.Failed(What, x.Message, () => { if (Running) SaveLocks(); else SaveProblems.Saved(What); }); // stopped: there are none to keep
+                    }
                 }
             });
         }

@@ -61,7 +61,7 @@ namespace RBX_Alt_Manager.Classes
 
             Cancel.ThrowIfCancellationRequested();
 
-            if (Online.StatusCode == HttpStatusCode.Unauthorized) return (null, $"{Viewer.Username}'s session has expired. Sign in to it again (right-click it and choose Sign In).");
+            if (Online.StatusCode == HttpStatusCode.Unauthorized) return (null, $"{AccountManager.DisplayName(Viewer)}'s session has expired. Sign in to it again (right-click it and choose Sign In).");
 
             List<long> ToCheck = new List<long>();
 

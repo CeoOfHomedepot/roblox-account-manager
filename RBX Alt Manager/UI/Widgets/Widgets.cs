@@ -408,7 +408,7 @@ namespace RBX_Alt_Manager.UI.Widgets
 
             int Count = AccountManager.SelectedAccounts.Count;
 
-            Selected.Text = Count == 0 ? "Select accounts on the Accounts page first" : Count == 1 ? $"{AccountManager.SelectedAccounts[0].Username} selected" : $"{Count} accounts selected";
+            Selected.Text = Count == 0 ? "Select accounts on the Accounts page first" : Count == 1 ? $"{AccountManager.DisplayName(AccountManager.SelectedAccounts[0])} selected" : $"{Count} accounts selected";
             Join.IsEnabled = Count > 0;
         }
 

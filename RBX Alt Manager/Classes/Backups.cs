@@ -570,7 +570,7 @@ namespace RBX_Alt_Manager.Classes
                 Every = Enum.TryParse(Saved.Get(EveryKey), true, out Pace Pace) && Enum.IsDefined(Pace) && !string.IsNullOrEmpty(Folder) && !string.IsNullOrEmpty(StoredKey) ? Pace : Pace.Off;
                 Last = DateTime.TryParse(Saved.Get(LastKey), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime At) && At <= DateTime.UtcNow ? At : DateTime.MinValue;
 
-                if (Every == Pace.Off) { Due?.Dispose(); Due = null; Trouble = null; }
+                if (Every == Pace.Off) { Due?.Dispose(); Due = null; Trouble = null; SaveProblems.Saved(AutomaticOne); }
                 else
                 {
                     Due ??= new Timer(_ => Tick(), null, Timeout.Infinite, Timeout.Infinite);
@@ -612,6 +612,8 @@ namespace RBX_Alt_Manager.Classes
 
             LoadSetting();
         }
+
+        private const string AutomaticOne = "the automatic backup";
 
         private static void Tick()
         {
@@ -667,12 +669,14 @@ namespace RBX_Alt_Manager.Classes
                 });
 
                 Program.Logger.Info("Made an automatic backup");
+                SaveProblems.Saved(AutomaticOne);
             }
             catch (Exception x)
             {
                 lock (Sync) Trouble = x is CryptographicException || x is FormatException ? "its saved password can't be read on this Windows account. Turn automatic backups off and on again." : x.Message;
 
                 Program.Logger.Error($"The automatic backup failed: {x.Message}");
+                SaveProblems.Failed(AutomaticOne, $"Automatic backup: {Trouble}");
             }
             finally
             {

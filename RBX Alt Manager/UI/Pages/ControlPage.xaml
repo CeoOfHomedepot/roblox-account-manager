@@ -115,7 +115,7 @@
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal">
                                             <Ellipse Style="{StaticResource StatusDot}" Margin="0,0,8,0" />
-                                            <TextBlock Text="{Binding Username}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding ShownName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </GridViewColumn.CellTemplate>
@@ -123,7 +123,7 @@
                             <GridViewColumn Header="In use by" Width="110">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding LockedBy}" ToolTip="{Binding LockedBy}" TextTrimming="CharacterEllipsis"
+                                        <TextBlock Text="{Binding LockedBy, Converter={x:Static ui:HideNamesConverter.Instance}}" ToolTip="{Binding LockedBy, Converter={x:Static ui:HideNamesConverter.Instance}}" TextTrimming="CharacterEllipsis"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </DataTemplate>
                                 </GridViewColumn.CellTemplate>
@@ -231,7 +231,7 @@
                                                     <DataTemplate>
                                                         <StackPanel Orientation="Horizontal">
                                                             <Ellipse Style="{StaticResource StatusDot}" Margin="0,0,8,0" />
-                                                            <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding Name, Converter={x:Static ui:HideNamesConverter.Instance}}" ToolTip="{Binding Name, Converter={x:Static ui:HideNamesConverter.Instance}}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                                         </StackPanel>
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
@@ -246,14 +246,14 @@
                                             <GridViewColumn Header="State" Width="136">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding State}" ToolTip="{Binding State}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding State, Converter={x:Static ui:HideNamesConverter.Instance}}" ToolTip="{Binding State, Converter={x:Static ui:HideNamesConverter.Instance}}" TextTrimming="CharacterEllipsis" />
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
                                             <GridViewColumn Header="In use by" Width="92">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding Holder}" ToolTip="{Binding Holder}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Holder, Converter={x:Static ui:HideNamesConverter.Instance}}" ToolTip="{Binding Holder, Converter={x:Static ui:HideNamesConverter.Instance}}" TextTrimming="CharacterEllipsis" />
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
@@ -303,14 +303,14 @@
                                             <GridViewColumn Header="Account" Width="112">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding Owner}" ToolTip="{Binding Owner}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Owner, Converter={x:Static ui:HideNamesConverter.Instance}}" ToolTip="{Binding Owner, Converter={x:Static ui:HideNamesConverter.Instance}}" TextTrimming="CharacterEllipsis" />
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
                                             <GridViewColumn Header="Waiting for" Width="200">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding For}" ToolTip="{Binding For}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding For, Converter={x:Static ui:HideNamesConverter.Instance}}" ToolTip="{Binding For, Converter={x:Static ui:HideNamesConverter.Instance}}" TextTrimming="CharacterEllipsis" />
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
@@ -363,7 +363,7 @@
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
-                                            <TextBlock Text="{Binding}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
+                                            <TextBlock Text="{Binding Converter={x:Static ui:HideNamesConverter.Instance}}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                     <ListBox.ContextMenu>
@@ -503,7 +503,7 @@
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
+                                        <TextBlock Text="{Binding Converter={x:Static ui:HideNamesConverter.Instance}}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                                 <ListBox.ContextMenu>
@@ -565,7 +565,7 @@
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
+                                        <TextBlock Text="{Binding Converter={x:Static ui:HideNamesConverter.Instance}}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                                 <ListBox.ContextMenu>

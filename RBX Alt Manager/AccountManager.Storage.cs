@@ -239,14 +239,30 @@ namespace RBX_Alt_Manager
             {
                 if (Interlocked.Exchange(ref SavePending, 0) == 0) return;
 
-                try { WriteAccounts(); }
+                try
+                {
+                    WriteAccounts();
+
+                    if (SavingBlocked) SaveProblems.Failed(SaveProblems.Accounts, "The account file could not be read when the app started, so it is not overwritten. Restore a backup in Settings.");
+                    else SaveProblems.Saved(SaveProblems.Accounts);
+                }
                 catch (Exception x)
                 {
                     if (Interlocked.Exchange(ref SavePending, 1) == 0) SaveTimer.Change(SaveRetryMs, Timeout.Infinite); // or with the next save (which may have been asked for already) or on exit
 
                     Program.Logger.Error($"Failed to save accounts: {x}");
+                    SaveProblems.Failed(SaveProblems.Accounts, x.Message, () => { SaveAccounts(true, true); FlushAccounts(); });
                 }
             }
+        }
+
+        /// <summary>The app is about to close: saves, and when that fails asks whether to close all the same. False: stay open. Interface thread.</summary>
+        internal static bool MayClose()
+        {
+            FlushAccounts();
+
+            return SavingBlocked || !SaveProblems.Has(SaveProblems.Accounts) || MessageBox.Ask("Your accounts could not be saved. What changed since the last save, such as added accounts and renewed sign-ins, is lost if the app closes now.\n\nThe reason is shown at the top of the window.",
+                MessageBox.DefaultCaption, "Close without saving?", "Close anyway", "Keep it open", MessageBoxIcon.Warning);
         }
 
         /// <summary>A hash of the accounts as last written, so a save with nothing changed skips the encrypt and the disk write.</summary>

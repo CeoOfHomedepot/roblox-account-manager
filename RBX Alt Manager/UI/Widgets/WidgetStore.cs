@@ -1,3 +1,4 @@
+using RBX_Alt_Manager.Classes;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
@@ -121,9 +122,21 @@ namespace RBX_Alt_Manager.UI.Widgets
             if (SaveTimer == null || !SaveTimer.IsEnabled || Loaded == null) return;
 
             SaveTimer.Stop();
+            Write();
+        }
 
-            try { File.WriteAllText(FilePath, JsonConvert.SerializeObject(Loaded, Formatting.Indented)); }
-            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Error($"Could not save Widgets.json: {x.Message}"); }
+        private static void Write()
+        {
+            try
+            {
+                File.WriteAllText(FilePath, JsonConvert.SerializeObject(Loaded, Formatting.Indented));
+                SaveProblems.Saved("the dashboard");
+            }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+            {
+                Program.Logger.Error($"Could not save Widgets.json: {x.Message}");
+                SaveProblems.Failed("the dashboard", x.Message, () => Ui.Invoke(Write));
+            }
         }
 
         private static void Rearranged()

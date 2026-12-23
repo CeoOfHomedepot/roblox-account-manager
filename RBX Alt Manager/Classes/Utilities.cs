@@ -298,7 +298,7 @@ public static class Utilities
         if (CanSave && Remember && (SaveIfNo || Yes))
         {
             AccountManager.Prompts.Set(Hash, Yes ? "true" : "false");
-            AccountManager.IniSettings.Save("RAMSettings.ini");
+            AccountManager.SaveSettings();
         }
 
         return Yes;

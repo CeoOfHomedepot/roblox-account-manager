@@ -675,7 +675,7 @@ namespace RBX_Alt_Manager.UI
                     : string.Join("\n", PerformancePresets.Details(Effective)), SettingsTipChanged);
             }
 
-            Set(ref _LabelTip, $"{Owner.Username}{(string.IsNullOrEmpty(Owner.Alias) ? "" : $" ({Owner.Alias})")}\nGroup: {GroupTitleConverter.Title(Owner.Group)}" +
+            Set(ref _LabelTip, $"{(AccountManager.State.HideUsernames ? Name : string.IsNullOrEmpty(Owner.Alias) ? Owner.Username : $"{Owner.Username} ({Owner.Alias})")}\nGroup: {GroupTitleConverter.Title(Owner.Group)}" +
                                (Store.IsMain(Owner.UserID) ? "\nMarked as the main account" : ""), LabelTipChanged);
 
             PerformanceGroup NewGroup = Grouping == PerformanceGrouping.AccountGroup ? PerformanceGroup.ForAccountGroup(Owner.Group, GroupOrder.TryGetValue(Owner.Group ?? string.Empty, out int Order) ? Order : 0) : PerformanceGroup.ForPreset(Preset);

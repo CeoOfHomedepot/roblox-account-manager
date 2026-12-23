@@ -1,0 +1,17 @@
+<UserControl x:Class="RBX_Alt_Manager.UI.SaveBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Visibility="Collapsed">
+    <Border Style="{StaticResource Card}" Margin="12,12,12,0" Padding="14,10,8,10" BorderBrush="{DynamicResource SystemFillColorCriticalBrush}">
+        <DockPanel>
+            <Button x:Name="HideButton" DockPanel.Dock="Right" Content="Hide" Margin="8,0,0,0" VerticalAlignment="Center" Click="Hide_Click"
+                    ToolTip="Puts this away until something else can't be saved" />
+            <Button x:Name="RetryButton" DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Content="Try again" Margin="14,0,0,0" VerticalAlignment="Center" Click="Retry_Click" />
+            <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE783;" FontSize="18" Margin="0,0,12,0" VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="What" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock x:Name="Why" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0" />
+            </StackPanel>
+        </DockPanel>
+    </Border>
+</UserControl>

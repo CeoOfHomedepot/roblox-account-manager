@@ -1,3 +1,4 @@
+using RBX_Alt_Manager.UI;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
@@ -117,8 +118,14 @@ namespace RBX_Alt_Manager.Classes
                         File.Move(FileName + ".tmp", FileName, true); // never a half-written list
                     }
                 }
+
+                SaveProblems.Saved("your presets");
             }
-            catch (Exception x) { Program.Logger.Error($"Failed to save the launch presets: {x.Message}"); }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Failed to save the launch presets: {x.Message}");
+                SaveProblems.Failed("your presets", x.Message, () => Ui.Invoke(Save));
+            }
 
             Changed?.Invoke();
         }

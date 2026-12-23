@@ -1,3 +1,4 @@
+using RBX_Alt_Manager.Classes;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
@@ -151,6 +152,8 @@ namespace RBX_Alt_Manager.UI.Theming
             return Path.Combine(Folder, (Safe.Length == 0 ? "Theme" : Safe) + ".json");
         }
 
+        private static string Named(ThemeDefinition Theme) => $"the theme \"{Theme.Name}\"";
+
         public static void Save(ThemeDefinition Theme)
         {
             if (Theme == null || Theme.BuiltIn) return;
@@ -160,8 +163,13 @@ namespace RBX_Alt_Manager.UI.Theming
                 Directory.CreateDirectory(Folder);
 
                 File.WriteAllText(FileFor(Theme.Name), JsonConvert.SerializeObject(Theme, Json));
+                SaveProblems.Saved(Named(Theme));
             }
-            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Error($"Could not save the theme '{Theme.Name}': {x.Message}"); }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+            {
+                Program.Logger.Error($"Could not save the theme '{Theme.Name}': {x.Message}");
+                SaveProblems.Failed(Named(Theme), x.Message, () => Ui.Invoke(() => Save(Theme)));
+            }
         }
 
         private static void Add(ThemeDefinition Theme)
@@ -196,6 +204,7 @@ namespace RBX_Alt_Manager.UI.Theming
 
             try { File.Delete(FileFor(Theme.Name)); } catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { }
 
+            SaveProblems.Saved(Named(Theme)); // under its old name it is gone
             Theme.Name = Name;
 
             Save(Theme);
@@ -221,6 +230,7 @@ namespace RBX_Alt_Manager.UI.Theming
             try { File.Delete(FileFor(Theme.Name)); } catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Error($"Could not delete the theme file: {x.Message}"); }
 
             CustomThemes?.Remove(Theme);
+            SaveProblems.Saved(Named(Theme)); // or trying again would bring it back
 
             if (ReferenceEquals(Theme, ThemeEngine.Active)) Select(Find(DefaultName));
             else ListChanged?.Invoke();

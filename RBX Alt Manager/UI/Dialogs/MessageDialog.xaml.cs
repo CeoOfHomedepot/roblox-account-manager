@@ -71,6 +71,9 @@ namespace RBX_Alt_Manager.UI
         {
             InitializeComponent();
 
+            Text = Classes.HiddenNames.Hide(Text); // what Roblox answered can name an account too
+            HeadingText = Classes.HiddenNames.Hide(HeadingText);
+
             Title = string.IsNullOrEmpty(Caption) ? MessageBox.DefaultCaption : Caption;
             PlainText = string.IsNullOrEmpty(HeadingText) ? Text : $"{HeadingText}\n\n{Text}";
 

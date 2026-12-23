@@ -80,10 +80,19 @@ namespace RBX_Alt_Manager
         {
             lock (SaveLock)
             {
-                if (Favorites.Count == 0 && !File.Exists(FavGamesFN)) return;
+                if (Favorites.Count == 0 && !File.Exists(FavGamesFN)) { SaveProblems.Saved("your favorite games"); return; }
 
                 // Favourites whose details never loaded cannot be shown or joined, so they are not kept.
-                File.WriteAllText(FavGamesFN, JsonConvert.SerializeObject(Favorites.Where(Game => Game.Details != null).ToList()));
+                try
+                {
+                    File.WriteAllText(FavGamesFN, JsonConvert.SerializeObject(Favorites.Where(Game => Game.Details != null).ToList()));
+                    SaveProblems.Saved("your favorite games");
+                }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+                {
+                    Program.Logger.Error($"Failed to save the favorites: {x.Message}");
+                    SaveProblems.Failed("your favorite games", x.Message, SaveFavorites);
+                }
             }
         }
 

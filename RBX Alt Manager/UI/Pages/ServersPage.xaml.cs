@@ -398,7 +398,7 @@ namespace RBX_Alt_Manager.UI
                     {
                         string Result = Joiner.SetServer(Listed, JobId, out bool Successful);
 
-                        if (!Successful) Failed.Add($"{Joiner.Username}: {Result}");
+                        if (!Successful) Failed.Add($"{AccountManager.DisplayName(Joiner)}: {Result}");
                     }
 
                     return Failed;
@@ -445,7 +445,7 @@ namespace RBX_Alt_Manager.UI
                 string Result = await Task.Run(() => Joiner.SetServer(Listed, Server.id, out Successful));
 
                 if (!Successful) MessageBox.Show(Result);
-                else ServersStatus.Text = $"{Joiner.Username} is set to join this server";
+                else ServersStatus.Text = $"{AccountManager.DisplayName(Joiner)} is set to join this server";
             }
             else if (Listed > 0)
             {

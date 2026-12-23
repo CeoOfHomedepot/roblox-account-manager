@@ -582,7 +582,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Wearer == null) return;
 
-            OutfitsStatus.Text = $"Putting {Tile.Name} on {Wearer.Username}…";
+            OutfitsStatus.Text = $"Putting {Tile.Name} on {AccountManager.DisplayName(Wearer)}…";
 
             try
             {
@@ -592,7 +592,7 @@ namespace RBX_Alt_Manager.UI
 
                 await Task.Run(() => Wearer.SetAvatar(Json));
 
-                OutfitsStatus.Text = $"{Wearer.Username} is now wearing {Tile.Name}";
+                OutfitsStatus.Text = $"{AccountManager.DisplayName(Wearer)} is now wearing {Tile.Name}";
             }
             catch (Exception x) { OutfitsStatus.Text = $"Could not wear {Tile.Name}: {x.Message}"; }
         }
@@ -626,7 +626,7 @@ namespace RBX_Alt_Manager.UI
             {
                 await Task.Run(() => Wearer.SetAvatar(Json));
 
-                OutfitsStatus.Text = $"The avatar was sent to {Wearer.Username}";
+                OutfitsStatus.Text = $"The avatar was sent to {AccountManager.DisplayName(Wearer)}";
             }
             catch (Exception x) { OutfitsStatus.Text = $"Could not wear the avatar: {x.Message}"; }
         }

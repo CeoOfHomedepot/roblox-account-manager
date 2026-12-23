@@ -362,6 +362,8 @@ namespace RBX_Alt_Manager.UI
             Dialog?.Activate();
         }
 
+        internal bool SigningOut; // of Windows
+
         /// <summary>Ends the app, also when closing the window would only hide it.</summary>
         public void ExitApp()
         {
@@ -504,6 +506,14 @@ namespace RBX_Alt_Manager.UI
             base.OnClosing(e);
 
             if (e.Cancel) return;
+
+            if (!SigningOut && !AccountManager.MayClose()) // Windows does not wait for an answer
+            {
+                e.Cancel = true;
+                Exiting = false;
+                Ui.Post(BringUp); // a window can't be shown while it is closing
+                return;
+            }
 
             IniSection General = AccountManager.General;
 

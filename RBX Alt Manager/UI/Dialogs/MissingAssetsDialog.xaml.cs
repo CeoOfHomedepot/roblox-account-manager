@@ -45,7 +45,7 @@ namespace RBX_Alt_Manager.UI
             InitializeComponent();
 
             Icon = Ui.AppIcon;
-            Heading.Text = "Missing assets for " + Buyer.Username;
+            Heading.Text = "Missing assets for " + AccountManager.DisplayName(Buyer);
 
             foreach (long Id in Assets) Rows.Add(new AssetRow { Id = Id });
 

@@ -129,6 +129,8 @@ namespace RBX_Alt_Manager
             }
             catch { }
 
+            try { HiddenNames.CoverLogFile(LogManager.GetRepository(System.Reflection.Assembly.GetExecutingAssembly()).GetAppenders()); } catch { }
+
             LiveLog.Attach(); // the Logs page
 
             try { Logger.Info($"Flam's Account Manager {Updater.CurrentVersion} started"); if (Restored != null) Logger.Info(Restored); } catch { }
@@ -164,7 +166,7 @@ namespace RBX_Alt_Manager
 
                             App.MainWindow = Window;
                             App.ShutdownMode = ShutdownMode.OnMainWindowClose;
-                            App.SessionEnding += (s, e) => { Window.Exiting = true; FrameThrottle.LetAllRun(60); }; // signing out must close the app, not hide it, and Windows asks every Roblox to close as well
+                            App.SessionEnding += (s, e) => { Window.Exiting = Window.SigningOut = true; FrameThrottle.LetAllRun(60); }; // signing out must close the app, not hide it, and Windows asks every Roblox to close as well
 
                             TrayIcon.Apply();
                             ListenForShowRequests();

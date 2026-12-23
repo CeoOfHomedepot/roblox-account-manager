@@ -1,3 +1,4 @@
+using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.Nexus;
 using System;
 using System.Collections.Generic;
@@ -461,7 +462,7 @@ namespace RBX_Alt_Manager.UI
 
         private void ClearScriptOutput_Click(object sender, RoutedEventArgs e) => AppScripts.Output.Clear();
 
-        private void CopyScriptOutput_Click(object sender, RoutedEventArgs e) => Ui.Copy(string.Join(Environment.NewLine, AppScripts.Output));
+        private void CopyScriptOutput_Click(object sender, RoutedEventArgs e) => Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, AppScripts.Output)));
 
         private void CopyScriptOutputLines_Click(object sender, RoutedEventArgs e)
         {
@@ -469,7 +470,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Picked.Count == 0) return;
 
-            Ui.Copy(string.Join(Environment.NewLine, AppScripts.Output.Where(Picked.Contains)));
+            Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, AppScripts.Output.Where(Picked.Contains))));
         }
     }
 

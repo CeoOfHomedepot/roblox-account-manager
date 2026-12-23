@@ -26,6 +26,8 @@ namespace RBX_Alt_Manager.Nexus
         [JsonIgnore] public DateTime LastPing;
 
         public string Username { get; set; }
+        /// <summary>What to call it on screen.</summary>
+        [JsonIgnore] public string ShownName => LinkedAccount != null ? AccountManager.DisplayName(LinkedAccount) : AccountManager.State.HideUsernames ? AccountManager.MaskedName(Username, null) : Username;
         public string AutoExecute = "";
 
         public long PlaceId;

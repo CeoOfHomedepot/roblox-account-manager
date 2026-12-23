@@ -70,7 +70,7 @@ namespace RBX_Alt_Manager.Classes
             string Name;
 
             // Same as PerformanceActions.DisplayName, but from the cached setting: this runs on the background pass.
-            if (HideUsernames) Name = !string.IsNullOrEmpty(Owner.Alias) ? Owner.Alias : (Owner.Username.Length > 2 ? Owner.Username.Substring(0, 2) : "") + "****";
+            if (HideUsernames) Name = AccountManager.MaskedName(Owner.Username, Owner.Alias);
             else if (!string.IsNullOrWhiteSpace(Owner.Alias) && Owner.Alias.Trim() != Owner.Username) Name = $"{Owner.Alias.Trim()} ({Owner.Username})";
             else Name = Owner.Username;
 

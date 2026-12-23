@@ -556,8 +556,9 @@ namespace RBX_Alt_Manager.UI
 
         #endregion
 
+        // With usernames hidden only what is shown can be found
         private static bool Matches(Account Row, string Search) =>
-            Contains(Row.Username, Search) || Contains(Row.DisplayName, Search) || Contains(Row.Alias, Search) || Contains(Row.Description, Search) || Contains(Row.Group, Search);
+            (AccountManager.State.HideUsernames ? Contains(DisplayName(Row), Search) : Contains(Row.Username, Search) || Contains(Row.DisplayName, Search) || Contains(Row.Alias, Search)) || Contains(Row.Description, Search) || Contains(Row.Group, Search);
 
         private static bool Contains(string Text, string Search) => Text != null && Text.IndexOf(Search, StringComparison.OrdinalIgnoreCase) >= 0;
 
@@ -657,6 +658,7 @@ namespace RBX_Alt_Manager.UI
             AccountManager.SaveSettings();
 
             ApplyHideUsernames();
+            if (SearchBox.Text.Trim().Length > 0) { ApplyViewSettings(); UpdateSummary(); } // a hidden name must not be found any more
             ShowSelection();
         }
 
