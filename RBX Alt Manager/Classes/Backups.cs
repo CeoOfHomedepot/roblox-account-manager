@@ -1,0 +1,640 @@
+using Newtonsoft.Json;
+using RBX_Alt_Manager.UI;
+using Sodium;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace RBX_Alt_Manager.Classes
+{
+    /// <summary>
+    /// Backups of the accounts, settings, themes and scripts in one file that only opens with its password, on any PC
+    /// (AccountData.json itself only opens for the Windows user who saved it).
+    ///
+    /// File: "FAMBACKUP1" | 16-byte salt | 12-byte nonce | 16-byte tag | a zip, sealed with AES-256-GCM. The key is
+    /// Argon2id(password, salt). Everything before the tag is authenticated too, so a changed file does not open.
+    ///
+    /// Restoring adds accounts at once. Settings and other files wait, encrypted for this Windows user, until the next
+    /// start: the running app would write its own over them when it closes.
+    /// </summary>
+    internal static class Backups
+    {
+        public const string Extension = ".fambackup", SettingsSection = "Backup";
+        public const int MinPassword = 8;
+
+        private const string EveryKey = "Every", FolderKey = "Folder", KeyKey = "Key", LastKey = "Last";
+        private const int SaltLength = 16, NonceLength = 12, TagLength = 16, KeyLength = 32;
+        private const int ArgonPasses = 4, ArgonMemory = 64 * 1024 * 1024; // part of the format: another cost needs another header
+        private const long MaxFile = 96L * 1024 * 1024, MaxContents = 128L * 1024 * 1024, MaxExtras = 48L * 1024 * 1024;
+        private const int KeepAutomatic = 7, MaxEntries = 2000;
+
+        private static readonly byte[] Header = Encoding.ASCII.GetBytes("FAMBACKUP1");
+        private static readonly byte[] Entropy = Encoding.ASCII.GetBytes("Flam's Account Manager backup");
+        private static int Overhead => Header.Length + SaltLength + NonceLength + TagLength;
+
+        private const string AccountsEntry = "Accounts.json", SettingsFile = "RAMSettings.ini";
+        private const string PlainWebhookKey = "WebhookAddress"; // only inside a backup: the saved one opens for this Windows user alone
+
+        private static readonly string[] SingleFiles = { "RecentGames.json", "FavoriteGames.json", "LaunchPresets.json", "PerformanceSettings.json", "Widgets.json", "AccountControlData.json" };
+        private static readonly (string Folder, string[] Types)[] Folders =
+        {
+            ("Themes", new[] { ".json" }),
+            ("Themes/Images", new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff", ".ico" }),
+            ("Scripts", new[] { ".lua" }),
+        };
+
+        private static string Here(string Name) => Path.Combine(Environment.CurrentDirectory, Name);
+        private static string PendingFile => Here("Restore.pending");
+
+        #region Making one
+
+        /// <summary>A password's key with the salt it was made with.</summary>
+        private static (byte[] Salt, byte[] Key) NewKey(string Password)
+        {
+            byte[] Salt = RandomNumberGenerator.GetBytes(SaltLength);
+
+            return (Salt, KeyFor(Password, Salt));
+        }
+
+        private static byte[] KeyFor(string Password, byte[] Salt)
+        {
+            byte[] Text = Encoding.UTF8.GetBytes(Password.Normalize(NormalizationForm.FormC)); // the same letters typed on another keyboard can be other bytes
+
+            try { return PasswordHash.ArgonHashBinary(Text, Salt, ArgonPasses, ArgonMemory, KeyLength, PasswordHash.ArgonAlgorithm.Argon_2ID13); }
+            finally { CryptographicOperations.ZeroMemory(Text); }
+        }
+
+        /// <summary>Saves a backup. Returns how many accounts are in it and how many other files were too large to add. Any thread but the interface's.</summary>
+        public static (int Accounts, int LeftOut) Create(string Target, string Password)
+        {
+            (byte[] Salt, byte[] Key) = NewKey(Password);
+
+            try { return Write(Target, Salt, Key); }
+            finally { CryptographicOperations.ZeroMemory(Key); }
+        }
+
+        private static (int Accounts, int LeftOut) Write(string Target, byte[] Salt, byte[] Key)
+        {
+            using MemoryStream Buffer = new MemoryStream();
+
+            try
+            {
+                Buffer.Write(Header);
+                Buffer.Write(Salt);
+                Buffer.Write(RandomNumberGenerator.GetBytes(NonceLength));
+                Buffer.Write(new byte[TagLength]);
+
+                (int Accounts, int LeftOut) Added = Pack(Buffer);
+
+                if (Buffer.Length > MaxFile) throw new IOException("There is too much to fit in one backup.");
+
+                Span<byte> All = Buffer.GetBuffer().AsSpan(0, (int)Buffer.Length), Contents = All.Slice(Overhead);
+
+                using (AesGcm Seal = new AesGcm(Key, TagLength))
+                    Seal.Encrypt(All.Slice(Header.Length + SaltLength, NonceLength), Contents, Contents, All.Slice(Overhead - TagLength, TagLength), All.Slice(0, Overhead - TagLength));
+
+                string Part = Target + ".part"; // swapped in when complete, so a full disk never ruins the backup that was there
+
+                try
+                {
+                    using (FileStream File = new FileStream(Part, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.WriteThrough)) File.Write(All);
+
+                    File.Move(Part, Target, true);
+                }
+                catch { try { File.Delete(Part); } catch { } throw; }
+
+                return Added;
+            }
+            finally { CryptographicOperations.ZeroMemory(Buffer.GetBuffer()); }
+        }
+
+        private static (int Accounts, int LeftOut) Pack(MemoryStream Buffer)
+        {
+            byte[] Accounts = AccountManager.AccountsAsJson(out int Count);
+            int LeftOut = 0;
+
+            try
+            {
+                using ZipArchive Zip = new ZipArchive(Buffer, ZipArchiveMode.Create, true);
+
+                void Add(string Name, ReadOnlySpan<byte> Data)
+                {
+                    using Stream Entry = Zip.CreateEntry(Name, CompressionLevel.Fastest).Open();
+
+                    Entry.Write(Data);
+                }
+
+                Add(AccountsEntry, Accounts);
+
+                string Settings = null;
+
+                Ui.Invoke(() => Settings = PortableSettings()); // settings are only changed there
+
+                if (Settings != null) Add(SettingsFile, Encoding.UTF8.GetBytes(Settings));
+
+                long Extras = 0;
+
+                foreach (string Name in SingleFiles.Concat(Folders.SelectMany(Each => FilesIn(Each.Folder))))
+                {
+                    try
+                    {
+                        FileInfo Info = new FileInfo(Here(Name));
+
+                        if (!Info.Exists) continue;
+                        if (Extras + Info.Length > MaxExtras) { LeftOut++; continue; }
+
+                        Extras += Info.Length;
+
+                        byte[] Data;
+
+                        using (FileStream From = new FileStream(Info.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        {
+                            Data = new byte[Info.Length];
+                            Data = Data.AsSpan(0, From.ReadAtLeast(Data, Data.Length, false)).ToArray();
+                        }
+
+                        Add(Name, Data);
+                    }
+                    catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+                    {
+                        Program.Logger.Warn($"Backup: {Name} could not be read: {x.Message}");
+                        LeftOut++;
+                    }
+                }
+            }
+            finally { CryptographicOperations.ZeroMemory(Accounts); }
+
+            return (Count, LeftOut);
+        }
+
+        private static IEnumerable<string> FilesIn(string Folder)
+        {
+            string Full = Here(Folder);
+
+            return Directory.Exists(Full) ? Directory.EnumerateFiles(Full).Select(Each => $"{Folder}/{Path.GetFileName(Each)}").Where(Allowed) : Enumerable.Empty<string>();
+        }
+
+        /// <summary>The settings as text, without the backup's own, and with the Discord webhook in a form another PC can read.</summary>
+        private static string PortableSettings()
+        {
+            if (AccountManager.IniSettings == null) return null;
+
+            using StringReader Now = new StringReader(AccountManager.IniSettings.ToString());
+
+            IniFile Copy = new IniFile(Now);
+            IniSection Alerts = Copy.Section("Alerts");
+
+            Copy.RemoveSection(SettingsSection);
+            Alerts.Set(PlainWebhookKey, ClientAlerts.ReadStored(Alerts.Get(ClientAlerts.WebhookKey))?.AbsoluteUri);
+            Alerts.RemoveProperty(ClientAlerts.WebhookKey);
+
+            return Copy.ToString();
+        }
+
+        /// <summary>Whether a file in a backup is one the app puts there. Nothing else is ever written to disk, whatever a backup holds.</summary>
+        internal static bool Allowed(string Name)
+        {
+            if (Name == SettingsFile || SingleFiles.Contains(Name)) return true;
+
+            int Slash = Name.LastIndexOf('/');
+
+            if (Slash < 1) return false;
+
+            string File = Name.Substring(Slash + 1);
+
+            return Folders.Any(Each => Each.Folder == Name.Substring(0, Slash) && Each.Types.Contains(Path.GetExtension(File).ToLowerInvariant()))
+                && File.Length <= 120 && File == File.Trim() && !File.StartsWith('.') && File.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+                && !Regex.IsMatch(File, @"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])\s*(\.|$)", RegexOptions.IgnoreCase);
+        }
+
+        #endregion
+
+        #region Opening one
+
+        /// <summary>What a backup holds. Dispose it: it is wiped from memory.</summary>
+        internal sealed class Opened : IDisposable
+        {
+            public List<Account> Accounts = new List<Account>();
+            public Dictionary<string, byte[]> Files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+
+            public void Dispose()
+            {
+                foreach (byte[] Data in Files.Values) CryptographicOperations.ZeroMemory(Data);
+
+                Files.Clear();
+                Accounts.Clear();
+            }
+        }
+
+        /// <summary>Opens a backup. Throws InvalidDataException when it is not one, and CryptographicException for a wrong password or a damaged file.</summary>
+        public static Opened Open(string Source, string Password)
+        {
+            byte[] All;
+
+            using (FileStream File = new FileStream(Source, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (File.Length <= Overhead || File.Length > MaxFile) throw new InvalidDataException("This is not a backup made by this app.");
+
+                All = new byte[File.Length];
+                File.ReadExactly(All.AsSpan(0, Header.Length));
+
+                if (!All.AsSpan(0, Header.Length).SequenceEqual(Header)) throw new InvalidDataException("This is not a backup made by this app.");
+
+                File.ReadExactly(All.AsSpan(Header.Length));
+            }
+
+            byte[] Key = KeyFor(Password, All.AsSpan(Header.Length, SaltLength).ToArray());
+
+            try
+            {
+                Span<byte> Contents = All.AsSpan(Overhead);
+
+                using (AesGcm Seal = new AesGcm(Key, TagLength))
+                    Seal.Decrypt(All.AsSpan(Header.Length + SaltLength, NonceLength), Contents, All.AsSpan(Overhead - TagLength, TagLength), Contents, All.AsSpan(0, Overhead - TagLength));
+
+                return Unpack(All); // with what comes before the zip: the positions in it count from there
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(Key);
+                CryptographicOperations.ZeroMemory(All);
+            }
+        }
+
+        private static Opened Unpack(byte[] Data)
+        {
+            Opened Found = new Opened();
+
+            try
+            {
+                using ZipArchive Zip = new ZipArchive(new MemoryStream(Data, false), ZipArchiveMode.Read);
+                long Total = 0;
+
+                if (Zip.Entries.Count > MaxEntries) throw new InvalidDataException("This backup holds more files than the app ever puts in one.");
+
+                foreach (ZipArchiveEntry Entry in Zip.Entries)
+                {
+                    bool IsAccounts = Entry.FullName == AccountsEntry;
+
+                    if (!IsAccounts && !Allowed(Entry.FullName)) continue;
+
+                    using Stream From = Entry.Open();
+                    using MemoryStream To = new MemoryStream();
+                    byte[] Part = new byte[81920];
+
+                    for (int Read; (Read = From.Read(Part)) > 0; To.Write(Part, 0, Read))
+                        if ((Total += Read) > MaxContents) throw new InvalidDataException("This backup is larger than the app ever makes one."); // counted, not taken from the file's own word
+
+                    if (IsAccounts)
+                    {
+                        using (StreamReader Text = new StreamReader(new MemoryStream(To.GetBuffer(), 0, (int)To.Length), Encoding.UTF8))
+                        using (JsonTextReader Json = new JsonTextReader(Text))
+                            Found.Accounts = JsonSerializer.CreateDefault().Deserialize<List<Account>>(Json) ?? new List<Account>();
+
+                        Found.Accounts.RemoveAll(Each => string.IsNullOrWhiteSpace(Each?.Username));
+                    }
+                    else Found.Files[Entry.FullName] = To.ToArray();
+
+                    CryptographicOperations.ZeroMemory(To.GetBuffer());
+                    CryptographicOperations.ZeroMemory(Part);
+                }
+
+                return Found;
+            }
+            catch { Found.Dispose(); throw; }
+        }
+
+        #endregion
+
+        #region Restoring
+
+        /// <summary>
+        /// Adds the accounts that are not in the list and signs in the ones that are not signed in. Nothing that is there is
+        /// replaced: a cookie in a backup is older than the one in use. Interface thread.
+        /// </summary>
+        public static (int Added, int SignedIn) RestoreAccounts(Opened From)
+        {
+            List<Account> New = new List<Account>();
+            Account[] Listed = AccountManager.AccountsSnapshot();
+            bool KeepPasswords = AccountManager.General.Get("SavePasswords") != "false";
+            int SignedIn = 0;
+
+            foreach (Account Saved in From.Accounts)
+            {
+                bool Same(Account Other) => Saved.UserID > 0 && Other.UserID > 0 ? Other.UserID == Saved.UserID : string.Equals(Other.Username, Saved.Username, StringComparison.OrdinalIgnoreCase);
+
+                if (!KeepPasswords) Saved.Password = string.Empty;
+
+                if (Listed.FirstOrDefault(Same) is Account Here)
+                {
+                    if (Here.NeedsLogin && !Saved.NeedsLogin)
+                    {
+                        lock (Here) Here.SecurityToken = Saved.SecurityToken;
+                        Here.Valid = true;
+                        SignedIn++;
+                    }
+
+                    if (Here.UserID <= 0) Here.UserID = Saved.UserID;
+                    if (string.IsNullOrEmpty(Here.Alias)) Here.Alias = Saved.Alias;
+                    if (string.IsNullOrEmpty(Here.Description)) Here.Description = Saved.Description;
+                    if (string.IsNullOrEmpty(Here.Password)) Here.Password = Saved.Password;
+                    Here.NotifyChanged();
+                }
+                else if (!New.Any(Same))
+                {
+                    Saved.Fields ??= new Dictionary<string, string>();
+                    if (string.IsNullOrEmpty(Saved.Group)) Saved.Group = "Default";
+                    if (Saved.BrowserTrackerID != null && !Saved.BrowserTrackerID.All(char.IsAsciiDigit)) Saved.BrowserTrackerID = null; // it goes into the launch link; a launch makes a new one
+
+                    New.Add(Saved);
+                }
+            }
+
+            if (New.Count > 0 || SignedIn > 0) AccountManager.AllowSaving(); // the unreadable account file (kept as .bak) is what this backup stands in for
+
+            AccountManager.AddImported(New);
+            Program.Logger.Info($"Restored a backup: {New.Count} account(s) added, {SignedIn} signed in");
+
+            return (New.Count, SignedIn);
+        }
+
+        /// <summary>Keeps the settings and other files for the next start, encrypted for this Windows user. Returns how many.</summary>
+        public static int RestoreFilesNextStart(Opened From)
+        {
+            if (From.Files.Count == 0) return 0;
+
+            using MemoryStream Buffer = new MemoryStream();
+
+            try
+            {
+                using (ZipArchive Zip = new ZipArchive(Buffer, ZipArchiveMode.Create, true))
+                    foreach (KeyValuePair<string, byte[]> Each in From.Files)
+                        using (Stream Entry = Zip.CreateEntry(Each.Key, CompressionLevel.Fastest).Open())
+                            Entry.Write(Each.Value);
+
+                byte[] Sealed = ProtectedData.Protect(Buffer.ToArray(), Entropy, DataProtectionScope.CurrentUser);
+                string Part = PendingFile + ".part";
+
+                File.WriteAllBytes(Part, Sealed);
+                File.Move(Part, PendingFile, true);
+            }
+            finally { CryptographicOperations.ZeroMemory(Buffer.GetBuffer()); }
+
+            return From.Files.Count;
+        }
+
+        /// <summary>Whether a restore waits for the next start.</summary>
+        public static bool IsPending => File.Exists(PendingFile);
+
+        /// <summary>
+        /// Puts the files of a restore in place. Runs before the settings are read and before the log is set up, so it returns
+        /// what to log (null: there was nothing to do). What is replaced is kept in the BeforeRestore folder.
+        /// </summary>
+        public static string ApplyPending()
+        {
+            try
+            {
+                if (!IsPending) return null;
+
+                if (Mutex.TryOpenExisting(Program.InstanceMutexName, out Mutex Running)) // the app is open already: its own files are in use
+                {
+                    Running.Dispose();
+                    return null;
+                }
+
+                return ApplyFiles();
+            }
+            catch (Exception x) { return $"Restoring files from a backup failed: {x.Message}"; }
+        }
+
+        private static string ApplyFiles()
+        {
+            byte[] Data;
+
+            try { Data = ProtectedData.Unprotect(File.ReadAllBytes(PendingFile), Entropy, DataProtectionScope.CurrentUser); }
+            catch (CryptographicException) { File.Delete(PendingFile); return "The waiting restore could not be read, so it was dropped"; }
+
+            using Opened From = Unpack(Data);
+
+            CryptographicOperations.ZeroMemory(Data);
+
+            string Kept = Here("BeforeRestore");
+            List<string> Failed = new List<string>();
+
+            foreach (KeyValuePair<string, byte[]> Each in From.Files)
+                try
+                {
+                    string Target = Here(Each.Key), Old = Path.Combine(Kept, Each.Key), Part = Target + ".part";
+
+                    if (File.Exists(Target))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(Old));
+                        File.Copy(Target, Old, true);
+                    }
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(Target));
+                    File.WriteAllBytes(Part, Each.Key == SettingsFile ? Encoding.UTF8.GetBytes(MergeSettings(Each.Value)) : Each.Value);
+                    File.Move(Part, Target, true);
+                }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Failed.Add($"{Each.Key} ({x.Message})"); }
+
+            File.Delete(PendingFile); // also when a file failed: trying the rest again at every start would undo later changes
+
+            return $"Restored {From.Files.Count - Failed.Count} file(s) from a backup" + (Failed.Count > 0 ? $"; not restored: {string.Join(", ", Failed)}" : string.Empty);
+        }
+
+        /// <summary>
+        /// The backup's settings, except the ones that belong to this PC or decide who may control the app: those stay as they are
+        /// here, so opening a backup never opens the Web API or points the app at something on another PC.
+        /// </summary>
+        internal static string MergeSettings(byte[] Saved)
+        {
+            using StringReader Text = new StringReader(Encoding.UTF8.GetString(Saved).TrimStart('\uFEFF'));
+
+            IniFile Merged = new IniFile(Text), Now = File.Exists(Here(SettingsFile)) ? new IniFile(SettingsFile) : new IniFile();
+
+            foreach (string Section in new[] { "Developer", "WebServer", SettingsSection })
+            {
+                Merged.RemoveSection(Section);
+
+                foreach (IniProperty Each in Now.Section(Section).Properties) Merged.Section(Section).Set(Each.Name, Each.Value, Each.Comment);
+            }
+
+            foreach ((string Section, string Key) in new[] { ("AccountControl", "AllowExternalConnections"), ("General", "CustomClientSettings"), ("General", "UseProxies"), ("General", "IPApiLink") })
+                Merged.Section(Section).Set(Key, Now.Section(Section).Get(Key));
+
+            IniSection Alerts = Merged.Section("Alerts");
+
+            Alerts.Set(ClientAlerts.WebhookKey, ClientAlerts.ParseWebhook(Alerts.Get(PlainWebhookKey)) is Uri Webhook ? ClientAlerts.Protect(Webhook) : null);
+            Alerts.RemoveProperty(PlainWebhookKey);
+
+            return Merged.ToString();
+        }
+
+        #endregion
+
+        #region Automatic backups
+
+        public enum Pace { Off, Daily, Weekly }
+
+        private static readonly object Sync = new object();
+        private static Timer Due;                   // only while automatic backups are on
+        private static int Working;
+        private static string Folder, StoredKey, Trouble;
+        private static DateTime Last;               // UTC
+        private static readonly Regex OwnName = new Regex(@"^Automatic backup \d{4}-\d\d-\d\d \d{6}\.fambackup$");
+
+        /// <summary>Raised from any thread when <see cref="Status"/> may have changed.</summary>
+        public static event Action Changed;
+
+        private static IniSection Saved => AccountManager.IniSettings.Section(SettingsSection);
+
+        public static Pace Every { get; private set; }
+
+        public static string Status
+        {
+            get
+            {
+                lock (Sync)
+                    return Every == Pace.Off ? "Off." : Trouble != null ? $"The last automatic backup failed: {Trouble}" :
+                        $"Saved in {Folder}, the newest {KeepAutomatic} are kept. " + (Last == DateTime.MinValue ? "The first one is made shortly." : $"Last one: {Last.ToLocalTime():g}.");
+            }
+        }
+
+        /// <summary>Reads the settings and starts or stops the timer. Interface thread.</summary>
+        public static void LoadSetting()
+        {
+            lock (Sync)
+            {
+                Folder = Saved.Get(FolderKey);
+                StoredKey = Saved.Get(KeyKey);
+                Every = Enum.TryParse(Saved.Get(EveryKey), true, out Pace Pace) && Enum.IsDefined(Pace) && !string.IsNullOrEmpty(Folder) && !string.IsNullOrEmpty(StoredKey) ? Pace : Pace.Off;
+                Last = DateTime.TryParse(Saved.Get(LastKey), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime At) && At <= DateTime.UtcNow ? At : DateTime.MinValue;
+
+                if (Every == Pace.Off) { Due?.Dispose(); Due = null; Trouble = null; }
+                else
+                {
+                    Due ??= new Timer(_ => Tick(), null, Timeout.Infinite, Timeout.Infinite);
+                    Due.Change(TimeSpan.FromMinutes(1), TimeSpan.FromHours(1)); // start-up is over by then
+                }
+            }
+
+            Changed?.Invoke();
+        }
+
+        /// <summary>Turns automatic backups on. The password itself is not kept: only the key made from it, encrypted for this Windows user. Slow (the key): not on the interface thread.</summary>
+        public static void TurnOn(Pace Pace, string Into, string Password)
+        {
+            (byte[] Salt, byte[] Key) = NewKey(Password);
+            byte[] Both = Salt.Concat(Key).ToArray();
+            string Stored = Convert.ToHexString(ProtectedData.Protect(Both, Entropy, DataProtectionScope.CurrentUser));
+
+            CryptographicOperations.ZeroMemory(Key);
+            CryptographicOperations.ZeroMemory(Both);
+
+            Ui.Invoke(() =>
+            {
+                Saved.Set(FolderKey, Path.GetFullPath(Into));
+                Saved.Set(KeyKey, Stored);
+                Saved.RemoveProperty(LastKey);
+                SetPace(Pace);
+            });
+        }
+
+        /// <summary>Whether automatic backups have a folder and a password already.</summary>
+        public static bool IsSetUp => !string.IsNullOrEmpty(Saved.Get(FolderKey)) && !string.IsNullOrEmpty(Saved.Get(KeyKey));
+
+        /// <summary>Interface thread. Off also forgets the key.</summary>
+        public static void SetPace(Pace Pace)
+        {
+            Saved.Set(EveryKey, Pace.ToString());
+            if (Pace == Pace.Off) Saved.RemoveProperty(KeyKey);
+            AccountManager.SaveSettings();
+
+            LoadSetting();
+        }
+
+        private static void Tick()
+        {
+            if (Interlocked.Exchange(ref Working, 1) == 1) return;
+
+            byte[] Both = null, Key = null;
+
+            try
+            {
+                string Into, Stored;
+
+                lock (Sync)
+                {
+                    // A few minutes early is fine: checked hourly, "a day later" would otherwise move by up to an hour every day
+                    if (Program.Closed || Every == Pace.Off || DateTime.UtcNow - Last < TimeSpan.FromDays(Every == Pace.Daily ? 1 : 7) - TimeSpan.FromMinutes(70)) return;
+
+                    Into = Folder;
+                    Stored = StoredKey;
+                }
+
+                // An empty or unread list must never push the good backups out
+                if (AccountManager.SavingIsBlocked || AccountManager.AccountsSnapshot().Length == 0) return;
+
+                Both = ProtectedData.Unprotect(Convert.FromHexString(Stored), Entropy, DataProtectionScope.CurrentUser);
+                Key = Both.AsSpan(SaltLength, KeyLength).ToArray();
+
+                Directory.CreateDirectory(Into);
+
+                DateTime Now = DateTime.UtcNow;
+
+                Write(Path.Combine(Into, $"Automatic backup {Now.ToLocalTime():yyyy-MM-dd HHmmss}{Extension}"), Both.AsSpan(0, SaltLength).ToArray(), Key);
+                Prune(Into);
+
+                lock (Sync) { Last = Now; Trouble = null; }
+
+                Ui.Invoke(() =>
+                {
+                    Saved.Set(LastKey, Now.ToString("o", CultureInfo.InvariantCulture));
+                    AccountManager.SaveSettings();
+                });
+
+                Program.Logger.Info("Made an automatic backup");
+            }
+            catch (Exception x)
+            {
+                lock (Sync) Trouble = x is CryptographicException || x is FormatException ? "its saved password can't be read on this Windows account. Turn automatic backups off and on again." : x.Message;
+
+                Program.Logger.Error($"The automatic backup failed: {x.Message}");
+            }
+            finally
+            {
+                if (Both != null) CryptographicOperations.ZeroMemory(Both);
+                if (Key != null) CryptographicOperations.ZeroMemory(Key);
+
+                Volatile.Write(ref Working, 0);
+            }
+
+            Changed?.Invoke();
+        }
+
+        /// <summary>Deletes the oldest automatic backups. Only files with exactly the name this app gives them; never one the user saved.</summary>
+        private static void Prune(string Into)
+        {
+            foreach (string Old in Directory.EnumerateFiles(Into, "Automatic backup *" + Extension).Where(Each => OwnName.IsMatch(Path.GetFileName(Each))).OrderByDescending(Each => Path.GetFileName(Each), StringComparer.Ordinal).Skip(KeepAutomatic).ToList())
+                try { File.Delete(Old); }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Warn($"An old automatic backup could not be deleted: {x.Message}"); }
+        }
+
+        public static void Stop()
+        {
+            lock (Sync) { Due?.Dispose(); Due = null; }
+
+            SpinWait.SpinUntil(() => Volatile.Read(ref Working) == 0, 3000); // the last step needs the interface's thread, so this can run out: the file is complete by then
+        }
+
+        #endregion
+    }
+}

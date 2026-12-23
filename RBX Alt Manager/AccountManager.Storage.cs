@@ -265,6 +265,26 @@ namespace RBX_Alt_Manager
             return Buffer.ToArray();
         }
 
+        /// <summary>Every account, cookies included, as UTF-8 JSON. Any thread.</summary>
+        internal static byte[] AccountsAsJson(out int Count)
+        {
+            for (int Attempt = 0; ; Attempt++) // the list can be edited by the UI while we serialize; just take another snapshot
+                try
+                {
+                    Account[] Snapshot = AccountsList.ToArray();
+
+                    Count = Snapshot.Length;
+
+                    return SerializeAccounts(Snapshot);
+                }
+                catch (Exception x) when ((x is InvalidOperationException || x is ArgumentException) && Attempt < 5) { Thread.Sleep(15); }
+        }
+
+        internal static bool SavingIsBlocked => SavingBlocked;
+
+        /// <summary>Accounts came from a backup, so the file that could not be read (kept as .bak) may be replaced.</summary>
+        internal static void AllowSaving() => SavingBlocked = false;
+
         private static void WriteAccounts()
         {
             if (SavingBlocked)
@@ -275,11 +295,7 @@ namespace RBX_Alt_Manager
 
             lock (saveLock)
             {
-                byte[] SaveData = null;
-
-                for (int Attempt = 0; SaveData == null; Attempt++) // the list can be edited by the UI while we serialize; just take another snapshot
-                    try { SaveData = SerializeAccounts(AccountsList.ToArray()); }
-                    catch (Exception x) when ((x is InvalidOperationException || x is ArgumentException) && Attempt < 5) { Thread.Sleep(15); }
+                byte[] SaveData = AccountsAsJson(out _);
 
                 bool Encrypt = !File.Exists(NoEncryptionMarker);
 
