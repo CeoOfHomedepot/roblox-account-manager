@@ -108,7 +108,7 @@ namespace RBX_Alt_Manager.Classes
 
             bool Tell;
             double Seconds;
-            bool Lost;
+            bool Lost, HadGame;
 
             try
             {
@@ -122,6 +122,7 @@ namespace RBX_Alt_Manager.Classes
                 // Never joined a game (counted from 90 seconds after its start), or lost the one it was in. Leaving to
                 // Roblox's home page is not a lost connection: "The beta home menu is detected" is for that.
                 Lost = IsConnected;
+                HadGame = LostGame.LostSince != null;
                 Seconds = !IsConnected ? (DateTime.Now - DisconnectedTime).TotalSeconds : LostGame.LostSince is DateTime Since ? (Now - Since).TotalSeconds : 0;
             }
             finally { System.Threading.Monitor.Exit(Reading); }
@@ -130,7 +131,7 @@ namespace RBX_Alt_Manager.Classes
 
             if (AccountManager.Watcher.Get<bool>("ExitIfNoConnection") && AccountManager.Watcher.Get<double>("NoConnectionTimeout") is double Timeout && Timeout > 0 &&
                 Seconds > (Lost ? Math.Max(Timeout, LostGameDetector.RejoinWithin.TotalSeconds) : Timeout)) // a teleport looks like a lost game until it has joined again
-                KillProcess($"Lost connection for more than {Timeout:0} second(s)");
+                KillProcess($"Lost connection for more than {Timeout:0} second(s)", HadGame);
         }
 
         private void ReadLogFile(object s, EventArgs e)
@@ -239,7 +240,7 @@ namespace RBX_Alt_Manager.Classes
             finally { System.Threading.Monitor.Exit(Reading); }
         }
 
-        private bool KillProcess(string Reason)
+        private bool KillProcess(string Reason, bool LostItsGame = false)
         {
             if (!(RobloxWatcher.IgnoreExistingProcesses || (!RobloxWatcher.IgnoreExistingProcesses && LastPosition > 0))) return false;
 
@@ -249,6 +250,7 @@ namespace RBX_Alt_Manager.Classes
             Program.Logger.Info($"Attempting to kill process {RbxProcess.Id}, reason: {Reason}");
 
             Action Tell = ClientAlerts.PrepareClosed(RbxProcess.Id, $"was closed by the Watcher ({ClientAlerts.Plain(Reason)})");
+            Account Rejoins = LostItsGame && AutoRejoin.AnyOn ? ClientAlerts.OwnerOf(RbxProcess.Id) : null; // asked before it is gone
 
             // Roblox's background process is only sent back to the tray (see there), or left alone when it has no game open: not told then
             if (!RobloxBackground.CloseClient(RbxProcess))
@@ -270,6 +272,7 @@ namespace RBX_Alt_Manager.Classes
             }
 
             Tell?.Invoke();
+            AutoRejoin.LostGame(Rejoins);
 
             return true;
         }

@@ -85,6 +85,18 @@ namespace RBX_Alt_Manager
         }
 
         /// <summary>
+        /// Launches an account again after its Roblox crashed (Classes/AutoRejoin.cs): like a schedule's launch it shows no message
+        /// box and never ends a panic stop or a running launch. It stays the game of whoever launched it, so a schedule still
+        /// closes it on time. Returns whether it was started, or null when another launch was running or took its place.
+        /// </summary>
+        internal async Task<bool?> LaunchRejoin(Account Rejoining, PerformanceManager.JoinInfo Join, DateTime EndedAt, Func<string> Stop)
+        {
+            List<Account> Started = new List<Account>();
+
+            return await RunLaunch(new List<Account> { Rejoining }, Join.PlaceID, Join.JobID, Join.FollowUser, Join.JoinVIP, false, "the game it was in", EndedAt, Started, Stop: Stop) ? Started.Count > 0 : null;
+        }
+
+        /// <summary>
         /// A launch asked for from a paired phone (Classes/PhoneApi.cs). It counts as the user's, so a schedule leaves these
         /// games open. Unlike a launch at the PC it never ends a panic stop, never cuts a running launch short and shows no
         /// message box: nobody may be at the PC. Returns why it was not started, or null.
@@ -360,9 +372,9 @@ namespace RBX_Alt_Manager
             return MaskedName(Named.Username, Named.Alias);
         }
 
-        // Scheduled: only for a scheduled launch, which adds the accounts it started to it. Remote: asked for from a phone.
-        // Returns false when either of those gave way to a running launch.
-        private async Task<bool> RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked, List<Account> Scheduled = null, bool Remote = false)
+        // Scheduled: for a launch nobody is waiting at (a schedule, a rejoin), which adds the accounts it started to it. Remote: asked for from a phone.
+        // Stop: only for a rejoin, see JoinServer. Returns false when any of those gave way to a running launch, or a rejoin to one that began after it.
+        private async Task<bool> RunLaunch(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser, bool VIPServer, bool UseSaved, string Destination, DateTime Asked, List<Account> Scheduled = null, bool Remote = false, Func<string> Stop = null)
         {
             bool Quiet = Scheduled != null;
             CancellationTokenSource Token = new CancellationTokenSource(), Previous;
@@ -373,6 +385,7 @@ namespace RBX_Alt_Manager
 
                 if (Remote) RemoteWaiting = false;
 
+                if (Quiet && RemoteWaiting) return false; // a phone was told its launch is on its way
                 if ((Quiet || Remote) && Previous != null && !Previous.IsCancellationRequested) return false; // cancelled as soon as a launch is over
 
                 LauncherToken = Token;
@@ -395,9 +408,24 @@ namespace RBX_Alt_Manager
             string BatchOf(int At) => Batched ? $"  ·  batch {At / BatchSize + 1} of {Batches}" : string.Empty;
 
             List<string> Failed = new List<string>(), FailedInFull = new List<string>(), FailedNames = new List<string>();
-            string Who = Count == 1 ? DisplayName(Accounts[0]) : $"{Count} accounts";
+
+            // A launch nobody asked for just now can come while the screen is shared: it does not name an account on the Hidden tab
+            string NameOf(Account Each)
+            {
+                bool Unseen = false;
+
+                if (Quiet) UI.Ui.Invoke(() => Unseen = UI.HiddenAccounts.IsHidden(Each));
+
+                return Unseen ? "an account" : DisplayName(Each);
+            }
+
+            string Who = Count == 1 ? NameOf(Accounts[0]) : $"{Count} accounts";
             string Where = !string.IsNullOrWhiteSpace(Destination) ? Destination.Trim() : FollowUser ? "a user" : $"place {PlaceID}";
             string Together = string.Empty;
+
+            // Nobody asked for a rejoin just now, so Cancel and a newer launch stop it until Roblox starts, unlike the user's own launch of one account
+            string StoppedBy = null;
+            Func<string> StopNow = Stop == null ? null : () => StoppedBy = Token.IsCancellationRequested ? "ERROR: Cancelled" : Stop();
 
             LaunchNext = false;
 
@@ -437,7 +465,7 @@ namespace RBX_Alt_Manager
 
                     if (Token.IsCancellationRequested) break;
 
-                    Progress.Report(Token, Index + 0.4, Count == 1 ? "Starting Roblox…" : $"{Index + 1} of {Count}{BatchOf(Index)}  ·  starting {DisplayName(account)}");
+                    Progress.Report(Token, Index + 0.4, Count == 1 ? "Starting Roblox…" : $"{Index + 1} of {Count}{BatchOf(Index)}  ·  starting {NameOf(account)}");
 
                     string Result;
 
@@ -446,9 +474,9 @@ namespace RBX_Alt_Manager
 
                     DateTime StartedBefore = account.LaunchedByScheduleAt;
 
-                    if (Quiet) account.LaunchedByScheduleAt = DateTime.UtcNow; // from here on: another schedule's closing may fall due while Roblox starts
+                    if (Quiet && Stop == null) account.LaunchedByScheduleAt = DateTime.UtcNow; // from here on: another schedule's closing may fall due while Roblox starts
 
-                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true, Quiet: Quiet || Remote) ?? string.Empty; }
+                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true, Quiet: Quiet || Remote, Stop: StopNow) ?? string.Empty; }
                     catch (Exception x)
                     {
                         Program.Logger.Error($"Failed to launch {account.Username}: {x}");
@@ -458,14 +486,19 @@ namespace RBX_Alt_Manager
 
                     bool Succeeded = Result.Contains("Success");
 
-                    if (Quiet && !Succeeded) account.LaunchedByScheduleAt = StartedBefore;
+                    if (Quiet && Stop == null && !Succeeded) account.LaunchedByScheduleAt = StartedBefore;
+
+                    if (StoppedBy != null) { Token.Cancel(); break; } // stopped, not failed: nothing to read on the card
 
                     if (Succeeded) { Started++; StartedInBatch++; Scheduled?.Add(account); }
                     else
                     {
+                        string Name = NameOf(account);
                         string Reason = Result.StartsWith("ERROR: ", StringComparison.Ordinal) ? Result.Substring(7) : Result;
+
+                        if (!string.IsNullOrEmpty(account.Username)) Reason = Reason.Replace(account.Username, Name); // the reason can hold the real one
+
                         string Short = Reason.Split('\n')[0].Trim();
-                        string Name = DisplayName(account);
 
                         // The reason usually names the account itself; no need to say it twice.
                         Failed.Add(Short.StartsWith(Name, StringComparison.OrdinalIgnoreCase) ? Short : $"{Name}: {Short}");
@@ -521,6 +554,8 @@ namespace RBX_Alt_Manager
                 try { Token.Cancel(); } // marks the launch as over for CancelLaunching
                 catch (ObjectDisposedException) { }
             }
+
+            if (Stop != null && Started == 0) lock (LaunchLock) if (LauncherToken != Token) return false;
 
             // One account failing is worth a message of its own, as it always was; several are listed on the progress card.
             if (Count == 1 && FailedInFull.Count == 1 && !Quiet && !Remote)

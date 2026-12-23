@@ -9,9 +9,10 @@ using System.Threading;
 namespace RBX_Alt_Manager.Classes
 {
     /// <summary>
-    /// Keeps an eye on which Roblox games are open, for two things: "Keep the PC awake" and the Discord alert for a crash.
+    /// Keeps an eye on which Roblox games are open, for "Keep the PC awake", and to notice a crash for the
+    /// Discord alert and "Rejoin if Roblox Crashes".
     ///
-    /// One look every 5 seconds, from the process listing every other periodic check shares, and only while one of the two
+    /// One look every 5 seconds, from the process listing every other periodic check shares, and only while one of them
     /// is on; otherwise the timer is not running and nothing is held. Each open game is held with one handle that can only
     /// wait for it to end and read its exit code (which also keeps Windows from giving its process id to another program).
     /// </summary>
@@ -24,6 +25,7 @@ namespace RBX_Alt_Manager.Classes
         private sealed class Game
         {
             public SafeProcessHandle Handle; // null when Windows would not open it (Roblox run as administrator)
+            public string Tracker;
             public Account Owner;            // null when it was not launched by one of the accounts here
         }
 
@@ -49,7 +51,7 @@ namespace RBX_Alt_Manager.Classes
             LoadSetting();
         }
 
-        /// <summary>Reads the settings again: call when "Keep the PC awake" or the crash alert is turned on or off.</summary>
+        /// <summary>Reads the settings again: call when "Keep the PC awake", the crash alert or an account's rejoining is turned on or off.</summary>
         public static void LoadSetting()
         {
             bool Wanted = string.Equals(AccountManager.General?.Get(KeepAwakeKey), "true", StringComparison.OrdinalIgnoreCase); // not Get<bool>: that throws on a hand-edited value
@@ -67,7 +69,7 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        private static bool IsWanted => KeepAwake || ClientAlerts.WantsCrashes;
+        private static bool IsWanted => KeepAwake || ClientAlerts.WantsCrashes || AutoRejoin.AnyOn;
 
         /// <summary>The manager is closing: the PC may sleep again.</summary>
         public static void Stop()
@@ -143,21 +145,31 @@ namespace RBX_Alt_Manager.Classes
                 // Not Roblox's helper process, nor its idle background process; one a launch was handed to is a game until it goes back to the tray
                 if (!RobloxBackground.IsGameClient(Pid, CommandLine)) { Forget(Pid); continue; }
 
-                if (Games.ContainsKey(Pid)) continue;
+                // One that is known already can only become another account's if it is Roblox's background process
+                if (Games.TryGetValue(Pid, out Game Known) && !RobloxBackground.IsBackgroundCommandLine(CommandLine)) continue;
 
                 string Tracker = RobloxBackground.TrackerOf(Pid, CommandLine);
+
+                if (Known != null)
+                {
+                    if (Known.Tracker != Tracker) { Known.Tracker = Tracker; Known.Owner = OwnerOf(Tracker); } // it was handed another launch
+
+                    continue;
+                }
+
                 SafeProcessHandle Handle = OpenProcess(Synchronize | QueryLimitedInformation, false, Pid);
 
                 if (Handle.IsInvalid) { Handle.Dispose(); Handle = null; }
 
-                Games[Pid] = new Game { Handle = Handle, Owner = OwnerOf(Tracker) };
+                Games[Pid] = new Game { Handle = Handle, Tracker = Tracker, Owner = OwnerOf(Tracker) };
             }
 
-            // Those without a handle are only known to have closed by not being listed any more
+            // Those without a handle are only known to have closed by not being listed any more. One with a handle that is still
+            // running but not listed is not Roblox: its process id was given to another program before the handle was opened.
             List<int> Gone = null;
 
             foreach (KeyValuePair<int, Game> Each in Games)
-                if (Each.Value.Handle == null && !Open.Contains(Each.Key)) (Gone ??= new List<int>()).Add(Each.Key);
+                if (!Open.Contains(Each.Key) && (Each.Value.Handle == null || WaitForSingleObject(Each.Value.Handle, 0) != 0)) (Gone ??= new List<int>()).Add(Each.Key);
 
             if (Gone != null) foreach (int Pid in Gone) Forget(Pid);
 
@@ -175,11 +187,16 @@ namespace RBX_Alt_Manager.Classes
 
             foreach (int Pid in Ended)
             {
-                Game Closed = Games[Pid];
+                Games.Remove(Pid, out Game Closed); // first: whatever goes wrong below, a crash is told once
 
-                if (GetExitCodeProcess(Closed.Handle, out uint Code) && IsCrash(Code)) ClientAlerts.Crashed(Closed.Owner, Code);
+                using SafeProcessHandle Handle = Closed.Handle;
 
-                Forget(Pid);
+                // One a schedule or a phone was closing may crash on its way out: closed on purpose all the same
+                if (GetExitCodeProcess(Handle, out uint Code) && IsCrash(Code) && Closed.Owner?.ClosedBySchedule != true)
+                {
+                    ClientAlerts.Crashed(Closed.Owner, Code);
+                    AutoRejoin.Crashed(Closed.Owner, Code, GetProcessTimes(Handle, out _, out long EndedAt, out _, out _) ? DateTime.FromFileTimeUtc(EndedAt) : DateTime.UtcNow);
+                }
             }
         }
 
@@ -264,5 +281,6 @@ namespace RBX_Alt_Manager.Classes
         [DllImport("kernel32.dll", SetLastError = true)] private static extern SafeProcessHandle OpenProcess(uint Access, bool Inherit, int ProcessId);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle Handle, uint Milliseconds);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetExitCodeProcess(SafeProcessHandle Handle, out uint ExitCode);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(SafeProcessHandle Handle, out long Created, out long Exited, out long Kernel, out long User);
     }
 }

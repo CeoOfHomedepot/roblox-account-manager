@@ -114,7 +114,7 @@ namespace RBX_Alt_Manager.Classes
             public string Status = "Detecting account...";
         }
 
-        private sealed class JoinInfo
+        internal sealed class JoinInfo
         {
             public long PlaceID;
             public string JobID;
@@ -264,8 +264,8 @@ namespace RBX_Alt_Manager.Classes
         public static string LaunchSignatureOf(PerformanceSettings Settings) =>
             Settings == null ? "-" : $"{(Settings.FpsCapOnLaunch ? Settings.FpsCap : 0)}|{(Settings.LowGraphicsOnLaunch ? 1 : 0)}|{ClientSettingsPatcher.FlagsSignature(Settings)}";
 
-        /// <summary>Called by an account right before it launches Roblox.</summary>
-        public static async Task BeforeLaunch(Account Launching, long PlaceID, string JobID, bool FollowUser, bool JoinVIP)
+        /// <summary>Called by an account right before it launches Roblox. Remember: false for the server a rejoin found, which is only good for now and must not replace the one that was chosen.</summary>
+        public static async Task BeforeLaunch(Account Launching, long PlaceID, string JobID, bool FollowUser, bool JoinVIP, bool Remember)
         {
             if (Launching == null) return;
 
@@ -278,7 +278,7 @@ namespace RBX_Alt_Manager.Classes
                 return;
             }
 
-            LastJoins[Launching.UserID] = new JoinInfo { PlaceID = PlaceID, JobID = JobID, FollowUser = FollowUser, JoinVIP = JoinVIP };
+            if (Remember) LastJoins[Launching.UserID] = new JoinInfo { PlaceID = PlaceID, JobID = JobID, FollowUser = FollowUser, JoinVIP = JoinVIP };
 
             PerformanceSettings Settings = Store.GetEffective(Launching.UserID);
             string Signature = LaunchSignatureOf(Settings);
@@ -371,6 +371,9 @@ namespace RBX_Alt_Manager.Classes
             Running.PeakMB = 0;
             Running.PeakWindowStart = Now;
         }
+
+        /// <summary>Where the account was last launched to since the app was opened, or null.</summary>
+        internal static JoinInfo LastJoin(long UserID) => LastJoins.TryGetValue(UserID, out JoinInfo Join) ? Join : null;
 
         /// <summary>The account Performance Mode matched this Roblox process to, or null.</summary>
         public static Account AccountOf(int Pid)
@@ -941,6 +944,7 @@ namespace RBX_Alt_Manager.Classes
             if (!LastJoins.TryGetValue(Owner.UserID, out JoinInfo Join)) return;
 
             Running.Restarting = true;
+            Owner.StartedOrClosedAt = DateTime.UtcNow; // brought back below: not a crash to rejoin after as well
             Running.Status = Status;
 
             int Pid = Running.Pid;

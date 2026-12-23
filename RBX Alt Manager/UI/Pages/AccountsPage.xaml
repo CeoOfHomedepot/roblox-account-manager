@@ -316,6 +316,7 @@
                             <!-- The everyday actions; everything else is under More, which opens when the mouse is over it -->
                             <MenuItem Header="Check Health / Sign In" Click="CheckHealth_Click" ToolTip="Checks that the selected accounts are signed in and would launch, without opening Roblox, and signs in the ones that need it" />
                             <MenuItem Header="Show Roblox Window" Click="ShowRobloxWindow_Click" ToolTip="Brings the selected account's Roblox window to the front, restoring it if it is minimized" />
+                            <MenuItem x:Name="JoinGameOfItem" Header="Join the Game Of" ToolTip="Sends the selected accounts into the game another of your accounts is in. Roblox has to let them follow it: friends, or joins open to everyone." />
                             <MenuItem Header="Copy">
                                 <MenuItem Header="Username" Click="CopyUsername_Click" />
                                 <MenuItem Header="Password" Click="CopyPassword_Click" />
@@ -347,6 +348,8 @@
                                     <MenuItem x:Name="ExpandAllGroupsItem" Header="Expand All Groups" Click="ExpandAllGroups_Click" />
                                     <MenuItem Header="How groups work" Click="GroupsHelp_Click" />
                                 </MenuItem>
+                                <MenuItem x:Name="AutoRejoinItem" Header="Rejoin if Roblox Crashes" IsCheckable="True" Click="AutoRejoin_Click"
+                                          ToolTip="When the account's Roblox crashes, launches it again after a few seconds, at most 3 times in 15 minutes: into the same server, or another one of the same game if that one has closed or is full. Also when the Roblox Watcher closes it because it lost its connection. Never after you close it yourself." />
                                 <!-- Turning it on or off and its settings are on the Performance page and the card beside this list -->
                                 <MenuItem Header="Open Performance Mode" Click="PerformanceOpen_Click" />
                                 <MenuItem Header="Add to Account Control" Click="AddToControl_Click" />

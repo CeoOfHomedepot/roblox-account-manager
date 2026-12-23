@@ -191,7 +191,7 @@ namespace RBX_Alt_Manager.Classes
             Add($"🔑 **{NameOf(Owner)}** was signed out by Roblox and needs to sign in again");
         }
 
-        private static Account OwnerOf(int Pid) => ClientMonitor.OwnerOf(RobloxBackground.TrackerOf(Pid, Utilities.ReadCommandLine(Pid)));
+        internal static Account OwnerOf(int Pid) => ClientMonitor.OwnerOf(RobloxBackground.TrackerOf(Pid, Utilities.ReadCommandLine(Pid)));
 
         // As names are shown in the app: masked while usernames are hidden
         private static string NameOf(Account Owner) => Owner == null ? "An account that was not launched from the manager" : Plain(AccountManager.DisplayName(Owner));

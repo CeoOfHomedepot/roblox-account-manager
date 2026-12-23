@@ -566,6 +566,8 @@ namespace RBX_Alt_Manager.Classes
         {
             string Tracker = Owner.BrowserTrackerID;
 
+            Owner.StartedOrClosedAt = DateTime.UtcNow; // also when it crashed and is about to rejoin
+
             if (string.IsNullOrEmpty(Tracker)) return;
 
             List<Process> Found = new List<Process>();

@@ -1280,6 +1280,8 @@ namespace RBX_Alt_Manager.Nexus
 
             if (string.IsNullOrEmpty(Tracker)) return 0;
 
+            Target.StartedOrClosedAt = DateTime.UtcNow; // also when it crashed and is about to rejoin
+
             // The game itself, and the launcher that starts it: both carry the launch id of the account they were started for
             foreach (Process Client in RobloxClients.Open(RobloxClients.ClientAndLauncherNames))
                 try

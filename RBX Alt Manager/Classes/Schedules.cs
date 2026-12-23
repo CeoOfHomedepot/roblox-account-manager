@@ -361,7 +361,8 @@ namespace RBX_Alt_Manager.Classes
         private static Task<List<Account>> Launch(LaunchPreset Preset, List<Account> Accounts, DateTime Asked) =>
             AccountManager.Instance.LaunchScheduled(Accounts, Preset.PlaceId, Preset.JobId, string.IsNullOrEmpty(Preset.PlaceName) ? null : Preset.PlaceName, Asked);
 
-        private static HashSet<string> OpenTrackers()
+        /// <summary>The launch ids of the accounts whose Roblox is open. Not for the interface's thread.</summary>
+        internal static HashSet<string> OpenTrackers()
         {
             HashSet<string> Open = new HashSet<string>();
 
@@ -378,6 +379,8 @@ namespace RBX_Alt_Manager.Classes
 
             foreach (Account Each in Accounts)
                 if (!string.IsNullOrEmpty(Each.BrowserTrackerID) && Each.LaunchedByUserAt < StartedAt && Each.LaunchedByScheduleAt <= DoneAt) Wanted[Each.BrowserTrackerID] = Each;
+
+            foreach (Account Each in Wanted.Values) Each.StartedOrClosedAt = DateTime.UtcNow; // also one that crashed and is about to rejoin
 
             List<(Process Game, Account Owner)> Found = new List<(Process, Account)>();
 

@@ -742,6 +742,8 @@ namespace RBX_Alt_Manager.UI
             HideGroupItem.IsEnabled = Groups.Count > 0;
             HideGroupItem.ToolTip = ShowingHidden ? "Puts every account of the group back on the main list" : "Moves the whole group to the Hidden tab, with any account added to it later";
 
+            FillRejoinItems();
+
             ToggleGroupsItem.IsChecked = ShowGroups;
             CollapseAllGroupsItem.IsEnabled = ExpandAllGroupsItem.IsEnabled = ShowGroups;
 

@@ -366,6 +366,14 @@ namespace RBX_Alt_Manager.Nexus
             AccountsChanged?.Invoke();
         }
 
+        /// <summary>Whether Account Control launches this account itself now: with Auto relaunch, or for the account that holds or shares it.</summary>
+        internal static bool Launches(Account Owner)
+        {
+            if (!Running) return false;
+
+            lock (Accounts) return Accounts.Exists(Each => Each.LinkedAccount == Owner && (Each.AutoRelaunch || Each.Shared || Each.LockedBy != null));
+        }
+
         /// <summary>Puts accounts under Account Control. Returns how many were not already there.</summary>
         public static int AddAccounts(IEnumerable<Account> Added)
         {
@@ -523,6 +531,8 @@ namespace RBX_Alt_Manager.Nexus
 
         public static void CloseRoblox()
         {
+            AutoRejoin.CancelAll();
+
             foreach (Process p in RobloxClients.Open())
                 try { p.Kill(); } catch { }
         }

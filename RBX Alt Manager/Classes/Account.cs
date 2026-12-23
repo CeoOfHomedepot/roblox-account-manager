@@ -43,6 +43,8 @@ namespace RBX_Alt_Manager
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Group { get; set; } = "Default";
         /// <summary>Kept off the main account list and shown on its Hidden tab instead. Change it through UI.HiddenAccounts, which also covers whole groups.</summary>
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Hidden { get; set; }
+        /// <summary>"Rejoin if Roblox Crashes" (Classes.AutoRejoin). Call ClientMonitor.LoadSetting after changing it.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool AutoRejoin { get; set; }
         public long UserID;
         public Dictionary<string, string> Fields = new Dictionary<string, string>();
         public DateTime LastAttemptedRefresh;
@@ -54,6 +56,8 @@ namespace RBX_Alt_Manager
         [JsonIgnore] public DateTime LaunchedByScheduleAt;
         /// <summary>A schedule closed its game, so Account Control's auto relaunch leaves it closed until something launches it again.</summary>
         [JsonIgnore] public bool ClosedBySchedule;
+        /// <summary>When the app last started or closed its Roblox itself (UTC): an ending around then, or before it, is not one to rejoin after.</summary>
+        [JsonIgnore] public DateTime StartedOrClosedAt;
         [JsonIgnore] public string CSRFToken;
         /// <summary>The cookie <see cref="CSRFToken"/> was fetched with: a token from before a cookie renewal is not reused.</summary>
         [JsonIgnore] private string TokenCookie;
@@ -709,9 +713,10 @@ namespace RBX_Alt_Manager
             return false;
         }
 
-        public async Task<string> JoinServer(long PlaceID, string JobID = "", bool FollowUser = false, bool JoinVIP = false, bool Internal = false, bool FromQueue = false, bool Quiet = false) // oh god i am not refactoring everything to be async im sorry
+        public async Task<string> JoinServer(long PlaceID, string JobID = "", bool FollowUser = false, bool JoinVIP = false, bool Internal = false, bool FromQueue = false, bool Quiet = false, Func<string> Stop = null) // oh god i am not refactoring everything to be async im sorry
         {
             if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}";
+            if (Stop?.Invoke() is string Never) return Never; // Stop: only for a rejoin after a crash, which anything else that starts or closes the account ends
 
             // Only a join started by the launch queue may tell the queue its account has started; a direct one (Servers page,
             // Web API, Account Control, Performance Mode restart) used to cut a running multi-account launch's wait short.
@@ -721,6 +726,10 @@ namespace RBX_Alt_Manager
             int Turn = Queued ? AccountManager.Instance.CurrentLaunchTurn : -1;
 
             DateTime Asked = DateTime.UtcNow; // Close all Roblox pressed after this means: do not start the game
+
+            if (Stop == null) StartedOrClosedAt = Asked;
+
+            string WhyStopped() => Stop?.Invoke() ?? AccountManager.WhyStopped(Asked);
 
             Stopwatch Timing = Stopwatch.StartNew(); // logged once Roblox has a window, to show where a slow launch spent its time
             List<string> Steps = new List<string>();
@@ -738,7 +747,7 @@ namespace RBX_Alt_Manager
             CookieRotation.LastLaunch = DateTime.UtcNow; // the automatic sign-in refresh waits while accounts are being launched
 
             try { ClientSettingsPatcher.PatchSettings(); } catch (Exception Ex) { Program.Logger.Error($"Failed to patch ClientAppSettings: {Ex}"); }
-            try { await PerformanceManager.BeforeLaunch(this, PlaceID, JobID, FollowUser, JoinVIP); } catch (Exception Ex) { Program.Logger.Error($"Failed to prepare Performance Mode for launch: {Ex}"); }
+            try { await PerformanceManager.BeforeLaunch(this, PlaceID, JobID, FollowUser, JoinVIP, Stop == null || string.IsNullOrEmpty(JobID)); } catch (Exception Ex) { Program.Logger.Error($"Failed to prepare Performance Mode for launch: {Ex}"); }
 
             Step("settings");
 
@@ -770,6 +779,8 @@ namespace RBX_Alt_Manager
 
                             if (TrackerID == BrowserTrackerID)
                             {
+                                if (Stop == null) StartedOrClosedAt = DateTime.UtcNow; // it may crash as it closes, long after this launch began
+
                                 try // ignore ObjectDisposedExceptions
                                 {
                                     proc.CloseMainWindow();
@@ -875,11 +886,11 @@ namespace RBX_Alt_Manager
                     }
                 }
 
-                await AccountManager.WaitForJoinGap(Queued); // a direct join waits a moment if another account's Roblox has just started
+                await AccountManager.WaitForJoinGap(Queued && Stop == null); // a direct join, or a rejoin, waits a moment if another account's Roblox has just started
 
                 double LaunchTime = Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
 
-                if (AccountManager.WhyStopped(Asked) is string Stopped)
+                if (WhyStopped() is string Stopped)
                 {
                     Utilities.ReturnShuffledServer(PlaceID, Shuffled);
                     return Stopped;
@@ -906,7 +917,9 @@ namespace RBX_Alt_Manager
                 await Task.Run(() => // prevents roblox launcher hanging our main process
                 {
                     // Looked at again right before Roblox starts: the steps since the last look can take many seconds
-                    if ((StoppedLate = AccountManager.WhyStopped(Asked)) != null) return;
+                    if ((StoppedLate = WhyStopped()) != null) return;
+
+                    StartedOrClosedAt = DateTime.UtcNow;
 
                     try
                     {
@@ -939,9 +952,12 @@ namespace RBX_Alt_Manager
                     }
                     catch (Exception x)
                     {
-                        if (Quiet) { QuietProblem = $"ERROR: {x.Message}"; return; } // nobody may be there to close a message
+                        // .NET puts the whole link in its message, with the unused launch ticket and the private server's code
+                        string Why = x is System.ComponentModel.Win32Exception Refused ? new System.ComponentModel.Win32Exception(Refused.NativeErrorCode).Message : x.Message;
 
-                        Ui.Invoke(() => MessageBox.Show($"ERROR: Failed to launch Roblox! Try re-installing Roblox.\n\n{x.Message}{x.StackTrace}", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                        if (Quiet) { QuietProblem = $"ERROR: {Why}"; return; } // nobody may be there to close a message
+
+                        Ui.Invoke(() => MessageBox.Show($"ERROR: Failed to launch Roblox! Try re-installing Roblox.\n\n{Why}\n{x.StackTrace}", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error));
                         if (Queued) // a direct join that failed leaves a running launch alone
                         {
                             AccountManager.Instance.CancelLaunching();

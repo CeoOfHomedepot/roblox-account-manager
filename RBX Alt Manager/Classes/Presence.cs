@@ -70,10 +70,25 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public static async Task<(bool? Joinable, string Reason)> CanFollow(long UserId, Account Viewer)
         {
+            if (await AskToJoin(Viewer, "v1/play-with-user", new { userIdToFollow = UserId }) is (bool, string) Answer) return Answer;
+
+            if (await GetPresenceSingular(UserId, Viewer) is UserPresence Seen && Seen.userPresenceType == UserPresenceType.InGame)
+                return (null, null);
+
+            return (null, "Roblox doesn't show this user in a game. They may be offline, or their privacy settings may hide which game they're in.");
+        }
+
+        /// <summary>Whether the account can join this public server right now (it may have shut down, or be full), or null when Roblox could not be asked.</summary>
+        public static async Task<bool?> CanJoinServer(long PlaceId, string JobId, Account Viewer) =>
+            (await AskToJoin(Viewer, "v1/join-game-instance", new { gameId = JobId, placeId = PlaceId }))?.Joinable;
+
+        // What a real join asks Roblox's join service, without starting Roblox. Null when it could not be asked; it never throws.
+        private static async Task<(bool Joinable, string Reason)?> AskToJoin(Account Viewer, string Path, object Body)
+        {
             if (Viewer != null && !Viewer.NeedsLogin)
                 try
                 {
-                    RestResponse Response = await RobloxWeb.PostJson(Viewer, AccountManager.GameJoinClient, "v1/play-with-user", new { userIdToFollow = UserId });
+                    RestResponse Response = await RobloxWeb.PostJson(Viewer, AccountManager.GameJoinClient, Path, Body);
 
                     if (Response.IsSuccessful && JsonConvert.DeserializeObject(Response.Content) is JObject Join && Join["status"]?.Type == JTokenType.Integer)
                     {
@@ -87,14 +102,11 @@ namespace RBX_Alt_Manager.Classes
                         return (false, string.IsNullOrWhiteSpace(Message) ? $"Roblox refused the join (status {Status})." : Message.Trim());
                     }
 
-                    Program.Logger.Error($"Failed to check if user {UserId} can be followed: {(int)Response.StatusCode} {Response.StatusDescription} {Response.ErrorMessage}");
+                    Program.Logger.Error($"Failed to ask {Path}: {(int)Response.StatusCode} {Response.StatusDescription} {Response.ErrorMessage}");
                 }
-                catch (Exception x) { Program.Logger.Error($"Failed to check if user {UserId} can be followed: {x.Message}"); }
+                catch (Exception x) { Program.Logger.Error($"Failed to ask {Path}: {x.Message}"); }
 
-            if (await GetPresenceSingular(UserId, Viewer) is UserPresence Seen && Seen.userPresenceType == UserPresenceType.InGame)
-                return (null, null);
-
-            return (null, "Roblox doesn't show this user in a game. They may be offline, or their privacy settings may hide which game they're in.");
+            return null;
         }
     }
 
