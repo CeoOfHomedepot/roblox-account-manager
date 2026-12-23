@@ -27,7 +27,7 @@ h2{font-size:13px;font-weight:600;color:#9aa4b1;text-transform:uppercase;letter-
 .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub{font-size:13px;color:#9aa4b1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .in .sub{color:#4cc26a}
-button,select,input{font:inherit;color:inherit}
+button,select,input,textarea{font:inherit;color:inherit}
 button{border:0;border-radius:10px;min-height:40px;padding:0 14px;background:#2a323d;font-weight:600;touch-action:manipulation}
 button:active{filter:brightness(1.25)}
 button:disabled{opacity:.45}
@@ -53,6 +53,14 @@ label.row{cursor:pointer}
 #gate.wait{display:flex;flex-direction:column;justify-content:center;min-height:72vh;padding-top:0}
 #gateNumber{font-size:min(30vw,132px);line-height:1;font-weight:800;letter-spacing:.06em;font-variant-numeric:tabular-nums;color:#fff;margin:26px 0 30px}
 #gate b{display:block;font-size:19px;color:#e8ebef;margin-bottom:10px}
+#tabs{display:flex;gap:4px;background:#191e25;border:1px solid #262d37;border-radius:12px;padding:4px;margin:12px 0}
+#tabs button{flex:1;background:none;color:#9aa4b1}
+#tabs button[aria-pressed=true]{background:#2a323d;color:#e8ebef}
+#code{display:block;width:100%;min-height:120px;border-radius:10px;border:1px solid #2c3440;background:#141920;padding:10px 12px;font-family:ui-monospace,Consolas,monospace;resize:vertical}
+#runBox{padding:12px}
+#runCode{width:100%;margin-top:8px}
+#output{padding:10px 12px;font:13px/1.45 ui-monospace,Consolas,monospace;color:#c3cad3;white-space:pre-wrap;overflow-wrap:anywhere}
+.small{min-height:32px;padding:0 10px;font-size:13px;float:right;margin:-10px 0 0;text-transform:none;letter-spacing:0}
 .none{padding:14px 12px;color:#9aa4b1}
 #install{width:100%;min-height:50px;margin-top:20px}
 #bye{background:none;color:#9aa4b1;font-weight:400;text-decoration:underline;margin:22px auto 0;display:block}
@@ -66,11 +74,28 @@ label.row{cursor:pointer}
 <div id="note" hidden>The panic stop is on. Launch an account at the PC to allow launches again.</div>
 <div id="run" class="card" hidden><b id="runTitle"></b><span id="runText"></span><div id="bar"><div id="fill"></div></div><div id="bad"></div></div>
 <div id="stops"><button id="closeAll">Close all Roblox</button><button id="panic" class="stop">Panic stop</button></div>
+<div id="tabs"><button id="tabGames" aria-pressed="true">Games</button><button id="tabControl" aria-pressed="false">Account Control</button></div>
+<section id="control" hidden>
+<div class="card"><div class="row"><div class="grow"><div class="name">Account Control</div><div class="sub" id="controlSub"></div></div><button id="controlSwitch"></button></div></div>
+<h2>Its accounts<button id="everyone" class="small" hidden></button></h2>
+<div id="clients" class="card"></div>
+<div id="scriptParts" hidden>
+<h2>Run a script</h2>
+<div id="runBox" class="card"><textarea id="code" aria-label="Script" placeholder="print('Hello')" maxlength="20000" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false"></textarea><button id="runCode" class="go"></button></div>
+<h2>Saved scripts</h2>
+<div id="scripts" class="card"></div>
+<h2>Output of saved scripts</h2>
+<div id="output" class="card"></div>
+</div>
+<p id="scriptHint" class="none" hidden>To run scripts from here, turn on "Let paired phones run scripts" on the PC: Settings, Phone control.</p>
+</section>
+<section id="games">
 <h2 id="presetsTitle">Presets</h2>
 <div id="presets" class="card"></div>
 <h2>Accounts</h2>
 <input id="find" type="search" placeholder="Search accounts" autocomplete="off" hidden>
 <div id="accounts" class="card"></div>
+</section>
 <button id="install" class="go" hidden>Install as an app</button>
 <button id="bye">Unpair this phone</button>
 <div id="pick" hidden><div><select id="game" aria-label="Game"></select><button id="launch" class="go"></button></div></div>
@@ -81,6 +106,7 @@ label.row{cursor:pointer}
   var $ = function (id) { return document.getElementById(id); };
   var lists = null, choices = null, live = null, marks = { a: "", c: "", l: "" }, picked = new Set(), turn = 0, stopper = null, timer = 0, wait = 0, saidTimer = 0, ended = false, pairing = false;
   var edition = "0000000000000000"; // which page this is: the app writes it in here
+  var shown = "games", remote = null, chosen = new Set(), remoteTurn = 0, remoteTimer = 0;
   var unpaired = ["This phone is not paired", "Open the app's settings on the PC, choose Phone control, and scan the QR code."], refused = unpaired;
 
   function make(tag, cls, text) {
@@ -225,7 +251,7 @@ label.row{cursor:pointer}
 
   function drawPick() {
     var count = picked.size, none = !choices || choices.g.length === 0;
-    $("pick").hidden = count === 0;
+    $("pick").hidden = count === 0 || shown !== "games";
     $("launch").textContent = none ? "No games yet" : "Launch " + count;
     $("launch").disabled = none;
   }
@@ -308,6 +334,113 @@ label.row{cursor:pointer}
       });
   }
 
+  // Account Control: looked at every two seconds, and only while its part of the page is open
+  function look() {
+    var mine = ++remoteTurn;
+    clearTimeout(remoteTimer);
+    if (ended || pairing || document.hidden || shown !== "control") return;
+    fetch("/api/n" + (remote ? "?m=" + remote.m : ""), { headers: { "X-Phone": "1" }, cache: "no-store", credentials: "same-origin" })
+      .then(function (r) { return r.status === 200 ? r.json() : null; })
+      .then(function (j) {
+        if (mine !== remoteTurn) return;
+        if (j) { remote = j; drawRemote(); }
+      })
+      .catch(function () {}) // the other questions show that the PC can't be reached
+      .then(function () { if (mine === remoteTurn) remoteTimer = setTimeout(look, 2000); });
+  }
+
+  function drawRemote() {
+    var clients = $("clients"), scripts = $("scripts"), online = remote.i.filter(function (a) { return a[2]; });
+
+    $("controlSub").textContent = remote.on ? online.length + " of " + remote.i.length + " connected" : "Off";
+    $("controlSwitch").textContent = remote.on ? "Turn off" : "Turn on";
+    $("controlSwitch").className = remote.on ? "" : "go";
+    $("controlSwitch").disabled = false;
+
+    chosen.forEach(function (id) { if (!online.some(function (a) { return a[0] === id; })) chosen.delete(id); });
+
+    clients.textContent = "";
+    if (remote.i.length === 0) clients.appendChild(make("div", "none", "No accounts yet. Add them to Account Control on the PC."));
+    remote.i.forEach(function (a) {
+      var row = make(remote.x ? "label" : "div", "row" + (a[2] ? " in" : "")), text = make("div", "grow");
+      if (remote.x) {
+        var box = make("input");
+        box.type = "checkbox";
+        box.disabled = !a[2];
+        box.checked = chosen.has(a[0]);
+        box.addEventListener("change", function () { if (box.checked) chosen.add(a[0]); else chosen.delete(a[0]); drawRun(); });
+        row.appendChild(box);
+      }
+      text.appendChild(make("div", "name", a[1]));
+      text.appendChild(make("div", "sub", (a[2] ? "Connected" : "Not connected") + (a[3] ? "  ·  " + a[3] : "")));
+      row.appendChild(text);
+      clients.appendChild(row);
+    });
+
+    $("scriptParts").hidden = !remote.x;
+    $("scriptHint").hidden = remote.x;
+
+    if (remote.x) {
+      scripts.textContent = "";
+      if (remote.s.length === 0) scripts.appendChild(make("div", "none", "No saved scripts. Write one in Account Control's Scripts tab on the PC."));
+      remote.s.forEach(function (s) {
+        var row = make("div", "row" + (s[2] ? " in" : "")), text = make("div", "grow"), go = make("button", s[2] ? "" : "go", s[2] ? "Stop" : "Start");
+        text.appendChild(make("div", "name", s[1]));
+        if (s[2]) text.appendChild(make("div", "sub", "Running"));
+        go.addEventListener("click", function () { remoteCommand("/api/script", { s: s[0], on: !s[2] }, go); });
+        row.appendChild(text);
+        row.appendChild(go);
+        scripts.appendChild(row);
+      });
+      $("output").textContent = remote.o.length ? remote.o.join("\n") : "Nothing yet.";
+    }
+
+    drawRun();
+  }
+
+  function drawRun() {
+    var online = remote.i.filter(function (a) { return a[2]; });
+    $("everyone").hidden = !remote.x || online.length < 2;
+    $("everyone").textContent = chosen.size === online.length ? "Choose none" : "Choose all";
+    $("runCode").textContent = chosen.size === 0 ? "Choose accounts above" : "Run on " + chosen.size + (chosen.size === 1 ? " account" : " accounts");
+    $("runCode").disabled = chosen.size === 0 || $("code").value.trim() === "";
+  }
+
+  function remoteCommand(path, body, button) {
+    button.disabled = true;
+    return send(path, body).then(function (ok) {
+      button.disabled = false;
+      if (remote) drawRun();
+      if (!ended) { clearTimeout(remoteTimer); remoteTurn++; remoteTimer = setTimeout(look, 300); } // the PC needs a moment to do it
+      return ok;
+    });
+  }
+
+  function show(part) {
+    shown = part;
+    $("games").hidden = part !== "games";
+    $("control").hidden = part !== "control";
+    $("tabGames").setAttribute("aria-pressed", part === "games");
+    $("tabControl").setAttribute("aria-pressed", part === "control");
+    drawPick();
+    look();
+  }
+
+  $("tabGames").addEventListener("click", function () { show("games"); });
+  $("tabControl").addEventListener("click", function () { show("control"); });
+  $("controlSwitch").addEventListener("click", function () { if (remote) remoteCommand("/api/control", { on: !remote.on }, $("controlSwitch")); });
+  $("code").addEventListener("input", function () { if (remote) drawRun(); });
+  $("everyone").addEventListener("click", function () {
+    var online = remote.i.filter(function (a) { return a[2]; }), all = chosen.size === online.length;
+    chosen.clear();
+    if (!all) online.forEach(function (a) { chosen.add(a[0]); });
+    drawRemote();
+  });
+  $("runCode").addEventListener("click", function () {
+    if (chosen.size > 140) { say("Choose 140 accounts or fewer at a time.", true); return; }
+    remoteCommand("/api/run", { a: Array.from(chosen), x: $("code").value }, $("runCode"));
+  });
+
   twice($("closeAll"), "Close all Roblox", function (b) { command("/api/close", { all: true }, b); });
   twice($("panic"), "Panic stop", function (b) { command("/api/panic", {}, b); });
   twice($("bye"), "Unpair this phone", function () {
@@ -337,7 +470,7 @@ label.row{cursor:pointer}
   });
 
   $("find").addEventListener("input", filter);
-  document.addEventListener("visibilitychange", function () { poll(true); });
+  document.addEventListener("visibilitychange", function () { poll(true); look(); });
 
   // The code from the QR code is after "#": the browser keeps that part to itself, and it is taken out of the address at once
   window.addEventListener("hashchange", function () { if (location.hash.length > 1) location.reload(); }); // a code scanned while the page or the installed app is open already

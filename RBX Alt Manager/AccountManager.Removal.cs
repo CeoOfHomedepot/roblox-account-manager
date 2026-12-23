@@ -136,6 +136,7 @@ namespace RBX_Alt_Manager
             foreach (Account Each in LastRemoval.Gone) Each.ForgetSignIn();
 
             Playtime.ForgetRemoved();
+            Nexus.NexusServer.ForgetStates(LastRemoval.Gone);
 
             LastRemoval = null;
         }

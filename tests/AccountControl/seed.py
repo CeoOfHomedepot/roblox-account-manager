@@ -6,7 +6,7 @@ import json, os, sys
 folder, kind, extra = sys.argv[1], sys.argv[2], dict(a.split("=", 1) for a in sys.argv[3:])
 
 for name in os.listdir(folder):
-    if name.startswith("AccountData.json") or name in ("AccountControlData.json", "AccountControlLocks.json", "AccountControlShared.json", "AccountControlState.json", "AccountControlJobs.json", "log.txt", "RAMSettings.ini", "ids.json", "Nexus.lua", "NexusDocs.html"):
+    if name.startswith("AccountData.json") or name in ("AccountControlData.json", "AccountControlLocks.json", "AccountControlShared.json", "AccountControlState.json", "AccountControlJobs.json", "log.txt", "RAMSettings.ini", "ids.json", "Nexus.lua", "NexusDocs.html", "test_discord.txt"):
         os.remove(os.path.join(folder, name))
 
 # Launch ids of this run only, so two runs side by side (-Slot) never close each other's stand-ins

@@ -59,15 +59,20 @@ namespace RBX_Alt_Manager.Nexus
             Account Owner = LinkedAccount;
             string Unlisted = ShownName;
 
-            bool Discord = ClientAlerts.FromScript(Owner, Unlisted, Text, ref Picture);
-            bool Windows = Notifier.Show("Message from a script", () => $"{(Owner == null ? Unlisted : Notifier.NameOf(Owner))}: {Text}", "script");
+            // The text often holds the account's name: hidden there as well
+            bool Discord = ClientAlerts.FromScript(Owner, Unlisted, HiddenNames.Hide(Text), ref Picture);
+            bool Windows = Notifier.Show("Message from a script", () => $"{(Owner == null ? Unlisted : Notifier.NameOf(Owner))}: {TextFor(Owner, Text)}", "script");
 
             Dictionary<string, object> Sent = new Dictionary<string, object> { ["Discord"] = Discord, ["Windows"] = Windows, ["Screenshot"] = Discord && Picture != null };
 
             if (NoPicture != null) Sent["ScreenshotError"] = NoPicture;
 
-            Reply(Discord || Windows, Discord || Windows ? null : "It is only in the Output tab: Discord alerts are not set up, and Windows notifications are off or the account manager is in front.", Sent);
+            Reply(Discord || Windows, Discord || Windows ? null : "It is only in the Output tab: Discord alerts are not set up or too many are waiting, and Windows notifications are off or the account manager is in front.", Sent);
         }
+
+        /// <summary>The text as a Windows notification may show it, which never names an account on the Hidden tab. Interface thread only.</summary>
+        private static string TextFor(Account Owner, string Text) =>
+            HiddenNames.Hide(HiddenAccounts.IsHidden(Owner) && !string.IsNullOrEmpty(Owner.Username) ? Text.Replace(Owner.Username, "an account", StringComparison.OrdinalIgnoreCase) : Text);
     }
 
     public static partial class NexusServer
@@ -103,7 +108,7 @@ namespace RBX_Alt_Manager.Nexus
             return (int)Math.Max(1, (60000 - (Now - First) + 999) / 1000);
         }
 
-        /// <summary>A script's text on one line, without control characters or half characters, and no longer than this.</summary>
+        /// <summary>A script's text on one line, without line breaks, other control characters or half characters, and no longer than this.</summary>
         internal static string CleanText(string Text, int Longest)
         {
             StringBuilder Clean = new StringBuilder();
@@ -112,7 +117,7 @@ namespace RBX_Alt_Manager.Nexus
             {
                 if (Clean.Length >= Longest) { Clean.Append('…'); break; }
 
-                Clean.Append(Rune.IsControl(Each) || Each.Value is 0x2028 or 0x2029 ? " " : Each.ToString());
+                Clean.Append(Rune.IsControl(Each) || Each.Value is 0x2028 or 0x2029 ? " " : Each.ToString()); // the last two are line breaks as well
             }
 
             return Clean.ToString().TrimEnd();

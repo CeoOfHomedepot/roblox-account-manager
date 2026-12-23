@@ -113,6 +113,8 @@ namespace RBX_Alt_Manager.Nexus
         {
             string Id = Value("Id");
 
+            if (Id?.Length > NexusServer.MaxNameLength) Id = Id.Substring(0, NexusServer.MaxNameLength); // kept for as long as a request waits; Nexus.lua's own are far shorter
+
             // The answer goes back on the connection that asked, and nowhere else. An answer that comes late (a launch can
             // take a while) must not reach a newer connection of the same account: after a teleport its script has started
             // over, counts its requests from 1 again, and would take the old answer for one of its own.
@@ -491,7 +493,7 @@ namespace RBX_Alt_Manager.Nexus
         internal static int ReadRetries(string Text) =>
             int.TryParse(Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int Asked) ? Math.Max(0, Math.Min(MaxRetries, Asked)) : LaunchRetries;
 
-        private static ControlledAccount[] Everyone()
+        internal static ControlledAccount[] Everyone()
         {
             lock (Accounts) return Accounts.ToArray();
         }

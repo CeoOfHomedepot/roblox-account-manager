@@ -615,11 +615,23 @@ namespace RBX_Alt_Manager.Classes
                     }
 
                     if (!PhoneHead.TryParse(Buffer, HeadEnd, out PhoneHead Head)) { await Send(Secure, PhoneReply.Empty(400, true), Limit); return false; }
-                    if (Head.ContentLength > BodyLimit) { await Send(Secure, PhoneReply.Empty(413, true), Limit); return false; }
+
+                    bool Code = Head.Post && PhoneApi.TakesCode(Head.Path.In(Buffer));
+
+                    if (Head.ContentLength > (Code ? PhoneApi.CodeBodyLimit : BodyLimit)) { await Send(Secure, PhoneReply.Empty(413, true), Limit); return false; }
 
                     int Total = HeadEnd + Head.ContentLength;
 
                     if (Filled > Total) { await Send(Secure, PhoneReply.Empty(400, true), Limit); return false; } // a second request sent before the first was answered: the page never does
+
+                    if (Total > Buffer.Length) // a script
+                    {
+                        byte[] Larger = ArrayPool<byte>.Shared.Rent(Total);
+
+                        Buffer.AsSpan(0, Filled).CopyTo(Larger);
+                        ArrayPool<byte>.Shared.Return(Buffer, true);
+                        Buffer = Larger;
+                    }
 
                     while (Filled < Total)
                     {

@@ -911,7 +911,7 @@ namespace RBX_Alt_Manager.UI
         {
             const string Title = "Phone control";
 
-            StackPanel Rows = Section(Body, Title, "Use your phone as a remote: see which accounts are in a game, launch presets or accounts, close games and press the panic stop. The phone never gets cookies, passwords or scripts.");
+            StackPanel Rows = Section(Body, Title, "Use your phone as a remote: see which accounts are in a game, launch presets or accounts, close games, watch Account Control and press the panic stop. The phone never gets cookies or passwords.");
 
             CheckBox On = Switch(false);
             TextBlock State = Row(Rows, "Let paired phones control the app", string.Empty, On);
@@ -921,6 +921,16 @@ namespace RBX_Alt_Manager.UI
 
             Button Add = new Button { Content = "Add a phone..." };
             TextBlock AddHint = Row(Rows, "Phones", string.Empty, Add);
+
+            CheckBox Scripts = Switch(General.Get<bool>(PhoneApi.ScriptsKey));
+
+            Row(Rows, "Let paired phones run scripts", "Adds running Lua on your accounts, and starting and stopping the scripts of Account Control's Scripts tab, to the phone. Leave it off unless you use it: whoever holds a paired phone can then do with your accounts what a script can.", Scripts);
+
+            Scripts.Click += (s, e) =>
+            {
+                General.Set(PhoneApi.ScriptsKey, (Scripts.IsChecked == true).ToString().ToLowerInvariant());
+                AccountManager.SaveSettings();
+            };
 
             StackPanel List = new StackPanel();
 

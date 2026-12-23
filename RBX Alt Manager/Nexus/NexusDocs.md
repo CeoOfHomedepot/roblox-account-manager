@@ -584,7 +584,8 @@ end)
 
 Account Control can keep where a script was, so that it goes on from there after a crash, a rejoin or a restart of the PC. Each
 account has its own, needs no tick boxes for it, and cannot see another account's. It goes when the account is removed from
-Account Control. What can be saved is the same as for the shared memory; an account can save 20 things of 64 KB.
+Account Control or from the app. What can be saved is the same as for the shared memory; an account can save 20 things of
+at most 64 KB, and 256 KB in all.
 
 ## \<bool\> Nexus:SaveState(\<value\> Value, \<string\> [optional] Name)
 ### Saves a value in place of the one before it. Name keeps several apart. Returns true, or false and the reason

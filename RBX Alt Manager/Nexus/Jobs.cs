@@ -34,7 +34,8 @@ namespace RBX_Alt_Manager.Nexus
                     string Wrong = NexusServer.NameProblem(Queue, "The queue's name")
                         ?? (Data == null ? null : NexusJson.Problem(Data))
                         ?? (Once == null ? null : NexusServer.NameProblem(Once, "The name in Once"))
-                        ?? (Value("Token")?.Length > NexusServer.MaxNameLength ? "The token is too long." : null); // it is kept for as long as the job is taken
+                        // Both are kept while the account waits, the token for as long as it has the job
+                        ?? (Name == "Hive.Jobs.Take" && (Value("Token")?.Length > NexusServer.MaxNameLength || Value("Id")?.Length > NexusServer.MaxNameLength) ? $"Token and Id may have at most {NexusServer.MaxNameLength} characters." : null);
 
                     if (Wrong != null) Reply(false, Wrong, null);
                     else if (Name == "Hive.Jobs.Add") NexusServer.AddJob(this, Queue, Data, Once, Number("Tries") is double Tries && Tries >= 1 ? (int)Math.Min(Tries, 100) : 3, Reply);
@@ -119,6 +120,7 @@ namespace RBX_Alt_Manager.Nexus
         private static readonly Dictionary<string, JobQueue> JobQueues = new Dictionary<string, JobQueue>(StringComparer.Ordinal);
         private static readonly Dictionary<(string Queue, string Once), Job> OnceJobs = new Dictionary<(string, string), Job>();
         private static readonly HashSet<Job> TakenJobs = new HashSet<Job>();
+        private static readonly Dictionary<string, int> HeldBy = new Dictionary<string, int>(StringComparer.Ordinal); // how many of those each account has
         private static long LastJob = DateTime.UtcNow.Ticks, JobBytes;
         private static bool JobsLoaded;
         private static DateTime LastJobSweep = DateTime.MaxValue;
@@ -184,6 +186,24 @@ namespace RBX_Alt_Manager.Nexus
             if (New.Once != null) OnceJobs[(New.Queue, New.Once)] = New;
         }
 
+        // Call inside JobLock, once TakenBy is set.
+        private static void AddTaken(Job Which)
+        {
+            TakenJobs.Add(Which);
+            QueueOf(Which.Queue).Taken++;
+            HeldBy[Which.TakenBy] = HeldBy.GetValueOrDefault(Which.TakenBy) + 1;
+        }
+
+        // Call inside JobLock, while TakenBy is still set.
+        private static void RemoveTaken(Job Which)
+        {
+            if (!TakenJobs.Remove(Which)) return;
+
+            QueueOf(Which.Queue).Taken--;
+
+            if (--HeldBy[Which.TakenBy] == 0) HeldBy.Remove(Which.TakenBy);
+        }
+
         // Call inside JobLock. The job is over, whichever way.
         private static void Forget(Job Old)
         {
@@ -196,7 +216,7 @@ namespace RBX_Alt_Manager.Nexus
             JobQueue Queue = QueueOf(Old.Queue);
 
             if (Old.Place != null) { Queue.Waiting.Remove(Old.Place); Old.Place = null; }
-            if (TakenJobs.Remove(Old)) Queue.Taken--;
+            RemoveTaken(Old);
 
             DropIfEmpty(Old.Queue);
         }
@@ -231,8 +251,7 @@ namespace RBX_Alt_Manager.Nexus
             Free.Turn++;
             Free.Tries--;
 
-            TakenJobs.Add(Free);
-            QueueOf(Free.Queue).Taken++;
+            AddTaken(Free);
 
             Dictionary<string, object> About = DescribeJob(Free);
 
@@ -246,7 +265,7 @@ namespace RBX_Alt_Manager.Nexus
             lock (JobLock)
             {
                 string Refused = From == null || From.IsClosed ? "Not connected."
-                    : TakenJobs.Count(Each => Each.TakenBy == Who.Username) >= MaxHeldEach ? $"This account already has {MaxHeldEach} jobs. Finish some first."
+                    : HeldBy.GetValueOrDefault(Who.Username) >= MaxHeldEach ? $"This account already has {MaxHeldEach} jobs. Finish some first."
                     : Wait > 0 && JobQueues.Values.Sum(Each => Each.Takers.Count(Taker => Taker.From == From)) >= MaxTakesEach ? $"This account is already waiting for a job {MaxTakesEach} times."
                     : null;
 
@@ -399,8 +418,7 @@ namespace RBX_Alt_Manager.Nexus
         // Call inside JobLock. The account did not finish it: back to the front of its list, or given up on.
         private static void GiveBack(Job Lost, string Reason, bool CostsATry)
         {
-            TakenJobs.Remove(Lost);
-            QueueOf(Lost.Queue).Taken--;
+            RemoveTaken(Lost);
 
             Lost.TakenBy = null;
             Lost.Holder = null;
@@ -587,7 +605,7 @@ namespace RBX_Alt_Manager.Nexus
                     .Select(Each => new Job { Id = Each.Id, Queue = Each.Queue, Data = Each.Data, Once = Each.Once, AddedBy = Each.AddedBy, Tries = Each.Tries, Turn = Each.Turn, TakenBy = Each.TakenBy, Seconds = Each.Seconds }).ToList();
 
             Newtonsoft.Json.JsonSerializer.CreateDefault().Serialize(Target, Now);
-        });
+        }, () => JobBytes);
 
         private static void LoadJobs()
         {
@@ -607,7 +625,7 @@ namespace RBX_Alt_Manager.Nexus
                     LastJob = Math.Max(LastJob, Each.Id);
 
                     if (Each.TakenBy == null) Each.Place = QueueOf(Each.Queue).Waiting.AddLast(Each);
-                    else { TakenJobs.Add(Each); QueueOf(Each.Queue).Taken++; }
+                    else AddTaken(Each);
                 }
             }
         }
@@ -618,33 +636,46 @@ namespace RBX_Alt_Manager.Nexus
     /// <summary>A file that is written a moment after what is in it changed, off the thread that changed it, and never half.</summary>
     internal sealed class LateFile
     {
-        private const int DelayMs = 1000;
+        private const int DelayMs = 1000, MaxDelayMs = 20000;
+        private const long BytesPerSecond = 512 * 1024; // a large file written every second would wear the disk out
 
         private readonly string FilePath, What;
         private readonly Action<TextWriter> Write;
         private readonly object Writing = new object(); // Write may take other locks inside it; Changed never waits for it
-        private int Unsaved, Planned;
+        private readonly Func<long> Size;
+        private int Unsaved;
+        private long Planned = long.MaxValue; // when the next save is, on TickCount64
 
-        public LateFile(string FilePath, string What, Action<TextWriter> Write)
+        /// <param name="Size">About how many bytes there are to write now. Asked in Changed, on the thread that calls it.</param>
+        public LateFile(string FilePath, string What, Action<TextWriter> Write, Func<long> Size = null)
         {
+            this.Size = Size;
             this.FilePath = FilePath;
             this.What = What;
             this.Write = Write;
         }
 
-        /// <summary>Plans a save. Any number of changes within a second are one save.</summary>
+        /// <summary>Plans a save, a second from now and later when there is a lot to write. Any number of changes until then are one save.</summary>
         public void Changed()
         {
-            System.Threading.Volatile.Write(ref Unsaved, 1);
+            System.Threading.Interlocked.Exchange(ref Unsaved, 1); // before looking at Planned, as Save looks at them the other way round
 
-            if (System.Threading.Interlocked.Exchange(ref Planned, 1) == 0) Task.Delay(DelayMs).ContinueWith(_ => Save(), TaskScheduler.Default);
+            int Delay = (int)Math.Min(MaxDelayMs, DelayMs + (Size?.Invoke() ?? 0) * 1000 / BytesPerSecond);
+            long Due = Environment.TickCount64 + Delay;
+
+            // One is on its way. Only when much was taken out since then is it worth a sooner one
+            if (System.Threading.Interlocked.Read(ref Planned) <= Due + DelayMs) return;
+
+            System.Threading.Interlocked.Exchange(ref Planned, Due);
+
+            Task.Delay(Delay).ContinueWith(_ => Save(), TaskScheduler.Default);
         }
 
         public void Save()
         {
             lock (Writing)
             {
-                System.Threading.Interlocked.Exchange(ref Planned, 0);
+                System.Threading.Interlocked.Exchange(ref Planned, long.MaxValue);
 
                 if (System.Threading.Interlocked.Exchange(ref Unsaved, 0) == 0) return;
 

@@ -27,16 +27,17 @@ namespace RBX_Alt_Manager.Classes
     ///   POST /api/close    close one account's game, or every Roblox
     ///   POST /api/panic    the panic stop
     ///   POST /api/bye      unpair this phone
+    ///   and Account Control: see PhoneRemote.cs
     ///
-    /// Cookies, passwords, account editing, scripts, settings and private server links are not in any answer and no request
-    /// reaches them. Accounts, presets and games are named by ids made up for this run of the server, so a request can only
+    /// Cookies, passwords, account editing, settings, the text of scripts and private server links are not in any answer and no
+    /// request reaches them. Running scripts is only possible while the user has allowed that at the PC. Accounts, presets and games are named by ids made up for this run of the server, so a request can only
     /// name something the phone was shown. A phone can launch only into games the PC already knows.
     ///
     /// Answers are kept small: the lists and the live part each have a mark, a phone says which marks it holds and gets only
     /// what differs (nothing at all when nothing does, after being kept waiting up to 25 seconds for news), and larger
     /// answers are compressed. A page that is still open from before the app was updated is told to load itself again. Looking at the open games happens at most every 3 seconds, and only while a phone is asking.
     /// </summary>
-    internal static class PhoneApi
+    internal static partial class PhoneApi
     {
         private const int HoldMs = 25000, ScanEveryMs = 3000, ListsEveryMs = 5000, BuildEveryMs = 1000;
         private const int MostNames = 48, MostGames = 24, CompressFrom = 256;
@@ -139,6 +140,7 @@ namespace RBX_Alt_Manager.Classes
 
         private static void Forget() // under Sync
         {
+            ForgetRemote();
             Json?.Dispose();
             Json = null;
             ListsDraft = ChoicesDraft = LiveDraft = null;
@@ -280,7 +282,9 @@ namespace RBX_Alt_Manager.Classes
                     return default;
                 }
 
-                if (!Head.Post) return PhoneReply.Empty(Path.SequenceEqual("/api/launch"u8) || Path.SequenceEqual("/api/close"u8) || Path.SequenceEqual("/api/panic"u8) || Path.SequenceEqual("/api/bye"u8) ? 405 : 404);
+                if (Path.SequenceEqual("/api/n"u8)) return Head.Post ? PhoneReply.Empty(405) : RemoteNews(Head.Query.In(Buffer), Head.Brotli);
+
+                if (!Head.Post) return PhoneReply.Empty(IsRemote(Path) || Path.SequenceEqual("/api/launch"u8) || Path.SequenceEqual("/api/close"u8) || Path.SequenceEqual("/api/panic"u8) || Path.SequenceEqual("/api/bye"u8) ? 405 : 404);
 
                 if (Path.SequenceEqual("/api/bye"u8))
                 {
@@ -295,11 +299,13 @@ namespace RBX_Alt_Manager.Classes
 
                 bool Launching = Path.SequenceEqual("/api/launch"u8), Closing = Path.SequenceEqual("/api/close"u8);
 
-                if (!Launching && !Closing && !Path.SequenceEqual("/api/panic"u8)) return PhoneReply.Empty(404);
+                if (!Launching && !Closing && !IsRemote(Path) && !Path.SequenceEqual("/api/panic"u8)) return PhoneReply.Empty(404);
 
                 if (!PhoneControl.MayCommand(Phone)) return Message(429, "e", "Too many commands in a minute. Wait a moment.");
 
                 PhoneReply Done;
+
+                if (IsRemote(Path)) return RemoteCommand(Path, Body, Phone);
 
                 if (Launching) Done = ReadCommand(Body, out Command Asked) ? Launch(Asked, Phone) : PhoneReply.Empty(400);
                 else if (Closing) Done = ReadCommand(Body, out Command Asked) ? Close(Asked, Phone) : PhoneReply.Empty(400);

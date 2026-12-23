@@ -194,6 +194,11 @@ namespace RBX_Alt_Manager.Nexus
         private static bool FlushPosted;
         private static int Dropped;
 
+        private const int KeptLines = 15;
+
+        /// <summary>The newest lines of the output, for a phone. May be read on any thread.</summary>
+        internal static volatile string[] LastLines = Array.Empty<string>();
+
         /// <summary>Adds a line to the output. Safe from any thread. Lines printed faster than they can be shown are left out, unless <paramref name="Always"/> is set (how a script ended must not be one of them).</summary>
         public static void Print(string Name, string Text, bool Always = false)
         {
@@ -250,6 +255,8 @@ namespace RBX_Alt_Manager.Nexus
             for (int Spare = Output.Count + Lines.Count - MaxOutputLines; Spare > 0 && Output.Count > 0; Spare--) Output.RemoveAt(0);
 
             foreach (string Line in Lines) Output.Add(Line);
+
+            LastLines = LastLines.Concat(Lines.TakeLast(KeptLines)).TakeLast(KeptLines).ToArray();
         }
 
         #endregion

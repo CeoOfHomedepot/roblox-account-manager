@@ -169,7 +169,7 @@ internal static class Runner
             if (Part <= 1) { Addresses(); Codes(); OffByDefault(); Pairing(); Allowing(); Limits(); }
             else TurnOn(48000 + Part * 100);
 
-            if (Part == 0 || Part == 2) { Shown(); Commands(); }
+            if (Part == 0 || Part == 2) { Shown(); Commands(); Remote(); }
             if (Part == 0 || Part == 3) { Requests(); AsAnApp(); Restart(); Firewall(); Backup(); }
         }
         finally
@@ -189,6 +189,7 @@ internal static class Runner
     // Keeps the server up with made-up accounts so the page can be looked at in a browser: Runner.exe <app folder> serve
     private static int ServeForAPerson()
     {
+        MadeUpControl();
         lock (Open) Open.Add("222");
 
         Control("SetOn", true);
@@ -371,6 +372,46 @@ internal static class Runner
             return Encoding.Latin1.GetString(Got.ToArray());
         }
         catch (Exception x) when (x is IOException || x is SocketException || x is System.Security.Authentication.AuthenticationException) { return string.Empty; }
+    }
+
+    // Account Control with Alpha connected and Bravo not, and two saved scripts
+    private static readonly List<string> RanCode = new List<string>(), Switched = new List<string>();
+    private static bool MayRun = true;
+
+    private static void MadeUpControl()
+    {
+        Type Of(string Name) => App.GetType("RBX_Alt_Manager.Nexus." + Name, true);
+        FieldInfo Field(string Type, string Name) => Of(Type).GetField(Name, Any);
+        object Listed = Field("NexusServer", "Accounts").GetValue(null);
+
+        void Fill()
+        {
+            foreach (Account Each in AccountManager.AccountsList.Take(2))
+            {
+                object Made = Activator.CreateInstance(Of("ControlledAccount"), Any, null, new object[] { Each }, null);
+
+                if (Each.Username == "Alpha") { PropertyInfo Status = Of("ControlledAccount").GetProperty("Status", Any); Status.SetValue(Made, Enum.Parse(Status.PropertyType, "Online")); }
+
+                ((IList)Listed).Add(Made);
+            }
+        }
+
+        Fill();
+
+        Hook("ScriptsAllowed", new Func<bool>(() => MayRun));
+        Hook("SwitchControl", new Action<bool>(On => { lock (Switched) Switched.Add("control " + On); }));
+        Hook("RunCode", new Func<List<Account>, string, int>((Accounts, Code) =>
+        {
+            int Online = Accounts.Count(Each => Each.Username == "Alpha");
+
+            if (Online > 0) lock (RanCode) RanCode.Add($"{string.Join(",", Accounts.Select(Each => Each.Username))}>{Code}");
+
+            return Online;
+        }));
+        Hook("SavedScripts", new Func<List<string>>(() => new List<string> { "Farm all", "Trade to main" }));
+        Hook("SwitchScript", new Func<string, bool, string>((Name, On) => { lock (Switched) Switched.Add($"{Name} {On}"); return Name == "Trade to main" && On ? "It is running already." : null; }));
+
+        Field("AppScripts", "LastLines").SetValue(null, new[] { "[Farm all] 12:01  Alpha is ready", "[Farm all] 12:02  waiting for Bravo" });
     }
 
     private static string Head(string Path = "/", string More = "") => $"GET {Path} HTTP/1.1\r\nHost: 127.0.0.1:{Port}\r\n{More}\r\n";
@@ -1297,6 +1338,96 @@ internal static class Runner
             Pardon();
         }
         finally { AllowAll = true; }
+    }
+
+    // Account Control and scripts from the phone (PhoneRemote.cs)
+    private static void Remote()
+    {
+        Pardon();
+
+        string Key = NewPhone();
+        Answer Say(string Path, string Body) { Rested(); return Ask(Path, Body, Key: Key); }
+
+        Check("without the user's yes, a phone gets no scripts", Ask("/api/n", Key: Key) is { Status: 200 } Off && !Off.Json.GetProperty("x").GetBoolean() && !Off.Text.Contains("\"s\"") && !Off.Text.Contains("\"o\""));
+
+        string Alpha = Ask("/api/s", Key: Key).Json.GetProperty("f").GetProperty("i")[0].GetString(), Bravo = Ask("/api/s", Key: Key).Json.GetProperty("f").GetProperty("i")[1].GetString();
+
+        Answer Early = Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"print(1)\"}}");
+
+        Check("and can run none", Early.Status == 403 && Early.Text.Contains("Phone control") && Say("/api/script", $"{{\"s\":\"{Alpha}\",\"on\":true}}").Status == 403);
+
+        MadeUpControl();
+
+        Answer News = Ask("/api/n", Key: Key);
+
+        Thread.Sleep(1100); // what was made a moment ago is sent for a second
+        News = Ask("/api/n", Key: Key);
+
+        JsonElement Seen = News.Json;
+        string Farm = Seen.GetProperty("s")[0][0].GetString(), Trade = Seen.GetProperty("s")[1][0].GetString();
+
+        Check("the phone sees Account Control's accounts", Seen.GetProperty("i").GetArrayLength() == 2 && Seen.GetProperty("i")[0][1].GetString() == "Alpha" && Seen.GetProperty("i")[0][2].GetBoolean() && !Seen.GetProperty("i")[1][2].GetBoolean() && Seen.GetProperty("i")[0][0].GetString() == Alpha);
+        Check("and the scripts and what they printed", Seen.GetProperty("x").GetBoolean() && Seen.GetProperty("s")[0][1].GetString() == "Farm all" && Seen.GetProperty("o").GetArrayLength() == 2);
+        Check("no secrets are in it", !News.Text.Contains("SECRET") && !News.Text.Contains("\"111\""));
+        Check("nothing is sent again when nothing changed", Ask("/api/n?m=" + Seen.GetProperty("m").GetString(), Key: Key).Status == 204 && Ask("/api/n?m=0000000000000000", Key: Key).Status == 200 && Ask("/api/n?m=x", Key: Key).Status == 200);
+        Check("a phone without a key gets none of it", Ask("/api/n").Status == 401 && Ask("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\"}}").Status == 401 && Ask("/api/n", Key: Key, Mark: false).Status == 403);
+        Pardon();
+        Check("compressed, it is the same", Ask("/api/n", Key: Key, Brotli: true) is { Encoding: "br" } Small && Small.Json.GetProperty("i").GetArrayLength() == 2);
+
+        Answer Ran = Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"print('hé')\\nprint(2)\"}}");
+
+        Check("code runs on the chosen account", Ran.Status == 200 && Ran.Text.Contains("1 account") && RanCode.SequenceEqual(new[] { "Alpha>print('hé')\nprint(2)" }));
+        Check("an account that is not connected is said to be so", Say("/api/run", $"{{\"a\":[\"{Bravo}\"],\"x\":\"a()\"}}").Status == 409);
+
+        string Long = new string('a', 19990);
+
+        Check("a long script arrives whole", Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"{Long}\"}}").Status == 200 && RanCode.Last() == "Alpha>" + Long);
+
+        int Before = RanCode.Count;
+
+        Check("one that is too long does not", Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"{new string('a', 20001)}\"}}").Status == 409 && Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"{new string('a', 40000)}\"}}").Status is 413 or 0);
+        Pardon();
+        Check("only that request may be long", Ask("/api/script", $"{{\"s\":\"{new string('a', 3000)}\"}}", Key: Key).Status is 413 or 0);
+        Pardon();
+
+        foreach (string Bad in new[] { "{}", "[]", "nonsense", $"{{\"a\":[\"{Alpha}\"]}}", "{\"x\":\"a()\"}", "{\"a\":[],\"x\":\"a()\"}", "{\"a\":[\"short\"],\"x\":\"a()\"}", "{\"a\":[5],\"x\":\"a()\"}", $"{{\"a\":[\"{Alpha}\"],\"x\":5}}", $"{{\"a\":[\"{Alpha}\"],\"x\":\"  \"}}", $"{{\"a\":[\"{Alpha}\"],\"x\":\"\\ud800\"}}", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\",\"x\":\"b()\"}}", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\",\"z\":1}}", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\"}} {{}}", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\",\"on\":true}}", new string('[', 500) })
+        {
+            int Got = Say("/api/run", Bad).Status;
+
+            if (Got != 400) Check($"refused: {Bad}", false);
+            Pardon();
+        }
+
+        Check("broken requests run nothing", RanCode.Count == Before);
+        Check("an account that is gone is not guessed at", Say("/api/run", "{\"a\":[\"AAAAAAAAAAE\"],\"x\":\"a()\"}").Status == 409 && RanCode.Count == Before);
+
+        Switched.Clear();
+        Check("Account Control can be switched on and off", Say("/api/control", "{\"on\":true}").Status == 200 && Say("/api/control", "{\"on\":false}").Status == 200 && Say("/api/control", "{}").Status == 400 && Say("/api/control", "{\"on\":1}").Status == 400 && Switched.SequenceEqual(new[] { "control True", "control False" }));
+
+        Switched.Clear();
+        Check("a saved script can be started and stopped", Say("/api/script", $"{{\"s\":\"{Farm}\",\"on\":true}}").Text.Contains("Started Farm all") && Say("/api/script", $"{{\"s\":\"{Farm}\",\"on\":false}}").Status == 200 && Switched.SequenceEqual(new[] { "Farm all True", "Farm all False" }));
+        Check("why one can't start is told", Say("/api/script", $"{{\"s\":\"{Trade}\",\"on\":true}}") is { Status: 409 } No && No.Text.Contains("running already"));
+        Check("a script is only found by its number", Say("/api/script", "{\"s\":\"Farm all\",\"on\":true}").Status == 400 && Say("/api/script", $"{{\"s\":\"{Alpha}\",\"on\":true}}").Status == 409);
+        Check("a command can't be sent as a link", Ask("/api/run", Key: Key).Status == 405 && Ask("/api/script", Key: Key).Status == 405 && Ask("/api/control", Key: Key).Status == 405 && Ask("/api/n", "{}", Key: Key).Status == 405);
+
+        Rested();
+
+        int Taken = Enumerable.Range(0, 35).Count(_ => { Pardon(); return Ask("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\"}}", Key: Key).Status == 200; });
+
+        Check("running counts towards the phone's commands in a minute", Taken == 30);
+
+        MayRun = false;
+        Before = RanCode.Count;
+        Check("taking the permission back works at once", Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\"}}").Status == 403 && Say("/api/script", $"{{\"s\":\"{Farm}\",\"on\":true}}").Status == 403 && RanCode.Count == Before);
+        MayRun = true;
+
+        AccountManager.State.HideUsernames = true;
+        Thread.Sleep(1100);
+        Check("hidden usernames stay hidden", !Ask("/api/n", Key: Key).Json.GetProperty("i").GetRawText().Contains("Alpha"));
+        AccountManager.State.HideUsernames = false;
+
+        Pardon();
+        Rested();
     }
 
     private static void Requests()

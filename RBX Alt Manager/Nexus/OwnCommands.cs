@@ -25,8 +25,7 @@ namespace RBX_Alt_Manager.Nexus
 
         #region Nexus:SaveState, GetState, ClearState
 
-        // The account's id, so its progress follows it when it is renamed. The / cannot be in either.
-        private string StateKey(string Name) => $"{(LinkedAccount != null ? LinkedAccount.UserID.ToString() : Username.ToLowerInvariant())}/{Name}";
+        private string StateKey(string Name) => NexusServer.StateKey(LinkedAccount, Username) + Name;
 
         private bool HandleState(string Command, Func<string, string> Value, Action<bool, string, Dictionary<string, object>> Reply)
         {
@@ -38,6 +37,8 @@ namespace RBX_Alt_Manager.Nexus
             if (Wrong == null && Command == "State.Save") Wrong = NexusJson.Problem(Json);
             if (Wrong != null) { Reply(false, Wrong, null); return true; }
 
+            NexusServer.States.Load(); // a client can be back before Account Control has read it at its start
+
             string Key = StateKey(Name);
 
             if (Command == "State.Get")
@@ -48,8 +49,13 @@ namespace RBX_Alt_Manager.Nexus
                 return true;
             }
 
-            if (Json != null && Command == "State.Save" && NexusServer.States.Get(Key) == null && NexusServer.States.List(StateKey("")).Count >= NexusServer.MaxStatesEach)
-                Wrong = $"An account can save at most {NexusServer.MaxStatesEach} things. Clear one first.";
+            if (Command == "State.Save")
+            {
+                List<KeyValuePair<string, NexusStore.Entry>> Others = NexusServer.States.List(StateKey("")).Where(Each => Each.Key != Key).ToList();
+
+                if (Others.Count >= NexusServer.MaxStatesEach) Wrong = $"An account can save at most {NexusServer.MaxStatesEach} things. Clear one first.";
+                else if (Others.Sum(Each => Each.Value.Json.Length) + Json.Length > NexusServer.MaxStateLengthEach) Wrong = $"An account can save at most {NexusServer.MaxStateLengthEach / 1024} KB in all. Clear something first."; // or a few accounts could fill it for everyone
+            }
 
             Wrong ??= NexusServer.States.Set(Key, Command == "State.Save" ? Json : null, null, null, out _, out _);
             Reply(Wrong == null, Wrong, null);
@@ -64,9 +70,28 @@ namespace RBX_Alt_Manager.Nexus
 
     public static partial class NexusServer
     {
-        internal const int MaxStatesEach = 20;
+        internal const int MaxStatesEach = 20, MaxStateLengthEach = 256 * 1024;
 
-        /// <summary>Where each account's script was (Nexus:SaveState), so it can go on after a crash. Goes when the account is removed from Account Control.</summary>
+        /// <summary>
+        /// How the keys of what an account saved begin. By its id, so its progress follows it when it is renamed; by its name while
+        /// the id is not known (0 for all of those). The @ and the / cannot be in a name.
+        /// </summary>
+        internal static string StateKey(Account Owner, string Username) => Owner?.UserID > 0 ? $"{Owner.UserID}/" : $"@{Username?.ToLowerInvariant()}/";
+
+        /// <summary>These accounts were removed from the app for good: what their scripts saved goes too, unless one was signed in to again. Any thread.</summary>
+        internal static void ForgetStates(IEnumerable<Account> Gone)
+        {
+            HashSet<string> Keys = Gone.Select(Each => StateKey(Each, Each.Username)).ToHashSet();
+
+            Keys.ExceptWith(AccountManager.AccountsSnapshot().Select(Each => StateKey(Each, Each.Username)));
+
+            if (Keys.Count == 0) return;
+
+            States.Load(); // Account Control may never have been started
+            States.RemoveWhere(Key => Keys.Contains(Key.Substring(0, Key.IndexOf('/') + 1)));
+        }
+
+        /// <summary>Where each account's script was (Nexus:SaveState), so it can go on after a crash. Goes when the account is removed from Account Control or from the app.</summary>
         internal static readonly NexusStore States = new NexusStore(Path.Combine(Program.DataFolder, "AccountControlState.json"), "the progress scripts saved", 5000, 8 * 1024 * 1024);
     }
 }

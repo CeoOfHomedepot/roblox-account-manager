@@ -75,6 +75,8 @@ internal static partial class Runner
             AddedAgain();
             ChangedMeanwhile();
             Followers();
+            Progress();
+            ScriptTexts();
             Busy();
 
             Application Ours = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };

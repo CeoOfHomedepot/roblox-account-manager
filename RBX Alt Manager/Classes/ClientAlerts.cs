@@ -27,14 +27,14 @@ namespace RBX_Alt_Manager.Classes
     {
         public const string WebhookKey = "Webhook", CrashKey = "OnCrash", DisconnectKey = "OnDisconnect", ClosedKey = "OnClosed", SignedOutKey = "OnSignedOut";
 
-        private const int MaxWaiting = 50, MaxMessage = 1900, MaxPictures = 5; // Discord takes 2000 characters
+        private const int MaxWaiting = 50, MaxMessage = 1900, MaxPictures = 5, MaxFromScripts = 20; // Discord takes 2000 characters
 
         private static TimeSpan Gather = TimeSpan.FromSeconds(2), Between = TimeSpan.FromSeconds(5);
 
         private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Discord webhook"); // so another saved secret can't be put in its place
 
         private static readonly object Sync = new object();
-        private static readonly Queue<(string Line, byte[] Picture)> Waiting = new Queue<(string, byte[])>(); // a JPEG with a line, or null; at most MaxPictures of them
+        private static readonly Queue<(string Line, byte[] Picture, bool Script)> Waiting = new Queue<(string, byte[], bool)>(); // a JPEG with a line, or null; at most MaxPictures of them. Script: at most MaxFromScripts, so scripts leave room for the app's own alerts
         private static int Dropped;
         private static bool Sending;
         private static Uri Target;       // null while no webhook is set
@@ -227,7 +227,7 @@ namespace RBX_Alt_Manager.Classes
         /// webhook or too much is waiting. The picture becomes null when it is not sent along: too many are waiting already.
         /// </summary>
         public static bool FromScript(Account Owner, string Unlisted, string Text, ref byte[] Picture) =>
-            Add($"💬 **{(Owner == null ? Plain(Unlisted) : NameOf(Owner))}**: {Plain(Text, 800)}", ref Picture);
+            Add($"💬 **{(Owner == null ? Plain(Unlisted) : NameOf(Owner))}**: {Plain(Text, 800)}", ref Picture, true);
 
         internal static Account OwnerOf(int Pid) => ClientMonitor.OwnerOf(RobloxBackground.TrackerOf(Pid, Utilities.ReadCommandLine(Pid)));
 
@@ -263,17 +263,18 @@ namespace RBX_Alt_Manager.Classes
             Add(Line, ref None);
         }
 
-        private static bool Add(string Line, ref byte[] Picture)
+        private static bool Add(string Line, ref byte[] Picture, bool Script = false)
         {
             Line = $"<t:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:T> {Line}"; // Discord shows it in each reader's own time
 
             lock (Sync)
             {
                 if (Target == null || Gone || Stopping.IsCancellationRequested) return false;
+                if (Script && Waiting.Count(Each => Each.Script) >= MaxFromScripts) return false; // the script is told
                 if (Waiting.Count >= MaxWaiting) { Dropped++; return false; }
                 if (Picture != null && Waiting.Count(Each => Each.Picture != null) >= MaxPictures) Picture = null;
 
-                Waiting.Enqueue((Line, Picture));
+                Waiting.Enqueue((Line, Picture, Script));
 
                 if (Sending) return true;
 
@@ -333,7 +334,7 @@ namespace RBX_Alt_Manager.Classes
 
             while (Picture == null && Waiting.Count > 0 && (Message.Length == 0 || Message.Length + Waiting.Peek().Line.Length < MaxMessage))
             {
-                (string Line, Picture) = Waiting.Dequeue();
+                (string Line, Picture, _) = Waiting.Dequeue();
                 Message.Append(Line).Append('\n');
             }
 

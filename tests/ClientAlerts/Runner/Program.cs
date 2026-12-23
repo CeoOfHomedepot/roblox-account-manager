@@ -174,6 +174,12 @@ internal static class Runner
         Check("a long text fits", Newtonsoft(Sent[0]).Length <= 2000);
 
         Sent.Clear();
+        List<object[]> Flood = Enumerable.Range(0, 60).Select(_ => Note(null)).ToList();
+        Call("ClientAlerts", "Crashed", Named, 0xC0000005);
+        Until(Idle, 20000);
+        Check("scripts cannot push out the app's own alerts", Sent.Any(Each => Each.Contains("crashed")) && Flood.Count(Each => (bool)Each[4]) == 20);
+
+        Sent.Clear();
         Replies.Enqueue(() => { HttpResponseMessage Slow = new HttpResponseMessage((HttpStatusCode)429); Slow.Headers.Add("Retry-After", "1"); return Slow; });
         Stopwatch Took = Stopwatch.StartNew();
         Call("ClientAlerts", "Crashed", Named, 0xC0000005);
