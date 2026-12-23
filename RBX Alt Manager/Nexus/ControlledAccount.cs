@@ -195,7 +195,7 @@ namespace RBX_Alt_Manager.Nexus
                     LastPing = DateTime.Now;
                     ClientCanReceive = true;
                 }
-                else if (HandleHive(command, Value, From)) { }
+                else if (HandleHive(command, Value, From) || HandleOwn(command.Name, Value, From)) { }
                 else if (command.Name == "Screenshot") TakeScreenshot(Value, From ?? Context, Answering(Value, From));
                 else if (command.Name == "AntiAfk")
                 {

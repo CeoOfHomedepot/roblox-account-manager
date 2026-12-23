@@ -520,6 +520,36 @@ end)
 ```
 
 
+# Going on after a crash
+
+Account Control can keep where a script was, so that it goes on from there after a crash, a rejoin or a restart of the PC. Each
+account has its own, needs no tick boxes for it, and cannot see another account's. It goes when the account is removed from
+Account Control. What can be saved is the same as for the shared memory; an account can save 20 things of 64 KB.
+
+## \<bool\> Nexus:SaveState(\<value\> Value, \<string\> [optional] Name)
+### Saves a value in place of the one before it. Name keeps several apart. Returns true, or false and the reason
+
+## \<value\> Nexus:GetState(\<string\> [optional] Name)
+### What was saved last, or nil. If there is a second result it could not be read right now, which is not the same as nothing saved
+
+## \<bool\> Nexus:ClearState(\<string\> [optional] Name)
+### Forgets it
+```lua
+local State, Problem = Nexus:GetState()
+
+while Problem do task.wait(5) State, Problem = Nexus:GetState() end
+
+State = State or { Step = 1 }
+
+for Step = State.Step, #Steps do
+	Nexus:SaveState({ Step = Step })
+	Steps[Step]()
+end
+
+Nexus:ClearState()
+```
+
+
 # Scripts that run in the account manager
 ### The Scripts tab of Account Control runs Lua inside the account manager itself, not in Roblox. Use it to launch accounts, wait for their clients to connect, and tell them what to do, in whatever order and with whatever waiting you need
 ### Scripts are plain Lua 5.2: `local`, `if`, `for`, `while`, functions, tables, `string`, `table`, `math`, `os.time`, `os.clock`, `os.date`, `pcall` and `print` all work

@@ -237,6 +237,7 @@ namespace RBX_Alt_Manager.Nexus
         internal static void SaveStores()
         {
             Shared.Save();
+            States.Save();
             JobFile.Save();
         }
 

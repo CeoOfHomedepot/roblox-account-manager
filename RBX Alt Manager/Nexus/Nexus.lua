@@ -1354,6 +1354,34 @@ do -- Jobs: work that accounts share out between them
     end)
 end
 
+do -- State: where this account's script was, kept by Account Control so it can go on after a crash or a rejoin
+    -- Saves a value: text, a number, true/false or a table of those. Name keeps several apart. Returns true, or false and why not.
+    function Nexus:SaveState(Value, Name)
+        if Value == nil then return self:ClearState(Name) end
+
+        local Json, Problem = self.Encode(Value)
+
+        if not Json then return false, Problem end
+
+        local Answer = self:Request('State.Save', { Name = Name, Value = Json })
+
+        return Answer.Ok, Answer.Error
+    end
+
+    -- What was saved last, or nil. A second result means it could not be read, not that there is nothing.
+    function Nexus:GetState(Name)
+        local Answer = self:Request('State.Get', { Name = Name })
+
+        return Answer.Value, Answer.Error
+    end
+
+    function Nexus:ClearState(Name)
+        local Answer = self:Request('State.Clear', { Name = Name })
+
+        return Answer.Ok, Answer.Error
+    end
+end
+
 do -- Connections
     GuiService.ErrorMessageChanged:Connect(function()
         if NoShutdown then return end

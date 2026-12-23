@@ -459,6 +459,8 @@ namespace RBX_Alt_Manager.Nexus
             {
                 account.Kick();
                 RemoveElementsOf(account);
+                States.Load(); // Account Control may never have been started
+                States.RemoveWhere(account.OwnsState);
             }
 
             SaveAccounts();

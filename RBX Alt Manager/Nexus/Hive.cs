@@ -569,6 +569,7 @@ namespace RBX_Alt_Manager.Nexus
             RestoreLocks();
 
             Shared.Load();
+            States.Load();
             StartJobs();
 
             LockTimer = new System.Timers.Timer(2000) { AutoReset = true };
