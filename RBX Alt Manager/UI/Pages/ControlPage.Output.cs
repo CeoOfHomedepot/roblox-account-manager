@@ -16,7 +16,6 @@ namespace RBX_Alt_Manager.UI
     {
         private HashSet<OutputKind> ShownKinds = new HashSet<OutputKind>();
         private long ShownErrors = -1;
-        private long? DetailsOf; // the number of the error under the list
         private DateTime FilterClosed;
 
         private bool Shows(OutputLine Line) => ShownKinds.Count == 0 || ShownKinds.Contains(Line.Kind);
@@ -96,28 +95,19 @@ namespace RBX_Alt_Manager.UI
         private void ShowError()
         {
             ScriptError Error = OutputList.SelectedItems.Count == 1 ? ((OutputLine)OutputList.SelectedItem).Error : null;
-            string Text = Error == null ? "" : HiddenNames.Hide(Describe(Error));
 
             ErrorDetails.Visibility = Error == null ? Visibility.Collapsed : Visibility.Visible;
 
-            if (ErrorText.Text != Text)
-            {
-                (int Start, int Length) Marked = Error != null && Error.Number == DetailsOf ? (ErrorText.SelectionStart, ErrorText.SelectionLength) : (0, 0);
+            if (Error == null) return;
 
-                ErrorText.Text = Text;
-                ErrorText.Select(Marked.Start, Marked.Length); // it counts up while somebody marks what to copy
+            // Apart from what the script sent, which could look like this
+            ErrorWhere.Text = HiddenNames.Hide(string.Join(", ", Error.Accounts.Select(Each => $"{Each.Account.Username} ×{Each.Count:N0}")) + Environment.NewLine + $"First at {Error.First:d MMM HH:mm:ss}, last at {Error.Last:d MMM HH:mm:ss}");
 
-                if (Error?.Number != DetailsOf) ErrorText.ScrollToHome();
-            }
+            string Trace = HiddenNames.Hide(Error.Trace ?? "");
 
-            DetailsOf = Error?.Number;
-        }
+            ErrorText.Visibility = Trace.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
-        private static string Describe(ScriptError Error)
-        {
-            string Text = string.Join(", ", Error.Accounts.Select(Each => $"{Each.Account.Username} ×{Each.Count:N0}")) + Environment.NewLine + $"First at {Error.First:d MMM HH:mm:ss}, last at {Error.Last:d MMM HH:mm:ss}";
-
-            return string.IsNullOrEmpty(Error.Trace) ? Text : Error.Trace + Environment.NewLine + Environment.NewLine + Text; // what counts up comes last
+            if (ErrorText.Text != Trace) ErrorText.Text = Trace; // or what is marked in it would be lost each second
         }
 
         #endregion

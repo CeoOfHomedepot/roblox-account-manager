@@ -483,6 +483,7 @@ namespace RBX_Alt_Manager.Nexus
             {
                 account.Kick();
                 RemoveElementsOf(account);
+                ForgetErrorsOf(account);
                 States.Load(); // Account Control may never have been started
                 States.RemoveWhere(account.OwnsState);
             }
@@ -505,7 +506,7 @@ namespace RBX_Alt_Manager.Nexus
             if (Message == null) return;
 
             WriteOutput(Message);
-            ShowLine(new OutputLine(Message.Length > MaxOutputLineLength ? Message.Substring(0, MaxOutputLineLength) + "..." : Message, Kind)); // the output file keeps all of it
+            ShowLine(new OutputLine(CleanLines(Message, MaxOutputLineLength) + (Message.Length > MaxOutputLineLength ? "..." : ""), Kind)); // the output file keeps all of it
         }
 
         private static void WriteOutput(string Message)

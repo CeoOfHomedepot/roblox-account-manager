@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace RBX_Alt_Manager.Nexus
 {
@@ -30,6 +32,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             public long Number;
             public string Text, Trace;
+            public ControlledAccount By; // the first that had it, of those that are still there
             public DateTime First, Last, Shown;
             public OutputLine Line;
             public readonly Dictionary<ControlledAccount, long> Counts = new Dictionary<ControlledAccount, long>();
@@ -43,13 +46,14 @@ namespace RBX_Alt_Manager.Nexus
 
         internal static void AddError(ControlledAccount Account, string Text, string Trace, int Count)
         {
-            static string Cut(string Of, int Most) => Of.Length <= Most ? Of : Of.Substring(0, char.IsHighSurrogate(Of[Most - 1]) ? Most - 1 : Most);
-
-            Text = Cut(Text?.Trim() ?? "", MaxErrorLength);
+            Text = CleanLines(Text, MaxErrorLength);
 
             if (Text.Length == 0) return;
 
-            Trace = Cut(Trace?.Trim() ?? "", MaxTraceLength);
+            // Roblox names the character in many errors: without this, one mistake would be a line for each account
+            if (!string.IsNullOrEmpty(Account.Username)) Text = CleanLines(Regex.Replace(Text, $@"(?<!\w){Regex.Escape(Account.Username)}(?!\w)", "[account]"), MaxErrorLength);
+
+            Trace = CleanLines(Trace, MaxTraceLength);
 
             OutputLine Show = null;
 
@@ -59,13 +63,13 @@ namespace RBX_Alt_Manager.Nexus
                 {
                     if (ErrorList.Count >= MaxErrors)
                     {
-                        // An account whose errors are all different pushes out its own, not what the others have
-                        ErrorEntry Oldest = ErrorList.Values.Where(Each => Each.Counts.Count == 1 && Each.Counts.ContainsKey(Account)).MinBy(Each => Each.Last) ?? ErrorList.Values.MinBy(Each => Each.Last);
+                        // Whoever brought the most makes room: accounts whose errors are all different push out their own, not what the others have
+                        ErrorEntry Oldest = ErrorList.Values.GroupBy(Each => Each.By).Select(Its => (Count: Its.Count(), First: Its.MinBy(Each => Each.Last))).OrderByDescending(Its => Its.Count).ThenBy(Its => Its.First.Last).First().First;
 
                         ErrorList.Remove(Oldest.Text);
                     }
 
-                    ErrorList[Text] = Entry = new ErrorEntry { Number = ++ErrorNumber, Text = Text, First = DateTime.Now };
+                    ErrorList[Text] = Entry = new ErrorEntry { Number = ++ErrorNumber, Text = Text, By = Account, First = DateTime.Now };
                 }
 
                 Entry.Last = DateTime.Now;
@@ -87,6 +91,54 @@ namespace RBX_Alt_Manager.Nexus
             ShowLine(Show);
         }
 
+        private const int MaxJoined = 48; // a longer stretch without two ordinary characters next to each other is no real writing
+
+        /// <summary>
+        /// A script's text on several lines, made safe to show: every kind of line break is one, no other control characters, and
+        /// none that turn the direction of the text or can't be seen. Accents and other marks stay only where real writing has
+        /// them: the window can't draw a letter with hundreds of them, nor many on letters of another script, and then the whole
+        /// app ends.
+        /// </summary>
+        internal static string CleanLines(string Text, int Longest)
+        {
+            StringBuilder Clean = new StringBuilder();
+
+            foreach (Rune Each in (Text ?? "").Trim().Replace("\r\n", "\n").EnumerateRunes())
+            {
+                if (Clean.Length >= Longest) break;
+
+                UnicodeCategory Kind = Rune.GetUnicodeCategory(Each);
+
+                if (Kind is UnicodeCategory.Format or UnicodeCategory.OtherNotAssigned) continue;
+
+                Clean.Append(Each.Value is '\n' or '\r' or '\v' or '\f' or 0x85 or 0x2028 or 0x2029 ? "\n" : Kind == UnicodeCategory.Control ? " " : Each.ToString());
+            }
+
+            string Whole = Clean.ToString().Normalize(); // an accent and its letter are one character where there is one
+            int Joined = 0, Before = 0;
+            bool AfterJoining = false;
+
+            Clean.Clear();
+
+            foreach (Rune Each in Whole.EnumerateRunes())
+            {
+                UnicodeCategory Kind = Rune.GetUnicodeCategory(Each);
+                bool Mark = Kind is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark;
+                bool Joining = Mark || Kind is UnicodeCategory.ModifierSymbol or UnicodeCategory.ModifierLetter || Each.Value is (>= 0x1160 and <= 0x11FF) or (>= 0xD7B0 and <= 0xD7FF); // the last are the inner parts of a Korean letter
+
+                Joined = Joining || AfterJoining ? Joined + 1 : 0;
+                AfterJoining = Joining;
+
+                if ((Mark && Each.Value >> 8 != Before >> 8) || (Joining && Joined > MaxJoined)) continue;
+                if (Clean.Length + Each.Utf16SequenceLength > Longest) break;
+
+                Clean.Append(Each.ToString());
+                Before = Each.Value;
+            }
+
+            return Clean.ToString().Trim();
+        }
+
         private static ScriptError Now(ErrorEntry Each) => new ScriptError(Each.Number, Each.Text, Each.Trace, Each.Counts.Values.Sum(), Each.First, Each.Last, Each.Counts.OrderByDescending(One => One.Value).Select(One => (One.Key, One.Value)).ToList());
 
         /// <summary>Every error, the one that came last first.</summary>
@@ -94,6 +146,23 @@ namespace RBX_Alt_Manager.Nexus
         {
             lock (ErrorList)
                 return ErrorList.Values.OrderByDescending(Each => Each.Last).Select(Now).ToList();
+        }
+
+        /// <summary>This account was removed from Account Control: what only it had goes, and it no longer counts for the others.</summary>
+        private static void ForgetErrorsOf(ControlledAccount Account)
+        {
+            lock (ErrorList)
+            {
+                foreach (ErrorEntry Each in ErrorList.Values.ToList())
+                {
+                    if (!Each.Counts.Remove(Account)) continue;
+
+                    if (Each.Counts.Count == 0) ErrorList.Remove(Each.Text);
+                    else if (Each.By == Account) Each.By = Each.Counts.Keys.First();
+                }
+
+                ErrorVersion++;
+            }
         }
 
         public static void ClearErrors()

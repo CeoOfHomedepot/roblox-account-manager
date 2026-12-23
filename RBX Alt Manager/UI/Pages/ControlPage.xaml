@@ -445,8 +445,11 @@
                         <Button Content="Copy all" Margin="8,0,0,0" Click="CopyOutput_Click" ToolTip="Copies the lines that are shown" />
                     </DockPanel>
                     <Border x:Name="ErrorDetails" DockPanel.Dock="Bottom" Style="{StaticResource Card}" Padding="4" Margin="0,8,0,0" Visibility="Collapsed">
-                        <TextBox x:Name="ErrorText" IsReadOnly="True" BorderThickness="0" Background="Transparent" TextWrapping="Wrap" MaxHeight="170" VerticalScrollBarVisibility="Auto"
-                                 FontFamily="Cascadia Mono, Consolas" FontSize="12" AutomationProperties.Name="About the selected error" />
+                        <StackPanel>
+                            <TextBlock x:Name="ErrorWhere" Style="{StaticResource Hint}" TextWrapping="Wrap" MaxHeight="54" Margin="8,4" />
+                            <TextBox x:Name="ErrorText" IsReadOnly="True" BorderThickness="0" Background="Transparent" TextWrapping="Wrap" MaxHeight="130" VerticalScrollBarVisibility="Auto"
+                                     FontFamily="Cascadia Mono, Consolas" FontSize="12" AutomationProperties.Name="What called it" />
+                        </StackPanel>
                     </Border>
                     <Border BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                             Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">

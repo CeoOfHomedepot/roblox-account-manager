@@ -86,9 +86,10 @@ async def main():
 
     # a chain, longer than functions can call each other, given up on from its first
     alpha.take()
-    last = first = await add("0", "chain", Tries=1)
+    first = await add("0", "chain", Tries=1)
     for i in range(1500):
-        last = await add(i, "chain", After=last["Job"])
+        await alpha.send(J + "Add", Queue="chain", Data=str(i), After=str(int(first["Job"]) + i))  # the ids count up
+    check("a long chain", await count("chain") == (1, 0, 1500), await count("chain"))
     await done(await take("chain"), how="Fail")
     await asyncio.sleep(1)
     check("when a job is given up on, all that wait for it are", await count("chain") == (0, 0, 0) and len([m for m in alpha.take() if m.startswith("hive:job") and '"Ok":false' in m]) == 1501, await count("chain"))

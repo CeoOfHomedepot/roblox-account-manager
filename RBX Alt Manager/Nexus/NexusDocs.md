@@ -689,8 +689,8 @@ end
 
 The errors of all accounts' scripts are red lines in the Output tab; tick Errors in its filter to see only those. The same error is
 one line, with how often it happened. Click it to see on which accounts, when, and what called it: one that comes from every account is a mistake in the script, one from a single account has to do with that account.
-Errors of scripts you run from the Executor tab, of Auto Execute and of Nexus:Load get there by themselves, and so do those no
-script caught. Errors in the game's own scripts are left out. They are gone after the app is closed.
+Where an error has the account's own username in it, it says [account]. Errors of scripts you run from the Executor tab, of Auto Execute, of
+Nexus:Load and of the functions of buttons, other controls and commands get there by themselves, and so do those no script caught. Errors in the game's own scripts are left out. They are gone after the app is closed.
 
 ## \<void\> Nexus:ReportError(\<string\> Error, [optional] \<string\> Trace)
 ### Adds an error your script caught itself. Up to 20 different ones a second for each account; the same one is counted

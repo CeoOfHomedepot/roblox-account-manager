@@ -21,23 +21,23 @@ async def main():
     await alpha.send("Log", Content="odd kind", Kind="x")
     await error(alpha, "Farm:42: Chest is nil", Count=10, Trace="stack of alpha")
     await error(beta, "Farm:42: Chest is nil", Count=4)
-    await error(gamma, "Only gamma")
+    await error(gamma, "Only one")
     for bad in ({}, {"Text": ""}, {"Text": "  \n "}):
         await gamma.req("Error", **bad)
     await error(gamma, "Odd count", Count="-5")
     await error(gamma, "Odd count", Count="99999999999999")
     await asyncio.sleep(1.5)
     seen = await names()
-    check("everything is shown while nothing is ticked", all(x in seen for x in ("just saying", "watch out", "odd kind", "Only gamma")), seen[-3000:])
+    check("everything is shown while nothing is ticked", all(x in seen for x in ("just saying", "watch out", "odd kind", "Only one")), seen[-3000:])
     check("an error is one line, with how often and where", seen.count("|2 accounts: Farm:42: Chest is nil  (\u00d714)") >= 1 or "2 accounts: Farm:42: Chest is nil  (" in seen, seen[-3000:])
     check("odd numbers count once", "gamma: Odd count  (" in seen and "9999" not in seen, seen[-3000:])
 
     seen = "\n".join(await window("drop", "Filter the output|Warnings")) + "\n"
-    check("only warnings", "watch out" in seen and "just saying" not in seen and "Only gamma" not in seen, seen[-900:])
+    check("only warnings", "watch out" in seen and "just saying" not in seen and "Only one" not in seen, seen[-900:])
     seen = "\n".join(await window("drop", "Filter the output|Errors")) + "\n"
-    check("warnings and errors", "watch out" in seen and "just saying" not in seen and "Only gamma" in seen, seen[-900:])
+    check("warnings and errors", "watch out" in seen and "just saying" not in seen and "Only one" in seen, seen[-900:])
     seen = "\n".join(await window("drop", "Filter the output|Warnings")) + "\n"
-    check("only errors", "watch out" not in seen and "just saying" not in seen and "Only gamma" in seen, seen[-900:])
+    check("only errors", "watch out" not in seen and "just saying" not in seen and "Only one" in seen, seen[-900:])
 
     # gamma floods; the window goes on, and nothing ticked is everything again
     for i in range(800):
