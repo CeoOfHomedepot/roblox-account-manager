@@ -289,6 +289,7 @@ internal static class Runner
         string Join = null, Seen = null;
         bool Applies = true, Readable = true, OnlineApplies = true, DropReads = false;
         int PostStatus = 200, PinStatus = 404;
+        string Need = "SelfUpdateSetting", OnlineNeed = "SelfUpdateSetting", Refusal = "{\"errors\":[{\"message\":\"Nope\"}]}";
         List<string> Posts = new List<string>();
 
         Fake.Respond = Request =>
@@ -297,13 +298,13 @@ internal static class Runner
             if (Path == "/v1/authentication-ticket/") return CsrfReply();
             if (Path == "/v1/account/pin/") return Reply(PinStatus, PinStatus == 200 ? "{\"isEnabled\":true,\"unlockedUntil\":null}" : "{}");
             if (Path == "/user-settings-api/v1/user-settings/settings-and-options")
-                return Readable ? Reply(200, $"{{\"whoCanJoinMeInExperiences\":{{\"currentValue\":\"{Join}\",\"options\":[{{\"option\":{{\"optionValue\":\"Friends\"}}}},{{\"option\":{{\"optionValue\":\"All\"}}}}]}},\"whoCanSeeMyOnlineStatus\":{{\"currentValue\":\"{Seen}\"}}}}") : Reply(503, "{}");
+                return Readable ? Reply(200, $"{{\"whoCanJoinMeInExperiences\":{{\"currentValue\":\"{Join}\",\"options\":[{{\"option\":{{\"optionValue\":\"Friends\"}}}},{{\"option\":{{\"optionValue\":\"All\"}},\"requirement\":\"{Need}\"}}]}},\"whoCanSeeMyOnlineStatus\":{{\"currentValue\":\"{Seen}\",\"options\":[{{\"option\":{{\"optionValue\":\"AllUsers\"}},\"requirement\":\"{OnlineNeed}\"}}]}}}}") : Reply(503, "{}");
             if (Path == "/user-settings-api/v1/user-settings" && Request.Method == HttpMethod.Post)
             {
                 string Body = Request.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                 lock (Posts) Posts.Add(Body);
                 if (DropReads) Readable = false;
-                if (PostStatus != 200 && Body.Contains("whoCanJoin")) return Reply(PostStatus, "{\"errors\":[{\"message\":\"Nope\"}]}");
+                if (PostStatus != 200 && Body.Contains("whoCanJoin")) return Reply(PostStatus, Refusal);
                 Match M = Regex.Match(Body, "\"(\\w+)\":\"(\\w+)\"");
                 if (M.Groups[1].Value == "whoCanSeeMyOnlineStatus") { if (OnlineApplies) Seen = M.Groups[2].Value; }
                 else if (Applies && Array.IndexOf(Online, Seen) <= Array.FindIndex(JoinPrivacy.Choices, C => C.Join == M.Groups[2].Value)) Join = M.Groups[2].Value;
@@ -347,7 +348,31 @@ internal static class Runner
         Check("13m no claim that it was changed", !Said.Last().Contains("was changed to"), Said.Last().Replace("\n", " "));
         OnlineApplies = true; Readable = false;
         Case("13h can't be read back: says so", "Friends", "AllUsers", 0, -1, "Warning: Roblox accepted the change, but the app could not check", "\"All\"");
-        Readable = true;
+        Readable = true; PostStatus = 400;
+        Refusal = "{\"code\":\"InvalidArgument\",\"message\":\"Not allowed\"}";
+        Case("13n the newer error shape is shown too", "Friends", "AllUsers", 0, 3, "Roblox said: Not allowed", "\"All\"");
+        Refusal = "{\"code\":\"Forbidden\"}";
+        Case("13n an error with only a code shows the code", "Friends", "AllUsers", 0, 3, "Roblox said: Forbidden", "\"All\"");
+        Refusal = "{\"errors\":[{\"code\":0,\"message\":\"\"}]}";
+        Case("13n a bare number is not shown as a reason", "Friends", "AllUsers", 0, 3, "Error: Roblox did not change", "\"All\"");
+        Check("13n no 'Roblox said'", !Said.Last().Contains("Roblox said"), Said.Last());
+        Refusal = "{\"errors\":[]}";
+        foreach (var (Each, Says) in new[] { ("FacialAgeEstimation", "wants an age check"), ("ParentalConsent", "a parent's permission"), ("Inherited", "Another privacy setting"), ("ReadableButNotActionable", "does not let this account change"), ("SomethingNew", "(SomethingNew)") })
+        {
+            Need = Each;
+            Case($"13o refused, Roblox had marked the choice {Each}: explained", "Friends", "AllUsers", 0, 3, Says, "\"All\"");
+        }
+        Need = "SelfUpdateSetting"; OnlineNeed = "FacialAgeEstimation";
+        Case("13p the online status can't be raised either: explained, nothing asked or sent", "Friends", "Friends", 0, 3, "Error: Roblox does not let more people join this account");
+        Check("13p says why", Said.Count == 1 && Said[0].Contains("wants an age check"), string.Join(" | ", Said).Replace("\n", " "));
+        OnlineNeed = "SelfUpdateSetting"; Need = "ParentalConsent";
+        Case("13p the join choice itself needs a parent: the online status is not opened up for nothing", "Friends", "Friends", 0, 3, "a parent's permission");
+        PostStatus = 200; Need = "Inherited"; OnlineNeed = "SomethingNew";
+        Case("13p Inherited or an unknown mark still gets a try", "Friends", "Friends", 0, 0, "Information: Saved", "\"whoCanSeeMyOnlineStatus\":\"AllUsers\"", "\"All\"");
+        OnlineNeed = "SelfUpdateSetting"; Need = "FacialAgeEstimation";
+        Case("13q marked but Roblox applies it anyway: saved", "Friends", "AllUsers", 0, 0, "Information: Saved", "\"All\"");
+        Check("13q no warning", !Said.Last().Contains("age check"), Said.Last());
+        Need = "SelfUpdateSetting";
         Check("13i odd answers are not read as a setting", JoinPrivacy.Parse("") == null && JoinPrivacy.Parse("[]") == null && JoinPrivacy.Parse("{}") == null && JoinPrivacy.Parse("{\"whoCanJoinMeInExperiences\":{\"currentValue\":null,\"options\":null}}")?.Join == -1, "null, null, null, -1");
     }
 

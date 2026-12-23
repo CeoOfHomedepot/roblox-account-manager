@@ -478,6 +478,13 @@ namespace RBX_Alt_Manager
             {
                 string Online = JoinPrivacy.Choices[Before.Online].Label;
 
+                if (Before.FirstNeeded(Privacy) is string FirstNeeded)
+                {
+                    Tell($"Roblox does not let more people join this account than can see that it is online. Its online status is set to \"{Online}\", and this can't be opened up to \"{Wanted.Label}\" yet, so nothing was changed.\n\n{FirstNeeded}", MessageBoxIcon.Error);
+
+                    return Unchanged;
+                }
+
                 if (JoinPrivacy.Show($"Roblox does not let more people join this account than can see that it is online, and its online status is set to \"{Online}\".\n\nChange who can see its online status to \"{Wanted.Label}\" as well?", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                     return Unchanged;
 
@@ -500,8 +507,8 @@ namespace RBX_Alt_Manager
             if (Applied) { } // nothing to explain
             else if (After?.OnlineTooNarrow(Privacy) == true)
                 Note += $"\n\nRoblox does not let more people join than can see that the account is online, and its online status is set to \"{JoinPrivacy.Choices[After.Online].Label}\".";
-            else if (Before?.Offered.Length > 0 && !Before.Offered.Contains(Privacy))
-                Note += "\n\nRoblox does not offer this choice to this account. That can be because of its age or parental controls.";
+            else if ((After ?? Before)?.WhyNot(Privacy) is string Blocked)
+                Note += $"\n\n{Blocked}";
 
             // The online status was only opened up for this choice: without it, it goes back to what it was
             if (RaisedOnline && Refused)
@@ -510,6 +517,9 @@ namespace RBX_Alt_Manager
                     : $"\n\nWho can see its online status may still be \"{Wanted.Label}\": it could not be put back to \"{JoinPrivacy.Choices[Before.Online].Label}\".";
             else if (RaisedOnline)
                 Note += $"\n\nWho can see its online status was changed to \"{Wanted.Label}\".";
+
+            if (!response.IsSuccessful)
+                Program.Logger.Warn($"Roblox refused who can join {Username} = {Wanted.Join}: {(int)response.StatusCode} {response.Content}");
 
             if (!response.IsSuccessful)
                 Tell(RobloxRefusal(response, $"Roblox did not change who can join this account ({(int)response.StatusCode} {response.StatusDescription}).{Note}"), MessageBoxIcon.Error);
@@ -1271,8 +1281,16 @@ namespace RBX_Alt_Manager
         {
             try
             {
-                if (Response?.Content != null && Response.Content.TrimStart().StartsWith("{") && JObject.Parse(Response.Content)["errors"]?[0]?["message"]?.Value<string>() is string Message && !string.IsNullOrWhiteSpace(Message))
-                    return $"{Fallback}\n\nRoblox said: {Message.Trim()}";
+                if (Response?.Content != null && Response.Content.TrimStart().StartsWith("{"))
+                {
+                    // Older addresses answer {"errors":[{"code","message"}]}, newer ones {"code","message"}
+                    JObject Answer = JObject.Parse(Response.Content);
+                    JToken Error = Answer["errors"] is JArray { Count: > 0 } Errors ? Errors[0] : Answer;
+                    string Message = Error is JObject ? Error["message"]?.ToString() : null;
+
+                    if (string.IsNullOrWhiteSpace(Message) && Error is JObject && Error["code"]?.Type == JTokenType.String) Message = Error["code"].ToString(); // a number says nothing to anyone
+                    if (!string.IsNullOrWhiteSpace(Message)) return $"{Fallback}\n\nRoblox said: {Message.Trim()}";
+                }
             }
             catch (Exception) { } // not the usual error shape; the fallback says enough
 

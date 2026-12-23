@@ -34,10 +34,36 @@ namespace RBX_Alt_Manager.Classes
         public sealed class State
         {
             public int Join = -1, Online = -1;
-            public int[] Offered = Array.Empty<int>(); // the choices Roblox lets this account make (age, parental controls); empty = not told
+            public Dictionary<int, string> Needs = new Dictionary<int, string>(), OnlineNeeds = new Dictionary<int, string>(); // the choices Roblox lists for this account, with what each one takes; empty = not told
 
             /// <summary>True when the online status setting lets fewer people in than this choice needs.</summary>
             public bool OnlineTooNarrow(int Choice) => Online > Choice;
+
+            /// <summary>Why Roblox would refuse this choice. Null when nothing it reported stands in the way.</summary>
+            public string WhyNot(int Choice) => Why(Needs, Choice);
+
+            /// <summary>What has to be done on Roblox before opening the online status up for this choice makes sense. Null when it is worth a try: "Inherited" can go away with it, and a mark the app does not know may be harmless.</summary>
+            public string FirstNeeded(int Choice) => Firm(OnlineNeeds, Choice) ?? Firm(Needs, Choice);
+
+            private static string Firm(Dictionary<int, string> Listed, int Choice) =>
+                Listed.TryGetValue(Choice, out string Need) && Need is "ParentalConsent" or "ParentConsentInherited" or "VpcForFae" or "FacialAgeEstimation" or "IdVerification" or "ContentAgeRestrictionVerification" or "AgeCheckPending" or "ReadableButNotActionable" ? Why(Listed, Choice) : null;
+
+            private static string Why(Dictionary<int, string> Listed, int Choice)
+            {
+                if (Listed.Count == 0) return null;
+                if (!Listed.TryGetValue(Choice, out string Need)) return "Roblox does not offer this choice to this account. That can be because of its age or parental controls.";
+
+                return Need switch
+                {
+                    null or "None" or "SelfUpdateSetting" => null,
+                    "ParentalConsent" or "ParentConsentInherited" or "VpcForFae" => "Roblox wants a parent's permission before this account can use this choice. Ask for it in the privacy settings on the Roblox site.",
+                    "FacialAgeEstimation" or "IdVerification" or "ContentAgeRestrictionVerification" => "Roblox wants an age check before this account can use this choice. Do it on the Roblox site, then try again.",
+                    "AgeCheckPending" => "This account has an age check on Roblox that is not finished. Finish it on the Roblox site, then try again.",
+                    "Inherited" => "Another privacy setting of this account does not allow this choice. Look at the privacy settings on the Roblox site.",
+                    "ReadableButNotActionable" => "Roblox does not let this account change this setting.",
+                    _ => $"Roblox wants something else first before this account can use this choice ({Need}). Look at the privacy settings on the Roblox site.",
+                };
+            }
         }
 
         public static State Parse(string Json)
@@ -52,11 +78,24 @@ namespace RBX_Alt_Manager.Classes
             {
                 Join = Array.FindIndex(Choices, Each => Each.Join == Text(Join["currentValue"])),
                 Online = Array.FindIndex(Choices, Each => Each.Online == Text(Online?["currentValue"])),
-                Offered = (Join["options"] as JArray ?? new JArray())
-                    .Select(Option => Text(((Option as JObject)?["option"] as JObject)?["optionValue"]))
-                    .Select(Value => Array.FindIndex(Choices, Each => Each.Join == Value))
-                    .Where(Index => Index >= 0).ToArray(),
+                Needs = Listed(Join, Each => Each.Join),
+                OnlineNeeds = Listed(Online, Each => Each.Online),
             };
+        }
+
+        private static Dictionary<int, string> Listed(JObject Setting, Func<(string Join, string Online, string Label), string> Name)
+        {
+            var Found = new Dictionary<int, string>();
+
+            foreach (JObject Option in (Setting?["options"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                string Value = Text((Option["option"] as JObject)?["optionValue"]);
+                int Index = Array.FindIndex(Choices, Each => Name(Each) == Value);
+
+                if (Index >= 0) Found[Index] = Text(Option["requirement"]);
+            }
+
+            return Found;
         }
 
         private static string Text(JToken Value) => Value?.Type == JTokenType.String ? Value.Value<string>() : null;
