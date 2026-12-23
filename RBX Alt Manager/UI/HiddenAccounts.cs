@@ -99,12 +99,8 @@ namespace RBX_Alt_Manager.UI
             if (Any) Commit(false);
         }
 
-        private static Account[] Snapshot()
-        {
-            for (int Attempt = 0; ; Attempt++) // accounts are added from other threads; a copy that collides with one is simply taken again
-                try { return AccountManager.AccountsList.Where(Row => Row != null).ToArray(); }
-                catch (Exception x) when ((x is InvalidOperationException || x is ArgumentException) && Attempt < 5) { }
-        }
+        // Accounts just removed too: an undo puts them back on the tab they were on
+        private static IEnumerable<Account> Snapshot() => AccountManager.AccountsAndRemoved().Where(Row => Row != null);
 
         private static void Commit(bool GroupsChanged)
         {

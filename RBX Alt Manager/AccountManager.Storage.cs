@@ -5,6 +5,7 @@ using Sodium;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Security.Cryptography;
@@ -29,7 +30,7 @@ namespace RBX_Alt_Manager
         private static bool SavingBlocked;
 
         /// <summary>The next save also rewrites the backup, so accounts that were just removed don't stay in it.</summary>
-        private static bool RefreshBackup;
+        private static volatile bool RefreshBackup;
 
         private static readonly byte[] Entropy = new byte[] { 0x52, 0x4f, 0x42, 0x4c, 0x4f, 0x58, 0x20, 0x41, 0x43, 0x43, 0x4f, 0x55, 0x4e, 0x54, 0x20, 0x4d, 0x41, 0x4e, 0x41, 0x47, 0x45, 0x52, 0x20, 0x7c, 0x20, 0x3a, 0x29, 0x20, 0x7c, 0x20, 0x42, 0x52, 0x4f, 0x55, 0x47, 0x48, 0x54, 0x20, 0x54, 0x4f, 0x20, 0x59, 0x4f, 0x55, 0x20, 0x42, 0x55, 0x59, 0x20, 0x69, 0x63, 0x33, 0x77, 0x30, 0x6c, 0x66 };
 
@@ -83,6 +84,8 @@ namespace RBX_Alt_Manager
 
             if (!EnteredPassword && AccountsList.Count == 0 && File.Exists($"{SaveFilePath}.backup") && File.ReadAllBytes($"{SaveFilePath}.backup") is byte[] BackupData && BackupData.Length > 0)
             {
+                KeepBackupOnce = true; // whatever is in the account file now, it isn't worth replacing this backup with
+
                 if (Cryptography.IsPasswordLocked(BackupData) && MessageBox.Show("The existing backup file is password-locked, would you like to attempt to load it?", "Flam's Account Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 {
                     if (File.Exists(SaveFilePath))
@@ -143,22 +146,20 @@ namespace RBX_Alt_Manager
 
                 MessageBox.Show("Your account file was not encrypted, so it has been encrypted now.\n\nIf you did not save it that way yourself, check the account list: another program may have replaced it.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
-                RefreshBackup = true; // the backup may be a plain copy too
-                SaveAccounts(true, true);
-                FlushAccounts();
+                SaveWithBackup(); // the backup may be a plain copy too
             }
 
             // Files saved by older versions were readable by every program of every Windows user on this PC that could open the folder
             foreach (string Copy in new[] { SaveFilePath, $"{SaveFilePath}.backup", $"{SaveFilePath}.password-locked", $"{SaveFilePath}.bak", $"{SaveFilePath}.old" })
                 if (File.Exists(Copy)) RestrictToCurrentUser(Copy);
 
-            // The most recently used account that is signed in (imported accounts have no cookie until their owner signs in).
-            foreach (Account account in AccountsList)
-                if (!account.NeedsLogin && (LastValidAccount == null || account.LastUse > LastValidAccount.LastUse))
-                    LastValidAccount = account;
+            PickValidAccount();
 
             return true;
         }
+
+        /// <summary>With none yet: the most recently used account that is signed in (imported accounts have no cookie until their owner signs in).</summary>
+        private static void PickValidAccount() => LastValidAccount ??= AccountsSnapshot().Where(Each => !Each.NeedsLogin).MaxBy(Each => Each.LastUse);
 
         /// <summary>
         /// Turns the bytes of an account file (this app's or the original's) into its JSON text.
@@ -208,9 +209,9 @@ namespace RBX_Alt_Manager
             }
         }
 
-        private static System.Threading.Timer SaveTimer;
+        private static readonly System.Threading.Timer SaveTimer = new System.Threading.Timer(_ => FlushAccounts());
         private static int SavePending;
-        private const int SaveDelayMs = 250;
+        private const int SaveDelayMs = 250, SaveRetryMs = 60000;
 
         /// <summary>
         /// Asks for the accounts to be saved. This returns immediately: the write happens on a background
@@ -228,25 +229,23 @@ namespace RBX_Alt_Manager
             if (!BypassRateLimit) Delay = Math.Max(Delay, (int)Math.Ceiling(2000 - (DateTime.Now - startTime).TotalMilliseconds));
 
             Interlocked.Exchange(ref SavePending, 1);
-
-            lock (saveLock)
-            {
-                SaveTimer ??= new System.Threading.Timer(_ => FlushAccounts(), null, Timeout.Infinite, Timeout.Infinite);
-                SaveTimer.Change(Delay, Timeout.Infinite);
-            }
+            SaveTimer.Change(Delay, Timeout.Infinite); // without saveLock: that is held for as long as a save takes, and this is often the interface thread
         }
 
-        /// <summary>Writes any pending changes to disk right now, on the calling thread.</summary>
+        /// <summary>Writes any pending changes to disk right now, on the calling thread, or waits for the thread that is already writing them.</summary>
         public static void FlushAccounts()
         {
-            if (Interlocked.Exchange(ref SavePending, 0) == 0) return;
-
-            try { WriteAccounts(); }
-            catch (Exception x)
+            lock (saveLock)
             {
-                Interlocked.Exchange(ref SavePending, 1); // keep it pending so the next save or exit retries
+                if (Interlocked.Exchange(ref SavePending, 0) == 0) return;
 
-                Program.Logger.Error($"Failed to save accounts: {x}");
+                try { WriteAccounts(); }
+                catch (Exception x)
+                {
+                    if (Interlocked.Exchange(ref SavePending, 1) == 0) SaveTimer.Change(SaveRetryMs, Timeout.Infinite); // or with the next save (which may have been asked for already) or on exit
+
+                    Program.Logger.Error($"Failed to save accounts: {x}");
+                }
             }
         }
 
@@ -254,7 +253,7 @@ namespace RBX_Alt_Manager
         private static byte[] LastWrittenHash;
         private static bool LastWrittenEncrypted;
 
-        /// <summary>The accounts as UTF-8 JSON, written straight to bytes: the same text JsonConvert.SerializeObject gave, without a string copy first.</summary>
+        /// <summary>The accounts as UTF-8 JSON, written straight to bytes: the text JsonConvert.SerializeObject gives, without a string copy first.</summary>
         private static byte[] SerializeAccounts(Account[] Snapshot)
         {
             using MemoryStream Buffer = new MemoryStream();
@@ -262,16 +261,20 @@ namespace RBX_Alt_Manager
             using (StreamWriter Writer = new StreamWriter(Buffer, new UTF8Encoding(false), 16384, leaveOpen: true))
                 JsonSerializer.CreateDefault().Serialize(Writer, Snapshot);
 
+            // Windows takes about eight times as long to encrypt a length that is under 8 past a multiple of 16 (71 ms instead of 8 for 1000 accounts).
+            // Spaces after the JSON mean nothing to whatever reads it.
+            if (Buffer.Length % 16 < 8) Buffer.Write("        "u8);
+
             return Buffer.ToArray();
         }
 
         /// <summary>Every account, cookies included, as UTF-8 JSON. Any thread.</summary>
         internal static byte[] AccountsAsJson(out int Count)
         {
-            for (int Attempt = 0; ; Attempt++) // the list can be edited by the UI while we serialize; just take another snapshot
+            for (int Attempt = 0; ; Attempt++) // an account can be edited by the UI while we serialize; just take another snapshot
                 try
                 {
-                    Account[] Snapshot = AccountsList.ToArray();
+                    Account[] Snapshot = AccountsSnapshot(); // never a list that is halfway through a removal or an undo
 
                     Count = Snapshot.Length;
 
@@ -291,67 +294,95 @@ namespace RBX_Alt_Manager
 
         private static bool KeepBackupOnce; // the next save must not copy the file that could not be read over a good .backup
 
-        private static void WriteAccounts()
+        private static void WriteAccounts() // under saveLock
         {
             if (SavingBlocked)
             {
+                RefreshBackup = false; // what was removed was never on disk, and the backup may be all there is
+
                 Program.Logger.Warn("Not saving accounts: the account file could not be read this session");
                 return;
             }
 
-            lock (saveLock)
+            // Taken before the list is read: a removal while this save runs asks again, and must not have its request
+            // used up by a backup that still holds the removed account. Kept for the next try when this one fails.
+            bool WithBackup = RefreshBackup;
+
+            RefreshBackup = false;
+
+            try { WriteFiles(WithBackup); }
+            catch { if (WithBackup) RefreshBackup = true; throw; } // not "|=": that could undo a request made at this very moment
+        }
+
+        private static void WriteFiles(bool WithBackup) // under saveLock
+        {
+            byte[] SaveData = AccountsAsJson(out int Count);
+
+            bool Encrypt = !File.Exists(NoEncryptionMarker);
+
+            byte[] Hash = SHA256.HashData(SaveData);
+            FileInfo Current = new FileInfo(SaveFilePath);
+
+            // Nothing changed since the last write (launches, token fetches and refreshes ask for saves that often change nothing)
+            if (!WithBackup && LastWrittenHash != null && Current.Exists && Current.Length > 0 && Hash.AsSpan().SequenceEqual(LastWrittenHash) && Encrypt == LastWrittenEncrypted)
+                return;
+
+            byte[] Output;
+
+            // CurrentUser: only this Windows user can decrypt it (LocalMachine, used before, let every user of the PC do so).
+            // Files saved the old way still load: Unprotect reads both.
+            if (Encrypt)
+                Output = ProtectedData.Protect(SaveData, Entropy, DataProtectionScope.CurrentUser);
+            else
+                Output = SaveData;
+
+            FileInfo Backup = new FileInfo($"{SaveFilePath}.backup");
+
+            if (!WithBackup && !KeepBackupOnce && Current.Exists && Current.Length > 0 && (!Backup.Exists || (DateTime.Now - Backup.LastWriteTime).TotalHours > 8) && !(Encrypt && IsPlainJson(Current.FullName)))
             {
-                byte[] SaveData = AccountsAsJson(out _);
-
-                bool Encrypt = !File.Exists(NoEncryptionMarker);
-
-                byte[] Hash = SHA256.HashData(SaveData);
-                FileInfo Current = new FileInfo(SaveFilePath);
-
-                // Nothing changed since the last write (launches, token fetches and refreshes ask for saves that often change nothing)
-                if (!RefreshBackup && LastWrittenHash != null && Current.Exists && Current.Length > 0 && Hash.AsSpan().SequenceEqual(LastWrittenHash) && Encrypt == LastWrittenEncrypted)
-                    return;
-
-                byte[] Output;
-
-                // CurrentUser: only this Windows user can decrypt it (LocalMachine, used before, let every user of the PC do so).
-                // Files saved the old way still load: Unprotect reads both.
-                if (Encrypt)
-                    Output = ProtectedData.Protect(SaveData, Entropy, DataProtectionScope.CurrentUser);
-                else
-                    Output = SaveData;
-
-                FileInfo Backup = new FileInfo($"{SaveFilePath}.backup");
-
-                if (RefreshBackup)
+                try
                 {
-                    RefreshBackup = false;
-
-                    // Accounts that were removed must not live on in the backup; with no accounts left there is nothing to back up
-                    if (AccountsList.Count == 0) { if (Backup.Exists) Backup.Delete(); }
-                    else WriteRestricted(Backup.FullName, Output);
-                }
-                else if (!KeepBackupOnce && Current.Exists && Current.Length > 0 && (!Backup.Exists || (DateTime.Now - Backup.LastWriteTime).TotalHours > 8) && !(Encrypt && IsPlainJson(Current.FullName)))
-                {
+                    AllowReplacing(Backup.FullName);
                     File.Copy(Current.FullName, Backup.FullName, true);
                     RestrictToCurrentUser(Backup.FullName);
                 }
-
-                // Write to a temporary file and swap it in, so a crash or power cut mid-write can never leave a half-written account file.
-                string TempPath = $"{SaveFilePath}.tmp";
-
-                WriteRestricted(TempPath, Output);
-
-                File.Move(TempPath, SaveFilePath, true); // the moved file keeps the temporary file's owner-only permissions
-                KeepBackupOnce = false;
-
-                LastWrittenHash = Hash;
-                LastWrittenEncrypted = Encrypt;
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Warn($"The backup of the accounts could not be renewed: {x.Message}"); } // the accounts themselves are saved all the same
             }
+
+            // Write to a temporary file and swap it in, so a crash or power cut mid-write can never leave a half-written account file.
+            string TempPath = $"{SaveFilePath}.tmp";
+
+            WriteRestricted(TempPath, Output);
+
+            AllowReplacing(SaveFilePath);
+            File.Move(TempPath, SaveFilePath, true); // the moved file keeps the temporary file's owner-only permissions
+            KeepBackupOnce = false;
+
+            LastWrittenHash = Hash;
+            LastWrittenEncrypted = Encrypt;
+
+            if (!WithBackup) return;
+
+            // Accounts that were removed must not live on in the backup; with no accounts left there is nothing to back up.
+            // After the account file: a backup that can't be written must not keep every later change from being saved.
+            if (Count > 0) WriteRestricted(Backup.FullName, Output);
+            else
+            {
+                AllowReplacing(Backup.FullName);
+                Backup.Delete();
+            }
+        }
+
+        /// <summary>Windows refuses to replace a read-only or hidden file (a copy from a CD or a backup is often read-only), and then nothing would be saved any more.</summary>
+        private static void AllowReplacing(string Path)
+        {
+            if (File.Exists(Path) && (File.GetAttributes(Path) & (FileAttributes.ReadOnly | FileAttributes.Hidden)) != 0) File.SetAttributes(Path, FileAttributes.Normal);
         }
 
         private static void WriteRestricted(string Path, byte[] Data)
         {
+            AllowReplacing(Path);
+
             using (var Stream = new FileStream(Path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
                 Stream.Write(Data, 0, Data.Length);
 

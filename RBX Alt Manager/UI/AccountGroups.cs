@@ -125,23 +125,22 @@ namespace RBX_Alt_Manager.UI
             if (AccountManager.General == null) return;
 
             // Forget groups that no longer exist, so a group made later under an old name does not start out collapsed.
-            try
+            HashSet<string> Existing = GroupsInUse();
+
+            if (Existing.Count > 0)
             {
-                HashSet<string> Existing = new HashSet<string>(AccountManager.AccountsList.Where(Row => Row != null).Select(Row => Row.Group ?? string.Empty), StringComparer.Ordinal);
+                Load().IntersectWith(Existing);
 
-                if (Existing.Count > 0)
-                {
-                    Load().IntersectWith(Existing);
-
-                    foreach (string Gone in Known.Keys.Where(Name => !Existing.Contains(Name)).ToList())
-                        Known.Remove(Gone);
-                }
+                foreach (string Gone in Known.Keys.Where(Name => !Existing.Contains(Name)).ToList())
+                    Known.Remove(Gone);
             }
-            catch (InvalidOperationException) { } // the account list changed on another thread mid-read; the next save tidies up
 
             AccountManager.General.Set(Setting, Load().Count == 0 ? null : JsonConvert.SerializeObject(Load().OrderBy(Name => Name, StringComparer.Ordinal), Formatting.None));
             AccountManager.SaveSettings();
         }
+
+        /// <summary>Every group there is, on either tab, also of accounts just removed: an undo may put those back.</summary>
+        internal static HashSet<string> GroupsInUse() => AccountManager.AccountsAndRemoved().Where(Row => Row != null).Select(Row => Row.Group ?? string.Empty).ToHashSet(StringComparer.Ordinal);
 
         #region Order
 
@@ -196,38 +195,24 @@ namespace RBX_Alt_Manager.UI
         }
 
         /// <summary>
-        /// Moves a group to just before or after another. Shown is every group name there is, in the order they are shown now;
-        /// the whole order is saved, so the groups stay where they are when one is added later.
+        /// Moves a group to just before or after another. The order of every group there is, on either tab, is saved, so they
+        /// stay where they are when one is added later; one that no longer exists is forgotten, so a group made later under
+        /// its name starts at the end.
         /// </summary>
-        public static bool MoveGroup(string Moved, string Target, bool After, IEnumerable<string> Shown)
+        public static bool MoveGroup(string Moved, string Target, bool After)
         {
             Moved = Moved ?? string.Empty;
             Target = Target ?? string.Empty;
 
             if (string.Equals(Moved, Target, StringComparison.Ordinal)) return false;
 
-            List<string> Names = Shown.Select(Name => Name ?? string.Empty).Distinct(StringComparer.Ordinal).ToList();
-
-            // Groups that exist on the other tab keep their place in the saved order too.
-            LoadOrder();
-
-            foreach (string Kept in Order)
-                if (!Names.Contains(Kept)) Names.Add(Kept);
+            List<string> Names = GroupsInUse().ToList();
 
             Names.Sort(Compare);
 
             if (!Names.Remove(Moved) || !Names.Contains(Target)) return false;
 
             Names.Insert(Names.IndexOf(Target) + (After ? 1 : 0), Moved);
-
-            // Forget groups that no longer exist, so a group made later under an old name starts at the end.
-            try
-            {
-                HashSet<string> Existing = new HashSet<string>(AccountManager.AccountsList.Where(Row => Row != null).Select(Row => Row.Group ?? string.Empty), StringComparer.Ordinal);
-
-                if (Existing.Count > 0) Names.RemoveAll(Name => !Existing.Contains(Name));
-            }
-            catch (InvalidOperationException) { } // the account list changed on another thread mid-read; tidied up on the next move
 
             Order = Names;
             Rank = new Dictionary<string, int>(StringComparer.Ordinal);

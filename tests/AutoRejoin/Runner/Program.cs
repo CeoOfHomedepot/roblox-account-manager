@@ -445,6 +445,7 @@ internal static class Runner
         typeof(AccountManager).GetField("LaunchLock", Any).SetValue(Manager, new object());
         FieldInfo Token = typeof(AccountManager).GetField("LauncherToken", Any);
         Account Bare = new Account { Username = "Bare", UserID = 3 };
+        AccountManager.AccountsList.Add(Bare); // one that is not in the list is refused as removed
         object Join = Call("PerformanceManager", "LastJoin", 1L);
 
         bool? Rejoin(Func<string> Stop) => ((Task<bool?>)typeof(AccountManager).GetMethod("LaunchRejoin", Any).Invoke(Manager, new object[] { Bare, Join, DateTime.UtcNow, Stop })).GetAwaiter().GetResult();
@@ -470,6 +471,8 @@ internal static class Runner
         Token.SetValue(Manager, Other);
         Check("another launch is running: gives way", Rejoin(() => null) == null && !Other.IsCancellationRequested);
         Token.SetValue(Manager, null);
+
+        AccountManager.AccountsList.Remove(Bare);
 
         // Stopped at JoinServer's first look, so nothing is asked or started
         Bare.SecurityToken = "x";

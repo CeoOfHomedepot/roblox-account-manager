@@ -369,6 +369,8 @@
                     </ListView.ContextMenu>
                 </ListView>
 
+                <ui:UndoBar x:Name="Undo" />
+
                 <!-- Shown instead of an empty list -->
                 <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False">
                     <TextBlock Style="{StaticResource Glyph}" Text="&#xE716;" FontSize="34" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />

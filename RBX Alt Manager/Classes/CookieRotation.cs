@@ -33,8 +33,8 @@ namespace RBX_Alt_Manager.Classes
         // Roblox's description of the outdated formats: the warning text, optionally "GgIQAQ.", then only hex digits
         private static readonly Regex Outdated = new Regex(@"^_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_(GgIQAQ\.)?[0-9A-F]+\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-        /// <summary>The accounts a new cookie may belong to. Tests replace it.</summary>
-        internal static Func<IEnumerable<Account>> Accounts = AccountManager.AccountsSnapshot;
+        /// <summary>The accounts a new cookie may belong to, also those just removed that an undo may put back. Tests replace it.</summary>
+        internal static Func<IEnumerable<Account>> Accounts = AccountManager.AccountsAndRemoved;
 
         /// <summary>Saves the accounts after a cookie changed. Tests replace it.</summary>
         internal static Action Save = () => AccountManager.SaveAccounts(true); // true: also in the app's first two seconds, when an ordinary save is skipped

@@ -75,6 +75,9 @@ namespace RBX_Alt_Manager.UI
             RebuildView();
             InitializeLaunchCard();
 
+            Undo.Fits = Gone => Gone.All(OnThisTab); // the other tab never lets on what was on this one
+            Undo.Undone += Back => Ui.Post(() => SelectAgain(Back)); // after the refresh that is already on its way
+
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
             IsVisibleChanged += (s, e) => { if (IsVisible) PresenceSettle.Start(); }; // no presence is fetched while the window is hidden next to the clock
@@ -151,8 +154,10 @@ namespace RBX_Alt_Manager.UI
                 catch (Exception x) when (x is InvalidOperationException || x is ArgumentException) { QueueRefresh(); } // the list changed on another thread mid-read; go again
 
             DeselectUnseen(); // an account may have been moved into a collapsed group, or to the other tab
+            if (AccountsView.SelectedItems.Count != AccountManager.SelectedAccounts.Count) AccountsView_SelectionChanged(AccountsView, null); // removed and put back while this page was not looking: still selected here
             UpdateGroupFilter();
             UpdateSummary();
+            Undo.Refresh(); // the group of a removed account may have been hidden since
         }
 
         private void RebuildView()
@@ -393,6 +398,7 @@ namespace RBX_Alt_Manager.UI
             ApplyViewSettings();
             UpdateGroupFilter();
             UpdateSummary();
+            Undo.Refresh();
         }
 
         // The group whose header was clicked, or null when the click was on an account or on nothing.
@@ -526,6 +532,18 @@ namespace RBX_Alt_Manager.UI
 
             AccountsView_SelectionChanged(AccountsView, null);
         }
+
+        /// <summary>Accounts that were put back are selected, as they were when they were removed, unless others have been since.</summary>
+        private void SelectAgain(List<Account> Back)
+        {
+            if (AccountsView.SelectedItems.Count > 0) return;
+
+            SetSelectedItems(AccountsView, View.Cast<Account>().Where(new HashSet<Account>(Back).Contains));
+        }
+
+        // The list's own way to select many at once, open to derived classes only: adding them one by one took 0.3 s for 1000 and 15 s for 4000
+        [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method)]
+        private static extern bool SetSelectedItems(ListBox List, System.Collections.IEnumerable Items);
 
         private void SetAllGroupsCollapsed(bool Collapse)
         {
@@ -806,13 +824,6 @@ namespace RBX_Alt_Manager.UI
             }
 
             return null;
-        }
-
-        // Every group there is, on either tab, for saving the whole group order at once.
-        private bool TryAllGroups(out List<string> Groups)
-        {
-            try { Groups = AccountManager.AccountsList.Where(Row => Row != null).Select(GroupOf).Distinct().ToList(); return true; }
-            catch (InvalidOperationException) { Groups = null; return false; } // the list changed on another thread mid-read
         }
 
         private static string GroupNameOf(FrameworkElement Element) => ((Element?.DataContext as CollectionViewGroup)?.Name as AccountGroup)?.Name;
@@ -1182,7 +1193,7 @@ namespace RBX_Alt_Manager.UI
 
             if (e.Data.GetData(GroupDragFormat) is string DraggedGroup)
             {
-                if (Plan.Kind != DropKind.None && TryAllGroups(out List<string> Groups) && AccountGroups.MoveGroup(DraggedGroup, Plan.Group, Plan.Kind == DropKind.After, Groups))
+                if (Plan.Kind != DropKind.None && AccountGroups.MoveGroup(DraggedGroup, Plan.Group, Plan.Kind == DropKind.After))
                 {
                     View?.Refresh();
                     UpdateGroupFilter();

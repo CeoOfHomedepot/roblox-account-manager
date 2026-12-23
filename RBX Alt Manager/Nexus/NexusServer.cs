@@ -337,6 +337,17 @@ namespace RBX_Alt_Manager.Nexus
             AccountsLoaded = true;
 
             LoadAccounts();
+
+            AccountManager.AccountsChanged += Relink;
+        }
+
+        /// <summary>An account that was removed and signed in to again is a new one in the list: it takes the old one's place here, and gives it back after an undo.</summary>
+        private static void Relink()
+        {
+            lock (Accounts)
+                foreach (ControlledAccount Each in Accounts)
+                    if (!AccountManager.IsListed(Each.LinkedAccount) && AccountManager.AccountsSnapshot().FirstOrDefault(Other => AccountManager.IsSame(Other, Each.LinkedAccount)) is Account Again
+                        && !Accounts.Exists(Other => Other.LinkedAccount == Again)) Each.LinkedAccount = Again;
         }
 
         private static void LoadAccounts()
@@ -635,7 +646,7 @@ namespace RBX_Alt_Manager.Nexus
                 foreach (ControlledAccount account in Snapshot)
                 {
                     if (!Running) break;
-                    if (!account.AutoRelaunch || account.LinkedAccount.ClosedBySchedule) continue;
+                    if (!account.AutoRelaunch || account.LinkedAccount.ClosedBySchedule || !AccountManager.IsListed(account.LinkedAccount)) continue; // or removed: it can't be launched
 
                     // An account another account holds is that account's to launch, and a shared one is launched when it is
                     // asked for: relaunching either here would fight its owner, or undo closing it when it was freed.

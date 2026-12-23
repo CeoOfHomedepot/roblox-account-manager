@@ -128,12 +128,13 @@ internal static class Runner
 
         int Count() { lock (Sent) return Sent.Count; }
         bool Idle() => !(bool)Field("ClientAlerts", "Sending");
-        Account Named = new Account { Username = "_under_*star*", UserID = 7 };
+        Account Named = new Account { Username = "_under_*star*", UserID = 7, SecurityToken = "COOKIE" };
 
         Call("ClientAlerts", "Crashed", Named, 0xC0000005);
         Call("ClientAlerts", "Crashed", null, 0xC0000005);
         Call("ClientAlerts", "SignedOut", Named);
         Call("ClientAlerts", "SignedOut", Named);
+        Call("ClientAlerts", "SignedOut", new Account { Username = "Gone", UserID = 9 }); // removed while its request ran: no cookie any more
         Check("the sender ends by itself", Until(Idle));
         Check("alerts together are one message", Count() == 1);
         Check("names are escaped", Sent[0].Contains(@"\\_under\\_\\*star\\*"));

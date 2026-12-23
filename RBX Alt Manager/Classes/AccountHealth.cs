@@ -45,7 +45,7 @@ namespace RBX_Alt_Manager.Classes
         private HealthState _Overall = HealthState.Pending;
 
         public Account Account { get; }
-        public string Name => string.IsNullOrEmpty(Account.Alias) ? Account.Username : $"{Account.Username} ({Account.Alias})";
+        public string Name => string.IsNullOrEmpty(Account.Alias) || AccountManager.State.HideUsernames ? AccountManager.DisplayName(Account) : $"{Account.Username} ({Account.Alias})";
         public List<HealthStep> Steps { get; } = new List<HealthStep>();
 
         public string Summary { get => _Summary; set { _Summary = value; Changed(nameof(Summary)); } }
@@ -74,6 +74,9 @@ namespace RBX_Alt_Manager.Classes
         public HealthReport(Account Account) => this.Account = Account;
 
         private void Changed(string Property) => Ui.Post(() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(Property)));
+
+        /// <summary>Usernames were hidden, or are shown again.</summary>
+        internal void NameChanged() => Changed(nameof(Name));
 
         public string ToText()
         {
@@ -187,13 +190,13 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Account.UserID != 0 && SignedInId != Account.UserID)
                 {
-                    SignedIn.Set(HealthState.Failed, $"The saved cookie signs in as {SignedInName} (id {SignedInId}), not as this account (id {Account.UserID}). Sign in to the right account again.");
+                    SignedIn.Set(HealthState.Failed, $"The saved cookie signs in as {Shown(SignedInName)} (id {SignedInId}), not as this account (id {Account.UserID}). Sign in to the right account again.");
                     Report.NeedsSignIn = true;
                     SkipRest("Signed in as a different account");
                     return;
                 }
 
-                SignedIn.Set(HealthState.Passed, $"Signed in as {SignedInName}" + (!string.Equals(SignedInName, Account.Username, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(Account.Username) ? $" (the list still says {Account.Username}: the username was changed)" : ""));
+                SignedIn.Set(HealthState.Passed, "Signed in as this account" + (!string.Equals(SignedInName, Account.Username, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(Account.Username) ? $" (its username was changed to {Shown(SignedInName)}: sign in to it again to update the list)" : ""));
 
                 // Roblox rejects cookies in its old formats, the oldest first; one that still signs in may stop any day: renew it now
                 if (CookieRotation.IsOutdated(Account.SecurityToken))
@@ -312,6 +315,8 @@ namespace RBX_Alt_Manager.Classes
                 if (Report.Overall == HealthState.Running) Conclude(Report);
             }
         }
+
+        private static string Shown(string Username) => AccountManager.State.HideUsernames ? AccountManager.MaskedName(Username, null) : Username;
 
         private static async Task CheckJoin(Account Account, long PlaceId, HealthStep Join, CancellationToken Token)
         {

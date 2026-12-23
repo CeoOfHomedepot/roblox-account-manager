@@ -214,9 +214,9 @@ namespace RBX_Alt_Manager.Classes
         private const uint Breakpoint = 0x80000003; // a program that stopped itself over an error it noticed
         private const uint ControlCExit = 0xC000013A; // ended from outside (also at Windows sign-out), not a crash
 
-        /// <summary>The account a launch id belongs to, or null.</summary>
+        /// <summary>The account a launch id belongs to (also one just removed: an undo may put it back), or null.</summary>
         internal static Account OwnerOf(string Tracker) =>
-            string.IsNullOrEmpty(Tracker) ? null : AccountManager.AccountsSnapshot().FirstOrDefault(Each => Each.BrowserTrackerID == Tracker);
+            string.IsNullOrEmpty(Tracker) ? null : AccountManager.AccountsAndRemoved().FirstOrDefault(Each => Each.BrowserTrackerID == Tracker);
 
         #region Keeping the PC awake
 

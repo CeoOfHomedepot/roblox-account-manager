@@ -188,7 +188,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Roblox no longer accepts the account's cookie. Told at most once a day for each account.</summary>
         public static void SignedOut(Account Owner)
         {
-            if (!OnSignedOut || Owner == null) return;
+            if (!OnSignedOut || Owner == null || Owner.NeedsLogin) return; // without a cookie: removed while the request ran
 
             DateTime Now = DateTime.UtcNow;
 

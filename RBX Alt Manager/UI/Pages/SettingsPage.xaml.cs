@@ -131,7 +131,7 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(Accounts, "Save passwords", "Keep the password when an account is added by logging in. Turned off, passwords are never saved.", General, "SavePasswords", On =>
             {
-                if (On || !System.Linq.Enumerable.Any(AccountManager.AccountsList.ToArray(), account => !string.IsNullOrEmpty(account.Password))) return;
+                if (On || !System.Linq.Enumerable.Any(AccountManager.AccountsAndRemoved(), account => !string.IsNullOrEmpty(account.Password))) return;
 
                 if (MessageBox.Show("Also delete the passwords that are already saved?\n\nAccounts stay signed in; only the saved passwords are removed. This cannot be undone.", "Save passwords", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 {

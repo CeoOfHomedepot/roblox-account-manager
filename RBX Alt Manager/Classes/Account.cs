@@ -152,6 +152,14 @@ namespace RBX_Alt_Manager
             }
         }
 
+        /// <summary>For an account that was removed for good: nothing that still holds it can sign in as it.</summary>
+        internal void ForgetSignIn()
+        {
+            lock (this) SecurityToken = TokenCookie = CSRFToken = null; // the lock a cookie renewal takes
+
+            _Password = string.Empty; // not through Password: there is nothing to save
+        }
+
         public RestRequest MakeRequest(string url, Method method = Method.Get) => NeedsLogin ? new RestRequest(url, method) : new RestRequest(url, method).AddCookie(".ROBLOSECURITY", SecurityToken, "/", ".roblox.com");
 
         /// <summary>
@@ -234,7 +242,7 @@ namespace RBX_Alt_Manager
                     Ticket = Fetched;
                     LastUse = DateTime.Now;
 
-                    AccountManager.LastValidAccount = this;
+                    AccountManager.Used(this);
                     AccountManager.SaveAccounts(); // fetching a new token used to save this; with a reused token, the ticket does
 
                     return true;
@@ -318,7 +326,7 @@ namespace RBX_Alt_Manager
                 Token = (string)result.Value;
                 LastUse = DateTime.Now;
 
-                AccountManager.LastValidAccount = this;
+                AccountManager.Used(this);
                 AccountManager.SaveAccounts();
             }
 
@@ -557,7 +565,8 @@ namespace RBX_Alt_Manager
                 // cookie. The renewal interceptor (CookieRotation) may already have saved it into SecurityToken.
                 string Renewed = CookieRotation.CookieIn(request, Sent);
 
-                if (Renewed != null && Renewed != SecurityToken) SecurityToken = Renewed;
+                lock (this)
+                    if (Renewed != null && SecurityToken == Sent) SecurityToken = Renewed; // not when it was signed in again, or removed, meanwhile
 
                 if (SecurityToken != Sent) AccountManager.SaveAccounts(true);
                 else
@@ -715,8 +724,9 @@ namespace RBX_Alt_Manager
 
         public async Task<string> JoinServer(long PlaceID, string JobID = "", bool FollowUser = false, bool JoinVIP = false, bool Internal = false, bool FromQueue = false, bool Quiet = false, Func<string> Stop = null) // oh god i am not refactoring everything to be async im sorry
         {
-            if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}";
             if (Stop?.Invoke() is string Never) return Never; // Stop: only for a rejoin after a crash, which anything else that starts or closes the account ends
+            if (!AccountManager.IsListed(this)) return "ERROR: The account was removed"; // while it waited in the launch queue
+            if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}"; // after the check above: a removed account has no cookie either
 
             // Only a join started by the launch queue may tell the queue its account has started; a direct one (Servers page,
             // Web API, Account Control, Performance Mode restart) used to cut a running multi-account launch's wait short.

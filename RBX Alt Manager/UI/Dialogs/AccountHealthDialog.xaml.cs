@@ -2,6 +2,7 @@ using RBX_Alt_Manager.Classes;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -27,6 +28,7 @@ namespace RBX_Alt_Manager.UI
         private HealthReport Checking;
         private bool Busy;
         private long PlaceId;
+        private readonly WeakReference<Account> RemovedHere = new WeakReference<Account>(null); // the last one: only that is offered back here
         private List<Account> Waiting; // a new selection made while a check was running: replaces the list when it ends
 
         private AccountHealthDialog()
@@ -36,11 +38,33 @@ namespace RBX_Alt_Manager.UI
             Icon = Ui.AppIcon;
             ReportsView.ItemsSource = Reports;
 
+            Undo.Fits = Gone => RemovedHere.TryGetTarget(out Account Last) && Gone.Contains(Last);
+            Undo.Undone += Back =>
+            {
+                foreach (Account Account in Back)
+                {
+                    HealthReport Report = AccountHealth.Prepare(Account);
+
+                    Reports.Add(Report);
+                    Recheck(Report);
+                }
+            };
+
+            AccountManager.State.PropertyChanged += StateChanged;
+
             Closed += (s, e) =>
             {
+                AccountManager.State.PropertyChanged -= StateChanged;
                 Work?.Cancel();
                 if (ReferenceEquals(Current, this)) Current = null;
             };
+        }
+
+        private void StateChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName != nameof(LaunchState.HideUsernames)) return;
+
+            foreach (HealthReport Report in Reports) Report.NameChanged();
         }
 
         public static void Open(List<Account> Accounts, Window Owner)
@@ -130,7 +154,7 @@ namespace RBX_Alt_Manager.UI
                     if (!Reports.Contains(Next) || !AccountManager.IsListed(Next.Account)) continue;
 
                     Progress.Maximum = Done + 1 + ToRun.Count;
-                    Summary.Text = $"Checking {Next.Name} ({Done + 1} of {Done + 1 + ToRun.Count})...{(Note == null ? "" : " " + Note)}";
+                    Summary.Text = $"Checking {Done + 1} of {Done + 1 + ToRun.Count}...{(Note == null ? "" : " " + Note)}";
 
                     Checking = Next;
                     RowWork = CancellationTokenSource.CreateLinkedTokenSource(Token);
@@ -245,10 +269,11 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            if (MessageBox.Show($"Remove {Report.Name} from the app? Its saved sign-in is deleted too, so adding it back needs a new sign-in.",
+            if (MessageBox.Show($"Remove {Report.Name} from the app? Its saved sign-in is deleted too: after the few seconds you can undo this, adding it back needs a new sign-in.",
                     "Remove Account", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != RBX_Alt_Manager.DialogResult.Yes)
                 return;
 
+            RemovedHere.SetTarget(Report.Account);
             AccountManager.RemoveAccounts(new[] { Report.Account });
 
             if (ReferenceEquals(Checking, Report)) RowWork?.Cancel(); // stop using its sign-in at once

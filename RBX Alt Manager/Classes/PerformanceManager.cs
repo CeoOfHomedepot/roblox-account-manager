@@ -544,6 +544,8 @@ namespace RBX_Alt_Manager.Classes
             }
             catch (InvalidOperationException) { return; } // list changed while reading; check again next pass
 
+            if (AccountManager.AccountsAndRemoved().Any(Candidate => Candidate.UserID == Main.Value)) return; // removed a moment ago: an undo may put it back
+
             Store.SetMain(Main.Value, false);
             Store.Save();
 
@@ -798,7 +800,7 @@ namespace RBX_Alt_Manager.Classes
                     if (Running.Account == null || !Wanted.Contains(Running.Account.UserID) || Running.Restarting) continue;
                     if (OnlyIfNeeded && !Running.NeedsRestart) continue;
 
-                    if (!LastJoins.ContainsKey(Running.Account.UserID)) { Skipped++; continue; }
+                    if (!LastJoins.ContainsKey(Running.Account.UserID) || !AccountManager.IsListed(Running.Account)) { Skipped++; continue; }
 
                     LastRestarts[Running.Account.UserID] = Now;
                     Restart(Running, "Restarting to apply new settings");
@@ -918,6 +920,13 @@ namespace RBX_Alt_Manager.Classes
         private static void TryRestart(Instance Running, DateTime Now)
         {
             Account Owner = Running.Account;
+
+            if (!AccountManager.IsListed(Owner))
+            {
+                Running.Status = "Active (over the memory limit, but its account was removed so it cannot be rejoined)";
+
+                return;
+            }
 
             if (!LastJoins.TryGetValue(Owner.UserID, out JoinInfo Join))
             {

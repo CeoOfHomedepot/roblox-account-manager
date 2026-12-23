@@ -233,7 +233,7 @@ namespace RBX_Alt_Manager
             ServerList.Start();
             WatcherControl.Start();
 
-            if (File.Exists(SaveFilePath) && !LoadAccounts()) return false;
+            if (!LoadAccounts()) return false; // also without an account file: there may be a backup of it
 
             ShuffleJobID = General.Get<bool>("ShuffleJobId");
 
@@ -390,6 +390,7 @@ namespace RBX_Alt_Manager
         {
             Program.Closed = true;
 
+            ForgetRemoved();
             FlushAccounts();
 
             Hotkeys.Stop();
@@ -473,21 +474,27 @@ namespace RBX_Alt_Manager
 
                 account = exists;
 
-                if (LastValidAccount == Fresh) LastValidAccount = exists; // Fresh isn't kept: requests on its behalf would use a cookie that is never renewed
-
-                lock (exists) exists.SecurityToken = Fresh.SecurityToken; // Fresh's, not the parameter: Roblox may have renewed it while Fresh was made
-                exists.UserID = Fresh.UserID;
-                exists.Username = Fresh.Username;
-                exists.Valid = true;
-                if (!string.IsNullOrEmpty(Password) || string.IsNullOrEmpty(exists.Password)) exists.Password = Password; // signing in again without typing a password keeps the saved one
-                exists.LastUse = DateTime.Now;
-                exists.NotifyChanged();
+                TakeSignIn(exists, Fresh);
             }
 
             RaiseAccountsChanged();
             SaveAccounts(true);
 
             return account;
+        }
+
+        /// <summary>Gives an account the sign-in of a newer copy of it that isn't kept.</summary>
+        private static void TakeSignIn(Account Kept, Account Fresh)
+        {
+            if (LastValidAccount == Fresh) LastValidAccount = Kept; // requests on Fresh's behalf would use a cookie that is never renewed
+
+            lock (Kept) Kept.SecurityToken = Fresh.SecurityToken; // the one it has now: Roblox may have renewed it while Fresh was made
+            if (Fresh.UserID > 0) Kept.UserID = Fresh.UserID; // a copy from a file may not have one
+            Kept.Username = Fresh.Username;
+            Kept.Valid = true;
+            if (!string.IsNullOrEmpty(Fresh.Password) || string.IsNullOrEmpty(Kept.Password)) Kept.Password = Fresh.Password; // signing in again without typing a password keeps the saved one
+            Kept.LastUse = DateTime.Now;
+            Kept.NotifyChanged();
         }
 
         /// <summary>Imports every .ROBLOSECURITY cookie found in a piece of text. Returns how many were added.</summary>
@@ -522,36 +529,16 @@ namespace RBX_Alt_Manager
             lock (ListLock) return AccountsList.Contains(Account);
         }
 
-        public static void RemoveAccounts(IEnumerable<Account> Removed)
-        {
-            lock (ListLock)
-                foreach (Account account in Removed.ToList())
-                    AccountsList.Remove(account);
-
-            RaiseAccountsChanged();
-
-            // Saved now, even when no accounts are left (a normal save skips an empty list), and the backup is rewritten
-            // too, so the removed accounts' cookies don't stay on disk.
-            RefreshBackup = true;
-            SaveAccounts(true, true);
-            FlushAccounts();
-        }
-
         /// <summary>Clears every saved password (when "Save passwords" is turned off) and saves at once.</summary>
         public static int ForgetPasswords()
         {
             int Cleared = 0;
 
             lock (ListLock)
-                foreach (Account account in AccountsList)
+                foreach (Account account in AccountsAndRemoved())
                     if (!string.IsNullOrEmpty(account.Password)) { account.Password = ""; Cleared++; }
 
-            if (Cleared > 0)
-            {
-                RefreshBackup = true;
-                SaveAccounts(true, true);
-                FlushAccounts();
-            }
+            if (Cleared > 0) SaveWithBackup();
 
             return Cleared;
         }
