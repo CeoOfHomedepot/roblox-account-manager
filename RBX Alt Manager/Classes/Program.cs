@@ -39,6 +39,16 @@ namespace RBX_Alt_Manager
         /// <summary>Passed by the Windows start-up entry (Settings, "Run when Windows starts").</summary>
         public const string StartupFlag = "-startup";
 
+        /// <summary>Set by a second copy of the app to have the running one bring its window forward.</summary>
+#if DEBUG
+        private const string ShowRequestName = InstanceMutexName + "-show-debug"; // a Debug build runs next to the real app
+#else
+        private const string ShowRequestName = InstanceMutexName + "-show";
+#endif
+
+        private static EventWaitHandle ShowRequest;
+        private static RegisteredWaitHandle ShowRequestWait;
+
         /// <summary>True when started with the Windows folder as the working directory, as Windows does for start-up entries made before -startup existed.</summary>
         private static bool InSystemFolder()
         {
@@ -126,10 +136,13 @@ namespace RBX_Alt_Manager
 #if !DEBUG
             bool OnlyInstance;
 
-            mutex = new Mutex(false, InstanceMutexName);
-
-            try { OnlyInstance = mutex.WaitOne(TimeSpan.Zero, true); }
+            try
+            {
+                mutex = new Mutex(false, InstanceMutexName);
+                OnlyInstance = mutex.WaitOne(TimeSpan.Zero, true);
+            }
             catch (AbandonedMutexException) { OnlyInstance = true; } // the copy that held it was killed
+            catch (UnauthorizedAccessException) { OnlyInstance = false; } // the running copy was started as administrator, and this one was not
 
             if (OnlyInstance)
             {
@@ -151,7 +164,18 @@ namespace RBX_Alt_Manager
 
                             App.MainWindow = Window;
                             App.ShutdownMode = ShutdownMode.OnMainWindowClose;
-                            App.Run(Window);
+                            App.SessionEnding += (s, e) => Window.Exiting = true; // signing out must close the app, not hide it
+
+                            TrayIcon.Apply();
+                            ListenForShowRequests();
+
+                            if (TrayIcon.StartsHidden && Array.IndexOf(Arguments, StartupFlag) >= 0)
+                            {
+                                Logger.Info("Started next to the clock, without opening the window");
+                                Window.StartHidden();
+                                App.Run();
+                            }
+                            else App.Run(Window);
 
                             CookieRotation.Finish(TimeSpan.FromSeconds(5)); // a refresh or browser check still going may yet renew a cookie
                             AccountManager.FlushAccounts();
@@ -170,9 +194,50 @@ namespace RBX_Alt_Manager
 
                 Updater.InstallOnExit(); // a downloaded update goes in now that this copy is done
             }
-            else
+            else if (!AskRunningCopyToShow())
                 MessageBox.Show("Flam's Account Manager is already running!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
 #endif
         }
+
+        /// <summary>Has the window brought forward whenever another copy of the app is opened. Waits without a thread or a timer of its own.</summary>
+        private static void ListenForShowRequests()
+        {
+            try
+            {
+                ShowRequest = new EventWaitHandle(false, EventResetMode.AutoReset, ShowRequestName, out bool Ours);
+
+                if (!Ours) throw new InvalidOperationException("another program made the signal"); // left signalled, it would run this without end
+
+                ShowRequestWait = ThreadPool.RegisterWaitForSingleObject(ShowRequest, (State, TimedOut) => Ui.Post(() => MainWindow.Instance?.BringUp()), null, Timeout.Infinite, false);
+            }
+            catch (Exception x) { Logger.Error($"Opening the app a second time will not show this window: {x.Message}"); }
+        }
+
+        /// <summary>The app is closing: a copy opened from now on is told that it is still running.</summary>
+        public static void StopShowRequests()
+        {
+            ShowRequestWait?.Unregister(null);
+            ShowRequest?.Dispose();
+        }
+
+        /// <summary>Asks the copy that is already running to bring its window forward. False if it can't be reached (an older version, or it is closing).</summary>
+        private static bool AskRunningCopyToShow()
+        {
+            try
+            {
+                if (!EventWaitHandle.TryOpenExisting(ShowRequestName, out EventWaitHandle Running)) return false;
+
+                using (Running)
+                {
+                    AllowSetForegroundWindow(-1); // any process: the user just opened this copy, so it may hand the foreground on
+
+                    return Running.Set();
+                }
+            }
+            catch (Exception x) { Logger.Error($"Could not reach the running copy: {x.Message}"); return false; }
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(int ProcessId);
     }
 }

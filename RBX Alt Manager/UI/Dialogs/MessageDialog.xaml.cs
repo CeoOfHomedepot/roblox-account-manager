@@ -39,7 +39,11 @@ namespace RBX_Alt_Manager
 
                 MessageDialog Dialog = new MessageDialog(Text, Caption, Heading, Buttons, Icon, OfferRemember, YesLabel, NoLabel) { Owner = Ui.ActiveWindow };
 
-                if (Dialog.Owner == null) Dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                if (Dialog.Owner == null)
+                {
+                    Dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                    Dialog.ShowInTaskbar = true; // it may open behind other programs, and there is no window of ours to find it by
+                }
 
                 Dialog.ShowDialog();
 

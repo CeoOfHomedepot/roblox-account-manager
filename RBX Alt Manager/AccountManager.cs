@@ -158,6 +158,9 @@ namespace RBX_Alt_Manager
             if (!General.Exists("AutoCloseLastProcess")) General.Set("AutoCloseLastProcess", "true");
             if (!General.Exists(RobloxBackground.SettingKey)) General.Set(RobloxBackground.SettingKey, "true", "Turn off Roblox's own \"run in the background\" and \"start with Windows\" options before each launch");
             if (!General.Exists("ShowPresence")) General.Set("ShowPresence", "true");
+            if (!General.Exists(TrayIcon.ShowKey)) General.Set(TrayIcon.ShowKey, "true", "Show the app's icon next to the clock");
+            if (!General.Exists(TrayIcon.CloseToTrayKey)) General.Set(TrayIcon.CloseToTrayKey, "false", "Closing the window hides it; the app keeps running next to the clock");
+            if (!General.Exists(TrayIcon.StartHiddenKey)) General.Set(TrayIcon.StartHiddenKey, "false", "When Windows starts the app, it stays next to the clock instead of opening its window");
             if (!General.Exists(WindowNames.SettingKey)) General.Set(WindowNames.SettingKey, "false"); // opt-in: some macros and tools look for a window titled exactly "Roblox"
             WindowNames.LoadSetting();
             if (!General.Exists(AntiAfk.SettingKey)) General.Set(AntiAfk.SettingKey, "false", "Keep idle Roblox accounts from being kicked after 20 minutes");
@@ -341,7 +344,7 @@ namespace RBX_Alt_Manager
         /// <summary>Multi Roblox's set-up when the window opened; launches wait for it. Done already until then.</summary>
         public static Task MultiRobloxReady { get; private set; } = Task.CompletedTask;
 
-        /// <summary>Things that wait until the main window is on screen.</summary>
+        /// <summary>Things that wait until the main window is on screen, or that the app runs hidden next to the clock.</summary>
         public void OnWindowShown()
         {
             // Taking Multi Roblox can scan every open handle in Windows when a Roblox client is already open, which froze the
@@ -361,7 +364,6 @@ namespace RBX_Alt_Manager
             if (General.Get<bool>("TrimMemoryWhenIdle"))
                 MemoryTrimmer.Start();
 
-            // Before Account Control, whose start can wait on an error message
             Hotkeys.Start();
             ClientMonitor.Start();
             _ = Task.Run(ClientAlerts.LoadSetting); // off the interface's thread: it decrypts the webhook

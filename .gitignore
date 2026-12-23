@@ -336,6 +336,7 @@ __pycache__/
 # Release signing keys must never be committed (see tools/ReleaseSigner)
 *.private.key
 
-# Account Control tests: the test copy of the app and its data
+# Tests: the test copies of the app and their data
+tests/TrayIcon/.run/
 tests/AccountControl/.run/
 tests/AccountControl/__pycache__/

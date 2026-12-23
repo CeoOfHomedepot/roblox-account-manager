@@ -453,8 +453,8 @@ namespace RBX_Alt_Manager.UI
 
         private LaunchPreset MenuPreset => (PresetsList.SelectedItem as ThumbTile)?.Preset;
 
-        /// <summary>One click: the preset's own accounts go into its game and server, whatever is selected in the list.</summary>
-        private void RunPreset(LaunchPreset Preset)
+        /// <summary>One click: the preset's own accounts go into its game and server, whatever is selected in the list. Also used by the tray icon's menu.</summary>
+        internal static void RunPreset(LaunchPreset Preset)
         {
             const string Caption = "Launch Preset";
 

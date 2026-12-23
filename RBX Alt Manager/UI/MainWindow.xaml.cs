@@ -5,8 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 
 namespace RBX_Alt_Manager.UI
 {
@@ -59,6 +61,18 @@ namespace RBX_Alt_Manager.UI
         private void OnFirstRender(object sender, EventArgs e)
         {
             ContentRendered -= OnFirstRender;
+            WasShown = true;
+
+            if (!StartedUp) StartUp();
+        }
+
+        /// <summary>
+        /// Starts what waits until the app is up: Multi Roblox, hotkeys, schedules, phone control, update checks and the like.
+        /// Runs when the window first appears, or straight away when the app starts hidden.
+        /// </summary>
+        private void StartUp()
+        {
+            StartedUp = true;
 
             NavUpdateLog.ToolTip = $"What was added or changed in each version (you have {Updater.Display(Updater.CurrentVersion)})";
 
@@ -186,7 +200,7 @@ namespace RBX_Alt_Manager.UI
             if (Updater.State == UpdateState.Ready)
             {
                 Title = "Update ready";
-                Text = "It installs when you close the app.";
+                Text = "It installs when you exit the app.";
             }
             else if (Updater.State == UpdateState.Available)
             {
@@ -212,7 +226,8 @@ namespace RBX_Alt_Manager.UI
 
         /// <summary>
         /// Once a new version is downloaded, asks whether to restart into it now. Asked once per version: "Later" leaves it
-        /// to install when the app closes, and the sidebar card still offers "Restart now".
+        /// to install when the app closes, and the sidebar card still offers "Restart now". Not asked while the window is
+        /// hidden: then it is when the window is opened again.
         /// </summary>
         private void OfferRestartForUpdate()
         {
@@ -224,7 +239,7 @@ namespace RBX_Alt_Manager.UI
 
             string Text = $"{Ready} has been downloaded. Restart now to install it? The app closes and opens again in a few seconds; your accounts and settings are kept.";
 
-            Text += "\n\nIf you choose Later, it installs when you close the app.";
+            Text += "\n\nIf you choose Later, it installs when you exit the app.";
 
             if (MessageBox.Ask(Text, MessageBox.DefaultCaption, "Update ready", "Restart now", "Later", MessageBoxIcon.Information))
                 Updater.RestartToInstall();
@@ -288,13 +303,72 @@ namespace RBX_Alt_Manager.UI
             if (Was != Shown) AccountControlShownChanged?.Invoke(Shown);
         }
 
-        /// <summary>Puts the window in front, restored if it was minimized.</summary>
+        #region Hiding next to the clock
+
+        private bool StartedUp, WasShown;
+
+        /// <summary>The state the window was last open in, to go back to from minimized or hidden.</summary>
+        private WindowState OpenState = WindowState.Normal;
+
+        /// <summary>True when closing the window must end the app, whatever "Keep running when the window is closed" says.</summary>
+        public bool Exiting { get; set; }
+
+        protected override void OnStateChanged(EventArgs e)
+        {
+            base.OnStateChanged(e);
+
+            if (WindowState != WindowState.Minimized) OpenState = WindowState;
+        }
+
+        /// <summary>
+        /// Starts the app with only its icon next to the clock. Minimized, so what pauses while the window is minimized
+        /// (widgets, the Performance page's tracking) is paused; with a handle, so that Exit can close it like an open one.
+        /// </summary>
+        public void StartHidden()
+        {
+            WindowState = WindowState.Minimized;
+            new WindowInteropHelper(this).EnsureHandle();
+            Dispatcher.BeginInvoke(new Action(StartUp));
+        }
+
+        /// <summary>
+        /// Puts the window in front, whether it was hidden, minimized or behind others. While a dialog waits for an answer,
+        /// that is what comes to the front.
+        /// </summary>
         public void BringUp()
         {
-            if (WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(this); // back to maximized if it was
+            if (Program.Closed) return;
 
-            Activate();
+            Window Waiting() => ComponentDispatcher.IsThreadModal ? Application.Current.Windows.OfType<Window>().LastOrDefault(Each => Each != this && Each.IsVisible) : null;
+
+            Window Dialog = Waiting();
+
+            if (Dialog == null)
+            {
+                if (!IsVisible)
+                {
+                    Show();
+                    Ui.Post(OfferRestartForUpdate); // an update may have been downloaded while nobody could be asked
+                }
+
+                if (WindowState == WindowState.Minimized) WindowState = OpenState;
+
+                Activate();
+
+                Dialog = Waiting(); // one that was hidden along with the window is back now
+            }
+
+            Dialog?.Activate();
         }
+
+        /// <summary>Ends the app, also when closing the window would only hide it.</summary>
+        public void ExitApp()
+        {
+            Exiting = true;
+            Close();
+        }
+
+        #endregion
 
         /// <summary>The show or hide hotkey: minimizes the window when it is in front, otherwise puts it there.</summary>
         public void ShowOrMinimize()
@@ -348,26 +422,44 @@ namespace RBX_Alt_Manager.UI
                 Height = Math.Max(MinHeight, Math.Min(SavedHeight, SystemParameters.WorkArea.Height));
             }
 
-            if (General.Get<bool>("WindowMaximized")) WindowState = WindowState.Maximized;
+            if (General.Get<bool>("WindowMaximized")) WindowState = OpenState = WindowState.Maximized;
         }
 
         protected override void OnClosing(CancelEventArgs e)
         {
+            if (!Exiting && TrayIcon.CloseHides)
+            {
+                e.Cancel = true;
+                WindowState = WindowState.Minimized; // see StartHidden; windows it owns are hidden with it
+                Hide();
+                return;
+            }
+
             base.OnClosing(e);
 
             if (e.Cancel) return;
 
             IniSection General = AccountManager.General;
 
-            General.Set("WindowMaximized", WindowState == WindowState.Maximized ? "true" : "false");
-            General.Set("WindowWidth", RestoreBounds.Width.ToString("F0", CultureInfo.InvariantCulture));
-            General.Set("WindowHeight", RestoreBounds.Height.ToString("F0", CultureInfo.InvariantCulture));
+            if (WasShown) // or it never had a size of its own
+            {
+                General.Set("WindowMaximized", OpenState == WindowState.Maximized ? "true" : "false");
+                General.Set("WindowWidth", RestoreBounds.Width.ToString("F0", CultureInfo.InvariantCulture));
+                General.Set("WindowHeight", RestoreBounds.Height.ToString("F0", CultureInfo.InvariantCulture));
+            }
+
+            Program.StopShowRequests();
+            TrayIcon.Remove();
 
             ThemeStore.Flush();
             WidgetStore.Flush();
 
-            AccountManager.Instance.Shutdown();
-            AccountManager.SaveSettings();
+            try
+            {
+                AccountManager.Instance.Shutdown();
+                AccountManager.SaveSettings();
+            }
+            catch (Exception x) { Program.Logger.Error($"Closing: the settings could not be saved: {x.Message}"); } // or the app would stay on, hidden and without its icon
         }
     }
 }

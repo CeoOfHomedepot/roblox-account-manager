@@ -77,6 +77,7 @@ namespace RBX_Alt_Manager.UI
 
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
+            IsVisibleChanged += (s, e) => { if (IsVisible) PresenceSettle.Start(); }; // no presence is fetched while the window is hidden next to the clock
         }
 
         // The page only listens to the manager while it is on screen; it catches up when it is shown again.
@@ -1449,7 +1450,10 @@ namespace RBX_Alt_Manager.UI
             if (NeedSelection()) AccountManager.Instance.JoinServer();
         }
 
-        private void CloseAllRoblox_Click(object sender, RoutedEventArgs e)
+        private void CloseAllRoblox_Click(object sender, RoutedEventArgs e) => CloseAllRoblox();
+
+        /// <summary>Asks first. Also used by the tray icon's menu.</summary>
+        internal static void CloseAllRoblox()
         {
             if (!Utilities.YesNoPrompt("Close all Roblox", "Close every Roblox window?", "Every Roblox client is closed, including ones still loading, and accounts waiting to launch are not started.", true, false)) return;
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -194,6 +195,36 @@ namespace RBX_Alt_Manager.Classes
             catch (Exception x) { Program.Logger.Error($"Could not look for {Owner.Username}'s Roblox window: {x.Message}"); }
 
             return Best;
+        }
+
+        /// <summary>
+        /// Every open Roblox game window whose account is known and not hidden (<see cref="UI.HiddenAccounts"/>), by the
+        /// account's name. For the interface's thread, and quick enough for it: a command line Windows won't give (Roblox's
+        /// helper process, or an elevated Roblox) is not asked for through WMI.
+        /// </summary>
+        public static List<(string Name, IntPtr Window)> AccountWindows()
+        {
+            List<(string Name, IntPtr Window)> Found = new List<(string, IntPtr)>();
+
+            foreach (Process Each in RobloxClients.OpenShared(RobloxBackground.ProcessName))
+            {
+                int Pid = Each.Id;
+                string CommandLine = Utilities.ReadCommandLine(Pid);
+
+                if (!RobloxBackground.IsGameClient(Pid, CommandLine)) continue;
+
+                // Performance Mode's match is the surer one: it tells apart accounts that share an old launch id
+                Account Owner = PerformanceManager.AccountOf(Pid) ?? ClientMonitor.OwnerOf(RobloxBackground.TrackerOf(Pid, CommandLine));
+
+                if (Owner == null || UI.HiddenAccounts.IsHidden(Owner)) continue; // the menu can be opened while the screen is shared
+
+                try { if (Each.MainWindowHandle != IntPtr.Zero) Found.Add((AccountManager.DisplayName(Owner), Each.MainWindowHandle)); }
+                catch (InvalidOperationException) { } // closed while it was looked at
+            }
+
+            Found.Sort((One, Other) => string.Compare(One.Name, Other.Name, StringComparison.CurrentCultureIgnoreCase));
+
+            return Found;
         }
 
         /// <summary>Restores and focuses a Roblox window. Returns false if there is no such window.</summary>

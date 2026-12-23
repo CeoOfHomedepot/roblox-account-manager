@@ -123,7 +123,8 @@ namespace RBX_Alt_Manager.Nexus
 
                 Program.Logger.Error($"Failed to start Account Control: {x}");
 
-                MessageBox.Show($"Account Control could not start listening on port {ListenPort}.\n\n{x.Message}", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                // Posted: at start-up the update checks come after this, and with the window hidden an answer can take days
+                Ui.Post(() => MessageBox.Show($"Account Control could not start listening on port {ListenPort}.\n\n{x.Message}", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Error));
 
                 return;
             }

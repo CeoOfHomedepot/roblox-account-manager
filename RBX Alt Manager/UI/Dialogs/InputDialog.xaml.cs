@@ -64,7 +64,11 @@ namespace RBX_Alt_Manager.UI
             {
                 InputDialog Dialog = new InputDialog(Prompt, Caption, Initial, Kind, AcceptLabel) { Owner = Ui.ActiveWindow };
 
-                if (Dialog.Owner == null) Dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                if (Dialog.Owner == null)
+                {
+                    Dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                    Dialog.ShowInTaskbar = true; // as in MessageBox.Show
+                }
 
                 if (Dialog.ShowDialog() == true) Answer = Dialog.Entered;
             });

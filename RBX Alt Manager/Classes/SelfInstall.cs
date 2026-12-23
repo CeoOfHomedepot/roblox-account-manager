@@ -116,7 +116,7 @@ namespace RBX_Alt_Manager.Classes
 
             if (IsRunning())
             {
-                MessageBox.Show($"{DisplayName} is open. Close it, then try again.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show($"{DisplayName} is open. Close it, then try again. If you see no window, right-click its icon next to the clock and choose Exit.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return true;
             }
 
@@ -160,6 +160,7 @@ namespace RBX_Alt_Manager.Classes
                     return !Free;
                 }
             }
+            catch (UnauthorizedAccessException) { return true; } // it runs as administrator
             catch { return false; }
         }
 

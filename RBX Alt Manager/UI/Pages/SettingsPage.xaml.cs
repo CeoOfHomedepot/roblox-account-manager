@@ -136,9 +136,24 @@ namespace RBX_Alt_Manager.UI
 
             StackPanel App = Section(Body, "This app");
 
-            CheckBox Startup = Switch(StartsWithWindows());
-            Startup.Click += (s, e) => Startup.IsChecked = SetStartsWithWindows(Startup.IsChecked == true);
+            CheckBox Startup = Switch(StartsWithWindows()), CloseToTray = null, StartHidden = null;
+
+            void ShowTrayRows() // only the ones that can do something
+            {
+                bool Icon = General.Get<bool>(TrayIcon.ShowKey);
+
+                ShowRow(CloseToTray, Icon);
+                ShowRow(StartHidden, Icon && Startup.IsChecked == true);
+            }
+
+            Toggle(App, "Show an icon next to the clock", "Click it to open the app. Right-click it to launch a preset, show a Roblox window, close all Roblox or exit.", General, TrayIcon.ShowKey, On => { TrayIcon.Apply(); ShowTrayRows(); });
+            CloseToTray = Toggle(App, "Keep running when the window is closed", "Closing the window only hides it. To quit, right-click the icon next to the clock and choose Exit.", General, TrayIcon.CloseToTrayKey);
+
+            Startup.Click += (s, e) => { Startup.IsChecked = SetStartsWithWindows(Startup.IsChecked == true); ShowTrayRows(); };
             Row(App, "Run when Windows starts", null, Startup);
+            StartHidden = Toggle(App, "Start without opening the window", "When Windows starts the app, only its icon next to the clock shows.", General, TrayIcon.StartHiddenKey);
+
+            ShowTrayRows();
 
             Toggle(App, "Keep the PC awake while Roblox is open", "Stops Windows from going to sleep by itself while an account is in a game. The screen can still turn off, and closing a laptop's lid or choosing Sleep still works.", General, ClientMonitor.KeepAwakeKey, On => ClientMonitor.LoadSetting());
 
@@ -252,7 +267,7 @@ namespace RBX_Alt_Manager.UI
                         bool Files = Found.Files.Count > 0 && MessageBox.Ask("They replace the ones you have now, the next time the app starts. That includes scheduled launches, your Discord alerts, and Account Control scripts that run by themselves. Settings of the local web server stay as they are.", Caption, "Also bring back the settings, themes and scripts?", "Bring them back", "Accounts only") && await Task.Run(() => Backups.RestoreFilesNextStart(Found)) > 0;
                         var (Added, SignedIn) = Backups.RestoreAccounts(Found);
 
-                        MessageBox.Show($"Added {Added} account{(Added == 1 ? "" : "s")}" + (SignedIn > 0 ? $" and signed in {SignedIn} you already had" : "") + "." + (Files ? "\n\nClose the app and open it again to get your settings, themes and scripts back." : ""), Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        MessageBox.Show($"Added {Added} account{(Added == 1 ? "" : "s")}" + (SignedIn > 0 ? $" and signed in {SignedIn} you already had" : "") + "." + (Files ? "\n\nExit the app and open it again to get your settings, themes and scripts back." : ""), Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                 }
                 catch (Exception x) { Failed("The backup could not be restored.", x); }
@@ -313,7 +328,7 @@ namespace RBX_Alt_Manager.UI
 
         private void BuildUpdates(StackPanel Updates)
         {
-            Toggle(Updates, "Update automatically", "New versions are downloaded in the background. You are asked whether to restart into them now; otherwise they install when you close the app. Your accounts and settings are not touched. Turned off, the app still looks for new versions and offers them in the sidebar, but only installs one when you say so.", General, "AutoUpdate",
+            Toggle(Updates, "Update automatically", "New versions are downloaded in the background. You are asked whether to restart into them now; otherwise they install when you exit the app. Your accounts and settings are not touched. Turned off, the app still looks for new versions and offers them in the sidebar, but only installs one when you say so.", General, "AutoUpdate",
                 On => Updater.SetAutomatic(On));
 
             // The update log is opened from the sidebar's "Update log" entry, which is always on screen.
@@ -1368,6 +1383,15 @@ namespace RBX_Alt_Manager.UI
             Rows.Children.Add(Line);
 
             return Hint;
+        }
+
+        /// <summary>Shows or hides a setting added with <see cref="Row"/>, with the line above it (so not a card's first setting).</summary>
+        private static void ShowRow(FrameworkElement Control, bool Shown)
+        {
+            UIElement Line = (UIElement)Control.Parent;
+            UIElementCollection Rows = ((StackPanel)((FrameworkElement)Line).Parent).Children;
+
+            Line.Visibility = Rows[Rows.IndexOf(Line) - 1].Visibility = Shown ? Visibility.Visible : Visibility.Collapsed;
         }
 
         // The theme gives a check box room for a caption; a bare one in a row has none.

@@ -35,6 +35,9 @@ namespace RBX_Alt_Manager.UI
                 Code.Fill = null;
             };
 
+            // Hidden along with the main window ("Keep running when the window is closed"), it would leave the code working unseen
+            IsVisibleChanged += (s, e) => { if (!IsVisible) Ui.Post(() => { if (Application.Current?.MainWindow?.IsVisible == false) Close(); }); };
+
             NewCode();
         }
 

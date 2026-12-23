@@ -372,6 +372,12 @@ namespace RBX_Alt_Manager.Classes
             Running.PeakWindowStart = Now;
         }
 
+        /// <summary>The account Performance Mode matched this Roblox process to, or null.</summary>
+        public static Account AccountOf(int Pid)
+        {
+            lock (Sync) return Instances.TryGetValue(Pid, out Instance Running) ? Running.Account : null;
+        }
+
         /// <summary>True when the window is tracked as a different account's Roblox.</summary>
         public static bool IsWindowOfOtherAccount(IntPtr Window, long UserID)
         {
