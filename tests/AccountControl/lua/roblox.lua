@@ -104,10 +104,12 @@ function Client(name, job)
 		UserInputService = { WindowFocused = signal(), WindowFocusReleased = signal() },
 		GuiService = { ErrorMessageChanged = signal(), GetErrorCode = function() return errorCode end },
 		TeleportService = {},
+		ScriptContext = { Error = signal() },
 		VirtualUser = {},
 	}
 
 	env.game = { PlaceId = 1818, JobId = job or ('job-' .. name), IsLoaded = function() return true end, GetService = function(_, s) return services[s] end, Shutdown = function() end }
+	env.ScriptError = services.ScriptContext.Error -- a test fires it: (Message, Trace, Script)
 	env.UserSettings = function() return { GetService = function() return settings end } end
 	env.Enum = { TeleportState = { Started = 1 }, ConnectionError = { DisconnectErrors = { Value = 256 }, PlacelaunchOtherError = { Value = 600 } } }
 	env.Instance = { new = function()

@@ -665,6 +665,21 @@ if Servers and #Servers > 0 then
 end
 ```
 
+# Script errors
+
+The Output tab has a list of the errors of all accounts' scripts. The same error is one line, with how often it happened and on
+which accounts: one that comes from every account is a mistake in the script, one from a single account has to do with that account.
+Errors of scripts you run from the Executor tab, of Auto Execute and of Nexus:Load get there by themselves, and so do those no
+script caught. Errors in the game's own scripts are left out. The list is empty again after the app is closed.
+
+## \<void\> Nexus:ReportError(\<string\> Error, [optional] \<string\> Trace)
+### Adds an error your script caught itself. Up to 20 different ones a second for each account; the same one is counted
+```lua
+local Ok, Why = pcall(SellEverything)
+if not Ok then Nexus:ReportError('Selling: ' .. Why) end
+```
+
+
 # Saved scripts
 
 Scripts you save in the Executor tab can be run by name on any account. Change one there, and every account gets the new version the

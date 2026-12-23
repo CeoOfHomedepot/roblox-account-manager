@@ -14,7 +14,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             Action<bool, string, Dictionary<string, object>> Reply = Answering(Value, From);
 
-            try { return HandleState(Name, Value, Reply) || HandleNotify(Name, Value, From, Reply) || HandleStats(Name, Value, Reply) || HandlePanel(Name, Value, Reply) || HandleServers(Name, Value, Reply) || HandleTellManager(Name, Value, Reply) || HandleLibrary(Name, Value, From, Reply); }
+            try { return HandleState(Name, Value, Reply) || HandleNotify(Name, Value, From, Reply) || HandleStats(Name, Value, Reply) || HandlePanel(Name, Value, Reply) || HandleServers(Name, Value, Reply) || HandleTellManager(Name, Value, Reply) || HandleLibrary(Name, Value, From, Reply) || HandleError(Name, Value, Reply); }
             catch (Exception x)
             {
                 Program.Logger.Error($"Account Control: {Username}'s {Name} failed: {x}");

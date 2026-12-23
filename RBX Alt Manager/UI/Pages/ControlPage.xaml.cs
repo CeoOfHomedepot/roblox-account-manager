@@ -62,10 +62,11 @@ namespace RBX_Alt_Manager.UI
             StatsView.ItemsSource = StatRows;
             ScriptBox.Text = DefaultScript;
 
-            TeamTimer.Tick += (s, e) => { if (Tabs.SelectedItem == TeamworkTab) RefreshTeam(); else if (Tabs.SelectedItem == StatsTab) RefreshStats(); }; // the times shown count up
+            TeamTimer.Tick += (s, e) => { if (Tabs.SelectedItem == TeamworkTab) RefreshTeam(); else if (Tabs.SelectedItem == StatsTab) RefreshStats(); else if (Tabs.SelectedItem == OutputTab) RefreshErrors(); }; // the times shown count up
             Tabs.SelectionChanged += (s, e) => { if (ReferenceEquals(e.OriginalSource, Tabs) && Tabs.SelectedItem == TeamworkTab) RefreshTeam(); };
 
             Tabs.SelectionChanged += (s, e) => { if (ReferenceEquals(e.OriginalSource, Tabs) && Tabs.SelectedItem == StatsTab) RefreshStats(true); };
+            Tabs.SelectionChanged += (s, e) => { if (ReferenceEquals(e.OriginalSource, Tabs) && Tabs.SelectedItem == OutputTab) RefreshErrors(); };
 
             SelectStartTab();
 
@@ -124,6 +125,7 @@ namespace RBX_Alt_Manager.UI
                 LineView.Items.Refresh();
                 StatsView.Items.Refresh();
                 RefreshStatNames();
+                ErrorsView.Items.Refresh();
 
                 foreach (FrameworkElement Each in ElementsHost.Children.OfType<Panel>().SelectMany(Row => Row.Children.OfType<FrameworkElement>())) // what scripts made
                     ShowNamesAgain(Each);
@@ -137,6 +139,7 @@ namespace RBX_Alt_Manager.UI
             ShowActivityHint();
             RefreshTeam();
             RefreshStats(true);
+            RefreshErrors(true);
             ScriptsShown();
 
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => FindOutputScroller()?.ScrollToEnd()));
@@ -281,6 +284,12 @@ namespace RBX_Alt_Manager.UI
 
             if (Wanted) Columns.Columns.Insert(At, Column);
             else Columns.Columns.Remove(Column);
+        }
+
+        private void ErrorsView_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            // The error itself gets what the others leave
+            if (e.WidthChanged) ErrorColumn.Width = Math.Max(120, ErrorsView.ActualWidth - 16 - ((GridView)ErrorsView.View).Columns.Where(Each => Each != ErrorColumn).Sum(Each => Each.ActualWidth > 0 ? Each.ActualWidth : Each.Width));
         }
 
         // The columns share the width there is

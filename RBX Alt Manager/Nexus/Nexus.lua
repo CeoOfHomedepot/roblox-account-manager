@@ -140,6 +140,55 @@ do -- Nexus
         })
     end
 
+    -- Cut between two characters: a message that is too long would end this account's connection
+    function Nexus.Shorten(Text, Most)
+        if #Text <= Most then return Text end
+
+        return (Text:sub(1, Most):gsub('[\192-\255][\128-\191]*$', ''))
+    end
+
+    do -- Errors, for the Errors list in the Output tab
+        local Waiting, Count = {}, 0 -- by text, for at most a second: a loop can fail thousands of times in it
+
+        local function SendErrors()
+            if Nexus.Terminated then return end
+            if not Nexus.IsConnected then return task.delay(1, SendErrors) end
+
+            local Errors = Waiting
+
+            Waiting, Count = {}, 0
+
+            for Text, Error in pairs(Errors) do
+                pcall(Nexus.Send, Nexus, 'Error', { Text = Text, Trace = Error.Trace, Count = Error.Count })
+            end
+        end
+
+        -- Shows an error in the list, for scripts that catch their own: Nexus:ReportError(Why)
+        function Nexus:ReportError(Error, Trace)
+            local Text = self.Shorten(tostring(Error), 500)
+            local Known = Waiting[Text]
+
+            if Known then
+                Known.Count = Known.Count + 1
+            elseif Count < 20 then
+                Waiting[Text] = { Count = 1, Trace = Trace and self.Shorten(tostring(Trace), 2000) or nil }
+                Count = Count + 1
+
+                if Count == 1 then task.delay(1, SendErrors) end
+            end
+        end
+
+        -- What no script caught. An error in one of the game's own scripts comes with that script, and is not ours to show.
+        pcall(function()
+            local Connection
+
+            Connection = game:GetService('ScriptContext').Error:Connect(function(Message, Trace, Script)
+                if Nexus.Terminated then return Connection:Disconnect() end
+                if Script == nil then Nexus:ReportError(Message, Trace) end
+            end)
+        end)
+    end
+
     local Kinds = {} -- of the controls this script made, by name: what OnChanged has to make of the text it gets
 
     function Nexus:CreateElement(ElementType, Name, Content, Size, Margins, Table)
@@ -893,16 +942,18 @@ do -- Default Commands
     end
 
     Nexus:AddCommand('execute', function(Message)
-        local Function, Error = Compile(Message)
+        local Function, Error = Compile(Message, '=Executor')
 
         if Function then
             local S, E = pcall(Function)
 
             if not S then
                 Nexus:Log(E)
+                Nexus:ReportError(E)
             end
         else
             Nexus:Log(Error)
+            Nexus:ReportError(Error)
         end
     end)
 
@@ -917,9 +968,17 @@ do -- Default Commands
 
         local Function, Error = Compile(Answer.Code, '=' .. Name) -- errors then say its name and the line
 
-        if not Function then return false, Error end
+        if not Function then
+            self:ReportError(Error)
 
-        return pcall(Function, ...)
+            return false, Error
+        end
+
+        local Results = table.pack(pcall(Function, ...))
+
+        if not Results[1] then self:ReportError(Results[2]) end
+
+        return table.unpack(Results, 1, Results.n)
     end
 
     -- The names of the scripts that are saved in the Executor tab, or nil and why not
@@ -1301,10 +1360,7 @@ do -- Questions between accounts, and channels
             if not Success then
                 local Error = tostring(Result)
 
-                -- Cut (between two characters): a message that is too long would end this account's connection
-                if #Error > 1000 then Error = Error:sub(1, 1000):gsub('[\192-\255][\128-\191]*$', '') end
-
-                return Answer { Ok = 'false', Error = Error }
+                return Answer { Ok = 'false', Error = Nexus.Shorten(Error, 1000) }
             end
             if Result == nil then return Answer { Ok = 'true' } end
 

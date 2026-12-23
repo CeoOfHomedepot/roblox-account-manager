@@ -25,6 +25,11 @@ switch ($Do) {
         if ($Do -eq "select") { $Row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
         else { $Row.FindFirst("Descendants", (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox))).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
     }
+    "pick" { # the row that holds this text, of any list
+        $Row = (By NameProperty $With)[0]
+        while ($Row -and $Row.Current.ControlType -ne [System.Windows.Automation.ControlType]::DataItem) { $Row = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($Row) }
+        $Row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    }
     "toggle" { (By NameProperty $With)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
     "press" { (By NameProperty $With)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
     "names" { foreach ($Each in $Main.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)) { "$($Each.Current.ControlType.ProgrammaticName)|$($Each.Current.AutomationId)|$($Each.Current.Name)" } }
