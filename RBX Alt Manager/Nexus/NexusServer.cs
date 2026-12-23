@@ -691,7 +691,7 @@ namespace RBX_Alt_Manager.Nexus
                         DateTime Asked = DateTime.UtcNow;
                         string Result = null;
 
-                        try { Result = await Launcher(account.LinkedAccount, account.PlaceId, account.JobId); }
+                        try { Result = await Launcher(account.LinkedAccount, account.PlaceId, account.JobId, false); }
                         finally { TellRelaunched(account, Result?.Contains("Success") == true, UsePresence ? "was not in a game" : "stopped answering", Asked); }
 
                         break;

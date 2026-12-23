@@ -16,5 +16,5 @@ What they cannot check: a real Roblox launch and join (the accounts are not sign
 `RAM_TEST_FAKE_LAUNCH`, decides how launches end), and Nexus.lua itself, which only runs inside an executor.
 
 The first lines of each `test_*.py` say what it needs: `# seed:` the accounts and settings (see `seed.py`),
-`# launch:` how launches end (`1` work, `fail`, `flaky` first one per account fails), `# phases:` how many times the app
+`# launch:` how launches end (`1` work, `fail`, `flaky` first one per account fails, `joinsoff` and `nofollow` work but nobody can be followed), `# phases:` how many times the app
 is started on the same data (the restart test).

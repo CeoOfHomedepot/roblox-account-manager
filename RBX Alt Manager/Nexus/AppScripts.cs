@@ -934,7 +934,7 @@ end
 
             Target.LaunchedByUserAt = DateTime.UtcNow; // the user's script counts as the user: a schedule leaves this game open
 
-            Task<string> Started = Task.Run(() => NexusServer.Launcher(Target, (long)Place, Job ?? string.Empty));
+            Task<string> Started = Task.Run(() => NexusServer.Launcher(Target, (long)Place, Job ?? string.Empty, false));
             string Result;
 
             try

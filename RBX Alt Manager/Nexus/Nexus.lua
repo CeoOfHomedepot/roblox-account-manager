@@ -361,7 +361,8 @@ do -- Nexus
             Online = Options.Online ~= nil and tostring(Options.Online) or nil,
             Seconds = Options.Seconds and tostring(Options.Seconds) or nil,
             Wait = Options.Wait and (Options.Wait == math.huge and 'true' or tostring(Options.Wait)) or nil,
-            Retries = Options.Retries and tostring(Options.Retries) or nil
+            Retries = Options.Retries and tostring(Options.Retries) or nil,
+            Follow = Options.Follow and 'true' or nil
         }
     end
 
@@ -401,6 +402,8 @@ do -- Nexus
     -- and why not; if it cannot be launched it is freed again. Nexus.AccountConnected fires once it is in the game.
     -- Options (or Who as a table) may hold Wait, as for Claim, and Retries: how many more times (0 to 5) the launch is
     -- tried when it fails or the account never joins. Without Retries the number set in Account Control is used.
+    -- Follow = true joins this account through its profile instead, for games that cannot be joined by place and server
+    -- (PlaceId and JobId are then not used). It fails with the reason when this account's joins are off.
     function Nexus:Summon(Who, PlaceId, JobId, Options)
         local Payload = Wanted(Who, Options)
 

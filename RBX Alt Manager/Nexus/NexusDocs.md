@@ -196,6 +196,13 @@ local Farmer, Why = Nexus:Claim({ Group = 'Farmers', Online = false })
 ### Finds a free shared account the same way as Claim, locks it and launches it, in one step. Without a PlaceId it joins this account's own server. An account that is not in a game is taken first
 ### Summon returns the account's name once Roblox has started. `Nexus.AccountConnected` fires when it is actually in the game, and `Nexus:WaitUntilReady` waits until its script says it is set up
 ### `Retries = 2` (0 to 5, in `Who` or `Options`) tries the launch that many more times when it fails or the account never joins; each time `Nexus.Relaunching` fires. Without it the number from the Teamwork tab is used. When no tries are left the account is freed and you get the reason (from Summon if the launch failed, from `Nexus.LockLost` with "it never joined" if it never connected)
+### `Follow = true` (in `Who` or `Options`) joins this account through its Roblox profile, like the Join button there, instead of by place and server. Use it for games that do not let players in the usual way. PlaceId and JobId are then not used
+### Following depends on who can join this account (its privacy setting on Roblox; right-click the account, Account utilities, to change it). When its joins are off, or Roblox refuses for another reason, Roblox is not started, the account is freed (so if it was in a game already, that Roblox is closed), and Summon returns nil and the reason. With joins off the `Retries` are not used, as trying again would not help
+```lua
+local Follower, Why = Nexus:Summon({ Username = 'Bob', Follow = true })
+
+if not Follower then Nexus:Log('Could not follow:', Why) end
+```
 ```lua
 local Helper, Why = Nexus:Summon({ Description = 'gold farmer', Retries = 2 })
 

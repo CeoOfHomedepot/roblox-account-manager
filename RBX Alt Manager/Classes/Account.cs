@@ -809,7 +809,7 @@ namespace RBX_Alt_Manager
 
             string Shuffled = null; // a server the shuffle counted this account into: given back if the launch stops before Roblox starts
 
-            if (AccountManager.ShuffleJobID && string.IsNullOrEmpty(JobID))
+            if (AccountManager.ShuffleJobID && !FollowUser && string.IsNullOrEmpty(JobID)) // following: the id is a user's, not a place's
             {
                 JobID = Shuffled = await Utilities.GetRandomJobId(PlaceID, AccountManager.General.Get<bool>("ShuffleChoosesLowestServer"));
                 Step("shuffle server");

@@ -71,6 +71,13 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>Where its owner last launched it, and how many more times that launch may be tried again.</summary>
         [JsonIgnore] internal long LaunchPlace;
         [JsonIgnore] internal string LaunchJob;
+
+        /// <summary>It is launched by following the account that holds it (through that account's Roblox profile), not into a place and server.</summary>
+        [JsonIgnore] internal bool LaunchFollow;
+
+        /// <summary>The account it was last not allowed to follow, and when: that account's next Follow request tries others first.</summary>
+        [JsonIgnore] internal string FollowRefusedBy;
+        [JsonIgnore] internal DateTime FollowRefusedAt;
         [JsonIgnore] internal int RetriesLeft;
 
         [JsonIgnore] public bool InHive => CanUseOthers || Shared;
@@ -175,6 +182,7 @@ namespace RBX_Alt_Manager.Nexus
                         Launch = Launch,
                         PlaceId = Place,
                         JobId = Value("JobId") ?? string.Empty,
+                        Follow = Launch && bool.TryParse(Value("Follow"), out bool WantFollow) && WantFollow,
                         Retries = NexusServer.ReadRetries(Value("Retries")),
                         Ticket = Id,
                         WaitSeconds = WaitSeconds,
@@ -376,6 +384,9 @@ namespace RBX_Alt_Manager.Nexus
         public string JobId;
         public int Retries;
 
+        /// <summary>Launch it by following <see cref="Owner"/> instead: for games that refuse to be joined by server id.</summary>
+        public bool Follow;
+
         /// <summary>The id of the client's request; it names this request when leaving the line.</summary>
         public string Ticket;
 
@@ -489,8 +500,8 @@ namespace RBX_Alt_Manager.Nexus
 
         #region Starting and stopping
 
-        /// <summary>Starts Roblox for an account. Returns "Success" or why not.</summary>
-        internal static readonly Func<Account, long, string, Task<string>> Launcher =
+        /// <summary>Starts Roblox for an account: into a place and server, or (when the last value is true) after the user whose id is given instead of the place. Returns "Success" or why not.</summary>
+        internal static readonly Func<Account, long, string, bool, Task<string>> Launcher =
 #if DEBUG
             // Debug builds only: lets a test decide how launches end, since test accounts cannot really sign in.
             // RAM_TEST_FAKE_LAUNCH=1: every launch works. =fail: none does. =flaky: each account's first launch fails, later ones work.
@@ -504,7 +515,7 @@ namespace RBX_Alt_Manager.Nexus
         // Launches asked for by scripts, and auto relaunches, go one at a time and with the same pause between them as the
         // app's own launches ("Launch delay" in Settings). Several accounts starting Roblox in the same second get in each
         // other's way, and a line being served can grant several at once.
-        private static async Task<string> GatedJoin(Account Who, long Place, string Job)
+        private static async Task<string> GatedJoin(Account Who, long Place, string Job, bool Follow)
         {
             DateTime Asked = DateTime.UtcNow;
 
@@ -521,13 +532,13 @@ namespace RBX_Alt_Manager.Nexus
 
                 LastLaunch = DateTime.Now;
 
-                return await Who.JoinServer(Place, Job);
+                return await Who.JoinServer(Place, Job, Follow);
             }
             finally { LaunchGate.Release(); }
         }
 
 #if DEBUG
-        private static Func<Account, long, string, Task<string>> FakeLauncher()
+        private static Func<Account, long, string, bool, Task<string>> FakeLauncher()
         {
             string Mode = Environment.GetEnvironmentVariable("RAM_TEST_FAKE_LAUNCH");
 
@@ -535,13 +546,13 @@ namespace RBX_Alt_Manager.Nexus
 
             HashSet<string> Tried = new HashSet<string>();
 
-            return (Who, Place, Job) =>
+            return (Who, Place, Job, Follow) =>
             {
                 bool First;
 
                 lock (Tried) First = Tried.Add(Who.Username);
 
-                Program.Logger.Info($"TEST launch of {Who.Username} into {Place}");
+                Program.Logger.Info($"TEST launch of {Who.Username} {(Follow ? "after user" : "into")} {Place}");
 
                 return Task.FromResult(Mode == "fail" || (Mode == "flaky" && First) ? "ERROR: test launch failure" : "Success");
             };
@@ -713,7 +724,7 @@ namespace RBX_Alt_Manager.Nexus
             Claim(Owner, Query, Online, Seconds, PreferOffline, out Got, out _);
 
         /// <summary><paramref name="Busy"/>: it failed only because the accounts that fit are in use, so waiting in line can help.</summary>
-        public static string Claim(ControlledAccount Owner, HiveQuery Query, bool? Online, double Seconds, bool PreferOffline, out ControlledAccount Got, out bool Busy)
+        public static string Claim(ControlledAccount Owner, HiveQuery Query, bool? Online, double Seconds, bool PreferOffline, out ControlledAccount Got, out bool Busy, bool Follow = false)
         {
             Got = null;
             Busy = false;
@@ -738,6 +749,9 @@ namespace RBX_Alt_Manager.Nexus
                 IEnumerable<ControlledAccount> Free = Matching.Where(Each => Each.LockedBy == null && !Each.Closing && !Each.Launching && !(PreferOffline && (Now - Each.LaunchFailed).TotalSeconds < LaunchRetrySeconds));
 
                 if (PreferOffline) Free = Free.OrderBy(Each => Each.IsOnline); // one that is not in a game yet, when there is one
+
+                // One that Roblox did not let follow this owner (not a friend, say) goes last, or it would be picked and refused every time
+                if (Follow) Free = Free.OrderBy(Each => Each.FollowRefusedBy == Owner.Username ? Each.FollowRefusedAt : DateTime.MinValue);
 
                 ControlledAccount Target = Free.FirstOrDefault();
 
@@ -1053,13 +1067,20 @@ namespace RBX_Alt_Manager.Nexus
             while (Times.Count > 240) Times.Dequeue();
         }
 
+        // Takes the latest launch back: Roblox was not started after all. Call inside HiveLock.
+        private static void UncountLaunch(ControlledAccount Owner)
+        {
+            if (LaunchTimes.TryGetValue(Owner.Username, out Queue<DateTime> Times) && Times.Count > 0)
+                LaunchTimes[Owner.Username] = new Queue<DateTime>(Times.Take(Times.Count - 1));
+        }
+
         /// <summary>
         /// Launches an account <paramref name="Owner"/> holds, trying again up to <paramref name="Retries"/> times when it
         /// fails. When it still fails the account is freed again, unless <paramref name="FreeOnFailure"/> is false. When
         /// it works, the account has <see cref="JoinTimeoutSeconds"/> to connect. Returns the error, or null.
         /// The launch is counted and marked as under way before this returns, so two launches of one account never run side by side.
         /// </summary>
-        public static Task<string> LaunchClaimed(ControlledAccount Owner, ControlledAccount Target, long PlaceId, string JobId, bool FreeOnFailure = true, int Retries = 0)
+        public static Task<string> LaunchClaimed(ControlledAccount Owner, ControlledAccount Target, long PlaceId, string JobId, bool FreeOnFailure = true, int Retries = 0, bool Follow = false)
         {
             lock (HiveLock)
             {
@@ -1069,6 +1090,7 @@ namespace RBX_Alt_Manager.Nexus
                 Target.Launching = true;
                 Target.LaunchPlace = PlaceId;
                 Target.LaunchJob = JobId ?? string.Empty;
+                Target.LaunchFollow = Follow;
                 Target.RetriesLeft = Math.Max(0, Math.Min(MaxRetries, Retries));
                 Target.AwaitingJoin = null;
 
@@ -1142,6 +1164,7 @@ namespace RBX_Alt_Manager.Nexus
             {
                 long Place;
                 string Job;
+                bool Follow;
 
                 lock (HiveLock)
                 {
@@ -1155,19 +1178,34 @@ namespace RBX_Alt_Manager.Nexus
 
                     Place = Target.LaunchPlace;
                     Job = Target.LaunchJob;
+                    Follow = Target.LaunchFollow;
 
                     if (!Counted) CountLaunch(Owner);
 
                     Counted = false;
                 }
 
-                Note($"{Owner.Username} is launching {Target.Username} into {Place}{(string.IsNullOrEmpty(Job) ? "" : " (" + Job + ")")}.");
+                Note($"{Owner.Username} is launching {Target.Username} {(Follow ? "to follow it into its game" : $"into {Place}{(string.IsNullOrEmpty(Job) ? "" : " (" + Job + ")")}")}.");
                 Touch();
 
                 DateTime Started = DateTime.Now;
                 string Result;
+                bool Refused = false, JoinsOff = false; // following only: Roblox says it would not work, so Roblox is not started
 
-                try { Result = await Launcher(Target.LinkedAccount, Place, Job ?? string.Empty); }
+                try
+                {
+                    if (Follow)
+                    {
+                        (Result, JoinsOff) = await FollowCheck(Owner.LinkedAccount, Target.LinkedAccount);
+                        Refused = Result != null;
+
+                        // The launch below only looks for a panic stop from its own start on, and asking took a moment
+                        if (AccountManager.Panicked(Begun)) return StoppedLaunch(Target);
+
+                        if (!Refused) Result = await Launcher(Target.LinkedAccount, Owner.LinkedAccount.UserID, string.Empty, true);
+                    }
+                    else Result = await Launcher(Target.LinkedAccount, Place, Job ?? string.Empty, false);
+                }
                 catch (Exception x)
                 {
                     Program.Logger.Error($"Account Control: launching {Target.Username} for {Owner.Username} failed: {x}");
@@ -1181,6 +1219,17 @@ namespace RBX_Alt_Manager.Nexus
 
                 lock (HiveLock)
                 {
+                    if (Refused)
+                    {
+                        UncountLaunch(Owner);
+
+                        if (!JoinsOff)
+                        {
+                            Target.FollowRefusedBy = Owner.Username;
+                            Target.FollowRefusedAt = DateTime.Now;
+                        }
+                    }
+
                     if (Target.LockedBy != Owner.Username)
                     {
                         // Freed while the launch was under way, so the Roblox that launch started belongs to nobody.
@@ -1196,7 +1245,7 @@ namespace RBX_Alt_Manager.Nexus
                         // from here, after the launch, so waiting behind other launches does not use the time up.
                         if (Target.LastJoined < Started) Target.AwaitingJoin = DateTime.Now;
                     }
-                    else if (Target.RetriesLeft > 0)
+                    else if (Target.RetriesLeft > 0 && !JoinsOff) // a setting does not change by itself: trying again is no use
                     {
                         Target.RetriesLeft--;
                         Left = Target.RetriesLeft;
@@ -1205,9 +1254,10 @@ namespace RBX_Alt_Manager.Nexus
                     else
                     {
                         Target.Launching = false;
-                        Target.LaunchFailed = DateTime.Now;
 
-                        if (FreeOnFailure) Free(Target, "it could not be launched", true);
+                        if (!Refused) Target.LaunchFailed = DateTime.Now; // refused: nothing is wrong with this account, it may be summoned the usual way at once
+
+                        if (FreeOnFailure) Free(Target, Refused ? $"it could not be launched: {FirstLine(Result)}" : "it could not be launched", true);
                     }
                 }
 
@@ -1243,6 +1293,63 @@ namespace RBX_Alt_Manager.Nexus
                 if (AccountManager.Panicked(Begun)) return StoppedLaunch(Target);
             }
         }
+
+        /// <summary>
+        /// Whether an account can follow its owner into the owner's game. Reason is null when it can, or when Roblox could not
+        /// be asked (then it is simply tried). JoinsOff: the owner's own setting lets nobody join it.
+        /// </summary>
+        private static readonly Func<Account, Account, Task<(string Reason, bool JoinsOff)>> FollowCheck =
+#if DEBUG
+            FakeFollowCheck() ??
+#endif
+            AskToFollow;
+
+        private static async Task<(string Reason, bool JoinsOff)> AskToFollow(Account Owner, Account Follower)
+        {
+            if (Follower.NeedsLogin) return (null, false); // the launch itself says so
+
+            var (Joinable, Why) = await Presence.CanFollow(Owner.UserID, Follower);
+
+            if (Joinable == true) return (null, false);
+
+            JoinPrivacy.State Setting = null;
+
+            if (!Owner.NeedsLogin)
+                try { Setting = await Task.Run(() => JoinPrivacy.Read(Owner)); }
+                catch (Exception x) { Program.Logger.Error($"Could not read who can join {Owner.Username}: {x.Message}"); }
+
+            return FollowProblem(Owner.Username, Follower.Username, Joinable, Why, Setting?.Join ?? -1);
+        }
+
+        /// <summary>What to tell the script when following would not work. Setting is the owner's place in <see cref="JoinPrivacy.Choices"/>, or -1 when not known.</summary>
+        internal static (string Reason, bool JoinsOff) FollowProblem(string Owner, string Follower, bool? Joinable, string Why, int Setting)
+        {
+            if (Joinable == true) return (null, false);
+
+            string Label = Setting >= 0 ? JoinPrivacy.Choices[Setting].Label : null;
+
+            if (Label != null && JoinPrivacy.Choices[Setting].Join == "NoOne")
+                return ($"{Owner}'s joins are off (who can join it is set to \"{Label}\"), so it cannot be followed. Turn them on, or summon without Follow.", true);
+
+            if (Joinable == null) return (null, false);
+
+            return ($"Roblox does not let {Follower} follow {Owner}: {Why}{(Setting > 0 ? $" Who can join {Owner} is set to \"{Label}\"." : "")}", false);
+        }
+
+#if DEBUG
+        // With RAM_TEST_FAKE_LAUNCH=joinsoff nobody can be followed, =nofollow Roblox refuses for another reason; otherwise everybody can.
+        private static Func<Account, Account, Task<(string Reason, bool JoinsOff)>> FakeFollowCheck()
+        {
+            string Mode = Environment.GetEnvironmentVariable("RAM_TEST_FAKE_LAUNCH");
+
+            if (string.IsNullOrEmpty(Mode)) return null;
+
+            return (Owner, Follower) => Task.FromResult(
+                Mode == "joinsoff" ? FollowProblem(Owner.Username, Follower.Username, false, "Test refusal.", JoinPrivacy.Choices.Length - 1)
+                : Mode == "nofollow" ? FollowProblem(Owner.Username, Follower.Username, false, "Test refusal.", 3)
+                : FollowProblem(Owner.Username, Follower.Username, true, null, 0));
+        }
+#endif
 
         // The panic stop was used while a launch waited or failed: nothing is tried again. The lock is not given up (it is still in the file for the next start).
         private static string StoppedLaunch(ControlledAccount Target)
@@ -1375,7 +1482,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 ControlledAccount Got = null;
                 bool Busy = TooSoon > 0;
-                string Error = TooSoon > 0 ? TooFast(TooSoon) : Claim(Request.Owner, Request.Query, Request.Online, Request.Seconds, Request.Launch, out Got, out Busy);
+                string Error = TooSoon > 0 ? TooFast(TooSoon) : Claim(Request.Owner, Request.Query, Request.Online, Request.Seconds, Request.Launch, out Got, out Busy, Request.Follow);
 
                 if (Error == null) { Grant(Request, Got); return; }
 
@@ -1429,7 +1536,7 @@ namespace RBX_Alt_Manager.Nexus
                 return;
             }
 
-            Task<string> Launching = LaunchClaimed(Request.Owner, Got, Request.PlaceId, Request.JobId, true, Request.Retries);
+            Task<string> Launching = LaunchClaimed(Request.Owner, Got, Request.PlaceId, Request.JobId, true, Request.Retries, Request.Follow);
 
             Task.Run(async () =>
             {
@@ -1474,7 +1581,7 @@ namespace RBX_Alt_Manager.Nexus
                 {
                     if (Request.Launch && LaunchWait(Request.Owner) > 0) continue; // it may not launch yet; it keeps its place
 
-                    string Error = Claim(Request.Owner, Request.Query, Request.Online, Request.Seconds, Request.Launch, out ControlledAccount Got, out bool Busy);
+                    string Error = Claim(Request.Owner, Request.Query, Request.Online, Request.Seconds, Request.Launch, out ControlledAccount Got, out bool Busy, Request.Follow);
 
                     if (Error != null && Busy)
                     {
