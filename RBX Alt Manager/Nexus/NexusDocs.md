@@ -550,6 +550,18 @@ Nexus:ClearState()
 ```
 
 
+# Telling you something
+
+## \<bool\>, \<string\>, \<table\> Nexus:Notify(\<string\> Text, \<table\> [optional] Options)
+### Tells you something in your Discord channel and as a Windows notification, whichever you have set up in Settings. The script never sees the webhook. No tick boxes are needed; "Let scripts send notifications" in Account Control's settings turns it off for every script
+* `Screenshot = true` adds a picture of this account's Roblox window (Discord only). The picture shows what is on the screen, so also names you hide in the app
+### Returns true, or false and why it was not shown. The third result is a table with `Discord`, `Windows` and `Screenshot` (which of them it was) and `ScreenshotError`
+### Every text is also in the Output tab. An account can send 10 a minute and all accounts together 30; a text is cut at 500 characters. Nobody is pinged by an @ in it. Windows shows none while the account manager is in front
+```lua
+Nexus:Notify('Found a Dragon Egg!', { Screenshot = true })
+```
+
+
 # Scripts that run in the account manager
 ### The Scripts tab of Account Control runs Lua inside the account manager itself, not in Roblox. Use it to launch accounts, wait for their clients to connect, and tell them what to do, in whatever order and with whatever waiting you need
 ### Scripts are plain Lua 5.2: `local`, `if`, `for`, `while`, functions, tables, `string`, `table`, `math`, `os.time`, `os.clock`, `os.date`, `pcall` and `print` all work

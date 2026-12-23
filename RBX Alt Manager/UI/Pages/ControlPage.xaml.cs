@@ -692,6 +692,7 @@ namespace RBX_Alt_Manager.UI
 
             SaveOutputBox.IsChecked = Settings.Get<bool>("SaveOutput");
             ShowMessagesBox.IsChecked = Settings.Get<bool>("ShowAccountMessages");
+            ScriptNotifyBox.IsChecked = NexusServer.ScriptNotifications;
             StartOnLaunchBox.IsChecked = Settings.Get<bool>("StartOnLaunch");
             ExternalBox.IsChecked = Settings.Get<bool>("AllowExternalConnections");
             InternetCheckBox.IsChecked = Settings.Get<bool>("InternetCheck");

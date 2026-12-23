@@ -2,6 +2,7 @@ using Newtonsoft.Json;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -26,17 +27,18 @@ namespace RBX_Alt_Manager.Classes
     {
         public const string WebhookKey = "Webhook", CrashKey = "OnCrash", DisconnectKey = "OnDisconnect", ClosedKey = "OnClosed", SignedOutKey = "OnSignedOut";
 
-        private const int MaxWaiting = 50, MaxMessage = 1900; // Discord takes 2000 characters
+        private const int MaxWaiting = 50, MaxMessage = 1900, MaxPictures = 5; // Discord takes 2000 characters
 
         private static TimeSpan Gather = TimeSpan.FromSeconds(2), Between = TimeSpan.FromSeconds(5);
 
         private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Discord webhook"); // so another saved secret can't be put in its place
 
         private static readonly object Sync = new object();
-        private static readonly Queue<string> Waiting = new Queue<string>();
+        private static readonly Queue<(string Line, byte[] Picture)> Waiting = new Queue<(string, byte[])>(); // a JPEG with a line, or null; at most MaxPictures of them
         private static int Dropped;
         private static bool Sending;
         private static Uri Target;       // null while no webhook is set
+        private static bool Gone;        // Discord said the webhook no longer exists: nothing is collected until it is set again
         private static string Problem;   // why alerts are not arriving, for Settings
         private static readonly CancellationTokenSource Stopping = new CancellationTokenSource(); // lives as long as the app
 
@@ -47,6 +49,9 @@ namespace RBX_Alt_Manager.Classes
 
         public static bool HasWebhook { get { lock (Sync) return Target != null; } }
         public static bool WantsCrashes => OnCrash;
+
+        /// <summary>There is a webhook and, as far as is known, it works.</summary>
+        public static bool Ready { get { lock (Sync) return Target != null && !Gone; } }
 
         public static string Status
         {
@@ -64,6 +69,23 @@ namespace RBX_Alt_Manager.Classes
 
             string Stored = Saved.Get(WebhookKey);
             Uri Address = ReadStored(Stored);
+
+#if DEBUG
+            // Tests only: RAM_TEST_DISCORD names a file that gets what would have been sent, instead of Discord
+            if (Environment.GetEnvironmentVariable("RAM_TEST_DISCORD") is string TestFile)
+            {
+                Address = new Uri("https://discord.com/api/webhooks/12345/" + new string('t', 30));
+                Gather = Between = TimeSpan.FromMilliseconds(300);
+                Send = async (Request, Token) =>
+                {
+                    string Body = Encoding.Latin1.GetString(await Request.Content.ReadAsByteArrayAsync(Token));
+
+                    await System.IO.File.AppendAllTextAsync(TestFile, Body.Replace("\r", "").Replace("\n", " ") + "\n", Token);
+
+                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                };
+            }
+#endif
             string Trouble = null;
 
             if (!string.IsNullOrEmpty(Stored) && Address == null) Trouble = "The saved webhook can't be read on this PC or Windows account. Set it again.";
@@ -73,6 +95,7 @@ namespace RBX_Alt_Manager.Classes
                 if (Address != Target || Address == null) Problem = Trouble;
 
                 Target = Address;
+                Gone = false;
 
                 if (Address == null) { Waiting.Clear(); Dropped = 0; }
 
@@ -199,19 +222,26 @@ namespace RBX_Alt_Manager.Classes
             Add($"🔑 **{NameOf(Owner)}** was signed out by Roblox and needs to sign in again");
         }
 
+        /// <summary>
+        /// What an account's script wants to tell the user (Nexus:Notify), with a JPEG or without (null). False when there is no
+        /// webhook or too much is waiting. The picture becomes null when it is not sent along: too many are waiting already.
+        /// </summary>
+        public static bool FromScript(Account Owner, string Unlisted, string Text, ref byte[] Picture) =>
+            Add($"💬 **{(Owner == null ? Plain(Unlisted) : NameOf(Owner))}**: {Plain(Text, 800)}", ref Picture);
+
         internal static Account OwnerOf(int Pid) => ClientMonitor.OwnerOf(RobloxBackground.TrackerOf(Pid, Utilities.ReadCommandLine(Pid)));
 
         // As names are shown in the app: masked while usernames are hidden
         private static string NameOf(Account Owner) => Owner == null ? "An account that was not launched from the manager" : Plain(AccountManager.DisplayName(Owner));
 
         /// <summary>Text as Discord should show it: none of its characters count as formatting, a mention or a link.</summary>
-        internal static string Plain(string Text)
+        internal static string Plain(string Text, int Longest = 60)
         {
             StringBuilder Safe = new StringBuilder();
 
             foreach (Rune Each in (Text ?? string.Empty).EnumerateRunes())
             {
-                if (Safe.Length >= 60) { Safe.Append('…'); break; }
+                if (Safe.Length >= Longest) { Safe.Append('…'); break; }
 
                 if (Rune.IsControl(Each)) { Safe.Append(' '); continue; }
                 if (Each.IsAscii && !Rune.IsLetterOrDigit(Each) && Each.Value != ' ') Safe.Append('\\');
@@ -228,21 +258,31 @@ namespace RBX_Alt_Manager.Classes
 
         private static void Add(string Line)
         {
+            byte[] None = null;
+
+            Add(Line, ref None);
+        }
+
+        private static bool Add(string Line, ref byte[] Picture)
+        {
             Line = $"<t:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:T> {Line}"; // Discord shows it in each reader's own time
 
             lock (Sync)
             {
-                if (Target == null || Stopping.IsCancellationRequested) return;
-                if (Waiting.Count >= MaxWaiting) { Dropped++; return; }
+                if (Target == null || Gone || Stopping.IsCancellationRequested) return false;
+                if (Waiting.Count >= MaxWaiting) { Dropped++; return false; }
+                if (Picture != null && Waiting.Count(Each => Each.Picture != null) >= MaxPictures) Picture = null;
 
-                Waiting.Enqueue(Line);
+                Waiting.Enqueue((Line, Picture));
 
-                if (Sending) return;
+                if (Sending) return true;
 
                 Sending = true;
             }
 
             _ = Task.Run(SendWaiting);
+
+            return true;
         }
 
         private static async Task SendWaiting()
@@ -255,16 +295,17 @@ namespace RBX_Alt_Manager.Classes
                 {
                     Uri To;
                     string Message;
+                    byte[] Picture;
 
                     lock (Sync)
                     {
                         if (Waiting.Count == 0 || Target == null) { Waiting.Clear(); Dropped = 0; Sending = false; return; }
 
                         To = Target;
-                        Message = TakeMessage();
+                        Message = TakeMessage(out Picture);
                     }
 
-                    string Failed = await Post(To, Message, 4);
+                    string Failed = await Post(To, Message, 4, Picture);
 
                     lock (Sync)
                         if (Target == To) Problem = Failed;
@@ -283,13 +324,18 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        /// <summary>As many waiting alerts as fit in one message. Under Sync, with at least one waiting.</summary>
-        private static string TakeMessage()
+        /// <summary>As many waiting alerts as fit in one message. Under Sync, with at least one waiting. One with a picture is the last in its message, so the picture is under its text.</summary>
+        private static string TakeMessage(out byte[] Picture)
         {
+            Picture = null;
+
             StringBuilder Message = new StringBuilder();
 
-            while (Waiting.Count > 0 && (Message.Length == 0 || Message.Length + Waiting.Peek().Length < MaxMessage))
-                Message.Append(Waiting.Dequeue()).Append('\n');
+            while (Picture == null && Waiting.Count > 0 && (Message.Length == 0 || Message.Length + Waiting.Peek().Line.Length < MaxMessage))
+            {
+                (string Line, Picture) = Waiting.Dequeue();
+                Message.Append(Line).Append('\n');
+            }
 
             if (Waiting.Count == 0 && Dropped > 0) { Message.Append($"…and {Dropped} more"); Dropped = 0; }
 
@@ -321,8 +367,21 @@ namespace RBX_Alt_Manager.Classes
         internal static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Send = // the tests answer in Discord's place
             (Request, Token) => Http.Client.SendAsync(Request, HttpCompletionOption.ResponseHeadersRead, Token);
 
+        private static HttpContent Contents(string Body, byte[] Picture)
+        {
+            StringContent Json = new StringContent(Body, Encoding.UTF8, "application/json");
+
+            if (Picture == null) return Json;
+
+            ByteArrayContent File = new ByteArrayContent(Picture);
+
+            File.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
+
+            return new MultipartFormDataContent { { Json, "payload_json" }, { File, "files[0]", "screenshot.jpg" } };
+        }
+
         /// <summary>Null when Discord took the message, otherwise why not. Never puts the webhook's address in what it returns or logs.</summary>
-        private static async Task<string> Post(Uri To, string Message, int Tries)
+        private static async Task<string> Post(Uri To, string Message, int Tries, byte[] Picture = null)
         {
             string Body = JsonConvert.SerializeObject(new { content = Message, allowed_mentions = new { parse = Array.Empty<string>() }, flags = 4 }); // nobody is pinged; 4: no link previews
             string Failed = null;
@@ -331,7 +390,7 @@ namespace RBX_Alt_Manager.Classes
             {
                 TimeSpan Wait = TimeSpan.FromSeconds(10 * Attempt);
 
-                using (HttpRequestMessage Request = new HttpRequestMessage(HttpMethod.Post, To) { Content = new StringContent(Body, Encoding.UTF8, "application/json") })
+                using (HttpRequestMessage Request = new HttpRequestMessage(HttpMethod.Post, To) { Content = Contents(Body, Picture) })
                 using (CancellationTokenSource Limit = CancellationTokenSource.CreateLinkedTokenSource(Stopping.Token))
                 {
                     Limit.CancelAfter(TimeSpan.FromSeconds(20));
@@ -374,11 +433,13 @@ namespace RBX_Alt_Manager.Classes
         }
 
         // The address stays saved (Settings says what is wrong), but nothing more is collected for it until it is set again
-        private static void Forget(Uri Gone)
+        private static void Forget(Uri Old)
         {
             lock (Sync)
             {
-                if (Target != Gone) return;
+                if (Target != Old) return;
+
+                Gone = true;
 
                 Waiting.Clear();
                 Dropped = 0;

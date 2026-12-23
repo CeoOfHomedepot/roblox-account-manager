@@ -22,6 +22,8 @@ $env:RAM_TEST_PORT = "$Port"
 $env:RAM_TEST_WEB = "$(7999 - $Slot)"
 $env:RAM_TEST_DIR = $App
 # Nexus:Screenshot in the test copy takes its windows from this file (test_13 writes it), never a real Roblox
+# Discord messages go to this file instead (removed: there is no webhook, as for a new user)
+$env:RAM_TEST_DISCORD = Join-Path $App "test_discord.txt"
 $env:RAM_TEST_WINDOWS = Join-Path $App "test_windows.txt"
 # Anti-AFK in the test copy only looks for this stand-in (test_10 makes one), never a real Roblox that is open on the PC
 $env:RAM_TEST_ROBLOX_PROCESS = (python -c "import os, sys; print(os.path.splitext(os.path.basename(sys.executable))[0])").Trim()

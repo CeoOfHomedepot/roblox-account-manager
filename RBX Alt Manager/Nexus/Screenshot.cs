@@ -52,6 +52,19 @@ namespace RBX_Alt_Manager.Nexus
 
         private static Dictionary<string, object> PictureOf(Account Owner, int MaxSize, string Format, int Quality, Func<bool> StillWanted, out string Error)
         {
+            WindowCapture.Picture Taken = Capture(Owner, MaxSize, Format == "png", Quality, StillWanted, out Error);
+
+            return Taken == null ? null : new Dictionary<string, object>
+            {
+                ["Data"] = Convert.ToBase64String(Taken.Data),
+                ["MediaType"] = "image/" + Format,
+                ["Width"] = Taken.Width,
+                ["Height"] = Taken.Height,
+            };
+        }
+
+        private static WindowCapture.Picture Capture(Account Owner, int MaxSize, bool Png, int Quality, Func<bool> StillWanted, out string Error)
+        {
             // Accounts from an older version can share a launch id until their next launch. Then nobody can tell which window
             // is whose, and one account must never be given another's picture.
             if (!string.IsNullOrEmpty(Owner.BrowserTrackerID) && AccountManager.AccountsSnapshot().Any(Other => Other != Owner && Other.BrowserTrackerID == Owner.BrowserTrackerID))
@@ -64,15 +77,7 @@ namespace RBX_Alt_Manager.Nexus
 
             if (Window == IntPtr.Zero) { Error = $"Could not find {Owner.Username}'s Roblox window. It has to be launched from the account manager."; return null; }
 
-            WindowCapture.Picture Taken = WindowCapture.Take(Window, MaxSize, Format == "png", Quality, StillWanted, out Error);
-
-            return Taken == null ? null : new Dictionary<string, object>
-            {
-                ["Data"] = Convert.ToBase64String(Taken.Data),
-                ["MediaType"] = "image/" + Format,
-                ["Width"] = Taken.Width,
-                ["Height"] = Taken.Height,
-            };
+            return WindowCapture.Take(Window, MaxSize, Png, Quality, StillWanted, out Error);
         }
 
         private static IntPtr WindowToCapture(Account Owner)

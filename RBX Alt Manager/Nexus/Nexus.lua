@@ -195,15 +195,9 @@ do -- Nexus
     Render = getgenv()._NEXUS_RENDER or { Off = false, Captures = {} }
     getgenv()._NEXUS_RENDER = Render
 
-    -- Takes a picture of this account's own Roblox window. Returns { Data, MediaType, Width, Height }, where Data is the
-    -- picture as base64 text, or nil and why not. Options may hold MaxSize (longest side, 1280 by default),
-    -- Format ('jpeg' or 'png') and Quality (1 to 100, jpeg only).
-    function Nexus:Screenshot(Options)
-        Options = Options or {}
-
-        assert(typeof(Options) == 'table', 'Options must be a table, got ' .. typeof(Options))
-
-        -- The performance command stops the game from being drawn while its window is not in front: draw it for the picture
+    -- The performance command stops the game from being drawn while its window is not in front. This has it drawn for a
+    -- picture, and returns what ends that again.
+    local function Drawn()
         local Capture = {}
 
         local function Finish()
@@ -222,6 +216,31 @@ do -- Nexus
             task.wait(0.5)
         end
 
+        return Finish
+    end
+
+    -- Tells the user something: in their Discord channel and as a Windows notification, whichever they have set up.
+    -- Options may hold Screenshot = true (Discord only). Returns true, or false and why it was not shown. The last result is
+    -- a table with Discord, Windows and Screenshot: which of them it was.
+    function Nexus:Notify(Text, Options)
+        local Picture = Options and Options.Screenshot == true
+        local Finish = Picture and Drawn()
+        local Answer = self:Request('Notify', { Text = tostring(Text), Screenshot = tostring(Picture) }, 45)
+
+        if Finish then Finish() end
+
+        return Answer.Ok, Answer.Error, { Discord = Answer.Discord == true, Windows = Answer.Windows == true, Screenshot = Answer.Screenshot == true, ScreenshotError = Answer.ScreenshotError }
+    end
+
+    -- Takes a picture of this account's own Roblox window. Returns { Data, MediaType, Width, Height }, where Data is the
+    -- picture as base64 text, or nil and why not. Options may hold MaxSize (longest side, 1280 by default),
+    -- Format ('jpeg' or 'png') and Quality (1 to 100, jpeg only).
+    function Nexus:Screenshot(Options)
+        Options = Options or {}
+
+        assert(typeof(Options) == 'table', 'Options must be a table, got ' .. typeof(Options))
+
+        local Finish = Drawn()
         local Answer = self:Request('Screenshot', { MaxSize = Options.MaxSize, Format = Options.Format, Quality = Options.Quality }, 45)
 
         Finish()

@@ -598,6 +598,12 @@
 
                         <Border Style="{StaticResource Divider}" />
 
+                        <TextBlock Text="Scripts" Style="{StaticResource SectionTitle}" />
+                        <CheckBox x:Name="ScriptNotifyBox" Style="{StaticResource SettingCheck}" Content="Let scripts send notifications" Tag="AllowScriptNotifications" Click="Setting_Click"
+                                  ToolTip="Scripts can tell you something with Nexus:Notify: in Discord and as a Windows notification,&#x0a;when those are set up in Settings. At most 10 a minute for each account." />
+
+                        <Border Style="{StaticResource Divider}" />
+
                         <TextBlock Text="Relaunching" Style="{StaticResource SectionTitle}" />
                         <CheckBox x:Name="InternetCheckBox" Style="{StaticResource SettingCheck}" Content="Check for internet before launching" Tag="InternetCheck" Click="Setting_Click" />
                         <CheckBox x:Name="UsePresenceBox" Style="{StaticResource SettingCheck}" Content="Use the presence API" Tag="UsePresence" Click="Setting_Click"

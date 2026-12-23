@@ -13,6 +13,7 @@ using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
@@ -156,6 +157,23 @@ internal static class Runner
         Check("the rest is counted", Sent.Any(Each => Each.Contains("4950 more")));
 
         Sent.Clear();
+        byte[] Jpeg = Encoding.ASCII.GetBytes("PICTURE");
+        object[] Note(byte[] Picture, string Text = "found *it*") { object[] Args = { Named, "x", Text, Picture }; Args = Args.Append(Call("ClientAlerts", "FromScript", Args)).ToArray(); return Args; }
+        Note(null);
+        Note(Jpeg);
+        Note(null);
+        Until(() => Count() == 2 && Idle());
+        Check("a picture goes with its own message", Count() == 2 && Sent[0].Contains("payload_json") && Sent[0].Contains("PICTURE") && Sent[0].Contains("files[0]") && !Sent[1].Contains("PICTURE"));
+        Check("a script's text is escaped", Sent[1].Contains(@"found \\*it\\*"));
+        List<object[]> Many = Enumerable.Range(0, 8).Select(_ => Note(Jpeg)).ToList();
+        Check("at most 5 pictures wait, the others go without", Many.All(Each => (bool)Each[4]) && Many.Count(Each => Each[3] != null) == 5);
+        Until(Idle, 10000);
+        Sent.Clear();
+        Note(null, new string('*', 3000));
+        Until(() => Count() == 1 && Idle());
+        Check("a long text fits", Newtonsoft(Sent[0]).Length <= 2000);
+
+        Sent.Clear();
         Replies.Enqueue(() => { HttpResponseMessage Slow = new HttpResponseMessage((HttpStatusCode)429); Slow.Headers.Add("Retry-After", "1"); return Slow; });
         Stopwatch Took = Stopwatch.StartNew();
         Call("ClientAlerts", "Crashed", Named, 0xC0000005);
@@ -173,6 +191,7 @@ internal static class Runner
         Until(() => Count() == 1 && Idle());
         Call("ClientAlerts", "Crashed", Named, 0xC0000005);
         Thread.Sleep(400);
+        Check("nor by a script", !(bool)Note(null)[4]);
         Check("a deleted webhook is not used again", Count() == 1 && Status.Contains("no longer exists"));
 
         Call("ClientAlerts", "SetWebhook", new object[] { null });

@@ -1,0 +1,121 @@
+using RBX_Alt_Manager.Classes;
+using RBX_Alt_Manager.UI;
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace RBX_Alt_Manager.Nexus
+{
+    // Nexus:Notify(): a script tells the user something, in their Discord channel and as a Windows notification. The script
+    // never sees the webhook, and cannot choose where the message goes.
+    public partial class ControlledAccount
+    {
+        private const int MaxNotifyText = 500;
+
+        private bool HandleNotify(string Name, Func<string, string> Value, NexusConnection From, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            if (Name != "Notify") return false;
+
+            string Text = NexusServer.CleanText(Value("Text"), MaxNotifyText);
+
+            if (Text.Length == 0) { Reply(false, "There is no text to show.", null); return true; }
+            if (!NexusServer.ScriptNotifications) { Reply(false, "Notifications from scripts are turned off in Account Control's settings.", null); return true; }
+
+            int Wait = NexusServer.NotifyWait(this);
+
+            if (Wait > 0) { Reply(false, $"Too many notifications. Try again in {Wait} s.", null); return true; }
+
+            NexusServer.LogMessage($"{Username}: {Text}");
+
+            if (Value("Screenshot") != "true" || LinkedAccount == null || !ClientAlerts.Ready) { TellUser(Text, null, null, Reply); return true; }
+
+            // The same limit as Nexus:Screenshot: one at a time for each account
+            if (Interlocked.Exchange(ref TakingPicture, 1) == 1) { TellUser(Text, null, "A screenshot of this account is already being taken.", Reply); return true; }
+
+            Task.Factory.StartNew(() =>
+            {
+                byte[] Picture = null;
+                string Problem;
+
+                try { Picture = Capture(LinkedAccount, WindowCapture.DefaultMaxSize, false, WindowCapture.DefaultQuality, () => From?.IsClosed != true, out Problem)?.Data; }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Account Control: the screenshot of {Username} for a notification failed: {x}");
+                    Problem = "Account Control could not take the screenshot.";
+                }
+
+                Volatile.Write(ref TakingPicture, 0);
+
+                TellUser(Text, Picture, Problem, Reply); // also without the picture: the text is what matters
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+            return true;
+        }
+
+        private void TellUser(string Text, byte[] Picture, string NoPicture, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            Account Owner = LinkedAccount;
+            string Unlisted = ShownName;
+
+            bool Discord = ClientAlerts.FromScript(Owner, Unlisted, Text, ref Picture);
+            bool Windows = Notifier.Show("Message from a script", () => $"{(Owner == null ? Unlisted : Notifier.NameOf(Owner))}: {Text}", "script");
+
+            Dictionary<string, object> Sent = new Dictionary<string, object> { ["Discord"] = Discord, ["Windows"] = Windows, ["Screenshot"] = Discord && Picture != null };
+
+            if (NoPicture != null) Sent["ScreenshotError"] = NoPicture;
+
+            Reply(Discord || Windows, Discord || Windows ? null : "It is only in the Output tab: Discord alerts are not set up, and Windows notifications are off or the account manager is in front.", Sent);
+        }
+    }
+
+    public static partial class NexusServer
+    {
+        private const int NotifiesPerMinute = 10, NotifiesPerMinuteAll = 30;
+
+        /// <summary>Whether scripts may show notifications. On until it is turned off.</summary>
+        public static bool ScriptNotifications => !Settings.Exists("AllowScriptNotifications") || Settings.Get<bool>("AllowScriptNotifications");
+
+        private static readonly Queue<(ControlledAccount By, long At)> NotifyTimes = new Queue<(ControlledAccount, long)>(); // of the last minute, so at most NotifiesPerMinuteAll
+
+        /// <summary>Counts a notification and returns 0, or how many seconds the account has to wait before it may send one.</summary>
+        internal static int NotifyWait(ControlledAccount By)
+        {
+            long Now = Environment.TickCount64, First = 0;
+            int Mine = 0;
+
+            lock (NotifyTimes)
+            {
+                while (NotifyTimes.Count > 0 && Now - NotifyTimes.Peek().At >= 60000) NotifyTimes.Dequeue();
+
+                foreach ((ControlledAccount Who, long At) in NotifyTimes)
+                    if (Who == By && Mine++ == 0) First = At;
+
+                if (Mine < NotifiesPerMinute)
+                {
+                    if (NotifyTimes.Count < NotifiesPerMinuteAll) { NotifyTimes.Enqueue((By, Now)); return 0; }
+
+                    First = NotifyTimes.Peek().At;
+                }
+            }
+
+            return (int)Math.Max(1, (60000 - (Now - First) + 999) / 1000);
+        }
+
+        /// <summary>A script's text on one line, without control characters or half characters, and no longer than this.</summary>
+        internal static string CleanText(string Text, int Longest)
+        {
+            StringBuilder Clean = new StringBuilder();
+
+            foreach (Rune Each in (Text ?? "").Trim().EnumerateRunes())
+            {
+                if (Clean.Length >= Longest) { Clean.Append('…'); break; }
+
+                Clean.Append(Rune.IsControl(Each) ? " " : Each.ToString());
+            }
+
+            return Clean.ToString().TrimEnd();
+        }
+    }
+}
