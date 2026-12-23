@@ -245,23 +245,21 @@ namespace RBX_Alt_Manager.Nexus
 
             lock (ChannelLock) Listeners = Channels.TryGetValue(Key, out HashSet<NexusConnection> Found) ? Found.ToArray() : Array.Empty<NexusConnection>();
 
-            string Message = null;
+            byte[] Message = null; // one copy, however many listen
             int Delivered = 0;
 
             foreach (NexusConnection Each in Listeners)
             {
                 if (Each == From || Each.IsClosed || !ContextList.TryGetValue(Each, out ControlledAccount Account) || !Account.InHive) continue;
 
-                Each.Send(Message ??= "hive:channel " + JsonConvert.SerializeObject(new Dictionary<string, object> { ["Channel"] = Channel, ["From"] = Sender.Username, ["Content"] = Content }));
+                Each.Send(Message ??= System.Text.Encoding.UTF8.GetBytes("hive:channel " + JsonConvert.SerializeObject(new Dictionary<string, object> { ["Channel"] = Channel, ["From"] = Sender.Username, ["Content"] = Content })));
                 Delivered++;
             }
 
-            if (ShowAccountMessages) Note($"{Sender.Username} to channel {Channel} ({Delivered}): {Shorten(OneLine(Content.ToString()))}");
+            if (ShowAccountMessages) Note($"{Sender.Username} to channel {Channel} ({Delivered}): {Shorten(Flat(Content.ToString()))}");
 
             return Delivered;
         }
-
-        private static string OneLine(string Text) => Text.Replace('\r', ' ').Replace('\n', ' ');
 
         #endregion
     }

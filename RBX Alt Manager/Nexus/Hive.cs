@@ -997,6 +997,7 @@ namespace RBX_Alt_Manager.Nexus
             }
 
             TellOwner(Account, "AccountConnected");
+            AppScripts.Happened("OnConnect", Account);
             Touch();
         }
 
@@ -1007,6 +1008,7 @@ namespace RBX_Alt_Manager.Nexus
 
             LeaveLine(Account, null, null, false);
             TellOwner(Account, "AccountDisconnected");
+            AppScripts.Happened("OnDisconnect", Account);
             Touch();
         }
 
@@ -1020,7 +1022,11 @@ namespace RBX_Alt_Manager.Nexus
                 Account.Ready = Ready;
             }
 
-            if (Ready) Note($"{Account.Username} is ready.");
+            if (Ready)
+            {
+                Note($"{Account.Username} is ready.");
+                AppScripts.Happened("OnReady", Account);
+            }
 
             TellOwner(Account, "AccountReady", new Dictionary<string, object> { ["Ready"] = Ready });
             Touch();
@@ -1705,7 +1711,7 @@ namespace RBX_Alt_Manager.Nexus
             {
                 string Text = Content.ToString(), Shown = Text.Length > 200 ? Text.Substring(0, 200) + "..." : Text;
 
-                Note($"{FromName} to {(To == "*" ? $"everyone ({Delivered})" : To)}: {OneLine(Shown)}{(Delivered == 0 ? "  (not delivered)" : "")}");
+                Note($"{FromName} to {(To == "*" ? $"everyone ({Delivered})" : To)}: {Flat(Shown)}{(Delivered == 0 ? "  (not delivered)" : "")}");
             }
 
             return Delivered;

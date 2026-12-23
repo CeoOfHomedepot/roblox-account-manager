@@ -776,6 +776,9 @@ do -- Default Commands
         if Thread then
             Pending[Answer.Id] = nil
 
+            -- A job for a script that was stopped while it waited for one: another account can do it
+            if Answer.Token and coroutine.status(Thread) == 'dead' then return Nexus:Send('Hive.Jobs.Cancel', { Token = Answer.Token }) end
+
             pcall(task.spawn, Thread, Answer)
         end
     end)
@@ -1351,20 +1354,39 @@ do -- Jobs: work that accounts share out between them
         return New
     end
 
-    -- No answer (the connection dropped) leaves the job as it is: it may be tried again, it is still with this account
-    local function Finish(self, Command, Payload)
-        if self.Finished then return false, 'this job was finished already' end
-        if self.Lost then return false, self.Lost end
+    local function Tell(self, Command, Payload)
+        -- Without an answer (the connection dropped) it is sent again after the reconnect, or the job would stay with this account for good
+        local Unsent = { Command = Command, Payload = Payload }
 
-        Payload.Job, Payload.Turn = self.Id, self.Turn
+        self.Unsent = Unsent
 
         local Answer = Nexus:Request('Hive.Jobs.' .. Command, Payload)
 
+        if Answer.Id and self.Unsent == Unsent then self.Unsent = nil end
+        if Answer.Lost and self.Finished then return true end -- it was sent twice at once, and the other one was first
         if Answer.Ok then self.Finished = true end
         if Answer.Lost then self.Lost = Answer.Error end
         if (Answer.Ok or Answer.Lost) and Held[self.Id] == self then Held[self.Id] = nil end
 
         return Answer.Ok, Answer.Error
+    end
+
+    local function Finish(self, Command, Payload)
+        if self.Finished then
+            local Unheard = self.Unheard == Command
+
+            self.Unheard = nil
+
+            if Unheard then return true end -- sent again by itself meanwhile
+
+            return false, 'this job was finished already'
+        end
+
+        if self.Lost then return false, self.Lost end
+
+        Payload.Job, Payload.Turn = self.Id, self.Turn
+
+        return Tell(self, Command, Payload)
     end
 
     -- The job is done. Result (text, a number, true/false or a table) goes to the account that added it.
@@ -1459,10 +1481,18 @@ do -- Jobs: work that accounts share out between them
         end
     end)
 
-    -- After a lost connection: this account is still at work on what it had
+    -- After a lost connection: this account is still at work on what it had, or finished it meanwhile
     Nexus.Connected:Connect(function()
         for Id, Mine in pairs(table.clone(Held)) do
             task.spawn(function()
+                local Unsent = Mine.Unsent
+
+                if Unsent then
+                    if Tell(Mine, Unsent.Command, Unsent.Payload) then Mine.Unheard = Unsent.Command end
+
+                    return
+                end
+
                 local Answer = Nexus:Request('Hive.Jobs.Keep', { Job = Id, Turn = Mine.Turn })
 
                 if Answer.Lost then
@@ -1588,6 +1618,19 @@ do -- Finding servers, and waiting for each other
         if Answer.Ok then return true, Answer.Place end
 
         return false, Answer.Error
+    end
+end
+
+do -- Talking to the scripts that run in the account manager
+    -- Sends text or a table to the scripts in the Scripts tab that listen with OnMessage. Returns true, or false and why not.
+    function Nexus:TellManager(Message)
+        local Payload, Problem = self.Letter(Message)
+
+        if not Payload then return false, Problem end
+
+        local Answer = self:Request('TellManager', Payload)
+
+        return Answer.Ok, Answer.Error
     end
 end
 

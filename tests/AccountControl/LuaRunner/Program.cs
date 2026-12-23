@@ -65,7 +65,8 @@ internal static class Program
     {
         ClientWebSocket Socket = new();
 
-        Socket.ConnectAsync(new Uri(Address), CancellationToken.None).GetAwaiter().GetResult();
+        try { Socket.ConnectAsync(new Uri(Address), CancellationToken.None).GetAwaiter().GetResult(); }
+        catch (WebSocketException x) { throw new ScriptRuntimeException(x.Message); } // one a script can catch: Account Control is stopped
 
         int Id = Sockets.Count + 1;
 

@@ -19,6 +19,7 @@ namespace RBX_Alt_Manager.Nexus
         private bool HandleJobs(string Name, Func<string, string> Value, NexusConnection From, Action<bool, string, Dictionary<string, object>> Reply)
         {
             if (!Name.StartsWith("Hive.Jobs.", StringComparison.Ordinal)) return false;
+            if (Program.Closed) return true; // it may not be saved any more. Without an answer the script says it again after the restart
 
             double Number(string Key) => double.TryParse(Value(Key), NumberStyles.Float, CultureInfo.InvariantCulture, out double Read) && Read > 0 ? Math.Min(Read, NexusServer.MaxJobSeconds) : 0;
 
@@ -32,7 +33,8 @@ namespace RBX_Alt_Manager.Nexus
                     string Queue = Value("Queue"), Data = Value("Data"), Once = Value("Once");
                     string Wrong = NexusServer.NameProblem(Queue, "The queue's name")
                         ?? (Data == null ? null : NexusJson.Problem(Data))
-                        ?? (Once == null ? null : NexusServer.NameProblem(Once, "The name in Once"));
+                        ?? (Once == null ? null : NexusServer.NameProblem(Once, "The name in Once"))
+                        ?? (Value("Token")?.Length > NexusServer.MaxNameLength ? "The token is too long." : null); // it is kept for as long as the job is taken
 
                     if (Wrong != null) Reply(false, Wrong, null);
                     else if (Name == "Hive.Jobs.Add") NexusServer.AddJob(this, Queue, Data, Once, Number("Tries") is double Tries && Tries >= 1 ? (int)Math.Min(Tries, 100) : 3, Reply);
@@ -234,6 +236,8 @@ namespace RBX_Alt_Manager.Nexus
 
             Dictionary<string, object> About = DescribeJob(Free);
 
+            if (To.Token != null) About["Token"] = To.Token; // to give it back with, when the script that waited is gone
+
             To.Reply(true, null, About);
         }
 
@@ -330,6 +334,7 @@ namespace RBX_Alt_Manager.Nexus
                 if (Mine == null) return;
 
                 Mine.Holder = From;
+                Mine.Token = null; // it arrived: a Take of this script that is given up on later may have the same token
                 Mine.Gone = null;
                 Reply(true, null, null);
             }
@@ -342,7 +347,7 @@ namespace RBX_Alt_Manager.Nexus
             {
                 List<Job> Mine = TakenJobs.Where(Each => Each.TakenBy == Who.Username).OrderBy(Each => Each.Id).ToList();
 
-                foreach (Job Each in Mine) { Each.Holder = From; Each.Gone = null; }
+                foreach (Job Each in Mine) { Each.Holder = From; Each.Token = null; Each.Gone = null; } // the tokens are the last script's: this one counts from 1 again
 
                 Reply(true, null, new Dictionary<string, object> { ["Jobs"] = Mine.Select(DescribeJob).ToList() });
             }
@@ -408,9 +413,11 @@ namespace RBX_Alt_Manager.Nexus
             {
                 Forget(Lost);
                 TellAdder(Lost, false, null, Reason);
-                Note($"A job in {Lost.Queue} was given up on after {Lost.Turn} {(Lost.Turn == 1 ? "try" : "tries")}: {Shorten(OneLine(Reason))}");
+                Note(Flat($"A job in {Lost.Queue} was given up on after {Lost.Turn} {(Lost.Turn == 1 ? "try" : "tries")}: {Shorten(Reason)}"));
             }
         }
+        // One line in the activity list, whatever a script put in it: these characters start a new one there, which could look like Account Control's own
+        private static string Flat(string Text) => string.Concat(Text.Select(Each => char.IsControl(Each) || Each == '\u2028' || Each == '\u2029' ? ' ' : Each));
 
         private static void TellHolder(Job Lost, string Reason) =>
             Lost.Holder?.Send("hive:job " + JsonConvert.SerializeObject(new Dictionary<string, object> { ["Lost"] = IdText(Lost.Id), ["Turn"] = Lost.Turn, ["Reason"] = Reason }));
@@ -470,10 +477,15 @@ namespace RBX_Alt_Manager.Nexus
 
                 LastJobSweep = Now;
 
-                // The PC slept or the app stalled: nobody is to blame for the time that passed (see SweepLocks)
+                // The PC slept or the app stalled: nobody is to blame for the time that passed (see SweepLocks). What was noted
+                // after that, but before this sweep, did not have to wait: never more than the usual time from now
                 if (Gap.TotalSeconds > 10 && Gap.TotalDays < 3650)
                 {
-                    foreach (Job Each in TakenJobs) { Each.Gone += Gap; Each.Due += Gap; }
+                    foreach (Job Each in TakenJobs)
+                    {
+                        if (Each.Gone is DateTime Gone) Each.Gone = Earlier(Gone + Gap, Now.AddSeconds(Math.Max(0, RestoreGraceSeconds - Grace)));
+                        if (Each.Due is DateTime Due) Each.Due = Earlier(Due + Gap, Now.AddSeconds(Each.Seconds));
+                    }
 
                     return;
                 }
@@ -526,6 +538,8 @@ namespace RBX_Alt_Manager.Nexus
 
             if (Changed) Touch();
         }
+
+        private static DateTime Earlier(DateTime One, DateTime Other) => One < Other ? One : Other;
 
         private static void StartJobs()
         {
@@ -586,6 +600,7 @@ namespace RBX_Alt_Manager.Nexus
                 foreach (Job Each in JobFile.Read<List<Job>>() ?? new List<Job>())
                 {
                     if (Each == null || Each.Id <= 0 || NameProblem(Each.Queue, "") != null || (Each.Data != null && NexusJson.Problem(Each.Data) != null) || Jobs.ContainsKey(Each.Id)) continue;
+                    if (!(Each.Seconds >= 0 && Each.Seconds <= MaxJobSeconds)) continue; // a time that cannot be added to a date would keep Account Control from starting
                     if (Jobs.Count >= MaxJobs || JobBytes + Each.Size() > MaxJobBytes) break;
 
                     Keep(Each);
@@ -637,7 +652,13 @@ namespace RBX_Alt_Manager.Nexus
                 {
                     string Fresh = FilePath + ".new";
 
-                    using (StreamWriter Target = new StreamWriter(Fresh, false, new UTF8Encoding(false))) Write(Target);
+                    using (FileStream Disk = new FileStream(Fresh, FileMode.Create, FileAccess.Write, FileShare.None))
+                    using (StreamWriter Target = new StreamWriter(Disk, new UTF8Encoding(false)))
+                    {
+                        Write(Target);
+                        Target.Flush();
+                        Disk.Flush(true); // really on the disk before it takes the old one's place, or the PC going off could leave an empty file
+                    }
 
                     File.Move(Fresh, FilePath, true);
                     SaveProblems.Saved(What);

@@ -19,7 +19,7 @@ namespace RBX_Alt_Manager.Nexus
     /// Each run has its own thread and its own Lua state. The state gets no file, process or library loading functions,
     /// so a script can only do what the functions registered in <see cref="ScriptRun"/> allow.
     /// </summary>
-    public static class AppScripts
+    public static partial class AppScripts
     {
         public const string Extension = ".lua";
         private const int MaxOutputLines = 2000, MaxWaitingLines = 400, MaxScriptBytes = 1024 * 1024;
@@ -287,7 +287,7 @@ namespace RBX_Alt_Manager.Nexus
     }
 
     /// <summary>One run of one script.</summary>
-    internal sealed class ScriptRun
+    internal sealed partial class ScriptRun
     {
         // How many Lua steps run before the script is paused to see whether it was asked to stop
         private const int StepsBetweenChecks = 1000;
@@ -495,7 +495,17 @@ end
                 {
                     Main.Resume();
 
-                    if (Main.State == CoroutineState.Dead) break;
+                    if (Main.State == CoroutineState.Dead)
+                    {
+                        if (Handlers.Count > 0)
+                        {
+                            Main = null;
+                            Tell("Now waiting for something to happen. It runs until you stop it.");
+                            Attend(null);
+                        }
+
+                        break;
+                    }
 
                     if (OverMemory())
                     {
@@ -594,6 +604,8 @@ end
             Add("Execute", Execute);
             Add("Message", Message);
             Add("SetAlias", SetAlias);
+
+            RegisterEvents(Add);
 
             Lua.Globals["wait"] = Lua.Globals["Wait"];
         }
@@ -907,7 +919,8 @@ end
             double Seconds = Math.Max(0.01, Math.Min(LongestWaitSeconds, Number(Arguments, 0, 0.05, "Wait's time")));
             Stopwatch Took = Stopwatch.StartNew();
 
-            Pause(TimeSpan.FromSeconds(Seconds));
+            if (InHandler || Handlers.Count == 0) Pause(TimeSpan.FromSeconds(Seconds));
+            else Attend(TimeSpan.FromSeconds(Seconds)); // what its functions listen for is handled meanwhile
 
             return DynValue.NewNumber(Took.Elapsed.TotalSeconds);
         }

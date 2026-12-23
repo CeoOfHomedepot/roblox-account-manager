@@ -65,6 +65,14 @@ check('a channel nobody listens to', w1:Channel('Empty'):Send('x') == 0)
 eventually(function() return #two == 2 and #three == 1 end)
 check('each got theirs', #two == 2 and #three == 1 and two[1][2].Hp == 5 and two[2][1] == 'w3' and two[2][2] == 'hey', { two, three })
 
+local kept, joined = {}, {}
+for i = 1, 50 do kept[i] = w1:Channel('Full' .. i):OnMessage(function() end) end
+for i = 1, 2 do task.spawn(function() joined[i] = { w1:Channel('More'):OnMessage(function() end) } end) end
+eventually(function() return joined[1] and joined[2] end)
+check('one channel too many: whoever listens to it hears so, also the second at the same moment', joined[1][1] == nil and joined[2][1] == nil and joined[2][2]:find('at most 50'), joined[2][2])
+kept[1]:Disconnect()
+check('and once there is room it works', w1:Channel('More'):OnMessage(function() end) and w3:Channel('More'):Send('x') == 1)
+
 task.spawn(function() value, why = w1:Ask('w2', 'Slow', nil, 20) end)
 task.wait(0.2)
 C2.Socket:Close()

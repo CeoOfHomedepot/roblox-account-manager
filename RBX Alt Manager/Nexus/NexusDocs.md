@@ -518,15 +518,20 @@ Boss:Send({ Area = 'Cave' })
 
 # Jobs
 
-A list of work that accounts share out between them. Each job is with one account at a time. If that account crashes, disconnects
-for longer than the time set in the Teamwork tab, or runs out of time, the job goes back to the front of its queue for another
-account. Jobs are kept after a restart. They need "Can use other accounts" or "Other accounts can use it" ticked.
+A list of work that accounts share out between them. Each job is with one account at a time. If that account crashes, freezes or
+disconnects for longer than the time set in the Teamwork tab, or runs out of time, the job goes back to the front of its queue for
+another account. Jobs are kept after a restart (each account then has at least half a minute to connect again), but what happened
+in the last second or so before a crash of the account manager may be missing. They need "Can use other accounts" or "Other
+accounts can use it" ticked.
 
 A job can be handed out again after an account did part of it, so check first what is already done when that matters.
 
+There can be 10000 jobs (8 MB in all). What Data and Result may hold is the same as for the shared memory above. One account can
+have 100 jobs at a time, and wait for one 20 times at once.
+
 ## \<string\> Nexus.Jobs:Add(\<string\> Queue, \<value\> [optional] Data, \<table\> [optional] Options)
 ### Adds a job and returns its id, or nil and the reason. Data is what the job needs to know: text, a number, true or false, or a table of those
-* `Tries` how many times it may be handed out before it is given up on (3)
+* `Tries` how many times it may be handed out before it is given up on (3, at most 100)
 * `Once` a name: while a job with that name is in the queue or being done, no second one is added. For a script that adds its jobs every time it starts
 ```lua
 for _, Area in ipairs({ 'Forest', 'Cave', 'Desert' }) do
@@ -536,13 +541,13 @@ end
 
 ## \<job\> Nexus.Jobs:Take(\<string\> Queue, \<table\> [optional] Options)
 ### Takes the next job, or returns nil when there is none. When something went wrong the reason is the second result
-* `Wait` how many seconds to wait for a job when there is none (0)
-* `Seconds` how long this account may take before the job goes to another one (no limit)
+* `Wait` how many seconds to wait for a job when there is none (0, at most a day)
+* `Seconds` how long this account may take before the job goes to another one (no limit, otherwise at most a day). Without it, a job that is never ended with Done or Fail stays with this account for as long as its script is connected
 
 A job has `Id`, `Queue`, `Data`, `AddedBy`, `Turn` (1 the first time it is handed out) and `Lost` (false, or why it is no longer this account's).
 * `Job:Done(Result)` it is done. Result is optional and goes to the account that added it
 * `Job:Fail(Reason)` this account could not do it. It goes back for another try
-### Both return true, or false and the reason
+### Both return true, or false and the reason. When the connection is gone just then they return false, and are sent again by themselves once it is back
 ```lua
 while true do
 	local Job, Why = Nexus.Jobs:Take('Farm', { Wait = 60 })
@@ -558,7 +563,7 @@ end
 ```
 
 ## \<table\> Nexus.Jobs:Mine()
-### The jobs this account still has from before its script started again, for example after a teleport. Without this they go back to the queue once the time in the Teamwork tab is over
+### The jobs this account still has, also from before its script started again, for example after a teleport. Call it once Nexus is connected: otherwise the table is empty, and the second result is the reason. Without this they go back to the queue once the time in the Teamwork tab is over
 
 ## \<number\>, \<number\> Nexus.Jobs:Count(\<string\> Queue)
 ### How many jobs wait in the queue, and how many are being done
@@ -667,6 +672,16 @@ end
 ```
 
 
+# Talking to the account manager's own scripts
+
+## \<bool, string\> Nexus:TellManager(\<value\> Message)
+### Sends text or a table to the scripts in the Scripts tab that listen with `OnMessage`. Returns true, or false and the reason, such as that none is listening. No tick boxes are needed
+```lua
+Nexus:TellManager('Backpack full')
+Nexus:TellManager({ Event = 'Died', Boss = 'Dragon' })
+```
+
+
 # Scripts that run in the account manager
 ### The Scripts tab of Account Control runs Lua inside the account manager itself, not in Roblox. Use it to launch accounts, wait for their clients to connect, and tell them what to do, in whatever order and with whatever waiting you need
 ### Scripts are plain Lua 5.2: `local`, `if`, `for`, `while`, functions, tables, `string`, `table`, `math`, `os.time`, `os.clock`, `os.date`, `pcall` and `print` all work
@@ -740,6 +755,31 @@ end
 
 ## \<number\> SetAlias(\<account | list\> Accounts, \<string\> Alias)
 ### Changes the alias of these accounts and saves it, as the Accounts page does. `""` clears it, 50 characters at most. The account tables you passed show the new `Alias` straight away. Returns how many accounts it was set on. `Account:SetAlias("Done")` works too
+
+## OnMessage, OnConnect, OnDisconnect, OnReady(\<function\> Function)
+### Calls your function when something happens, instead of you having to look again and again:
+* `OnMessage(function(Account, Message) ... end)`: an account's script used `Nexus:TellManager(Message)`; Message is the text or table it sent
+* `OnConnect(function(Account) ... end)`: its client connected to Account Control (after every join and teleport)
+* `OnDisconnect(function(Account) ... end)`: its client is gone
+* `OnReady(function(Account) ... end)`: its script called `Nexus:SetReady()`
+### Your functions are called one at a time, while your script waits in `Wait` and after it has come to its end. A script with such functions does not finish: it runs until you stop it. An error in one of them is printed, and the script goes on
+### Each of these returns a function that ends it: `local Quit = OnConnect(...)`, and later `Quit()`
+
+## Every(\<number\> Seconds, \<function\> Function)
+### Calls your function every so many seconds (0.1 or more), for the first time after that long. Works like the ones above
+```lua
+OnMessage(function(Account, Message)
+	print(Account.Username .. " says", Message)
+end)
+
+OnDisconnect(function(Account)
+	Launch(Account, 4483381587)
+end)
+
+Every(60, function()
+	print(#GetAccounts({ Connected = true }) .. " accounts are in")
+end)
+```
 
 ## \<number\> Wait(\<number\> Seconds) and \<void\> Stop()
 ### Wait pauses the script and returns how long it really was; without a number it is a very short pause (0.05 seconds). `wait` is the same function. Stop ends the script

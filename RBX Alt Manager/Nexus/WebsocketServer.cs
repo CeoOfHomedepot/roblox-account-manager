@@ -71,7 +71,13 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (Message == null || Volatile.Read(ref Closed) == 1) return;
 
-            byte[] Data = Encoding.UTF8.GetBytes(Message);
+            Send(Encoding.UTF8.GetBytes(Message));
+        }
+
+        /// <summary>The same for a text that is UTF-8 already, so one that goes to many clients is kept only once. It may not be changed afterwards.</summary>
+        internal void Send(byte[] Data)
+        {
+            if (Volatile.Read(ref Closed) == 1) return;
 
             // Counted before it is queued, so what is taken out can never be more than what was put in
             bool Fits = Interlocked.Add(ref QueuedBytes, Data.Length) <= MaxQueuedBytes;
@@ -140,6 +146,9 @@ namespace RBX_Alt_Manager.Nexus
                 Outgoing.Writer.TryComplete();
 
                 Drop();
+
+                // An account keeps its last connection until it connects again: what was still waiting must not stay with it
+                while (Outgoing.Reader.TryRead(out _)) { }
             }
         }
 

@@ -112,7 +112,7 @@ namespace RBX_Alt_Manager.Nexus
             {
                 if (Clean.Length >= Longest) { Clean.Append('…'); break; }
 
-                Clean.Append(Rune.IsControl(Each) ? " " : Each.ToString());
+                Clean.Append(Rune.IsControl(Each) || Each.Value is 0x2028 or 0x2029 ? " " : Each.ToString());
             }
 
             return Clean.ToString().TrimEnd();

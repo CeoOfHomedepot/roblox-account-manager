@@ -87,6 +87,7 @@ namespace RBX_Alt_Manager.Nexus
             Dictionary<string, object> More = NexusServer.DescribeShared(Now);
 
             if (Conflict) More["Conflict"] = true;
+            if (Changed && Name == "Hive.Shared.Set" && Value("IfVersion") == null) More.Remove("Value"); // the script has it: a large one is not sent back
 
             Reply(Error == null, Error, More);
 
@@ -249,7 +250,7 @@ namespace RBX_Alt_Manager.Nexus
 
                     About["Key"] = Each.Key;
 
-                    string Message = "hive:shared " + JsonConvert.SerializeObject(About);
+                    byte[] Message = System.Text.Encoding.UTF8.GetBytes("hive:shared " + JsonConvert.SerializeObject(About)); // one copy, however many watch it
 
                     foreach ((NexusConnection Watcher, Watch Mine, _) in Each)
                     {

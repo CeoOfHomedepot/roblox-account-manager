@@ -693,7 +693,7 @@ namespace RBX_Alt_Manager.UI
         private static readonly string[] Constants = { "true", "false", "nil" };
 
         // What the app adds (AppScripts) and what Lua brings along
-        private static readonly string[] AppFunctions = { "GetAccounts", "GetAccount", "Launch", "Close", "WaitForConnection", "WaitForReady", "WaitForDisconnect", "IsConnected", "IsReady", "AddToAccountControl", "Execute", "Message", "SetAlias", "Wait", "wait", "Stop" };
+        private static readonly string[] AppFunctions = { "GetAccounts", "GetAccount", "Launch", "Close", "WaitForConnection", "WaitForReady", "WaitForDisconnect", "IsConnected", "IsReady", "AddToAccountControl", "Execute", "Message", "SetAlias", "OnMessage", "OnConnect", "OnDisconnect", "OnReady", "Every", "Wait", "wait", "Stop" };
         private static readonly string[] Builtins = { "print", "pairs", "ipairs", "next", "type", "tostring", "tonumber", "pcall", "error", "assert", "select", "unpack", "string", "table", "math", "os", "bit32" };
 
         private static IHighlightingDefinition Dark, Light;

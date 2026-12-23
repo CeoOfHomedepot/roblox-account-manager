@@ -5,6 +5,10 @@ local _now, _next, _connect, _send, _close, _encode, _decode = _now, _next, _con
 
 local later, due = {}, 0 -- waiting threads: { when, order, thread, values }
 
+local cancelled, status = setmetatable({}, { __mode = 'k' }), coroutine.status
+
+coroutine.status = function(thread) return cancelled[thread] and 'dead' or status(thread) end
+
 local function resume(thread, ...)
 	if type(thread) == 'function' then thread = coroutine.create(thread) end
 	if coroutine.status(thread) == 'dead' then error('cannot resume dead coroutine', 2) end
@@ -38,6 +42,7 @@ task = {
 		return _now() - start
 	end,
 	cancel = function(thread)
+		cancelled[thread] = true
 		for i = #later, 1, -1 do if later[i][3] == thread then table.remove(later, i) end end
 	end,
 }
