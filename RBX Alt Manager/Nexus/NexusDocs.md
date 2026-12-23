@@ -665,6 +665,29 @@ if Servers and #Servers > 0 then
 end
 ```
 
+# Saved scripts
+
+Scripts you save in the Executor tab can be run by name on any account. Change one there, and every account gets the new version the
+next time it loads it. They are .lua files in the "Roblox Scripts" folder next to the app. No tick boxes are needed, and any script
+that runs on your accounts can read them, so keep no passwords in them. A script in Roblox cannot change them.
+
+## \<bool, ...\> Nexus:Load(\<string\> Name, [optional] ...)
+### Runs the saved script. What comes after the name reaches the script as its `...`. Returns true and what the script returned, or false and the reason: there is no such script, it has a mistake in it, or it ran into an error. What it prints shows in the Output tab
+### It returns when the script ends, so start one that never ends with task.spawn. A script that only returns a table of functions can be shared by all your other scripts this way
+```lua
+-- In Auto Execute: always start the newest version
+local Ok, Why = Nexus:Load('Farm', 'Cave')
+if not Ok then Nexus:Log('Farm stopped: ' .. tostring(Why)) end
+
+-- A script called Tools ends with: return { Sell = function() ... end }
+local Loaded, Tools = Nexus:Load('Tools')
+if Loaded then Tools.Sell() end
+```
+
+## \<table, string\> Nexus:GetScripts()
+### The names of the saved scripts, or nil and the reason
+
+
 # Waiting for each other
 
 ## \<bool, number or string\> Nexus:Barrier(\<string\> Name, \<number\> Count, [optional] \<number\> Seconds)

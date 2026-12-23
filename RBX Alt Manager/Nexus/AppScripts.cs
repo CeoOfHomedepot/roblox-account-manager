@@ -21,10 +21,10 @@ namespace RBX_Alt_Manager.Nexus
     /// </summary>
     public static partial class AppScripts
     {
-        public const string Extension = ".lua";
-        private const int MaxOutputLines = 2000, MaxWaitingLines = 400, MaxScriptBytes = 1024 * 1024;
+        public const string Extension = ScriptFolder.Extension;
+        private const int MaxOutputLines = 2000, MaxWaitingLines = 400;
 
-        public static string Folder => Path.Combine(Program.DataFolder, "Scripts");
+        public static string Folder => Files.Folder;
 
         /// <summary>What the scripts printed, newest last. Only changed on the interface thread.</summary>
         public static readonly ObservableCollection<string> Output = new ObservableCollection<string>();
@@ -36,85 +36,16 @@ namespace RBX_Alt_Manager.Nexus
 
         #region Saved scripts
 
-        /// <summary>Whether a script may be called this: it becomes a file name in <see cref="Folder"/>.</summary>
-        public static bool IsName(string Name) =>
-            !string.IsNullOrWhiteSpace(Name) && Name.Length <= 60 && Name == Name.Trim() && Name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
-            !Name.StartsWith(".") && !Name.EndsWith(".") && !ReservedNames.Contains(Name.Split('.')[0].ToUpperInvariant());
+        private static readonly ScriptFolder Files = new ScriptFolder("Scripts");
 
-        private static readonly HashSet<string> ReservedNames = new HashSet<string>
-        {
-            "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-        };
-
-        private static string PathOf(string Name)
-        {
-            if (!IsName(Name)) throw new ArgumentException("That is not a usable script name.");
-
-            return Path.Combine(Folder, Name + Extension);
-        }
-
-        public static List<string> Saved()
-        {
-            try
-            {
-                if (!Directory.Exists(Folder)) return new List<string>();
-
-                return Directory.GetFiles(Folder, "*" + Extension).Select(Path.GetFileNameWithoutExtension).Where(IsName)
-                    .OrderBy(Name => Name, StringComparer.OrdinalIgnoreCase).ToList();
-            }
-            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
-            {
-                Program.Logger.Error($"Scripts: could not list {Folder}: {x.Message}");
-
-                return new List<string>();
-            }
-        }
-
-        public static string Read(string Name)
-        {
-            string Target = PathOf(Name);
-
-            if (new FileInfo(Target).Length > MaxScriptBytes) throw new IOException("That script is larger than 1 MB.");
-
-            return File.ReadAllText(Target);
-        }
-
-        public static void Save(string Name, string Code)
-        {
-            string Target = PathOf(Name);
-
-            if (Encoding.UTF8.GetByteCount(Code ?? string.Empty) > MaxScriptBytes) throw new IOException("That script is larger than 1 MB.");
-
-            Directory.CreateDirectory(Folder);
-            File.WriteAllText(Target, Code ?? string.Empty, new UTF8Encoding(false));
-        }
-
-        public static void Delete(string Name)
-        {
-            string Target = PathOf(Name);
-
-            if (File.Exists(Target)) File.Delete(Target);
-        }
-
-        /// <summary>Gives a saved script another name. Fails when that name is taken by a different script.</summary>
-        public static void Rename(string Name, string To)
-        {
-            string Source = PathOf(Name), Target = PathOf(To);
-
-            if (!string.Equals(Name, To, StringComparison.OrdinalIgnoreCase) && File.Exists(Target)) throw new IOException($"There is already a script called {To}.");
-
-            File.Move(Source, Target);
-        }
-
-        public static bool Exists(string Name) => IsName(Name) && File.Exists(PathOf(Name));
-
-        /// <summary>When the saved script was last written, to notice that it was changed outside the app.</summary>
-        public static DateTime Written(string Name)
-        {
-            try { return Exists(Name) ? File.GetLastWriteTimeUtc(PathOf(Name)) : DateTime.MinValue; }
-            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { return DateTime.MinValue; }
-        }
+        public static bool IsName(string Name) => ScriptFolder.IsName(Name);
+        public static List<string> Saved() => Files.Saved();
+        public static string Read(string Name) => Files.Read(Name);
+        public static void Save(string Name, string Code) => Files.Save(Name, Code);
+        public static void Delete(string Name) => Files.Delete(Name);
+        public static void Rename(string Name, string To) => Files.Rename(Name, To);
+        public static bool Exists(string Name) => Files.Exists(Name);
+        public static DateTime Written(string Name) => Files.Written(Name);
 
         #endregion
 

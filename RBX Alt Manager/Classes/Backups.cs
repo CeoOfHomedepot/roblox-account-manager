@@ -49,6 +49,7 @@ namespace RBX_Alt_Manager.Classes
             ("Themes", new[] { ".json" }),
             ("Themes/Images", new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff", ".ico" }),
             ("Scripts", new[] { ".lua" }),
+            ("Roblox Scripts", new[] { ".lua" }),
         };
 
         private static string Here(string Name) => Path.Combine(Program.DataFolder, Name);

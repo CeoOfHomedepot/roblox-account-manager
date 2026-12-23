@@ -54,6 +54,11 @@ with open(os.path.join(folder, "RAMSettings.ini"), "w", newline="\r\n") as ini:
     ini.writelines(f"{k}={v}\n" for k, v in settings.items())
     ini.write(f"[WebServer]\nPassword=test pass 99\nWebServerPort={os.environ.get('RAM_TEST_WEB', '7999')}\nAllowLaunchAccount=true\nAllowGetAccounts=true\n")
 
+if "Scripts" in extra:  # what test_library loads
+    os.makedirs(os.path.join(folder, "Roblox Scripts"), exist_ok=True)
+    for name, code in {"Adds": "local a, b = ...\nreturn a + b, Player.Name", "Breaks": "local x\nreturn x.y", "Mistake": "return return", "Too Large": "--" + "x" * 1024 * 1024}.items():
+        open(os.path.join(folder, "Roblox Scripts", name + ".lua"), "w").write(code)
+
 json.dump(accounts, open(os.path.join(folder, "AccountData.json"), "w"))
 json.dump(control, open(os.path.join(folder, "AccountControlData.json"), "w"))
 json.dump({a["Username"]: a.get("UserID", 1) for a in accounts}, open(os.path.join(folder, "ids.json"), "w"))

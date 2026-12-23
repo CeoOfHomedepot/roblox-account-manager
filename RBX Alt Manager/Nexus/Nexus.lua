@@ -868,25 +868,34 @@ do -- Default Commands
         Nexus:Send('AntiAfk', { Content = On and 'on' or 'off' })
     end)
 
-    Nexus:AddCommand('execute', function(Message)
-        local Function, Error = loadstring(Message)
-        
-        if Function then
-            local Env = getfenv(Function)
-            
-            Env.Player = LocalPlayer
-            Env.print = function(...)
-                local T = {}
+    -- Makes a script from its text; what it prints goes to the Output tab. Returns nil and why, when it has a mistake in it.
+    local function Compile(Code, Name)
+        local Function, Error = loadstring(Code, Name)
 
-                for Index, Value in pairs{ ... } do
-                    table.insert(T, tostring(Value))
-                end
+        if not Function then return nil, Error end
 
-                Nexus:Log(table.concat(T, ' '))
+        local Env = getfenv(Function)
+
+        Env.Player = LocalPlayer
+        Env.print = function(...)
+            local T = {}
+
+            for Index, Value in pairs{ ... } do
+                table.insert(T, tostring(Value))
             end
 
-            if newcclosure then Env.print = newcclosure(Env.print) end
+            Nexus:Log(table.concat(T, ' '))
+        end
 
+        if newcclosure then Env.print = newcclosure(Env.print) end
+
+        return Function
+    end
+
+    Nexus:AddCommand('execute', function(Message)
+        local Function, Error = Compile(Message)
+
+        if Function then
             local S, E = pcall(Function)
 
             if not S then
@@ -896,6 +905,29 @@ do -- Default Commands
             Nexus:Log(Error)
         end
     end)
+
+    -- Runs a script that is saved in the Executor tab, always its newest version, with whatever comes after the name as its ...
+    -- Returns true and what the script returned, or false and why.
+    function Nexus:Load(Name, ...)
+        assert(typeof(Name) == 'string', 'string expected on argument #1, got ' .. typeof(Name))
+
+        local Answer = self:Request('Script.Get', { Name = Name })
+
+        if not Answer.Ok then return false, Answer.Error end
+
+        local Function, Error = Compile(Answer.Code, '=' .. Name) -- errors then say its name and the line
+
+        if not Function then return false, Error end
+
+        return pcall(Function, ...)
+    end
+
+    -- The names of the scripts that are saved in the Executor tab, or nil and why not
+    function Nexus:GetScripts()
+        local Answer = self:Request('Script.List')
+
+        return Answer.Scripts, Answer.Error
+    end
 
     Nexus:AddCommand('teleport', function(Message)
         local S = Message:find(' ')

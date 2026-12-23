@@ -127,6 +127,16 @@ function Client(name, job)
 		return socket
 	end }
 
+	-- Each script gets globals of its own that fall back on the client's, as in Roblox
+	local envs = {}
+	env.loadstring = function(code, chunkname)
+		local own = setmetatable({}, { __index = env })
+		local f, why = load(code, chunkname, 't', own)
+		if f then envs[f] = own end
+		return f, why
+	end
+	env.getfenv = function(f) return envs[f] end
+
 	local chunk, problem = load(_source, 'Nexus.lua', 't', env)
 
 	assert(chunk, problem)

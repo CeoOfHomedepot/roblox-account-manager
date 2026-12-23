@@ -250,13 +250,22 @@
 
             <TabItem Style="{StaticResource PageTab}" x:Name="ExecutorTab" Header="Executor">
                 <DockPanel Style="{StaticResource TabBody}">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="Open folder" Margin="8,0,0,0" Click="LibraryFolder_Click"
+                                ToolTip="Saved scripts are .lua files in the Roblox Scripts folder next to the app. Files you put there show up here." />
+                        <Button x:Name="DeleteLibraryButton" DockPanel.Dock="Right" Content="Delete" Margin="8,0,0,0" IsEnabled="False" Click="DeleteLibrary_Click" />
+                        <Button DockPanel.Dock="Right" Content="New" Margin="8,0,0,0" Click="NewLibrary_Click" />
+                        <Button DockPanel.Dock="Right" Content="Save" Margin="8,0,0,0" Click="SaveLibrary_Click" ToolTip="Any account can then run this script by its name with Nexus:Load" />
+                        <TextBlock DockPanel.Dock="Left" Text="Saved script" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <ComboBox x:Name="LibraryPicker" HorizontalAlignment="Stretch" VerticalAlignment="Center" DropDownOpened="LibraryPicker_Opened" SelectionChanged="LibraryPicker_Changed" />
+                    </DockPanel>
                     <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="True">
                         <Button DockPanel.Dock="Left" Content="Execute" Style="{StaticResource AccentButton}" MinWidth="88" Click="Execute_Click" />
                         <Button DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" Click="ClearScript_Click" />
-                        <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0"
+                        <TextBlock x:Name="LibraryState" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"
                                    Text="Runs on the ticked accounts through your own executor. This is only a proxy." />
                     </DockPanel>
-                    <TextBox x:Name="ScriptBox" Style="{StaticResource CodeBox}" />
+                    <TextBox x:Name="ScriptBox" Style="{StaticResource CodeBox}" TextChanged="ScriptBox_TextChanged" />
                 </DockPanel>
             </TabItem>
 
