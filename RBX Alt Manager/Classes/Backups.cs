@@ -43,7 +43,7 @@ namespace RBX_Alt_Manager.Classes
         private const string AccountsEntry = "Accounts.json", SettingsFile = "RAMSettings.ini", PerformanceFile = "PerformanceSettings.json", PlaytimeFile = "Playtime.json";
         private const string PlainWebhookKey = "WebhookAddress"; // only inside a backup: the saved one opens for this Windows user alone
 
-        private static readonly string[] SingleFiles = { "RecentGames.json", "FavoriteGames.json", "LaunchPresets.json", PerformanceFile, "Widgets.json", "AccountControlData.json", PlaytimeFile };
+        private static readonly string[] SingleFiles = { "RecentGames.json", "FavoriteGames.json", "LaunchPresets.json", PerformanceFile, "Widgets.json", "AccountControlData.json", "ScriptSettings.json", PlaytimeFile };
         private static readonly (string Folder, string[] Types)[] Folders =
         {
             ("Themes", new[] { ".json" }),

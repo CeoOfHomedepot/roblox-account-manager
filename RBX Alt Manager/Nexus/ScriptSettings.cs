@@ -1,0 +1,387 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using RBX_Alt_Manager.Classes;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace RBX_Alt_Manager.Nexus
+{
+    // Nexus:Settings: a script lists what can be set about it, the user sets it in the app (Account Control, Control tab) for
+    // every account, a group or one account, and it is remembered. Scripts read the values; only the user changes them.
+    public partial class ControlledAccount
+    {
+        private bool HandleSettings(string Command, Func<string, string> Value, NexusConnection From, Action<bool, string, Dictionary<string, object>> Reply)
+        {
+            if (Command != "Settings.Open") return false;
+
+            string Script = Value("Script"), Wrong = NexusServer.NameProblem(Script, "The script's name");
+
+            Dictionary<string, object> Now = null;
+
+            Wrong ??= ScriptSettings.Open(From ?? Context, this, Script, Value("List"), out Now);
+
+            Reply(Wrong == null, Wrong, Wrong == null ? Now : null);
+
+            return true;
+        }
+    }
+
+    /// <summary>One thing that can be set about a script. What its default is says what it is: true or false, a number, or text (with Options: one of those).</summary>
+    public sealed class ScriptSetting
+    {
+        public string Name, Text;
+        public JValue Default;
+        public double? Min, Max;
+        public double Step = 1;
+        public List<string> Options;
+
+        /// <summary>The value as this setting takes it, or null when it does not fit.</summary>
+        public JValue Fit(JToken Value)
+        {
+            if (Value is not JValue Given) return null;
+
+            switch (Default.Type)
+            {
+                case JTokenType.Boolean: return Given.Type == JTokenType.Boolean ? Given : null;
+
+                case JTokenType.String:
+                    string Said = Given.Type == JTokenType.String ? (string)Given : null;
+
+                    return Said == null || (Options != null ? !Options.Contains(Said) : Said.Length > ScriptSettings.MaxText) ? null : Given;
+
+                default:
+                    if (Given.Type != JTokenType.Integer && Given.Type != JTokenType.Float) return null;
+
+                    double Number = (double)Given;
+
+                    if (double.IsNaN(Number) || Math.Abs(Number) > ScriptSettings.MaxNumber) return null;
+
+                    return new JValue(Math.Min(Max ?? Number, Math.Max(Min ?? Number, Number)));
+            }
+        }
+    }
+
+    public static class ScriptSettings
+    {
+        internal const int MaxText = 500;
+        internal const double MaxNumber = 1e15;
+        private const int MaxScripts = 100, MaxSettings = 50, MaxOptions = 100, MaxOption = 100, MaxOpenEach = 20;
+
+        /// <summary>Whom a value is for. The more exact one counts: an account's own, then its group's, then everyone's.</summary>
+        public const string Everyone = "*";
+        public static string OfGroup(string Group) => "g:" + Group;
+        public static string OfAccount(ControlledAccount Account) => "a:" + NexusServer.StateKey(Account.LinkedAccount, Account.Username);
+
+        private sealed class Script
+        {
+            public JArray List;
+            public Dictionary<string, Dictionary<string, JToken>> Values = new Dictionary<string, Dictionary<string, JToken>>();
+
+            [JsonIgnore] public List<ScriptSetting> Settings = new List<ScriptSetting>();
+        }
+
+        private sealed class Reader
+        {
+            public ControlledAccount Account;
+            public readonly Dictionary<string, string> Told = new Dictionary<string, string>(); // by script: the values it has, as text
+        }
+
+        private static readonly string FilePath = Path.Combine(Program.DataFolder, "ScriptSettings.json");
+
+        private static readonly object Sync = new object(); // nothing is sent and nothing else is locked while it is held
+        private static readonly object SaveSync = new object(); // the file; taken before Sync
+        private static readonly Dictionary<NexusConnection, Reader> Readers = new Dictionary<NexusConnection, Reader>();
+        private static SortedDictionary<string, Script> Scripts;
+        private static readonly JsonSerializerSettings Plain = new JsonSerializerSettings { DateParseHandling = DateParseHandling.None }; // text that looks like a date stays text
+        private static bool SavePlanned;
+        private static long Version, Rounds;
+
+        /// <summary>Counts up when a script's list or a value changed, so what is shown knows when to look again.</summary>
+        public static long Changes => System.Threading.Interlocked.Read(ref Version);
+
+        #region The file
+
+        private static SortedDictionary<string, Script> All() // under Sync
+        {
+            if (Scripts != null) return Scripts;
+
+            Scripts = new SortedDictionary<string, Script>(StringComparer.Ordinal);
+
+            if (!File.Exists(FilePath)) return Scripts;
+
+            try
+            {
+                foreach ((string Name, JToken Given) in JsonConvert.DeserializeObject<Dictionary<string, JToken>>(File.ReadAllText(FilePath), Plain) ?? new Dictionary<string, JToken>())
+                    try
+                    {
+                        Script Each = Given.ToObject<Script>();
+
+                        if (Each?.List == null || NexusServer.NameProblem(Name, "") != null || Read(Each.List, out List<ScriptSetting> Settings) != null) continue;
+
+                        Each.Settings = Settings;
+                        Each.Values = (Each.Values ?? new Dictionary<string, Dictionary<string, JToken>>()).Where(One => One.Value != null).ToDictionary(One => One.Key, One => One.Value);
+
+                        Scripts[Name] = Each;
+                    }
+                    catch (Exception x) when (x is JsonException || x is ArgumentException) { Program.Logger.Error($"The settings of the script {Name} could not be read: {x.Message}"); } // the others still can
+            }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException || x is JsonException)
+            {
+                Program.Logger.Error($"The script settings could not be read: {x.Message}");
+
+                try { File.Copy(FilePath, FilePath + ".unreadable", true); } // it is about to be replaced
+                catch (Exception y) when (y is IOException || y is UnauthorizedAccessException) { }
+            }
+
+            return Scripts;
+        }
+
+        private static void Save()
+        {
+            lock (SaveSync)
+            {
+                string Json;
+
+                lock (Sync)
+                {
+                    SavePlanned = false;
+                    Json = JsonConvert.SerializeObject(All());
+                }
+
+                try
+                {
+                    WholeFile.Write(FilePath, Target => Target.Write(Json));
+                    SaveProblems.Saved("the script settings");
+                }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+                {
+                    Program.Logger.Error($"Failed to save the script settings: {x.Message}");
+                    SaveProblems.Failed("the script settings", x.Message, Save);
+                }
+            }
+        }
+
+        #endregion
+
+        #region Scripts
+
+        private static string Read(JArray List, out List<ScriptSetting> Settings)
+        {
+            Settings = new List<ScriptSetting>();
+
+            if (List.Count == 0 || List.Count > MaxSettings) return $"A script can have 1 to {MaxSettings} settings.";
+
+            foreach (JToken Each in List)
+            {
+                if (Each is not JObject Given) return "Each setting must be a table with Name and Default.";
+
+                string Name = Given["Name"] is JValue { Type: JTokenType.String } Called ? (string)Called : null;
+                string Wrong = NexusServer.NameProblem(Name, "A setting's name");
+
+                if (Wrong != null) return Wrong;
+                if (Settings.Exists(One => One.Name == Name)) return $"There are two settings called {Name}.";
+                if (Given["Default"] is not JValue { Type: JTokenType.Boolean or JTokenType.String or JTokenType.Integer or JTokenType.Float } Default) return $"{Name} needs a Default: true or false, a number, or text.";
+
+                double? Number(string Key) => Given[Key] is JValue { Type: JTokenType.Integer or JTokenType.Float } Found && Math.Abs((double)Found) <= MaxNumber ? (double)Found : null;
+
+                ScriptSetting Made = new ScriptSetting { Name = Name, Text = Given["Text"] is JValue { Type: JTokenType.String } Says ? NexusServer.CleanText((string)Says, 100) : null, Default = Default, Min = Number("Min"), Max = Number("Max"), Step = Number("Step") is double Step && Step > 0 ? Step : 1 };
+
+                if (string.IsNullOrWhiteSpace(Made.Text)) Made.Text = Name;
+                if (Made.Min > Made.Max) return $"{Name}'s Min is above its Max.";
+
+                if (Given["Options"] is JArray Options)
+                {
+                    if (Options.Count == 0 || Options.Count > MaxOptions || Options.Any(One => One.Type != JTokenType.String || ((string)One).Length > MaxOption)) return $"{Name}'s Options must be a list of 1 to {MaxOptions} texts.";
+
+                    Made.Options = Options.Select(One => (string)One).Distinct().ToList();
+                }
+
+                if (Made.Fit(Default) is not JValue Fits) return $"{Name}'s Default is not one of its Options, or too long or too large.";
+
+                Made.Default = Fits;
+                Settings.Add(Made);
+            }
+
+            return null;
+        }
+
+        internal static string Open(NexusConnection From, ControlledAccount Account, string Script, string Json, out Dictionary<string, object> Now)
+        {
+            Now = null;
+
+            string Wrong = NexusJson.Problem(Json);
+
+            if (Wrong != null) return Wrong;
+
+            if (JsonConvert.DeserializeObject<JToken>(Json, Plain) is not JArray List) return "The settings must be a list.";
+
+            Wrong = Read(List, out List<ScriptSetting> Settings);
+
+            if (Wrong != null) return Wrong;
+            if (From == null || From.IsClosed) return "Not connected.";
+
+            bool Changed = false, Plan = false;
+
+            lock (Sync)
+            {
+                if (!All().TryGetValue(Script, out Script Found))
+                {
+                    if (Scripts.Count >= MaxScripts) return $"There are settings of {MaxScripts} scripts already. Remove some in Account Control first.";
+
+                    Scripts[Script] = Found = new Script();
+                }
+
+                if (!Readers.TryGetValue(From, out Reader Mine)) Readers[From] = Mine = new Reader { Account = Account };
+                if (!Mine.Told.ContainsKey(Script) && Mine.Told.Count >= MaxOpenEach) return $"An account can use the settings of at most {MaxOpenEach} scripts.";
+
+                if (Found.List == null || !JToken.DeepEquals(Found.List, List))
+                {
+                    Found.List = List;
+                    Found.Settings = Settings;
+                    Version++;
+                    Changed = true;
+                    Plan = !SavePlanned;
+                    SavePlanned = true;
+                }
+
+                JObject Values = ValuesFor(Found, Account);
+
+                Mine.Told[Script] = Values.ToString(Formatting.None);
+                Now = new Dictionary<string, object> { ["Values"] = Values, ["Round"] = ++Rounds };
+            }
+
+            if (From.IsClosed) Forget(From); // it ended in this very moment, and may have been cleaned up before it was there
+
+            if (Plan) Task.Delay(1000).ContinueWith(_ => Save(), TaskScheduler.Default); // a crash before that costs nothing: the script lists them again
+            if (Changed) Tell(); // another account may run an older version of it
+
+            return null;
+        }
+
+        private static JObject ValuesFor(Script Of, ControlledAccount Account)
+        {
+            JObject Values = new JObject();
+
+            foreach (ScriptSetting Each in Of.Settings) Values[Each.Name] = Effective(Of, Each, OfAccount(Account), Account.LinkedAccount?.Group, out _);
+
+            return Values;
+        }
+
+        // From: whose value it is that counts there, or null for the script's default
+        private static JValue Effective(Script Of, ScriptSetting Setting, string Scope, string Group, out string From)
+        {
+            foreach (string Each in new[] { Scope, Group == null ? null : OfGroup(Group), Everyone })
+                if (Each != null && Of.Values.TryGetValue(Each, out Dictionary<string, JToken> Set) && Set.TryGetValue(Setting.Name, out JToken Value) && Setting.Fit(Value) is JValue Fits)
+                {
+                    From = Each;
+                    return Fits;
+                }
+
+            From = null;
+            return Setting.Default;
+        }
+
+        // Tells each script that uses settings what changed for it: a value, the list, or the group its account is in
+        private static void Tell()
+        {
+            List<(NexusConnection To, string Message)> Send = new List<(NexusConnection, string)>();
+
+            lock (Sync)
+            {
+                if (Readers.Count == 0) return;
+
+                long Round = ++Rounds;
+
+                foreach ((NexusConnection To, Reader Each) in Readers)
+                    foreach ((string Name, string Before) in Each.Told.ToList())
+                    {
+                        JObject Values = All().TryGetValue(Name, out Script Of) ? ValuesFor(Of, Each.Account) : null;
+                        string Now = Values?.ToString(Formatting.None);
+
+                        if (Now == null || Now == Before) continue; // removed by the user: it keeps what it has until it lists them again
+
+                        Each.Told[Name] = Now;
+                        Send.Add((To, "hive:settings " + JsonConvert.SerializeObject(new Dictionary<string, object> { ["Script"] = Name, ["Values"] = Values, ["Round"] = Round })));
+                    }
+            }
+
+            foreach ((NexusConnection To, string Message) in Send) To.Send(Message);
+        }
+
+        /// <summary>Every 2 seconds: an account may have been put in another group.</summary>
+        internal static void Sweep() => Tell();
+
+        internal static void Forget(NexusConnection Ended)
+        {
+            lock (Sync) Readers.Remove(Ended);
+        }
+
+        #endregion
+
+        #region The user
+
+        /// <summary>The scripts that have settings, by name.</summary>
+        public static List<string> Names()
+        {
+            lock (Sync) return All().Keys.ToList();
+        }
+
+        /// <summary>A script's settings with the value each has for that scope, and whether it was set for exactly that scope. For an account, Group is its group.</summary>
+        public static List<(ScriptSetting Setting, JValue Value, string From)> Of(string Script, string Scope, string Group = null)
+        {
+            lock (Sync)
+                return !All().TryGetValue(Script ?? "", out Script Found) ? new List<(ScriptSetting, JValue, string)>()
+                    : Found.Settings.Select(Each => (Each, Effective(Found, Each, Scope, Group, out string From), From)).ToList();
+        }
+
+        /// <summary>Sets a value for a scope; null takes it away again. Returns false when there is no such setting or the value does not fit.</summary>
+        public static bool Set(string Script, string Scope, string Setting, JToken Value)
+        {
+            lock (Sync)
+            {
+                if (!All().TryGetValue(Script ?? "", out Script Found) || Found.Settings.Find(Each => Each.Name == Setting) is not ScriptSetting Of) return false;
+
+                Found.Values.TryGetValue(Scope, out Dictionary<string, JToken> Values);
+
+                if (Value == null)
+                {
+                    if (Values?.Remove(Setting) != true) return true;
+                    if (Values.Count == 0) Found.Values.Remove(Scope);
+                }
+                else
+                {
+                    if (Of.Fit(Value) is not JValue Fits) return false;
+                    if (Values != null && Values.TryGetValue(Setting, out JToken Before) && JToken.DeepEquals(Before, Fits)) return true;
+                    if (Values == null) Found.Values[Scope] = Values = new Dictionary<string, JToken>();
+
+                    Values[Setting] = Fits;
+                }
+
+                Version++;
+            }
+
+            Save();
+            Tell();
+
+            return true;
+        }
+
+        /// <summary>Forgets a script's settings and every value. A script that still uses them lists them again when it starts.</summary>
+        public static void Remove(string Script)
+        {
+            lock (Sync)
+            {
+                if (!All().Remove(Script ?? "")) return;
+
+                Version++;
+            }
+
+            Save();
+        }
+
+        #endregion
+    }
+}

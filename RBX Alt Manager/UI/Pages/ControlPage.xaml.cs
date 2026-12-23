@@ -62,7 +62,7 @@ namespace RBX_Alt_Manager.UI
             StatsView.ItemsSource = StatRows;
             ScriptBox.Text = DefaultScript;
 
-            TeamTimer.Tick += (s, e) => { if (Tabs.SelectedItem == TeamworkTab) RefreshTeam(); else if (Tabs.SelectedItem == StatsTab) RefreshStats(); else if (Tabs.SelectedItem == OutputTab) RefreshErrors(); }; // the times shown count up
+            TeamTimer.Tick += (s, e) => { if (Tabs.SelectedItem == TeamworkTab) RefreshTeam(); else if (Tabs.SelectedItem == StatsTab) RefreshStats(); else if (Tabs.SelectedItem == OutputTab) RefreshErrors(); else if (Tabs.SelectedItem == ControlTab) RefreshSettings(); }; // the times shown count up
             Tabs.SelectionChanged += (s, e) => { if (ReferenceEquals(e.OriginalSource, Tabs) && Tabs.SelectedItem == TeamworkTab) RefreshTeam(); };
 
             Tabs.SelectionChanged += (s, e) => { if (ReferenceEquals(e.OriginalSource, Tabs) && Tabs.SelectedItem == StatsTab) RefreshStats(true); };
@@ -140,6 +140,7 @@ namespace RBX_Alt_Manager.UI
             RefreshTeam();
             RefreshStats(true);
             RefreshErrors(true);
+            RefreshSettings(true);
             ScriptsShown();
 
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => FindOutputScroller()?.ScrollToEnd()));

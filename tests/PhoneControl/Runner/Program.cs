@@ -1456,6 +1456,28 @@ internal static class Runner
         Scripts.GetMethod("ClearOutput", Any).Invoke(null, null);
         Check("output cleared at the PC is gone from the phone", Now().GetProperty("o").GetArrayLength() == 0);
 
+        // Script settings
+        Type Settings = App.GetType("RBX_Alt_Manager.Nexus.ScriptSettings", true);
+        string SettingsPath = (string)Settings.GetField("FilePath", Any).GetValue(null);
+
+        File.WriteAllText(SettingsPath, "{\"Farm\":{\"List\":[{\"Name\":\"On\",\"Default\":true},{\"Name\":\"At\",\"Default\":5,\"Min\":0,\"Max\":10},{\"Name\":\"Area\",\"Default\":\"Cave\",\"Options\":[\"Cave\",\"Forest\"]},{\"Name\":\"Says\",\"Default\":\"half \\ud83d <b>\"}]}}");
+        Settings.GetField("Scripts", Any).SetValue(null, null);
+
+        JsonElement Farming = Now().GetProperty("c")[0], Whom = Farming[3][0];
+        string One(int Which) => Farming[2][Which][0].GetString();
+        string Put(int Which, string Value) => $"{{\"s\":\"{Farming[0].GetString()}\",\"g\":\"{Whom[0].GetString()}\",\"n\":\"{One(Which)}\",\"v\":{Value}}}";
+        JsonElement Has(int Which) => Now().GetProperty("c")[0][3][0][2][Which];
+
+        Check("the phone sees what a script's settings are", Farming[1].GetString() == "Farm" && Whom[1].GetString() == "Every account" && string.Concat(Farming[2].EnumerateArray().Select(Each => Each[2].GetString())) == "bnot" && Whom[2][1][0].GetDouble() == 5 && !Whom[2][1][1].GetBoolean());
+        Check("and can change one, which is saved", Say("/api/setting", Put(1, "7")).Status == 200 && Has(1) is var Seven && Seven[0].GetDouble() == 7 && Seven[1].GetBoolean() && File.ReadAllText(SettingsPath).Contains("\"At\":7"));
+        Check("a number stays within its limits", Say("/api/setting", Put(1, "70")).Status == 200 && Has(1)[0].GetDouble() == 10);
+        Check("and can be reset", Say("/api/setting", Put(1, "null")).Status == 200 && Has(1) is var Back && Back[0].GetDouble() == 5 && !Back[1].GetBoolean());
+        Check("what does not fit is refused", Say("/api/setting", Put(1, "\"7\"")).Status == 409 && Say("/api/setting", Put(1, "1e999")).Status is 409 or 400 && Say("/api/setting", Put(2, "\"Moon\"")).Status == 409 && Say("/api/setting", Put(0, "1")).Status == 409 && Say("/api/setting", Put(0, "[true]")).Status == 400);
+        Check("a broken or unknown setting is refused", Say("/api/setting", "{}").Status == 400 && Say("/api/setting", Put(1, "7").Replace(One(1), Alpha)).Status == 409 && Say("/api/setting", Put(1, "7").Replace("\"v\":7", "\"on\":true")).Status == 400 && Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\",\"v\":1}}").Status == 400);
+        MayRun = false;
+        Check("without the user's yes, settings are not shown or changed", !Now().TryGetProperty("c", out _) && Say("/api/setting", Put(1, "7")).Status == 403);
+        MayRun = true;
+
         FieldInfo Halted = typeof(AccountManager).GetField("halted", Any);
 
         Scripts.GetMethod("Save", Any).Invoke(null, new object[] { "Late", "while true do wait(1) end" });

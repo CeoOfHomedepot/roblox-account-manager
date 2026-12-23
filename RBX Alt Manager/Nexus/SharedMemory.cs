@@ -348,6 +348,7 @@ namespace RBX_Alt_Manager.Nexus
             JobsConnectionEnded(Connection);
             LeaveBarriers(Each => Each.From == Connection, null);
             TurnsChanged(Connection);
+            ScriptSettings.Forget(Connection);
             EndQuestions(Each => Each.Asker == Connection, false);
             EndQuestions(Each => Each.Asked == Connection, true);
         }

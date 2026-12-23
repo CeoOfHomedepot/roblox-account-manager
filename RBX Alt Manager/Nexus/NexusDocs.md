@@ -680,6 +680,29 @@ if not Ok then Nexus:ReportError('Selling: ' .. Why) end
 ```
 
 
+# Script settings
+
+A script can list what can be set about it. You then set it in the Control tab under "Script settings", or on your phone, for every
+account, for a group, or for one account, and it is remembered. The most exact one counts: an account's own value, then its group's,
+then the one for every account, then the script's default. No tick boxes are needed.
+
+## \<table, string\> Nexus:Settings(\<string\> Script, \<table\> List)
+### List holds a table for each setting (1 to 50): Name and Default, and if you like Text (what the app calls it), Min, Max and Step for a number, and Options for a list to choose from. A Default of true or false makes a switch, a number a number box, and text a text box (at most 500 characters)
+### Returns the settings: Settings:Get(Name) gives the value for this account, Settings:OnChange(Function) calls your function with (Name, Value) each time you change one in the app. When Account Control refuses the list they stay at their defaults, and a second result says why
+### Scripts only read them. A value that no longer fits after you changed the list counts as not set
+```lua
+local Settings = Nexus:Settings('Farm', {
+	{ Name = 'Selling', Text = 'Sell automatically', Default = true },
+	{ Name = 'SellAt', Text = 'Sell at', Default = 50000, Min = 0, Max = 1000000, Step = 1000 },
+	{ Name = 'Area', Default = 'Cave', Options = { 'Cave', 'Forest' } },
+})
+
+while task.wait(1) do
+	if Settings:Get('Selling') and Player.leaderstats.Gold.Value >= Settings:Get('SellAt') then Sell() end
+end
+```
+
+
 # Saved scripts
 
 Scripts you save in the Executor tab can be run by name on any account. Change one there, and every account gets the new version the

@@ -902,6 +902,7 @@ namespace RBX_Alt_Manager.Nexus
                 SampleStats(All);
                 SweepBarriers();
                 SweepTurns();
+                ScriptSettings.Sweep();
 
                 DateTime Now = DateTime.Now;
                 int Grace = LockGraceSeconds, JoinTimeout = JoinTimeoutSeconds;

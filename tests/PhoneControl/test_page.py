@@ -9,9 +9,11 @@ PAGE = (HERE / "../../RBX Alt Manager/Resources/Phone.html").resolve().read_text
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 
 SETUP = """<script>
-var RUNS = [], SCRIPTS = [], LOOKS = 0, HANG = false, RESULT = [], RELEASE = [];
+var RUNS = [], SCRIPTS = [], SETS = [], LOOKS = 0, HANG = false, RESULT = [], RELEASE = [];
 var ID = function (n) { return "AAAAAAAAAA" + "AEIMQUYcgk"[n]; };
 var N = { m: "0000000000000001", on: true, x: true, o: ["one"], s: [["s1", "Farm all", false], ["s2", "Trade", true]],
+  c: [["c1", "Farm", [["n1", "Sell automatically", "b"], ["n2", "Sell at", "n", [0, 10, 1]], ["n3", "Area", "o", ["Cave", "Forest"]], ["n4", "What it says when somebody comes near", "t"]],
+    [["g1", "Every account", [[true, false], [5, true], ["Cave", false], ["hi", false]]], ["g2", "Group Farmers", [[false, true], [5, false], ["Cave", false], ["hi", false]]]]]],
   i: [[ID(1), "Alpha", true, "Ready  \\u00b7  Gold 12,450  \\u00b7  Level 31  \\u00b7  Zone Volcano island  \\u00b7  Quest 14 of 20"], [ID(2), "Bravo", true, ""], [ID(3), "Charlie", false, ""]] };
 var S = { a: "1", c: "1", l: "1", f: { i: [], n: [] }, k: { p: [], g: [] }, v: { o: [], h: false, p: null } }, first = true;
 var never = function (signal) { return new Promise(function (_, no) { if (signal) signal.addEventListener("abort", function () { no(new Error("aborted")); }); }); };
@@ -21,6 +23,7 @@ window.fetch = function (url, how) {
   if (url.indexOf("/api/n") === 0) { LOOKS++; if (HANG) return never(how.signal); N.m = ("000000000000000" + LOOKS).slice(-16); return reply(N); }
   if (url === "/api/run") return later(RUNS, how);
   if (url === "/api/script") return later(SCRIPTS, how);
+  if (url === "/api/setting") return later(SETS, how);
   if (first) { first = false; return reply(S); }
   if (!sessionStorage.getItem("again")) return wait(300).then(function () { sessionStorage.setItem("again", "1"); return reply({ r: "0000000000000001" }); }); // the app was updated
   return never(how.signal);
@@ -68,6 +71,25 @@ var type = function (text) { $id("code").value = text; $id("code").dispatchEvent
   RELEASE.forEach(function (go) { go(); }); RELEASE = [];
   await wait(100);
   check("afterwards it can be started again", !$id("scripts").querySelector("button").disabled);
+
+  var edit = function (n) { return $id("settings").children[n].querySelector("input,select"); };
+  check("script settings are shown with their values", $id("settings").children.length === 4 && edit(0).checked && edit(1).value === "5" && edit(2).value === "Cave" && $id("settings").querySelectorAll("button").length === 1);
+  check("they fit the phone too", Array.prototype.every.call(document.querySelectorAll("#settingsBox *"), function (e) { return e.getBoundingClientRect().right <= 360; }));
+  edit(1).focus(); edit(1).value = "8";
+  N.c[0][3][0][2][0][0] = false;
+  await wait(5000);
+  check("a number being typed is not overwritten", edit(1).value === "8");
+  edit(1).dispatchEvent(new Event("change")); edit(1).blur();
+  await wait(100);
+  check("a changed one is sent once", SETS.length === 1 && SETS[0].s === "c1" && SETS[0].g === "g1" && SETS[0].n === "n2" && SETS[0].v === 8 && edit(1).disabled);
+  RELEASE.forEach(function (go) { go(); }); RELEASE = [];
+  await wait(3000);
+  check("afterwards the page shows what the PC has", edit(1).value === "5" && !edit(1).disabled && !edit(0).checked);
+  edit(1).value = "abc"; edit(1).dispatchEvent(new Event("change"));
+  check("what is no number is not sent", SETS.length === 1 && edit(1).value === "5");
+  $id("settingsFor").value = "g2"; $id("settingsFor").dispatchEvent(new Event("change"));
+  await wait(5000);
+  check("a group can be chosen, and stays chosen", $id("settingsFor").value === "g2" && $id("settings").querySelectorAll("button").length === 1 && $id("settings").children[0].querySelector("button"));
 
   RUNS = [];
   check("a pasted script is not cut off unseen", !$id("code").hasAttribute("maxlength"));

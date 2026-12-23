@@ -62,6 +62,10 @@ label.row{cursor:pointer}
 #output{padding:10px 12px;font:13px/1.45 ui-monospace,Consolas,monospace;color:#c3cad3;white-space:pre-wrap;overflow-wrap:anywhere}
 .small{min-height:32px;padding:0 10px;font-size:13px;float:right;margin:-10px 0 0;text-transform:none;letter-spacing:0}
 .none{padding:14px 12px;color:#9aa4b1}
+#settingsBox select{margin:0;flex:1;min-width:0}
+#settingsPick{display:flex;gap:8px;margin-bottom:8px}
+#settings input:not([type=checkbox]),#settings select{width:45%;min-height:40px;margin:0;border-radius:10px;border:1px solid #2c3440;background:#141920;color:inherit;padding:0 10px}
+#settings .name{white-space:normal;overflow-wrap:anywhere}
 #clients .sub{white-space:normal;overflow-wrap:anywhere}
 #controlWhy{padding-top:0;color:#ffd27a}
 #install{width:100%;min-height:50px;margin-top:20px}
@@ -86,6 +90,11 @@ label.row{cursor:pointer}
 <div id="runBox" class="card"><textarea id="code" aria-label="Script" placeholder="print('Hello')" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false"></textarea><button id="runCode" class="go"></button></div>
 <h2>Saved scripts</h2>
 <div id="scripts" class="card"></div>
+<div id="settingsBox" hidden>
+<h2>Script settings</h2>
+<div id="settingsPick"><select id="settingsOf" aria-label="Script"></select><select id="settingsFor" aria-label="For"></select></div>
+<div id="settings" class="card"></div>
+</div>
 <h2>Output of saved scripts</h2>
 <div id="output" class="card"></div>
 </div>
@@ -415,9 +424,61 @@ label.row{cursor:pointer}
         scripts.appendChild(row);
       });
     }
+    drawSettings();
     if (remote.x && changed("output", remote.o)) $("output").textContent = remote.o.length ? remote.o.join("\n") : "Nothing yet.";
 
     drawRun();
+  }
+
+  function fill(select, items) { // items: [id, name]
+    var was = select.value;
+    select.textContent = "";
+    items.forEach(function (i) { var o = make("option", "", i[1]); o.value = i[0]; select.appendChild(o); });
+    if (items.some(function (i) { return i[0] === was; })) select.value = was;
+  }
+
+  // What scripts listed with Nexus:Settings, for every account or a group
+  function drawSettings() {
+    var all = remote.x && remote.c || [], box = $("settings"), busy = document.activeElement;
+    $("settingsBox").hidden = all.length === 0;
+    if (all.length === 0 || (box.contains(busy) && busy.type !== "checkbox")) return; // typing: drawn again when that is done
+    if (changed("settingsPick", all.map(function (s) { return [s[0], s[1], s[3].map(function (g) { return [g[0], g[1]]; })]; }))) {
+      fill($("settingsOf"), all);
+      fill($("settingsFor"), all[0][3]);
+    }
+    var script = all.find(function (s) { return s[0] === $("settingsOf").value; }), whom = script[3].find(function (g) { return g[0] === $("settingsFor").value; });
+    if (!changed("settings", [script, whom[0], Array.from(sending)])) return;
+    box.textContent = "";
+    script[2].forEach(function (s, index) {
+      var value = whom[2][index][0], own = whom[2][index][1], row = make("div", "row"), text = make("div", "grow"), edit = make(s[2] === "o" ? "select" : "input"), name = "set " + s[0];
+      var set = function (to) { remoteCommand("/api/setting", { s: script[0], g: whom[0], n: s[0], v: to }, edit, name); };
+      text.appendChild(make("div", "name", s[1]));
+      if (s[2] === "o") { fill(edit, s[3].map(function (o) { return [o, o]; })); edit.value = value; }
+      else if (s[2] === "b") { edit.type = "checkbox"; edit.checked = value; }
+      else {
+        edit.value = value;
+        if (s[2] === "t") edit.maxLength = 500;
+        else { edit.inputMode = "text"; edit.autocomplete = "off"; } // a number keyboard has no minus on some phones
+      }
+      edit.setAttribute("aria-label", s[1]);
+      edit.disabled = sending.has(name);
+      edit.addEventListener("change", function () {
+        if (s[2] === "b") return set(edit.checked);
+        if (s[2] !== "n") return set(edit.value);
+        var number = edit.value.trim() === "" ? NaN : Number(edit.value.replace(",", "."));
+        if (isNaN(number)) { say("That is not a number.", true); edit.value = value; } else set(number);
+      });
+      edit.addEventListener("blur", function () { setTimeout(drawSettings, 0); });
+      row.appendChild(text);
+      row.appendChild(edit);
+      if (own) {
+        var reset = make("button", "", "Reset");
+        reset.disabled = sending.has(name);
+        reset.addEventListener("click", function () { remoteCommand("/api/setting", { s: script[0], g: whom[0], n: s[0], v: null }, reset, name); });
+        row.appendChild(reset);
+      }
+      box.appendChild(row);
+    });
   }
 
   function drawRun() {
@@ -436,6 +497,7 @@ label.row{cursor:pointer}
     drawRun();
     send(path, body).then(function () {
       sending.delete(name);
+      drawn.settings = ""; // a value the PC did not take goes back to what it was
       drawRemote();
       if (!ended) { clearTimeout(remoteTimer); remoteTurn++; remoteTimer = setTimeout(look, 300); } // the PC needs a moment to do it
     });
@@ -456,6 +518,8 @@ label.row{cursor:pointer}
   $("controlSwitch").addEventListener("click", function () { if (remote) remoteCommand("/api/control", { on: !remote.on }, $("controlSwitch"), "control"); });
   try { $("code").value = sessionStorage.getItem("typed") || ""; sessionStorage.removeItem("typed"); } catch (e) { } // from before the page loaded itself again
   $("code").addEventListener("input", function () { if (remote) drawRun(); });
+  $("settingsOf").addEventListener("change", drawSettings);
+  $("settingsFor").addEventListener("change", drawSettings);
   $("everyone").addEventListener("click", function () {
     var online = remote.i.filter(function (a) { return a[2]; }), all = chosen.size === online.length;
     chosen.clear();

@@ -15,8 +15,9 @@ namespace RBX_Alt_Manager.Classes
     //   POST /api/control  {"on":true}               switch Account Control on or off
     //   POST /api/run      {"a":["account",...],"x":"code"}   run code in the clients of those accounts
     //   POST /api/script   {"s":"script","on":true}  start or stop a script of the Scripts tab
+    //   POST /api/setting  {"s":"script","g":"for whom","n":"setting","v":value}   set what a script listed with Nexus:Settings; null: back to what counted before
     //
-    // Running code is more than the rest of the remote can do, so /api/run and /api/script, and the scripts' names and output,
+    // Running code is more than the rest of the remote can do, so /api/run, /api/script and /api/setting, and the scripts' names, settings and output,
     // are only there while the user has allowed it at the PC (Settings, Phone control). That is off until it is switched on.
     // The text of a saved script is never sent: a phone can start it, not read or change it.
     internal static partial class PhoneApi
@@ -92,7 +93,7 @@ namespace RBX_Alt_Manager.Classes
 
         internal static bool TakesCode(ReadOnlySpan<byte> Path) => Path.SequenceEqual("/api/run"u8);
 
-        private static bool IsRemote(ReadOnlySpan<byte> Path) => Path.SequenceEqual("/api/control"u8) || Path.SequenceEqual("/api/run"u8) || Path.SequenceEqual("/api/script"u8);
+        private static bool IsRemote(ReadOnlySpan<byte> Path) => Path.SequenceEqual("/api/control"u8) || Path.SequenceEqual("/api/run"u8) || Path.SequenceEqual("/api/script"u8) || Path.SequenceEqual("/api/setting"u8);
 
         private static PhoneReply RemoteNews(ReadOnlySpan<byte> Query, bool Brotli)
         {
@@ -144,7 +145,7 @@ namespace RBX_Alt_Manager.Classes
             return All;
         }
 
-        // {"on":running,"w":why it is not, or why nobody can connect,"i":[[id,name,connected,note]],"x":scripts allowed,"s":[[id,name,running]],"o":[lines]}
+        // {"on":running,"w":why it is not, or why nobody can connect,"i":[[id,name,connected,note]],"x":scripts allowed,"s":[[id,name,running]],"c":settings,"o":[lines]}
         private static byte[] MakeRemote(bool Allowed)
         {
             ArrayBufferWriter<byte> Into = new ArrayBufferWriter<byte>(1024);
@@ -202,6 +203,7 @@ namespace RBX_Alt_Manager.Classes
                     }
 
                     Json.WriteEndArray();
+                    WriteSettings(Json);
                     Json.WriteStartArray("o"u8);
 
                     foreach (string Line in AppScripts.LastLines.TakeLast(MostOutput)) Json.WriteStringValue(Short(HiddenNames.Hide(Line), 300));
@@ -215,6 +217,104 @@ namespace RBX_Alt_Manager.Classes
             return Into.WrittenSpan.ToArray();
         }
 
+        // Single accounts are set at the PC: with many of them this would be a lot to send each time
+        private static List<(string Key, string Name)> SettingScopes()
+        {
+            List<(string, string)> Scopes = new List<(string, string)> { (ScriptSettings.Everyone, "Every account") };
+
+            Scopes.AddRange(NexusServer.Everyone().Select(Each => Each.LinkedAccount?.Group).Where(Each => !string.IsNullOrEmpty(Each)).Distinct().OrderBy(Each => Each).Take(30)
+                .Select(Each => (ScriptSettings.OfGroup(Each), "Group " + UI.GroupTitleConverter.Title(Each))));
+
+            return Scopes;
+        }
+
+        private static ulong SettingId(string Kind, string Name) => Id(Encoding.UTF8.GetBytes(Kind + Name));
+
+        // "c":[[script id,name,[[id,text,kind,more]],[[for whom id,name,[[value,set for exactly them]]]]]]   kind: b switch, n number (more: [min,max,step]), t text, o one of more
+        private static void WriteSettings(Utf8JsonWriter Json)
+        {
+            List<(string Key, string Name)> Scopes = SettingScopes();
+
+            void WriteValue(Newtonsoft.Json.Linq.JValue Value)
+            {
+                if (Value.Type == Newtonsoft.Json.Linq.JTokenType.Boolean) Json.WriteBooleanValue((bool)Value);
+                else if (Value.Type == Newtonsoft.Json.Linq.JTokenType.String) Json.WriteStringValue(Whole((string)Value));
+                else Json.WriteNumberValue((double)Value);
+            }
+
+            Json.WriteStartArray("c"u8);
+
+            foreach (string Script in ScriptSettings.Names().Take(20))
+            {
+                var PerScope = Scopes.Select(Each => ScriptSettings.Of(Script, Each.Key)).ToList();
+
+                if (PerScope.Exists(Each => Each.Count == 0 || Each.Count != PerScope[0].Count)) continue; // changed this very moment: the next look has it
+
+                Json.WriteStartArray();
+                WriteId(Json, SettingId("c", Script));
+                Json.WriteStringValue(Short(HiddenNames.Hide(Script)));
+                Json.WriteStartArray();
+
+                foreach ((ScriptSetting Setting, _, _) in PerScope[0])
+                {
+                    Json.WriteStartArray();
+                    WriteId(Json, SettingId("n", Setting.Name));
+                    Json.WriteStringValue(Short(HiddenNames.Hide(Setting.Text)));
+
+                    if (Setting.Options != null)
+                    {
+                        Json.WriteStringValue("o"u8);
+                        Json.WriteStartArray();
+                        foreach (string Option in Setting.Options) Json.WriteStringValue(Whole(Option));
+                        Json.WriteEndArray();
+                    }
+                    else if (Setting.Default.Type == Newtonsoft.Json.Linq.JTokenType.Boolean) Json.WriteStringValue("b"u8);
+                    else if (Setting.Default.Type == Newtonsoft.Json.Linq.JTokenType.String) Json.WriteStringValue("t"u8);
+                    else
+                    {
+                        Json.WriteStringValue("n"u8);
+                        Json.WriteStartArray();
+                        if (Setting.Min is double Min) Json.WriteNumberValue(Min); else Json.WriteNullValue();
+                        if (Setting.Max is double Max) Json.WriteNumberValue(Max); else Json.WriteNullValue();
+                        Json.WriteNumberValue(Setting.Step);
+                        Json.WriteEndArray();
+                    }
+
+                    Json.WriteEndArray();
+                }
+
+                Json.WriteEndArray();
+                Json.WriteStartArray();
+
+                for (int i = 0; i < Scopes.Count; i++)
+                {
+                    Json.WriteStartArray();
+                    WriteId(Json, SettingId("g", Scopes[i].Key));
+                    Json.WriteStringValue(Short(HiddenNames.Hide(Scopes[i].Name)));
+                    Json.WriteStartArray();
+
+                    foreach ((_, Newtonsoft.Json.Linq.JValue Value, string From) in PerScope[i])
+                    {
+                        Json.WriteStartArray();
+                        WriteValue(Value);
+                        Json.WriteBooleanValue(From == Scopes[i].Key);
+                        Json.WriteEndArray();
+                    }
+
+                    Json.WriteEndArray();
+                    Json.WriteEndArray();
+                }
+
+                Json.WriteEndArray();
+                Json.WriteEndArray();
+            }
+
+            Json.WriteEndArray();
+        }
+
+        // Text as it is, but for half characters, which cannot be written
+        private static string Whole(string Text) => Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(Text));
+
         private static ulong ScriptId(string Name) => Id(Encoding.UTF8.GetBytes("s" + Name));
 
         // A command of a paired phone that has not used up its commands for this minute
@@ -222,8 +322,10 @@ namespace RBX_Alt_Manager.Classes
         {
             PhoneReply Bad = PhoneReply.Empty(400);
             bool? On = null;
-            string Code = null, Script = null;
+            string Code = null, Script = null, Whom = null, Setting = null;
+            Newtonsoft.Json.Linq.JValue Value = null;
             HashSet<ulong> Wanted = null;
+            bool HasValue = false;
 
             try
             {
@@ -239,6 +341,20 @@ namespace RBX_Alt_Manager.Classes
                         case "x" when Code == null && Each.Value.ValueKind == JsonValueKind.String: Code = Each.Value.GetString(); break;
                         case "s" when Script == null && Each.Value.ValueKind == JsonValueKind.String: Script = Each.Value.GetString(); break;
 
+                        case "g" when Whom == null && Each.Value.ValueKind == JsonValueKind.String: Whom = Each.Value.GetString(); break;
+                        case "n" when Setting == null && Each.Value.ValueKind == JsonValueKind.String: Setting = Each.Value.GetString(); break;
+
+                        case "v" when !HasValue && Each.Value.ValueKind is JsonValueKind.True or JsonValueKind.False or JsonValueKind.String or JsonValueKind.Number or JsonValueKind.Null:
+                            HasValue = true;
+                            Value = Each.Value.ValueKind switch
+                            {
+                                JsonValueKind.Null => null,
+                                JsonValueKind.String => new Newtonsoft.Json.Linq.JValue(Each.Value.GetString()),
+                                JsonValueKind.Number => new Newtonsoft.Json.Linq.JValue(Each.Value.TryGetDouble(out double Number) ? Number : double.NaN),
+                                _ => new Newtonsoft.Json.Linq.JValue(Each.Value.GetBoolean()),
+                            };
+                            break;
+
                         case "a" when Wanted == null && Each.Value.ValueKind == JsonValueKind.Array:
                             Wanted = new HashSet<ulong>();
 
@@ -251,6 +367,8 @@ namespace RBX_Alt_Manager.Classes
                     }
             }
             catch (Exception x) when (x is JsonException || x is InvalidOperationException) { return Bad; } // the second: half a character
+
+            if ((Whom != null || Setting != null || HasValue) && !Path.SequenceEqual("/api/setting"u8)) return Bad;
 
             if (Path.SequenceEqual("/api/control"u8))
             {
@@ -283,6 +401,21 @@ namespace RBX_Alt_Manager.Classes
                 NexusServer.LogMessage($"The phone \"{Phone.Name}\" ran a script on {Sent} account{(Sent == 1 ? "" : "s")}.");
 
                 return Told(Sent == 1 ? "Sent to 1 account" : $"Sent to {Sent} accounts");
+            }
+
+            if (Path.SequenceEqual("/api/setting"u8))
+            {
+                if (!HasValue || On != null || Code != null || Wanted != null || !TextId(Script, out ulong Of) || !TextId(Whom, out ulong For) || !TextId(Setting, out ulong What)) return Bad;
+
+                string Known = ScriptSettings.Names().Find(Each => SettingId("c", Each) == Of), Scope = SettingScopes().Find(Each => SettingId("g", Each.Key) == For).Key;
+                ScriptSetting Found = Known == null || Scope == null ? null : ScriptSettings.Of(Known, Scope).Find(Each => SettingId("n", Each.Setting.Name) == What).Setting;
+
+                if (Found == null) return Message(409, "e", "That setting is not there any more.");
+                if (!ScriptSettings.Set(Known, Scope, Found.Name, Value)) return Message(409, "e", "That value does not fit.");
+
+                Program.Logger.Info($"Phone control: \"{Phone.Name}\" changed the setting {Found.Name} of {Known}");
+
+                return Told(Value == null ? "Reset" : "Saved");
             }
 
             if (On == null || Script == null || Code != null || Wanted != null || !TextId(Script, out ulong Which)) return Bad;

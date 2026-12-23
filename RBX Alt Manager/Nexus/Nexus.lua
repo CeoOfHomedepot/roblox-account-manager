@@ -2012,6 +2012,95 @@ do -- Leaders and locks
     end)
 end
 
+do -- Settings: what the user sets about a script in the Control tab
+    local Opened = {} -- by the script's name
+
+    -- Takes over the values Account Control sent, and tells what changed
+    local function Take(Settings, Values, Round)
+        if Round <= Settings.Round then return end -- newer ones came before it
+
+        Settings.Round = Round
+
+        for Name, Value in pairs(Values) do
+            if Settings.Values[Name] ~= Value then
+                Settings.Values[Name] = Value
+
+                for _, Callback in pairs(table.clone(Settings.Callbacks)) do task.spawn(Callback, Name, Value) end
+            end
+        end
+    end
+
+    local function Open(Settings)
+        local Answer = Nexus:Request('Settings.Open', { Script = Settings.Name, List = Settings.List })
+
+        if Answer.Ok then Take(Settings, Answer.Values, Answer.Round) end
+
+        return Answer
+    end
+
+    -- Lists what can be set about a script: { { Name = 'SellAt', Default = 50000, Text = 'Sell at', Min = 0, Max = 1e6, Step = 1000 }, ... }
+    -- A Default of true or false makes a switch, a number a number box, text a text box, and with Options a list to choose from.
+    -- Returns the settings. Until Account Control has answered, or when it refuses (a second result says why), they are the defaults.
+    function Nexus:Settings(Script, List)
+        assert(typeof(Script) == 'string', 'string expected on argument #1, got ' .. typeof(Script))
+        assert(typeof(List) == 'table', 'table expected on argument #2, got ' .. typeof(List))
+
+        local Json, Problem = self.Encode(List)
+
+        assert(Json, Problem)
+
+        local Settings = Opened[Script]
+
+        if not Settings then
+            Settings = { Name = Script, Values = {}, Callbacks = {}, Round = 0 }
+
+            -- What it is set to for this account
+            function Settings:Get(Name)
+                return self.Values[Name]
+            end
+
+            -- Calls the function with (Name, Value) each time the user changes one. Returns a connection with Disconnect.
+            function Settings:OnChange(Callback)
+                assert(typeof(Callback) == 'function', 'function expected on argument #1, got ' .. typeof(Callback))
+
+                local Connection = {}
+
+                self.Callbacks[Connection] = Callback
+
+                function Connection.Disconnect() Settings.Callbacks[Connection] = nil end
+
+                return Connection
+            end
+
+            Opened[Script] = Settings
+        end
+
+        Settings.List = Json
+
+        for _, Each in ipairs(List) do
+            if Settings.Values[Each.Name] == nil then Settings.Values[Each.Name] = Each.Default end
+        end
+
+        if not Nexus.IsConnected then return Settings end -- asked for as soon as it is connected
+
+        return Settings, Open(Settings).Error
+    end
+
+    Nexus:AddCommand('hive:settings', function(Message)
+        local Change = HttpService:JSONDecode(Message)
+
+        if Opened[Change.Script] then Take(Opened[Change.Script], Change.Values, Change.Round) end
+    end)
+
+    Nexus.Connected:Connect(function()
+        for _, Settings in pairs(table.clone(Opened)) do
+            Settings.Round = 0 -- a restarted Account Control counts from the beginning
+
+            task.spawn(Open, Settings)
+        end
+    end)
+end
+
 do -- Talking to the scripts that run in the account manager
     -- Sends text or a table to the scripts in the Scripts tab that listen with OnMessage. Returns true, or false and why not.
     function Nexus:TellManager(Message)

@@ -6,7 +6,7 @@ import json, os, sys
 folder, kind, extra = sys.argv[1], sys.argv[2], dict(a.split("=", 1) for a in sys.argv[3:])
 
 for name in os.listdir(folder):
-    if name.startswith("AccountData.json") or ".json.changes-" in name or name in ("AccountControlData.json", "AccountControlLocks.json", "AccountControlShared.json", "AccountControlState.json", "AccountControlJobs.json", "log.txt", "RAMSettings.ini", "ids.json", "Nexus.lua", "NexusDocs.html", "test_discord.txt"):
+    if name.startswith("AccountData.json") or ".json.changes-" in name or name in ("AccountControlData.json", "AccountControlLocks.json", "AccountControlShared.json", "AccountControlState.json", "AccountControlJobs.json", "log.txt", "RAMSettings.ini", "ScriptSettings.json", "ids.json", "Nexus.lua", "NexusDocs.html", "test_discord.txt"):
         os.remove(os.path.join(folder, name))
 
 # Launch ids of this run only, so two runs side by side (-Slot) never close each other's stand-ins
@@ -58,6 +58,10 @@ if "Scripts" in extra:  # what test_library loads
     os.makedirs(os.path.join(folder, "Roblox Scripts"), exist_ok=True)
     for name, code in {"Adds": "local a, b = ...\nreturn a + b, Player.Name", "Breaks": "local x\nreturn x.y", "Mistake": "return return", "Too Large": "--" + "x" * 1024 * 1024}.items():
         open(os.path.join(folder, "Roblox Scripts", name + ".lua"), "w").write(code)
+
+if "ScriptSettings" in extra:  # what test_34_settings starts with
+    values = {"*": {"At": 60, "Area": "Nowhere", "Gone": 1}, "g:Farmers": {"At": 70, "On": "yes"}, "a:102/": {"At": 8000}, "a:999/": None}
+    json.dump({"Farm": {"List": [{"Name": "At", "Default": 1}], "Values": values}, "Broken": {"List": 5}, "Old": {"List": [{"Name": "x", "Default": True}], "Values": None}}, open(os.path.join(folder, "ScriptSettings.json"), "w"))
 
 json.dump(accounts, open(os.path.join(folder, "AccountData.json"), "w"))
 json.dump(control, open(os.path.join(folder, "AccountControlData.json"), "w"))

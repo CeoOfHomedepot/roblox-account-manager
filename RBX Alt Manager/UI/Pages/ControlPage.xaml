@@ -244,6 +244,31 @@
                             <StackPanel x:Name="ElementsHost" />
                         </Border>
                         <TextBlock x:Name="ElementsHint" Style="{StaticResource Hint}" Text="Buttons, text boxes and labels that your scripts create show up here." />
+
+                        <!-- What scripts listed with Nexus:Settings; not there until one did -->
+                        <StackPanel x:Name="SettingsPart" Visibility="Collapsed">
+                            <Border Style="{StaticResource Divider}" Margin="0,16,0,12" />
+                            <TextBlock Text="Script settings" Style="{StaticResource SectionTitle}" />
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Script" Style="{StaticResource Hint}" Margin="0,0,0,4" />
+                                <TextBlock Grid.Column="2" Text="For" Style="{StaticResource Hint}" Margin="0,0,0,4" />
+                                <ComboBox x:Name="SettingsScript" Grid.Row="1" HorizontalAlignment="Stretch" SelectionChanged="SettingsChoice_Changed" />
+                                <ComboBox x:Name="SettingsFor" Grid.Row="1" Grid.Column="2" HorizontalAlignment="Stretch" SelectionChanged="SettingsChoice_Changed"
+                                          ToolTip="An account's own value counts first, then its group's, then the one for every account" />
+                                <Button Grid.Row="1" Grid.Column="3" Content="Remove" Margin="8,0,0,0" Click="RemoveSettings_Click" ToolTip="Forgets this script's settings, for example when you no longer use it" />
+                            </Grid>
+                            <StackPanel x:Name="SettingsHost" />
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
