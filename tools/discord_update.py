@@ -1,6 +1,6 @@
 """Posts a release's update log to the Discord server, pinging the people who asked for it (.github/workflows/discord-update.yml).
 
-Reads VERSION and NOTES (the release notes), ROLE_ID (the role to ping) and DISCORD_UPDATE_WEBHOOK from the environment.
+Reads VERSION and NOTES (the release notes), ROLE_ID (the role to ping), EMOJIS and DISCORD_UPDATE_WEBHOOK from the environment.
 The webhook address is a password: anyone who has it can post in the channel. It is never printed.
 """
 import json
@@ -15,8 +15,8 @@ LIMIT = 4000  # Discord takes 4096 characters in an embed's description
 WEBHOOK = re.compile(r"https://(?:\w+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+")
 
 
-# The signs of tools/release_notes.py. An embed's text has no colours of its own, so each kind gets a coloured dot.
-KINDS = {"+": "\U0001F7E2 Added", "~": "\U0001F7E1 Changed", "-": "\U0001F534 Removed"}
+# The signs of tools/release_notes.py: the word, the server's own emoji for it, and a coloured dot for when that is not set
+KINDS = {"+": ("Added", "added", "\U0001F7E2"), "~": ("Changed", "changed", "\U0001F7E1"), "-": ("Removed", "removed", "\U0001F534")}
 SIGNED = re.compile(r"[-*]\s+\*\*([+~-])\*\*\s+(?:\*\*(.+?)\*\*(?:\s+-\s+|$))?(.*)")
 
 
@@ -25,7 +25,12 @@ def plain(text):
     return re.sub(r"([\\*_~`|<>\[\]])", r"\\\1", text.replace("**", "").strip())
 
 
-def shown(line):
+def emojis(setting):
+    """The server's emojis from "added:<id> changed:<id> removed:<id>", as Discord writes them in a message."""
+    return {name: f"<:{name}:{number}>" for name, number in re.findall(r"\b(added|changed|removed):(\d{17,20})\b", setting)}
+
+
+def shown(line, own):
     """One line of the notes as Discord text."""
     if line.startswith("#"):
         title = plain(line.lstrip("#"))
@@ -36,18 +41,19 @@ def shown(line):
     if signed:
         sign, name, text = signed.groups()
         words = " - ".join(filter(None, [name and f"**{plain(name)}**", plain(text)]))
-        return words and f"{KINDS[sign]}: {words}"
+        word, emoji, dot = KINDS[sign]
+        return words and f"{own.get(emoji, dot)} {word}: {words}"
 
     text = plain(re.sub(r"^[-*]\s+", "", line))
     return text and "- " + text
 
 
-def description(notes):
+def description(notes, own={}):
     """The release notes as Discord text: no links (the download is not public there), no accidental formatting, not too long."""
     lines = []
 
     for line in notes.replace("\r", "").split("\n"):
-        line = shown(re.sub(r"\s*\(?\bhttps?://\S+", "", line).strip())
+        line = shown(re.sub(r"\s*\(?\bhttps?://\S+", "", line).strip(), own)
 
         if line:
             lines.append(line)
@@ -78,7 +84,7 @@ def description(notes):
     return "\n".join(kept)
 
 
-def message(version, notes, role):
+def message(version, notes, role, own={}):
     if not re.fullmatch(r"\d+(\.\d+)+", version):
         raise ValueError("VERSION is not a version number.")
 
@@ -89,7 +95,7 @@ def message(version, notes, role):
         "content": f"<@&{role}> Version {version} is out!",
         "embeds": [{
             "title": f"What's new in {version}",
-            "description": description(notes),
+            "description": description(notes, own),
             "color": 0xF26B21,
             "footer": {"text": "The account manager offers you the update by itself."},
         }],
@@ -138,7 +144,7 @@ def main():
         if not WEBHOOK.fullmatch(url):
             raise ValueError("DISCORD_UPDATE_WEBHOOK is not a Discord webhook address.")
 
-        post(url, message(os.environ["VERSION"], os.environ.get("NOTES", ""), os.environ["ROLE_ID"]))
+        post(url, message(os.environ["VERSION"], os.environ.get("NOTES", ""), os.environ["ROLE_ID"], emojis(os.environ.get("EMOJIS", ""))))
     except (ValueError, RuntimeError) as error:
         print(f"::error::{error}")
         return 1

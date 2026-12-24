@@ -45,4 +45,5 @@ jobs:
         env:
           DISCORD_UPDATE_WEBHOOK: ${{ secrets.DISCORD_UPDATE_WEBHOOK }}
           ROLE_ID: '1585732312853651576' # Update Pings
+          EMOJIS: '' # the server's own emojis: 'added:<id> changed:<id> removed:<id>'. Coloured dots without them
         run: VERSION="${TAG#v}" NOTES="$(cat "$RUNNER_TEMP/notes.md")" python3 tools/discord_update.py

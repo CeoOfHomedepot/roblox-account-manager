@@ -56,6 +56,12 @@ class Tests(unittest.TestCase):
                          "### PC Check\n\U0001F7E2 Added: **One\\_click** - finds \\*slow\\* settings\n\U0001F7E1 Changed: quicker\n"
                          "### Other\n\U0001F534 Removed: **Old box**\n- A bold title")
 
+    def test_own_emojis(self):
+        own = du.emojis("added:123456789012345678 changed:x removed:223456789012345678")
+        self.assertEqual(du.message("4.3.17", "- **+** **A**\n- **~** **B**\n- **-** **C**", ROLE, own)["embeds"][0]["description"],
+                         "<:added:123456789012345678> Added: **A**\n\U0001F7E1 Changed: **B**\n<:removed:223456789012345678> Removed: **C**")
+        self.assertEqual(du.emojis(""), {})
+
     def test_cut_off_without_a_bare_header(self):
         text = du.description("### One\n- **+** **A** - " + "x" * 3900 + "\n### Two\n- **+** **B** - " + "y" * 200 + "\n### Three\n- c")
         self.assertLessEqual(len(text), 4096)
