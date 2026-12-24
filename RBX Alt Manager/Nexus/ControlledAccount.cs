@@ -192,6 +192,7 @@ namespace RBX_Alt_Manager.Nexus
                 if (Status == AccountStatus.Offline) return; // already handled; no second goodbye to its owner
 
                 Status = AccountStatus.Offline;
+                InGameJobId = null; // it is in no server any more
                 ClientCanReceive = false;
                 ScriptAntiAfkState = AntiAfkUnknown;
 
