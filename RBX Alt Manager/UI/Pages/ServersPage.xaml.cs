@@ -449,6 +449,8 @@ namespace RBX_Alt_Manager.UI
             }
             else if (Listed > 0)
             {
+                if (!AccountManager.FitsOrAsk(new List<Account> { Joiner })) return;
+
                 // A server (a private server's access code above all) only works with the place it was listed for.
                 Joiner.LaunchedByUserAt = AccountManager.Resume();
 

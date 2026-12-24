@@ -1,0 +1,88 @@
+<UserControl x:Class="RBX_Alt_Manager.UI.PcCheckView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="0,10,12,10">
+
+            <!-- How many accounts fit -->
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="How many accounts can I run?" Style="{StaticResource SectionTitle}" />
+                    <TextBlock x:Name="RoomTitle" Text="Looking at your PC…" FontSize="26" FontWeight="SemiBold" Margin="0,8,0,2" TextWrapping="Wrap" />
+                    <TextBlock x:Name="RoomText" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+
+                    <ItemsControl x:Name="KindList" Margin="0,10,0,0" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,3">
+                                    <TextBlock Text="{Binding Name}" Width="160" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Accounts}" Width="190" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock Text="{Binding Room}" TextWrapping="Wrap" />
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <CheckBox x:Name="WarnBox" Content="Ask me before a launch that is more than my PC has memory for" Margin="0,8,0,0" Click="Warn_Click" />
+                </StackPanel>
+            </Border>
+
+            <DockPanel Margin="4,18,0,8">
+                <Button x:Name="AgainButton" DockPanel.Dock="Right" Content="Check again" Click="Again_Click" />
+                <StackPanel>
+                    <TextBlock Text="Make this PC faster" Style="{StaticResource SectionTitle}" />
+                    <TextBlock x:Name="SummaryText" Style="{StaticResource Hint}" TextWrapping="Wrap" Text="Checking…" />
+                </StackPanel>
+            </DockPanel>
+
+            <ItemsControl x:Name="ItemList" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,8" AutomationProperties.Name="{Binding Title}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="34" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Style="{StaticResource Glyph}" Text="{Binding Glyph}" Foreground="{Binding GlyphBrush}" FontSize="18" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,2,0,0" />
+
+                                <StackPanel Grid.Column="1">
+                                    <WrapPanel>
+                                        <TextBlock Text="{Binding Title}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                        <Border Background="{Binding GainBrush}" CornerRadius="9" Padding="8,1,8,2" VerticalAlignment="Center" ToolTip="How much faster it may make your PC, at best">
+                                            <TextBlock Text="{Binding GainText}" Foreground="White" FontSize="12" FontWeight="SemiBold" />
+                                        </Border>
+                                    </WrapPanel>
+
+                                    <TextBlock Text="{Binding Found}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,0"><Run Text="What it is: " FontWeight="SemiBold" /><Run Text="{Binding What, Mode=OneWay}" /></TextBlock>
+                                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0"><Run Text="How it helps: " FontWeight="SemiBold" /><Run Text="{Binding Helps, Mode=OneWay}" /></TextBlock>
+                                    <TextBlock Text="{Binding Note}" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="{Binding Note, Converter={StaticResource NullToCollapsed}}" />
+                                    <TextBlock Text="{Binding Restart}" Foreground="{DynamicResource SystemFillColorCautionBrush}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="{Binding Restart, Converter={StaticResource NullToCollapsed}}" />
+                                    <TextBlock Text="{Binding Result}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,6,0,0" Visibility="{Binding Result, Converter={StaticResource NullToCollapsed}}" AutomationProperties.LiveSetting="Polite" />
+
+                                    <ItemsControl ItemsSource="{Binding Steps}" Focusable="False" Margin="0,8,0,0" Visibility="{Binding StepsShown, Converter={StaticResource BoolToVisibility}}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,3" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2" Margin="16,0,0,0" MinWidth="116">
+                                    <Button Content="Fix now" Style="{StaticResource AccentWideButton}" Click="Fix_Click" Visibility="{Binding CanFix, Converter={StaticResource BoolToVisibility}}" />
+                                    <Button Content="{Binding LinkText}" Style="{StaticResource WideButton}" Click="Link_Click" Visibility="{Binding LinkText, Converter={StaticResource NullToCollapsed}}" />
+                                    <Button Content="{Binding GuideText}" Style="{StaticResource WideButton}" Click="Guide_Click" Visibility="{Binding Steps, Converter={StaticResource NullToCollapsed}}" />
+                                    <Button Content="Undo" Style="{StaticResource WideButton}" Margin="0,6,0,0" Click="Undo_Click" ToolTip="Puts back what it was before Fix now" Visibility="{Binding CanUndo, Converter={StaticResource BoolToVisibility}}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -27,6 +27,13 @@ namespace RBX_Alt_Manager.Classes
         public bool NeedsRestart;
         /// <summary>The instance was launched from the manager this session, so a restart can rejoin its server.</summary>
         public bool CanRejoin;
+        /// <summary>The most RAM it used lately: right after its memory was freed, RamMB says very little.</summary>
+        public long PeakRamMB;
+        public int AgeSeconds;
+        /// <summary>It has limits on it now that hold it back (not the main account's boosts, and not lifted because it is in use).</summary>
+        public bool Limited;
+        /// <summary>It runs the way its settings say: not still on the ones it was started with, and nothing held back or let go for the moment. Only then does its use say what those settings cost.</summary>
+        public bool AsSet;
     }
 
     /// <summary>
@@ -87,6 +94,8 @@ namespace RBX_Alt_Manager.Classes
             public string OpenError;
 
             public string AppliedSignature; // null while no limits are on the process
+            public bool HeldBack;           // those limits hold it back, rather than being only boosts
+            public bool ForNow;             // automatic tuning, measuring or its window being in use changes its limits for the moment
             public List<string> Failed = new List<string>();
             public DateTime NextGpuRetry;
             public string WindowSignature;
@@ -289,6 +298,8 @@ namespace RBX_Alt_Manager.Classes
 
             if (Remember) LastJoins[Launching.UserID] = new JoinInfo { PlaceID = PlaceID, JobID = JobID, FollowUser = FollowUser, JoinVIP = JoinVIP };
 
+            PcCheck.KeepGraphics();
+
             PerformanceSettings Settings = Store.GetEffective(Launching.UserID);
             string Signature = LaunchSignatureOf(Settings);
 
@@ -414,7 +425,11 @@ namespace RBX_Alt_Manager.Classes
                     Status = Running.Status,
                     Unmatched = Running.Account == null,
                     NeedsRestart = Running.NeedsRestart,
-                    CanRejoin = Running.Account != null && LastJoins.ContainsKey(Running.Account.UserID)
+                    CanRejoin = Running.Account != null && LastJoins.ContainsKey(Running.Account.UserID),
+                    PeakRamMB = Math.Max(Running.LastPeakMB, Running.PeakMB),
+                    AgeSeconds = (int)Math.Max(0, (DateTime.UtcNow - Running.AgeFrom).TotalSeconds),
+                    Limited = Running.AppliedSignature != null && Running.HeldBack,
+                    AsSet = !Running.NeedsRestart && !Running.ForNow && !Running.Restarting
                 }).ToList();
         }
 
@@ -507,6 +522,8 @@ namespace RBX_Alt_Manager.Classes
             ForgetRemovedMain();
 
             BackgroundRunning = Current.Any(Running => Running.Account != null && Store.GetPreset(Running.Account.UserID) == PerformancePreset.Background);
+
+            UpdateTuning(Current, Now);
 
             IntPtr Focused = GetForegroundWindow();
 
@@ -778,6 +795,8 @@ namespace RBX_Alt_Manager.Classes
 
         private static void Evaluate(Instance Running, DateTime Now, IntPtr Focused, PerformanceSettings Wanted)
         {
+            Running.ForNow = false;
+
             if (Wanted == null)
             {
                 RemoveLimits(Running);
@@ -811,6 +830,26 @@ namespace RBX_Alt_Manager.Classes
                 }
             }
 
+            if (IsLifted(Running.Pid, Now))
+            {
+                PerformanceSettings Free = Wanted.WhilePaused();
+
+                Free.HardRamLimit = Wanted.HardRamLimit; // stays: given back to a game that has grown past it meanwhile, it would crash it
+
+                if (Free.HardRamLimit) ApplyIfChanged(Running, Free, "lifted:" + Free.Signature(), Now); else RemoveLimits(Running);
+
+                Running.HeldBack = false;
+                Running.ForNow = true;
+                Running.Status = "Limits off for a moment (measuring)";
+
+                return;
+            }
+
+            // Not the window the player is in, whatever its preset: with "pause while in use" off it would stay slow in their hands
+            bool Tuned = TuneStep > 0 && CanTune(Running, Wanted, Now) && (Running.Window == IntPtr.Zero || Running.Window != Focused);
+
+            if (Tuned) { Wanted = AutoTune.Tighten(Wanted, TuneStep, Environment.ProcessorCount); Running.ForNow = true; }
+
             bool WindowJustSet = ApplyWindowMode(Running, Wanted);
 
             if (!WindowJustSet && Running.Window != IntPtr.Zero && Running.Window != Focused) Running.UnfocusedSinceSized = true;
@@ -830,6 +869,9 @@ namespace RBX_Alt_Manager.Classes
                 // The limits come off while the window is in use, but boosts stay: that is when they matter most.
                 PerformanceSettings Paused = Wanted.WhilePaused();
 
+                Running.HeldBack = false;
+                Running.ForNow |= !Wanted.Boosts;
+
                 if (!Paused.Boosts) RemoveLimits(Running);
                 else
                 {
@@ -844,6 +886,7 @@ namespace RBX_Alt_Manager.Classes
 
             ApplyIfChanged(Running, Wanted, Wanted.Signature(), Now);
             RetryGpuPriority(Running, Wanted, Age, Now);
+            Running.HeldBack = !Wanted.Boosts;
 
             if (Wanted.TrimRam && (Now - Running.LastTrim).TotalSeconds >= Wanted.TrimIntervalSeconds)
             {
@@ -856,6 +899,8 @@ namespace RBX_Alt_Manager.Classes
             }
 
             Running.Status = Running.Failed.Count > 0 ? $"Active (could not set: {string.Join(", ", Running.Failed)})" : "Active";
+
+            if (Tuned) Running.Status += $" · held back more while the PC is full (at most {Wanted.CpuCapPercent}% CPU)";
 
             if (Wanted.RestartOnHighRam && Running.CommittedMB > Wanted.RestartRamMB && Age > MinUptimeBeforeRestart && !Running.Restarting)
                 TryRestart(Running, Now);
@@ -887,6 +932,103 @@ namespace RBX_Alt_Manager.Classes
 
             return (Restarted, Skipped);
         }
+
+        #region Automatic tuning and measuring
+
+        private const int TuneAfterSeconds = 60; // a game that is still loading gets what it needs
+
+        private static readonly AutoTune Tuner = new AutoTune();
+        private static GpuStats TuneCard;
+        private static CpuLoad TuneProcessor;
+
+        /// <summary>How far automatic tuning holds background accounts back now; 0 is not at all.</summary>
+        public static int TuneStep { get; private set; }
+
+        /// <summary>Automatic tuning has a main account to make room for and an account to hold back.</summary>
+        public static bool TuneWatching { get; private set; }
+
+        /// <summary>How busy the PC was at automatic tuning's last look, in percent.</summary>
+        public static (double Processor, double Card) TuneLoad { get; private set; }
+
+        /// <summary>The account marked as the main one (which may have settings of its own), or any on the Main preset.</summary>
+        private static bool IsMain(Instance Running) => Store.IsMain(Running.Account.UserID) || Store.GetPreset(Running.Account.UserID) == PerformancePreset.Main;
+
+        private static bool CanTune(Instance Running, PerformanceSettings Wanted, DateTime Now) =>
+            Running.GameClient && Wanted != null && !Wanted.Boosts && !IsMain(Running) && (Now - Running.AgeFrom).TotalSeconds >= TuneAfterSeconds;
+
+        /// <summary>Reads how busy the PC is and moves automatic tuning's step. Does nothing, and keeps nothing open, while it is off or has nothing to do.</summary>
+        private static void UpdateTuning(List<Instance> Current, DateTime Now)
+        {
+            List<Instance> Background = Store.AutoTune && Current.Any(Running => Running.Account != null && IsMain(Running))
+                ? Current.Where(Running => Running.Account != null && CanTune(Running, Store.GetEffective(Running.Account.UserID, BackgroundRunning), Now)).ToList() : new List<Instance>();
+            bool On = Background.Count > 0;
+
+            TuneWatching = On;
+
+            if (!On)
+            {
+                if (TuneStep > 0) Program.Logger.Info("Automatic tuning: back to the accounts' own limits");
+
+                Tuner.Reset();
+                TuneStep = 0;
+                TuneCard?.Dispose();
+                TuneCard = null;
+                TuneProcessor = null;
+
+                return;
+            }
+
+            if (TuneProcessor == null)
+            {
+                TuneProcessor = new CpuLoad();
+                TuneCard = GpuStats.Open();
+
+                return; // the first look has nothing to compare with
+            }
+
+            TuneLoad = (TuneProcessor.Look(), TuneCard?.Look() == true ? TuneCard.Busy : 0);
+
+            lock (LiftSync) if (Lifted != null) return; // the limits are off for measuring, which says nothing about the usual
+
+            double Processor = AutoTune.Counts(TuneLoad.Processor, Background.Sum(Running => Running.CpuPercent)), Card = AutoTune.Counts(TuneLoad.Card, Background.Sum(Running => TuneCard?.BusyBy.GetValueOrDefault(Running.Pid) ?? 0));
+
+            if (!Tuner.Feed(Now, Processor, Card)) return;
+
+            TuneStep = Tuner.Step;
+
+            Program.Logger.Info($"Automatic tuning: step {TuneStep} of {AutoTune.Steps} (processor {TuneLoad.Processor:0}%, graphics card {TuneLoad.Card:0}%)");
+        }
+
+        private static readonly object LiftSync = new object();
+        private static HashSet<int> Lifted;
+        private static DateTime LiftedUntil;
+
+        private static bool IsLifted(int Pid, DateTime Now)
+        {
+            lock (LiftSync)
+            {
+                if (Lifted != null && Now >= LiftedUntil) Lifted = null; // whoever asked never came back
+
+                return Lifted?.Contains(Pid) == true;
+            }
+        }
+
+        /// <summary>Takes the limits off these instances for a moment, so SavingsTest can see what they do. They come back at EndLift, or by themselves after AtMost.</summary>
+        internal static void Lift(IEnumerable<int> Pids, TimeSpan AtMost)
+        {
+            lock (LiftSync) { Lifted = Pids.ToHashSet(); LiftedUntil = DateTime.UtcNow + AtMost; }
+
+            Wake();
+        }
+
+        internal static void EndLift()
+        {
+            lock (LiftSync) { if (Lifted == null) return; Lifted = null; }
+
+            Wake();
+        }
+
+        #endregion
 
         private static void ApplyIfChanged(Instance Running, PerformanceSettings Settings, string Signature, DateTime Now)
         {
@@ -925,6 +1067,7 @@ namespace RBX_Alt_Manager.Classes
 
             Running.Limiter?.Revert();
             Running.AppliedSignature = null;
+            Running.HeldBack = false;
             Running.Failed.Clear();
 
             Program.Logger.Info($"Performance Mode limits removed from {Running.Pid}");

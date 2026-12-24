@@ -215,6 +215,13 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Percent of the CPU's cores kept for the main account; background accounts share the rest.</summary>
         public int MainCoreShare = PerformancePresets.DefaultMainShare;
         public bool CloseLeftoverCrashHandlers;
+        /// <summary>Automatic tuning (see AutoTune): hold background accounts back more while the PC is full.</summary>
+        public bool AutoTune;
+        /// <summary>Ask before a launch that Windows has no memory for.</summary>
+        public bool WarnBeforeTooMany = true;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public RoomTuning RoomTuning;
+        /// <summary>The last result of "Measure what it saves".</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public Savings LastSavings;
         /// <summary>Set once the mute option has been used, see PerformanceManager.UpdateMute.</summary>
         public bool MuteUsed;
         /// <summary>Set while ClientAppSettings.json holds an FPS target the manager wrote (Performance Mode or Unlock FPS), so the next launch without one puts the player's own value (kept in PlayerFlags) back.</summary>
