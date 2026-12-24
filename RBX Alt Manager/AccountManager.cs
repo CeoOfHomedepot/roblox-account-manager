@@ -660,10 +660,11 @@ namespace RBX_Alt_Manager
         /// An account already in the list (same user id, or same name when either has no user id) only gets what it is
         /// missing: a cookie when it is not signed in, its user id, and an alias, description or group it does not have yet.
         /// Nothing already here is overwritten. Other accounts are added, signed in when the file has their cookie.
-        /// Returns how many were added; Updated is how many already here got something. Throws <see cref="InvalidDataException"/>
+        /// Returns how many were added; Updated is how many already here got something; Shortened names each alias and description
+        /// that was too long and had its end cut off (see <see cref="Account.ShortenedNote"/>). Throws <see cref="InvalidDataException"/>
         /// when the file is not such an export (a cookies-only export is read with "From cookies..." instead).
         /// </summary>
-        public static int ImportExportedAccounts(string FileName, out int Updated)
+        public static int ImportExportedAccounts(string FileName, out int Updated, out List<string> Shortened)
         {
             JArray Entries;
 
@@ -674,6 +675,7 @@ namespace RBX_Alt_Manager
             Account[] Listed = AccountsSnapshot();
 
             Updated = 0;
+            Shortened = new List<string>();
 
             foreach (JObject Entry in Entries.OfType<JObject>())
             {
@@ -704,8 +706,8 @@ namespace RBX_Alt_Manager
                     }
 
                     if (Existing.UserID <= 0 && UserId > 0) { Existing.UserID = UserId; Changed = true; }
-                    if (string.IsNullOrEmpty(Existing.Alias) && Alias.Length > 0) { Existing.Alias = Alias; Changed = true; }
-                    if (string.IsNullOrEmpty(Existing.Description) && Description.Length > 0) { Existing.Description = Description; Changed = true; }
+                    if (string.IsNullOrEmpty(Existing.Alias) && Alias.Length > 0) { Existing.ImportTexts(Alias, null, Shortened); Changed = true; }
+                    if (string.IsNullOrEmpty(Existing.Description) && Description.Length > 0) { Existing.ImportTexts(null, Description, Shortened); Changed = true; }
                     if ((string.IsNullOrEmpty(Existing.Group) || Existing.Group == "Default") && !string.IsNullOrEmpty(Group) && Group != "Default") { Existing.Group = Group; Changed = true; }
 
                     if (Changed)
@@ -728,8 +730,7 @@ namespace RBX_Alt_Manager
                     SecurityToken = string.IsNullOrEmpty(Cookie) ? null : Cookie
                 };
 
-                Created.Alias = Alias;
-                Created.Description = Description;
+                Created.ImportTexts(Alias, Description, Shortened);
 
                 New.Add(Created);
             }
