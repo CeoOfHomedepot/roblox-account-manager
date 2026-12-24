@@ -24,6 +24,15 @@ check('a file that is the newest already runs its own copy', beta.Copy ~= nil an
 local delta = Client('delta', nil, file(here, ('0'):rep(64), 'old'))
 check('a wrong key gets no script: its own copy runs, and does not say it updates', delta.Copy ~= nil and delta.Copy.Updates == false and delta.Copy.Build == 'old', delta.Copy)
 
+-- a connection that opens and then says nothing, and closing it counts as closed
+local silent = [[local WebSocket = { connect = function()
+	local closed
+	return { OnMessage = { Connect = function() end }, OnClose = { Connect = function(_, f) closed = f end }, Send = function() end, Close = function() closed() end }
+end }
+]]
+local slow = Client('delta', nil, silent .. file(here, _key, 'old'))
+check('the app is too slow: its own copy runs, and still says it updates', slow.Copy ~= nil and slow.Copy.Updates == true and slow.Copy.Build == 'old', slow.Copy)
+
 local start = _now()
 local alone = Client('gamma', nil, file('127.0.0.1:1', _key, 'old'))
 check('the app is not running: its own copy runs', alone.Copy ~= nil and alone.Copy.Updates == true, alone.Copy)

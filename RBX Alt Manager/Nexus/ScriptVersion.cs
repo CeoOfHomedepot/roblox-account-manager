@@ -26,6 +26,7 @@ namespace RBX_Alt_Manager.Nexus
         internal static string ScriptFile =>
             "-- Nexus.lua for Roblox Account Manager. Saved by \"Get Nexus.lua\"; keep it private, the key below lets a script control your accounts.\n" +
             "-- It updates itself: each time it runs it gets the newest script from the account manager on your PC, never from the internet.\n" +
+            "-- So don't change or add anything below: it would stop running at the next update. Put your own scripts in a file of their own.\n" +
             "-- The key is made from your web server password. If you change that password, click \"Get Nexus.lua\" again.\n" +
             "-- To use it on another PC, change localhost to this PC's address (and turn on external connections in Account Control).\n" +
             $"local RAM_NexusHost = 'localhost:{Port}'\n" +

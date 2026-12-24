@@ -489,6 +489,12 @@ internal static class Runner
         Check("kept when it looks right", PcCheck.KeepScreens() == null && Pc.Kept == 2);
         Check("undo", PcCheck.Undo("refresh") == null && Pc.Shown[0].Hz == 60 && Pc.Shown[2].Hz == 60);
         PcCheck.Apply("refresh");
+        PcCheck.KeepScreens();
+        PcScreen Later = new PcScreen { Id = "four", Hz = 60, BestHz = 120 };
+        Pc.Shown.Add(Later);
+        Check("a new rate that looks wrong goes back alone", PcCheck.Apply("refresh") == null && Later.Hz == 120 && PcCheck.DeclineScreens() == null && Later.Hz == 60 && Pc.Shown[0].Hz == 144 && Pc.Shown[2].Hz == 75);
+        Pc.Shown.Remove(Later);
+        Check("and the ones from before keep their undo", Item("refresh").CanUndo);
         PcScreen Away = Pc.Shown[2];
         Pc.Shown.Remove(Away);
         Check("a screen that is unplugged keeps its undo", PcCheck.Undo("refresh") != null && Pc.Shown[0].Hz == 60 && Item("refresh").CanUndo);

@@ -34,6 +34,9 @@ else {
     elseif ($Do -eq "pick") {
         (Get-Pattern $It ([System.Windows.Automation.ExpandCollapsePattern])).Expand()
         foreach ($Try in 1..25) { # the list opens in its own time
+            # it closes by itself when another window comes to the front meanwhile
+            $Opens = Get-Pattern $It ([System.Windows.Automation.ExpandCollapsePattern])
+            if ($Opens.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) { $Opens.Expand() }
             Start-Sleep -Milliseconds 200
             $Item = @($It.FindAll("Descendants", (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $Types::ListItem))))[[int]$To]
             if ($Item) { break }

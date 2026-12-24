@@ -110,7 +110,7 @@ namespace RBX_Alt_Manager.UI
                 string Wrong = await Task.Run(() => PcCheck.Apply(Row.Id));
 
                 if (Wrong == null && Row.Id == PcCheck.Refresh)
-                    Wrong = AskWhetherItLooksRight() ? await Task.Run(PcCheck.KeepScreens) : await Task.Run(() => PcCheck.Undo(PcCheck.Refresh)) ?? "It went back to what it was.";
+                    Wrong = AskWhetherItLooksRight() ? await Task.Run(PcCheck.KeepScreens) : await Task.Run(PcCheck.DeclineScreens) ?? "It went back to what it was.";
 
                 Results[Row.Id] = Wrong ?? "Done.";
             }

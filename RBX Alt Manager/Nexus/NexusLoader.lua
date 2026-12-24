@@ -29,6 +29,8 @@ do -- Runs the newest Nexus.lua, which Account Control on your PC hands over. Wi
 
     while not Done and os.clock() < Until do task.wait() end
 
+    local TooSlow = not Done -- before the socket is closed, which counts as done too
+
     GaveUp = true
 
     if Socket then
@@ -48,7 +50,7 @@ do -- Runs the newest Nexus.lua, which Account Control on your PC hands over. Wi
 
         if Newest then return Newest(RAM_NexusHost, RAM_NexusKey, RAM_NexusBuild, true) end
 
-        RAM_NexusUpdates = Answer == 'nexus:same'
+        RAM_NexusUpdates = TooSlow or Answer == 'nexus:same' -- too slow this once: the next join gets it
     end
 end
 

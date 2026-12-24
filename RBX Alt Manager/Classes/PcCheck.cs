@@ -553,6 +553,8 @@ namespace RBX_Alt_Manager.Classes
                         return Id == PageFile ? "Nothing was changed: Windows needs an administrator's OK for this." : "Windows did not accept the change, so everything is as it was.";
                     }
 
+                    if (Id == Refresh) Tried = Changes;
+
                     Program.Logger.Info($"PC check: {Id} was fixed ({string.Join(", ", Changes.Select(Each => $"{Each.Kind}: {Each.Old ?? "nothing"} -> {Each.New}"))})".Replace("\n", " + "));
 
                     return null;
@@ -584,16 +586,45 @@ namespace RBX_Alt_Manager.Classes
             Save();
         }
 
+        // What the last new screen rates changed, without the ones that were kept before
+        private static List<Change> Tried = new List<Change>();
+
+        /// <summary>The new rate does not look right: only this try goes back, a screen that was put right before stays so.</summary>
+        public static string DeclineScreens()
+        {
+            lock (Sync)
+            {
+                if (!Known.Fixes.TryGetValue(Refresh, out Fix Made)) return null;
+
+                List<Change> Earlier = Made.Changes.Where(Each => !Tried.Contains(Each)).ToList();
+                DateTime At = Made.At;
+
+                Made.Changes = Made.Changes.Except(Earlier).ToList();
+
+                string Wrong = Undo(Refresh);
+
+                if (Earlier.Count == 0) return Wrong;
+
+                if (Known.Fixes.TryGetValue(Refresh, out Fix Left)) Left.Changes = Earlier.Concat(Left.Changes).ToList();
+                else Known.Fixes[Refresh] = new Fix { At = At, Changes = Earlier };
+
+                try { Save(); }
+                catch (Exception x) { Program.Logger.Error($"PC check: could not save what was fixed: {x.Message}"); }
+
+                return Wrong;
+            }
+        }
+
         /// <summary>The user said the new rate looks right: from now on Windows starts with it.</summary>
         public static string KeepScreens()
         {
             lock (Sync)
             {
-                if (!Known.Fixes.TryGetValue(Refresh, out Fix Tried)) return null;
+                if (!Known.Fixes.TryGetValue(Refresh, out Fix Made)) return null;
 
                 bool Kept = true;
 
-                foreach (Change Each in Tried.Changes)
+                foreach (Change Each in Made.Changes)
                     if (Same(Each, Get(Each), Each.New)) Kept &= Set(Each, Each.New);
 
                 return Kept ? null : "It works for now, but Windows did not save it, so it goes back when you sign out.";

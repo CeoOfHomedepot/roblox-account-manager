@@ -459,8 +459,8 @@ internal static class Runner
 
                 if (!Discord) continue;
 
-                Queue<string> Sent = (Queue<string>)T("ClientAlerts").GetField("Waiting", Any).GetValue(null);
-                Check("Discord is told the same, once: " + string.Join(" | ", Sent), Sent.Count == 1 && Sent.Peek().Contains("Low Memory"));
+                var Sent = (Queue<(string Line, byte[] Picture, bool Script)>)T("ClientAlerts").GetField("Waiting", Any).GetValue(null);
+                Check("Discord is told the same, once: " + string.Join(" | ", Sent.Select(Each => Each.Line)), Sent.Count == 1 && Sent.Peek().Line.Contains("Low Memory"));
                 Sent.Clear();
             }
             finally
