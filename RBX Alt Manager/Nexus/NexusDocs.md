@@ -44,7 +44,7 @@ Nexus:Log('asd', workspace)
 -\> Username: asd workspace
 
 ## \<void\> Nexus:Warn(\<variant\> ...)
-### The same as Nexus:Log, as a warning: yellow in the Output tab, where you can filter for information, warnings and errors. In scripts you run from the Executor tab, `print` and `warn` do the same as these two
+### The same as Nexus:Log, as a warning: yellow in the Output tab, where you can filter for information, warnings and errors. In scripts you run under Scripts, Executor, `print` and `warn` do the same as these two
 
 
 ## \<void\> Nexus:Echo(\<string\> Message)
@@ -724,7 +724,7 @@ end
 
 The errors of all accounts' scripts are red lines in the Output tab; tick Errors in its filter to see only those. The same error is
 one line, with how often it happened. Click it to see on which accounts, when, and what called it: one that comes from every account is a mistake in the script, one from a single account has to do with that account.
-Where an error has the account's own username in it, it says [account]. Errors of scripts you run from the Executor tab, of Auto Execute, of
+Where an error has the account's own username in it, it says [account]. Errors of scripts you run under Scripts, Executor, of Auto Execute, of
 Nexus:Load and of the functions of buttons, other controls and commands get there by themselves, and so do those no script caught. Errors in the game's own scripts are left out. They are gone after the app is closed.
 
 ## \<void\> Nexus:ReportError(\<string\> Error, [optional] \<string\> Trace)
@@ -775,7 +775,7 @@ end
 
 # Saved scripts
 
-Scripts you save in the Executor tab can be run by name on any account. Change one there, and every account gets the new version the
+Scripts you save under Scripts, Executor can be run by name on any account. Change one there, and every account gets the new version the
 next time it loads it. They are .lua files in the "Roblox Scripts" folder next to the app. No tick boxes are needed, and any script
 that runs on your accounts can read them, so keep no passwords in them. A script in Roblox cannot change them. One script can be
 up to 1 MB.
@@ -928,7 +928,7 @@ end
 ### Puts accounts in Account Control's list, so their clients can connect. Returns how many were not there yet
 
 ## \<number\> Execute(\<account | list\> Accounts, \<string\> Code)
-### Sends code to run in the clients of these accounts, as the Executor tab does. Returns how many connected clients it was sent to
+### Sends code to run in the clients of these accounts, as Scripts, Executor does. Returns how many connected clients it was sent to
 
 ## \<number\> Message(\<account | list\> Accounts, \<string\> Text)
 ### Sends a message that arrives in their scripts as `Nexus.AccountMessage`, from "Account Control". Returns how many connected clients got it

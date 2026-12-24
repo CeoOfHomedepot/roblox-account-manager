@@ -242,7 +242,10 @@ namespace RBX_Alt_Manager.Classes
         {
             string[] Files = Pc.PageFiles();
 
-            lock (Sync) if (Known.RestartSince is DateTime Since && Since > Pc.StartedAt) return 0; // the setting says so already, but Windows only makes the file when it restarts
+            if (!System.Threading.Monitor.TryEnter(Sync, 200)) return 0; // a fix is waiting for its administrator prompt: a launch asks this on the window's thread, which must not wait for that
+
+            try { if (Known.RestartSince is DateTime Since && Since > Pc.StartedAt) return 0; } // the setting says so already, but Windows only makes the file when it restarts
+            finally { System.Threading.Monitor.Exit(Sync); }
 
             if (Files == null || Files.Length == 0) return 0;
 

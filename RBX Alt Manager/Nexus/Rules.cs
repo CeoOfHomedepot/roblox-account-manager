@@ -51,7 +51,7 @@ namespace RBX_Alt_Manager.Nexus
             When is RuleWhen.Above or RuleWhen.Below && Number == null ? "Type a number to compare it with." :
             When == RuleWhen.Is && string.IsNullOrWhiteSpace(Value) ? "Type what it has to be." :
             Timed && Minutes is < 1 or > 1440 ? "Choose 1 to 1440 minutes." :
-            Then == RuleThen.Run && !ScriptFolder.IsName(Script) ? "Choose a script. Save one in the Executor tab first." :
+            Then == RuleThen.Run && !ScriptFolder.IsName(Script) ? "Choose a script. Save one under Scripts, Executor first." :
             string.IsNullOrEmpty(For) || !Enum.IsDefined(When) || !Enum.IsDefined(Then) ? "That is not a rule." : null;
 
         [JsonIgnore] public string Condition => $"{Stat} " + When switch

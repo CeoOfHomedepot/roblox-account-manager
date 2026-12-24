@@ -591,6 +591,18 @@ internal static class Runner
         Check("a page file that waits for a restart is no room yet", Growth(Pc) == 0);
         Pc.Booted = DateTime.UtcNow.AddMinutes(1);
         Check("after it, it is", Growth(Pc) > 0);
+
+        object Held = typeof(PcCheck).GetField("Sync", Any).GetValue(null);
+        using (var Has = new System.Threading.ManualResetEventSlim())
+        using (var Done = new System.Threading.ManualResetEventSlim())
+        {
+            var Fix = System.Threading.Tasks.Task.Run(() => { lock (Held) { Has.Set(); Done.Wait(10000); } });
+            Has.Wait();
+            var Asked = System.Threading.Tasks.Task.Run(() => Growth(Pc));
+            Check("a launch does not wait for a fix that waits for the administrator", Asked.Wait(3000) && Asked.Result == 0);
+            Done.Set();
+            Fix.Wait();
+        }
     }
 
     private static void Tuning()

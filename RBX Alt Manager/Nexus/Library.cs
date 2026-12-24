@@ -21,7 +21,7 @@ namespace RBX_Alt_Manager.Nexus
             string Name = Value("Name");
 
             // Up to 1 MB each, but never many at once: the connection reads its next request when most of the last answer has left
-            if (!NexusServer.Library.Exists(Name)) Reply(false, "There is no saved script with that name in the Executor tab.", null);
+            if (!NexusServer.Library.Exists(Name)) Reply(false, "There is no saved script with that name under Scripts, Executor.", null);
             else
             {
                 string Code;
@@ -30,7 +30,7 @@ namespace RBX_Alt_Manager.Nexus
                 catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
                 {
                     Program.Logger.Error($"Account Control: {Username} could not load {Name}: {x.Message}");
-                    Reply(false, x is FileNotFoundException ? "There is no saved script with that name in the Executor tab." : "That script could not be read.", null); // the reason can hold a folder of this PC
+                    Reply(false, x is FileNotFoundException ? "There is no saved script with that name under Scripts, Executor." : "That script could not be read.", null); // the reason can hold a folder of this PC
                     return true;
                 }
 
