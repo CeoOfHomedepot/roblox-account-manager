@@ -421,7 +421,10 @@ internal static class Runner
             Check("and it is out of the file", !File.Exists(FileName));
         }
 
-        using (Game One = Game.Open(60, 3, "refuse"))
+        // An administrator may pause anything, whatever its permissions say (GitHub's PCs run the tests as one)
+        if (new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+            Console.WriteLine("  SKIPPED: one Windows lets nobody pause (run as administrator)");
+        else using (Game One = Game.Open(60, 3, "refuse"))
         {
             string Why = Limit(One, 1);
             Check($"one Windows lets nobody pause: left alone, not written down ({Why})", Why != null && !Working && !File.Exists(FileName) && One.Fps(1200) > 20);

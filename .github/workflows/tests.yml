@@ -1,0 +1,88 @@
+# Runs every test suite (tests/run-all.ps1) on a clean Windows PC.
+#
+# release.yml runs this first and publishes nothing unless all of it passes, so whatever reaches users was tested.
+# It also runs on every push to another branch, so a problem shows up before the branch is merged, and can be started by hand
+# (Actions > Tests > Run workflow). A branch that fails can still be tried out: its test build (test-build.yml) is made anyway.
+#
+# A failed run after a push to master: read the log of the suite that failed. If the code is at fault, push a fix. If it was
+# bad luck, "Re-run failed jobs" on the run's page tries again and releases when it passes. Only do that for the newest push:
+# release.yml refuses a commit that a newer version already has, and a run started again takes the place of one that waits.
+# What each suite printed is kept for a week as "test-output" at the bottom of the run's page.
+#
+# It gets no secrets, and its token can only read the code.
+name: Tests
+
+on:
+  workflow_call:
+  push:
+    branches-ignore: [master] # release.yml runs it there
+    paths-ignore:
+      - '**.md'
+      - 'Images/**'
+      - 'LICENSE'
+      - '.gitignore'
+      - '.editorconfig'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a branch makes the tests of the one before pointless. A release's tests are never stopped.
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  suites:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false # one part failing still shows how the other did
+      matrix:
+        # Each on a PC of its own, so they are done sooner and none is in another's way
+        include:
+          - { name: Account Control 1, choose: -Only AccountControl -Part 1/4 }
+          - { name: Account Control 2, choose: -Only AccountControl -Part 2/4 }
+          - { name: Account Control 3, choose: -Only AccountControl -Part 3/4 }
+          - { name: Account Control 4, choose: -Only AccountControl -Part 4/4 }
+          - { name: Everything else 1, choose: -Skip AccountControl -Part 1/3 }
+          - { name: Everything else 2, choose: -Skip AccountControl -Part 2/3 }
+          - { name: Everything else 3, choose: -Skip AccountControl -Part 3/3 }
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: global.json
+
+      - name: Python packages for the tests
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check --quiet websockets==16.1.1 pillow==13.0.0
+
+      # GitHub's screen is 1024x768, which cuts off windows some tests measure
+      - name: A larger screen
+        shell: powershell
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "::warning::The screen could not be made larger: $_" }
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Host "The screen is $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size)"
+
+      # Windows PowerShell, which is what the suites are written for and run with on a PC
+      - name: Run the tests
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-all.ps1 ${{ matrix.choose }}
+
+      - name: Keep what the tests printed
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-output-${{ strategy.job-index }}
+          path: tests/.results
+          include-hidden-files: true # the folder's name starts with a dot
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7

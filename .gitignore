@@ -339,4 +339,5 @@ __pycache__/
 # Tests: the test copies of the app and their data
 tests/TrayIcon/.run/
 tests/AccountControl/.run/
+tests/.results/
 tests/AccountControl/__pycache__/

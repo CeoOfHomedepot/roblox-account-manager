@@ -3,13 +3,15 @@ Runs the Account Control tests against a Debug build of the app.
 
   .\run-tests.ps1                 every test
   .\run-tests.ps1 -Only queue     only tests whose file name contains "queue"
+  .\run-tests.ps1 -Only test_04_queue -Exact   only the one with that name
+  .\run-tests.ps1 -Part 1/4       the first of four parts of the tests, which can run on four PCs at once
   .\run-tests.ps1 -NoBuild        skip the build
   .\run-tests.ps1 -NoBuild -Slot 1 -Only queue   its own folder and ports, so it can run next to another run
 
 Each test gets a fresh data folder under .run\app (made-up accounts, its own ports), so a real install and its accounts
 are never touched. The app is a window: it shows up while a test runs. Needs Python 3.10+ with `pip install websockets pillow`.
 #>
-param([string]$Only = "", [switch]$NoBuild, [int]$Slot = 0)
+param([string]$Only = "", [switch]$Exact, [string]$Part = "", [switch]$NoBuild, [int]$Slot = 0)
 
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -105,7 +107,13 @@ New-Item -ItemType Directory -Force (Split-Path $App) | Out-Null
 Copy-Item -Recurse (Join-Path $Repo "RBX Alt Manager\bin\Debug\net10.0-windows\win-x64") $App
 
 $Failed = @()
-$Tests = @(Get-ChildItem $Here -Filter "test_*.py") + @(Get-ChildItem (Join-Path $Here "lua") -Filter "test_*.lua") | Where-Object { $_.Name -like "*$Only*" } | Sort-Object Name
+$Tests = @(Get-ChildItem $Here -Filter "test_*.py") + @(Get-ChildItem (Join-Path $Here "lua") -Filter "test_*.lua") | Where-Object { if ($Exact) { $_.BaseName -eq $Only } else { $_.Name -like "*$Only*" } } | Sort-Object Name
+
+if ($Part) {
+    if ($Part -notmatch '^([1-9]\d?)/([1-9]\d?)$' -or [int]$Matches[1] -gt [int]$Matches[2]) { throw "-Part must look like 1/4." }
+    $This = [int]$Matches[1]; $Of = [int]$Matches[2]
+    $Tests = @(for ($At = $This - 1; $At -lt $Tests.Count; $At += $Of) { $Tests[$At] })
+}
 
 foreach ($Test in $Tests) {
     # The first lines of a test say what it needs:  # seed: team JoinTimeoutSeconds=6   # launch: 1   # phases: 2   # page: Stats   # script: some.lua   # minute: 3000
@@ -126,54 +134,58 @@ foreach ($Test in $Tests) {
     Write-Host ""
     Write-Host "== $($Test.BaseName)"
 
-    python (Join-Path $Here "seed.py") $App @Seed
-    if ($LASTEXITCODE -ne 0) { throw "Could not write the test data." }
-
-    $SecondLine = $Head | Select-String '^# second:\s*(.+)$'
-    if ($SecondLine) {
-        if (Test-Path $SecondApp) { Remove-Item -Recurse -Force $SecondApp }
-        Copy-Item -Recurse (Join-Path $Repo "RBX Alt Manager\bin\Debug\net10.0-windows\win-x64") $SecondApp
-        $Own = $env:RAM_TEST_PORT, $env:RAM_TEST_WEB
-        $env:RAM_TEST_PORT = $env:RAM_TEST_SECOND_PORT; $env:RAM_TEST_WEB = "$(30299 + $Slot)"
-        python (Join-Path $Here "seed.py") $SecondApp @($SecondLine.Matches.Groups[1].Value.Trim() -split '\s+')
-        $env:RAM_TEST_PORT, $env:RAM_TEST_WEB = $Own
-        if ($LASTEXITCODE -ne 0) { throw "Could not write the test data of the second copy." }
-    }
-
     $Ok = $true
 
-    # A script for the app's own Scripts feature, run as soon as the test copy is up. What it prints lands next to it (.out)
-    $RunScript = Join-Path $App "test_script.lua"
-    Remove-Item "$RunScript*" -ErrorAction SilentlyContinue
-    $env:RAM_TEST_SWITCH = Join-Path $App "test_switch.txt" # see switch() in lib.py
-    Remove-Item $env:RAM_TEST_SWITCH -ErrorAction SilentlyContinue
-    if ($ScriptLine) {
-        Copy-Item (Join-Path $Here $ScriptLine.Matches.Groups[1].Value) $RunScript
-        $env:RAM_TEST_SCRIPT = $RunScript
-    } else { Remove-Item Env:RAM_TEST_SCRIPT -ErrorAction SilentlyContinue }
+    # A test copy that does not start fails its own test, not all the ones after it
+    try {
+        python (Join-Path $Here "seed.py") $App @Seed
+        if ($LASTEXITCODE -ne 0) { throw "Could not write the test data." }
 
-    foreach ($Phase in 1..$Phases) {
-        # A phase after the first starts the app again on the same data: that is how the restart tests restart it
-        $Process = Start-TestApp $Launch $Tab
-        $Second = $null
-        try {
-            if ($SecondLine) { $Second = Start-Second $Launch }
-            $env:RAM_TEST_PHASE = "$Phase"
-            if ($Test.Extension -eq ".lua") {
-                $Key = python -c "import sys; sys.path.insert(0, r'$Here'); from lib import KEY; print(KEY)"
-                & $LuaRunner (Join-Path $Repo "RBX Alt Manager\Nexus\Nexus.lua") (Join-Path $Here "lua\roblox.lua") $Test.FullName $Port $Key
+        $SecondLine = $Head | Select-String '^# second:\s*(.+)$'
+        if ($SecondLine) {
+            if (Test-Path $SecondApp) { Remove-Item -Recurse -Force $SecondApp }
+            Copy-Item -Recurse (Join-Path $Repo "RBX Alt Manager\bin\Debug\net10.0-windows\win-x64") $SecondApp
+            $Own = $env:RAM_TEST_PORT, $env:RAM_TEST_WEB
+            $env:RAM_TEST_PORT = $env:RAM_TEST_SECOND_PORT; $env:RAM_TEST_WEB = "$(30299 + $Slot)"
+            python (Join-Path $Here "seed.py") $SecondApp @($SecondLine.Matches.Groups[1].Value.Trim() -split '\s+')
+            $env:RAM_TEST_PORT, $env:RAM_TEST_WEB = $Own
+            if ($LASTEXITCODE -ne 0) { throw "Could not write the test data of the second copy." }
+        }
+
+        # A script for the app's own Scripts feature, run as soon as the test copy is up. What it prints lands next to it (.out)
+        $RunScript = Join-Path $App "test_script.lua"
+        Remove-Item "$RunScript*" -ErrorAction SilentlyContinue
+        $env:RAM_TEST_SWITCH = Join-Path $App "test_switch.txt" # see switch() in lib.py
+        Remove-Item $env:RAM_TEST_SWITCH -ErrorAction SilentlyContinue
+        if ($ScriptLine) {
+            Copy-Item (Join-Path $Here $ScriptLine.Matches.Groups[1].Value) $RunScript
+            $env:RAM_TEST_SCRIPT = $RunScript
+        } else { Remove-Item Env:RAM_TEST_SCRIPT -ErrorAction SilentlyContinue }
+
+        foreach ($Phase in 1..$Phases) {
+            # A phase after the first starts the app again on the same data: that is how the restart tests restart it
+            $Process = Start-TestApp $Launch $Tab
+            $Second = $null
+            try {
+                if ($SecondLine) { $Second = Start-Second $Launch }
+                $env:RAM_TEST_PHASE = "$Phase"
+                if ($Test.Extension -eq ".lua") {
+                    $Key = python -c "import sys; sys.path.insert(0, r'$Here'); from lib import KEY; print(KEY)"
+                    & $LuaRunner (Join-Path $Repo "RBX Alt Manager\Nexus\Nexus.lua") (Join-Path $Here "lua\roblox.lua") $Test.FullName $Port $Key
+                }
+                else { python $Test.FullName }
+                if ($LASTEXITCODE -ne 0) { $Ok = $false }
             }
-            else { python $Test.FullName }
-            if ($LASTEXITCODE -ne 0) { $Ok = $false }
+            finally {
+                if ($Second -and -not $Second.HasExited) { Stop-Process -Id $Second.Id -Force; $Second.WaitForExit(5000) | Out-Null }
+                if (-not $Process.HasExited) { Stop-Process -Id $Process.Id -Force }
+                $Process.WaitForExit(5000) | Out-Null
+                foreach ($Try in 1..20) { if (-not (Test-Port $Port)) { break }; Start-Sleep -Milliseconds 250 }
+            }
+            if (-not $Ok) { break }
         }
-        finally {
-            if ($Second -and -not $Second.HasExited) { Stop-Process -Id $Second.Id -Force; $Second.WaitForExit(5000) | Out-Null }
-            if (-not $Process.HasExited) { Stop-Process -Id $Process.Id -Force }
-            $Process.WaitForExit(5000) | Out-Null
-            foreach ($Try in 1..20) { if (-not (Test-Port $Port)) { break }; Start-Sleep -Milliseconds 250 }
-        }
-        if (-not $Ok) { break }
     }
+    catch { Write-Host "  FAIL  could not be run: $($_.Exception.Message)"; $Ok = $false }
 
     if (-not $Ok) { $Failed += $Test.BaseName }
 }
