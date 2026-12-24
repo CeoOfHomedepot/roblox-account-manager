@@ -76,9 +76,11 @@ function Start-Second([string]$Launch) {
 function Start-TestApp([string]$Launch, [string]$Tab) {
     if ($Launch) { $env:RAM_TEST_FAKE_LAUNCH = $Launch } else { Remove-Item Env:RAM_TEST_FAKE_LAUNCH -ErrorAction SilentlyContinue }
     $Show = if ($Tab) { @{ ArgumentList = "-page Control -tab `"$Tab`"" } } else { @{} }
+    if ($SignedIn) { $env:RAM_TEST_SIGNED_IN = "1" }
     $Process = Start-Process -FilePath $Exe -WorkingDirectory $App -PassThru @Show
     $env:RAM_TEST_PID = "$($Process.Id)" # for tests that look at the window
     Remove-Item Env:RAM_TEST_FAKE_LAUNCH -ErrorAction SilentlyContinue
+    Remove-Item Env:RAM_TEST_SIGNED_IN -ErrorAction SilentlyContinue
     foreach ($Try in 1..40) {
         Start-Sleep -Milliseconds 700
         Close-TestDialogs $Process.Id
@@ -116,6 +118,7 @@ foreach ($Test in $Tests) {
     $Tab = if ($TabLine) { $TabLine.Matches.Groups[1].Value.Trim() } else { "" }
     $MinuteLine = $Head | Select-String '^# minute:\s*(\d+)' # how many ms a minute of the Stats tab's rules takes
     if ($MinuteLine) { $env:RAM_TEST_MINUTE = $MinuteLine.Matches.Groups[1].Value } else { Remove-Item Env:RAM_TEST_MINUTE -ErrorAction SilentlyContinue }
+    $SignedIn = [bool]($Head | Select-String '^# signed-in') # accounts count as signed in
     $PhaseLine = $Head | Select-String '^# phases:\s*(\d+)'
     $Phases = if ($PhaseLine) { [int]$PhaseLine.Matches.Groups[1].Value } else { 1 }
     $ScriptLine = $Head | Select-String '^# script:\s*(\S+)'

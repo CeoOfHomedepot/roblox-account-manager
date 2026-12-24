@@ -214,7 +214,7 @@ Without `PlaceId`, it uses the place on the app's Servers page.
 | `POST /SetDescription?Account=MyAlt` | The new description | 5000 characters |
 | `POST /AppendDescription?Account=MyAlt` | Text to add at the end | 5000 characters in total |
 
-> Text over the limit is **not saved, but the reply still says it was**. An empty body answers 404, so these cannot clear a value.
+Text over the limit answers 400 and the old text stays. An empty body answers 404, so these cannot clear a value.
 
 Fields are your own named values, saved with the account:
 
@@ -323,7 +323,7 @@ Without `Owner`, it is freed whoever holds it.
 | Code | Usual reason |
 |---|---|
 | 200 | It worked |
-| 400 | A missing or wrong value, a signed-out account, a failed launch, or a refused lock. The reply says which |
+| 400 | A missing or wrong value, an alias or description over its limit, a signed-out account, a failed launch, or a refused lock. The reply says which |
 | 401 | Wrong password, password under 6 characters, a switch that is off, or an outside connection that is not allowed |
 | 403 | The request came from a web page |
 | 404 | No such endpoint, or a value or body it needs is missing |

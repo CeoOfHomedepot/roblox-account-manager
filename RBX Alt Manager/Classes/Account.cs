@@ -84,12 +84,15 @@ namespace RBX_Alt_Manager
 
         public const string NeedsLoginMessage = "This account is not signed in yet. Sign in to it first (right-click it and choose Sign In).";
 
+        /// <summary>Longer text is not saved: the setters below leave the old one as it is, so callers that report back check first.</summary>
+        public const int MaxAliasLength = 50, MaxDescriptionLength = 5000;
+
         public string Alias
         {
             get => _Alias;
             set
             {
-                if (value == null || value.Length > 50)
+                if (value == null || value.Length > MaxAliasLength)
                     return;
 
                 _Alias = value;
@@ -102,7 +105,7 @@ namespace RBX_Alt_Manager
             get => _Description;
             set
             {
-                if (value == null || value.Length > 5000)
+                if (value == null || value.Length > MaxDescriptionLength)
                     return;
 
                 _Description = value;
@@ -316,6 +319,11 @@ namespace RBX_Alt_Manager
 
         public bool GetCSRFToken(out string Result)
         {
+#if DEBUG
+            // For tests/AccountControl, whose made-up accounts cannot sign in
+            if (Environment.GetEnvironmentVariable("RAM_TEST_SIGNED_IN") == "1") { Result = "test"; return true; }
+#endif
+
             if (NeedsLogin)
             {
                 Result = NeedsLoginMessage;

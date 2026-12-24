@@ -276,6 +276,8 @@ namespace RBX_Alt_Manager
             {
                 if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `SetAlias` not allowed", false, 401, "Method not allowed");
 
+                if (Body.Length > RBX_Alt_Manager.Account.MaxAliasLength) return Reply($"Alias not saved: it is {Body.Length} characters long, {RBX_Alt_Manager.Account.MaxAliasLength} at most", false, Raw: "Alias too long");
+
                 account.Alias = Body;
                 account.NotifyChanged();
 
@@ -284,6 +286,8 @@ namespace RBX_Alt_Manager
             if (Method == "SetDescription" && !string.IsNullOrEmpty(Body))
             {
                 if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `SetDescription` not allowed", false, 401, "Method not allowed");
+
+                if (Body.Length > RBX_Alt_Manager.Account.MaxDescriptionLength) return Reply($"Description not saved: it is {Body.Length} characters long, {RBX_Alt_Manager.Account.MaxDescriptionLength} at most", false, Raw: "Description too long");
 
                 account.Description = Body;
                 account.NotifyChanged();
@@ -294,7 +298,11 @@ namespace RBX_Alt_Manager
             {
                 if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `AppendDescription` not allowed", false, 401, "Method not allowed");
 
-                account.Description += Body;
+                string Whole = account.Description + Body;
+
+                if (Whole.Length > RBX_Alt_Manager.Account.MaxDescriptionLength) return Reply($"Nothing added: the description would be {Whole.Length} characters long, {RBX_Alt_Manager.Account.MaxDescriptionLength} at most", false, Raw: "Description too long");
+
+                account.Description = Whole;
                 account.NotifyChanged();
 
                 return Reply($"Appended Description of {account.Username} with {Body}", true);
