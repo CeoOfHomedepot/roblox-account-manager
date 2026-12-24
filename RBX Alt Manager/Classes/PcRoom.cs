@@ -226,7 +226,8 @@ namespace RBX_Alt_Manager.Classes
             catch (InvalidOperationException) { Accounts = new List<Account>(); } // the list changed while it was read
 
             List<Account> Left = Accounts.Where(Each => !Running.Contains(Each.UserID)).ToList();
-            RobloxCost One = Average((Left.Count > 0 ? Left : Accounts).Select(Each => CostOf(Each.UserID)).DefaultIfEmpty(CostOf(0)).ToList());
+            List<Account> Next = Left.Count > 0 ? Left : Accounts.Where(Each => Store?.GetPreset(Each.UserID) != PerformancePreset.Main).ToList(); // there is one main account, so any that comes on top is not like it
+            RobloxCost One = Average((Next.Count > 0 ? Next : Accounts).Select(Each => CostOf(Each.UserID)).DefaultIfEmpty(CostOf(0)).ToList());
             (int More, int Most, string Limit) = Count(Free, One);
 
             RoomEstimate Answer = new RoomEstimate { Running = Open.Count, Left = Left.Count, More = More, Most = Most, Limit = Limit, Measured = Measured, Learned = By != null, Each = One, Processor = Busy, FreeRam = Memory.FreeRam, RoomToReserve = Math.Max(0, Free.Reserved) };

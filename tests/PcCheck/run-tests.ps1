@@ -7,6 +7,7 @@ Performance page's tabs.
   .\run-tests.ps1 -Look         only shows what the PC check finds on this PC; changes nothing
   .\run-tests.ps1 -ThisPc       really fixes and undoes each setting on this PC and puts everything back; screens flicker. With -Admin (or -Admin alone)
                                 it writes the page file setting it already has, which asks for an administrator
+  Runner.exe <app dir> -live 4  the estimate, measuring and tuning on the Roblox games open now; does nothing unless exactly that many are open
   .\run-tests.ps1 -NoBuild      skip the builds
 #>
 param([switch]$NoBuild, [switch]$Look, [switch]$ThisPc, [switch]$Admin, [string]$Pictures = "")

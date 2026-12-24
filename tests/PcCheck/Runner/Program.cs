@@ -31,6 +31,8 @@ internal static class Runner
     [STAThread]
     private static int Main(string[] Args)
     {
+        if (Args[0] == "-spin") { for (int At = 1; At < 4; At++) new Thread(() => { while (true) { } }) { IsBackground = true }.Start(); Thread.Sleep(30000); return 0; } // a busy stand-in, see Caps
+
         string AppDir = Path.GetFullPath(Args[0]);
 
         HttpClient.DefaultProxy = new WebProxy("http://127.0.0.1:9") { BypassProxyOnLocal = false };
@@ -41,7 +43,7 @@ internal static class Runner
             return System.IO.File.Exists(File) ? Assembly.LoadFrom(File) : null;
         };
 
-        return Args.Length > 1 && Args[1] == "-look" ? Look() : Args.Length > 1 && Args[1] == "-thispc" ? ThisPc(Args.Contains("-admin")) : Args.Length > 1 && Args[1] == "-admin" ? SamePageFile() : Args.Length > 2 && Args[1] == "-live" ? Live(int.Parse(Args[2])) : Run(Args.Length > 1 ? Path.GetFullPath(Args[1]) : null);
+        return Args.Length > 1 && Args[1] == "-look" ? Look() : Args.Length > 1 && Args[1] == "-thispc" ? ThisPc(Args.Contains("-admin")) : Args.Length > 1 && Args[1] == "-admin" ? SamePageFile() : Args.Length > 2 && Args[1] == "-live" ? Live(int.Parse(Args[2]), Args.Contains("-tuning")) : Run(Args.Length > 1 ? Path.GetFullPath(Args[1]) : null);
     }
 
     private static void Check(string What, bool Ok)
@@ -75,7 +77,7 @@ internal static class Runner
     /// that is not meant to be part of it is touched. Knows them only by their launch id: no account data is read.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int Live(int Expected)
+    private static int Live(int Expected, bool OnlyTuning)
     {
         string Work = Path.Combine(Path.GetTempPath(), "RAMPcCheckLive-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Work);
@@ -108,39 +110,57 @@ internal static class Runner
             Thread.Sleep(5000);
             Check("every game is matched", PerformanceManager.Snapshot().Count(Each => !Each.Unmatched) == Expected);
 
-            // No limits, then with
-            RoomEstimate Free = PcRoom.Estimate(4000);
-            Say("No limits", Free);
+            PerformanceSettings None() => new PerformanceSettings { Priority = ProcessPriorityClass.Normal, GpuPriority = GpuPriorityLevel.Normal, LowMemoryPriority = false, LowIoPriority = false, CpuCapEnabled = false, PauseWhileFocused = false, TrimRam = false, EfficiencyMode = false, LowGraphicsOnLaunch = false, FpsCapOnLaunch = false };
+            void Unlimited(IEnumerable<int> Of) { foreach (int Id in Of) { Store.SetCustom(Id, None()); Store.SetPreset(Id, PerformancePreset.Custom); } PerformanceManager.SettingsChanged(); }
+            string Masks() => string.Join(" ", Pids.Select(Each => Mask(Each).ToString("X")));
 
-            Store.SetMain(1, true);
-            PerformanceManager.SettingsChanged();
-            Thread.Sleep(8000);
-            foreach (PerformanceInstanceInfo Each in PerformanceManager.Snapshot()) Console.WriteLine($"  game {Each.UserID}: {Each.Status}; held back {Each.Limited}; as set {Each.AsSet}; {Each.CpuPercent:0.0}% CPU, {Each.RamMB} MB");
-            Check("background games are on fewer cores, the main one is not", Mask(Pids[0]) == 0xFFFF && Pids.Skip(1).All(Each => Mask(Each) != 0xFFFF));
-            RoomEstimate Held = PcRoom.Estimate(4000);
-            Say("Main + background", Held);
-            Check("background games cost less than unlimited ones", Held.Each.Processor < Free.Each.Processor && Held.Each.Ram <= Free.Each.Ram);
+            if (!OnlyTuning)
+            {
+                // No limits, then with
+                Unlimited(Enumerable.Range(1, Expected)); // another manager's limits come off too, all but a cap it put on
+                Thread.Sleep(8000);
+                RoomEstimate Free = PcRoom.Estimate(4000);
+                Say("No limits", Free);
+                Console.WriteLine("  cores " + Masks());
+                foreach (int Id in Enumerable.Range(1, Expected)) { Store.SetPreset(Id, null); Store.SetCustom(Id, null); }
 
-            System.Threading.Tasks.Task<Savings> Measuring = SavingsTest.Run(Text => Console.WriteLine("  " + Text), CancellationToken.None);
-            Thread.Sleep((int)typeof(SavingsTest).GetField("FirstSeconds", Any).GetValue(null) * 1000 + 6000);
-            Check("while measuring without, all cores are back", Pids.All(Each => Mask(Each) == 0xFFFF));
-            Savings Found = Measuring.GetAwaiter().GetResult();
-            Thread.Sleep(3000);
-            Check("afterwards the limits are back", Pids.Skip(1).All(Each => Mask(Each) != 0xFFFF));
-            Console.WriteLine($"Savings of {Found.Accounts}: CPU {Found.ProcessorWithout:0.0}% -> {Found.ProcessorWith:0.0}%, RAM {Found.RamWithout:0} -> {Found.RamWith:0} MB, card {Found.CardWithout:0.0}% -> {Found.CardWith:0.0}%");
+                Store.SetMain(1, true);
+                PerformanceManager.SettingsChanged();
+                Thread.Sleep(8000);
+                foreach (PerformanceInstanceInfo Each in PerformanceManager.Snapshot()) Console.WriteLine($"  game {Each.UserID}: {Each.Status}; held back {Each.Limited}; as set {Each.AsSet}; {Each.CpuPercent:0.0}% CPU, {Each.RamMB} MB");
+                Check("background games are on their few cores, the main one on the others: " + Masks(), Mask(Pids[0]) == 0xFFF && Pids.Skip(1).All(Each => Mask(Each) == 0xF000));
+                RoomEstimate Held = PcRoom.Estimate(4000);
+                Say("Main + background", Held);
+                Check("background games cost less than unlimited ones", Held.Each.Processor < Free.Each.Processor && Held.Each.Ram <= Free.Each.Ram);
+
+                System.Threading.Tasks.Task<Savings> Measuring = SavingsTest.Run(Text => Console.WriteLine("  " + Text), CancellationToken.None);
+                Thread.Sleep((int)typeof(SavingsTest).GetField("FirstSeconds", Any).GetValue(null) * 1000 + 6000);
+                Check("while measuring without, all cores are back", Pids.Skip(1).All(Each => Mask(Each) == 0xFFFF) && Mask(Pids[0]) == 0xFFF);
+                Savings Found = Measuring.GetAwaiter().GetResult();
+                Thread.Sleep(3000);
+                Check("afterwards the limits are back", Pids.Skip(1).All(Each => Mask(Each) == 0xF000));
+                Console.WriteLine($"Savings of {Found.Accounts}: CPU {Found.ProcessorWithout:0.0}% -> {Found.ProcessorWith:0.0}%, RAM {Found.RamWithout:0} -> {Found.RamWith:0} MB, card {Found.CardWithout:0.0}% -> {Found.CardWith:0.0}%");
+            }
+            else Store.SetMain(1, true);
 
             // Automatic tuning: background games without limits of their own, on a PC this test keeps full for a moment
             Store.AutoTune = true;
-            foreach (long Id in Pids.Skip(1).Select((_, At) => At + 2L)) Store.SetCustom(Id, new PerformanceSettings { CpuCapEnabled = false, PauseWhileFocused = false, TrimRam = false, EfficiencyMode = false, LowGraphicsOnLaunch = false, FpsCapOnLaunch = false }); foreach (long Id in Enumerable.Range(2, Expected - 1)) Store.SetPreset(Id, PerformancePreset.Custom);
+            Unlimited(Enumerable.Range(2, Expected - 1));
             PerformanceManager.SettingsChanged();
             Thread.Sleep(6000);
             double Loose = Cpu(Pids.Skip(1), 4000);
             bool Burn = true;
-            List<Thread> Burning = Enumerable.Range(0, Environment.ProcessorCount).Select(_ => new Thread(() => { while (Volatile.Read(ref Burn)) { } }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }).ToList();
-            Burning.ForEach(Each => Each.Start());
+            // One more busy thread at a time until the PC is just full, as a main game that wants more and more: all at once would leave the background games nothing to give up
+            void Busier() => new Thread(() => { while (Volatile.Read(ref Burn)) { } }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
+            int Burning = 0;
             int Highest = 0;
-            for (int At = 0; At < 30 && Highest < 2; At++) { Thread.Sleep(1000); Highest = Math.Max(Highest, PerformanceManager.TuneStep); }
-            Console.WriteLine($"PC full ({PerformanceManager.TuneLoad.Processor:0}%): step {PerformanceManager.TuneStep}, background games used {Loose:0.0}% before");
+            for (int At = 0; At < 45 && Highest < 3; At++) {
+                if (PerformanceManager.TuneLoad.Processor < 95 && Burning < Environment.ProcessorCount && At % 2 == 0) { Busier(); Burning++; if (At == 0) for (; Burning < 6; Burning++) Busier(); }
+                Thread.Sleep(1000);
+                Highest = Math.Max(Highest, PerformanceManager.TuneStep);
+                if (At % 3 == 0) Console.WriteLine($"  {At} s: {Burning} busy threads, watching {PerformanceManager.TuneWatching}, processor {PerformanceManager.TuneLoad.Processor:0}%, games {string.Join(" ", PerformanceManager.Snapshot().OrderBy(Each => Each.UserID).Select(Each => $"{Each.CpuPercent:0.0}"))}, step {PerformanceManager.TuneStep}");
+            }
+            Console.WriteLine($"PC full (processor {PerformanceManager.TuneLoad.Processor:0}%, card {PerformanceManager.TuneLoad.Card:0.0}%): step {PerformanceManager.TuneStep}, background games used {Loose:0.0}% before");
             foreach (PerformanceInstanceInfo Each in PerformanceManager.Snapshot()) Console.WriteLine($"  game {Each.UserID}: {Each.Status}");
             Volatile.Write(ref Burn, false);
             Thread.Sleep(1500);
@@ -329,6 +349,7 @@ internal static class Runner
             Damage();
             Room();
             Tuning();
+            Caps();
             string[] Errors = Log.GetEvents().Where(Each => Each.Level >= log4net.Core.Level.Error && !Each.RenderedMessage.Contains("(expected)") && !Each.RenderedMessage.StartsWith("Could not read the PC fixes")).Select(Each => Each.RenderedMessage).ToArray();
             Check("no unexpected errors: " + string.Join(" | ", Errors), Errors.Length == 0);
             Pages(Pictures);
@@ -611,6 +632,30 @@ internal static class Runner
         PerformanceSettings Loose = new PerformanceSettings { CpuCapEnabled = false }, Low = new PerformanceSettings { CpuCapEnabled = true, CpuCapPercent = 2 };
         Check("the account's own settings are not touched", Tight(Loose).CpuCapPercent == 5 && Tight(Loose).CpuCapEnabled && !Loose.CpuCapEnabled);
         Check("a lower cap of its own stays", ReferenceEquals(Tight(Low), Low));
+    }
+
+    /// <summary>What a step really leaves a busy program, and that all of it comes back.</summary>
+    private static void Caps()
+    {
+        Type L = typeof(PcCheck).Assembly.GetType("RBX_Alt_Manager.Classes.PerformanceLimiter"), T = typeof(PcCheck).Assembly.GetType("RBX_Alt_Manager.Classes.AutoTune");
+        using Process Busy = Process.Start(new ProcessStartInfo(Environment.ProcessPath, "-spin") { UseShellExecute = false, CreateNoWindow = true });
+
+        try
+        {
+            object[] With = { Busy.Id, null };
+            object Limiter = L.GetMethod("Open", Any).Invoke(null, With);
+            PerformanceSettings Own = new PerformanceSettings { Priority = ProcessPriorityClass.Normal, CpuCapEnabled = false, EfficiencyMode = false, LimitCores = false };
+            double Used() { Thread.Sleep(700); Busy.Refresh(); TimeSpan Start = Busy.TotalProcessorTime; Stopwatch Time = Stopwatch.StartNew(); Thread.Sleep(1500); Busy.Refresh(); return (Busy.TotalProcessorTime - Start).TotalMilliseconds / Time.ElapsedMilliseconds * 100 / Environment.ProcessorCount; }
+            double At(int Step) { L.GetMethod("Apply").Invoke(Limiter, new[] { T.GetMethod("Tighten").Invoke(null, new object[] { Own, Step, Environment.ProcessorCount }) }); return Used(); }
+            int Cap(int Step) => (int)T.GetMethod("CapAt").Invoke(null, new object[] { Step, Environment.ProcessorCount });
+
+            double One = At(1), Three = At(3), None = At(0);
+            Console.WriteLine($"A busy program at step 1: {One:0.0}% (cap {Cap(1)}%), step 3: {Three:0.0}% (cap {Cap(3)}%), given back: {None:0.0}%");
+            Check("step 1 leaves about its cap", One > Cap(1) * 0.6 && One < Cap(1) * 1.4);
+            Check("step 3 leaves about its cap", Three > Cap(3) * 0.6 && Three < Cap(3) * 1.4);
+            Check("and all of it comes back", None > One * 1.5);
+        }
+        finally { Busy.Kill(); }
     }
 
     #region The page
