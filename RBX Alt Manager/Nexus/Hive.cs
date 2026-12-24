@@ -1100,7 +1100,7 @@ namespace RBX_Alt_Manager.Nexus
             }
         }
 
-        internal static string TooFast(int Seconds) => $"Too many launches in the last minute (the limit is {LaunchesPerMinute}, in Account Control's Teamwork tab). Try again in {Seconds} s.";
+        internal static string TooFast(int Seconds) => $"Too many launches in the last minute (the limit is {LaunchesPerMinute}, in Account Control's Settings tab). Try again in {Seconds} s.";
 
         // Call inside HiveLock.
         private static void CountLaunch(ControlledAccount Owner)

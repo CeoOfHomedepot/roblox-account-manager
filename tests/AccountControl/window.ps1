@@ -45,9 +45,12 @@ switch ($Do) {
         $Row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     }
     "toggle" { (By NameProperty $With)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
-    "press" { (By NameProperty $With)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+    "press" { # not [0]: a tooltip that is open can have the same name
+        (By NameProperty $With | ForEach-Object { $_ } | Where-Object { $_.GetSupportedPatterns() -contains [System.Windows.Automation.InvokePattern]::Pattern } | Select-Object -First 1).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    }
     "id" { (By NameProperty $With)[0].GetRuntimeId() -join "." }
     "names" { Names }
+    "maximize" { $Main.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState("Maximized") } # room for every column
     "top" { # scrolls the list with this id to its first line, and says what the page shows then
         (By AutomationIdProperty $With)[0].GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern).SetScrollPercent(-1, 0)
         Start-Sleep -Milliseconds 500

@@ -190,7 +190,7 @@ namespace RBX_Alt_Manager.Nexus
         {
             if (HasPassword) return;
 
-            LogMessage(OutputKind.Warning, "Account Control is locked: no Roblox client can connect until you set a web server password of at least 6 characters (Settings page, Web server). Then click \"Get Nexus.lua\" on the Help tab and put the new file in your executor's autoexec folder.");
+            LogMessage(OutputKind.Warning, "Account Control is locked: no Roblox client can connect until you set a web server password of at least 6 characters (Settings page, Web server). Then click \"Get Nexus.lua\" on the Settings tab here and put the new file in your executor's autoexec folder.");
 
             bool Uses;
 
@@ -201,7 +201,7 @@ namespace RBX_Alt_Manager.Nexus
             Settings.Set("PasswordNoticeShown", "true");
             AccountManager.SaveSettings();
 
-            Ui.Post(() => MessageBox.Show("Account Control now needs a web server password.\n\nUntil you set one (Settings page, Web server, at least 6 characters), no Roblox client can connect. After setting it, click \"Get Nexus.lua\" on Account Control's Help tab and replace the copy in your executor's autoexec folder: older copies of Nexus.lua no longer work.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+            Ui.Post(() => MessageBox.Show("Account Control now needs a web server password.\n\nUntil you set one (Settings page, Web server, at least 6 characters), no Roblox client can connect. After setting it, click \"Get Nexus.lua\" on Account Control's Settings tab and replace the copy in your executor's autoexec folder: older copies of Nexus.lua no longer work.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Warning));
         }
 
         /// <summary>Stops listening, disconnects every client and stops the relaunch, minimize and close timers.</summary>

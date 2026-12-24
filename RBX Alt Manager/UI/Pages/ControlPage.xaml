@@ -40,6 +40,35 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
 
+        <!-- A choice within a tab: a filled button for the open one, so it is not taken for another row of tabs.
+             Tag is its tooltip: one on the tab itself would also come up over everything in it. -->
+        <Style x:Key="PartTab" TargetType="TabItem">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Back" Background="Transparent" CornerRadius="{DynamicResource Ram.Control.CornerRadius}" Padding="12,5" Margin="0,0,4,0" SnapsToDevicePixels="True" ToolTip="{TemplateBinding Tag}">
+                            <ContentPresenter x:Name="Caption" ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              TextElement.Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Back" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Caption" Property="TextElement.Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <Setter TargetName="Back" Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PartBody" TargetType="FrameworkElement">
+            <Setter Property="Margin" Value="0,12,0,0" />
+        </Style>
+
         <Style x:Key="TabBody" TargetType="FrameworkElement">
             <Setter Property="Margin" Value="16,14,16,14" />
         </Style>
@@ -47,8 +76,8 @@
 
     <Grid Margin="24,18,24,18">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="4*" MinWidth="280" />
-            <ColumnDefinition Width="20" />
+            <ColumnDefinition x:Name="ListColumn" Width="4*" MinWidth="280" />
+            <ColumnDefinition x:Name="ListGap" Width="20" />
             <ColumnDefinition Width="7*" MinWidth="380" />
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
@@ -66,7 +95,7 @@
                     <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE72E;" FontSize="16" Margin="0,1,10,0" VerticalAlignment="Top"
                                Foreground="{DynamicResource SystemFillColorCautionBrush}" />
                     <TextBlock TextWrapping="Wrap"
-                               Text="Account Control is locked, so no Roblox client can connect. Set a web server password of at least 6 characters (Settings page, Web server), then click Get Nexus.lua on the Help tab here and put the new file in your executor's autoexec folder. Older copies of Nexus.lua no longer work." />
+                               Text="Locked: no Roblox client can connect. Set a web server password of at least 6 characters (Settings page, Web server), then get a new Nexus.lua from the Settings tab here." />
                 </DockPanel>
             </Border>
 
@@ -81,16 +110,29 @@
         </DockPanel>
 
         <!-- Controlled accounts: a caption row the height of the tab strip beside it, then the list -->
-        <DockPanel Grid.Row="1" LastChildFill="False">
+        <DockPanel x:Name="ListCaption" Grid.Row="1" LastChildFill="False">
             <TextBlock DockPanel.Dock="Left" Text="Accounts" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,5,0,0" />
             <TextBlock x:Name="CountText" DockPanel.Dock="Left" Style="{StaticResource Hint}" Margin="10,7,0,0" />
+            <Button x:Name="HideListButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE76B;" Height="30" Width="30" VerticalAlignment="Top" Margin="2,0,0,0" Click="HideList_Click"
+                    AutomationProperties.Name="Hide the account list" ToolTip="Hide the account list, for more room on the right" />
             <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE74D;" Height="30" Width="30" VerticalAlignment="Top" Margin="2,0,0,0" Click="Remove_Click"
                     ToolTip="Remove the selected accounts from Account Control" />
             <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE710;" Height="30" Width="30" VerticalAlignment="Top" Click="AddSelected_Click"
                     ToolTip="Add the accounts that are selected on the Accounts page (starts Account Control if it is stopped)" />
         </DockPanel>
 
-        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4">
+        <!-- What is left of the list while it is hidden: a narrow bar that brings it back -->
+        <Button x:Name="ShowListButton" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed" Click="ShowList_Click" Padding="0,8" VerticalContentAlignment="Top"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="Show the account list" ToolTip="Show the account list">
+            <StackPanel>
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE76C;" FontSize="13" HorizontalAlignment="Center" />
+                <TextBlock Text="{Binding Text, ElementName=CountText}" Margin="0,12,0,0" HorizontalAlignment="Center">
+                    <TextBlock.LayoutTransform><RotateTransform Angle="90" /></TextBlock.LayoutTransform>
+                </TextBlock>
+            </StackPanel>
+        </Button>
+
+        <Border x:Name="ListCard" Grid.Row="2" Style="{StaticResource Card}" Padding="4">
             <Grid>
                 <ListView x:Name="AccountsView" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended"
                           SizeChanged="AccountsView_SizeChanged"
@@ -207,7 +249,7 @@
                             <Button DockPanel.Dock="Right" Content="Send" Margin="8,0,0,0" Click="SendCommand_Click" />
                             <TextBox x:Name="CommandBox" KeyDown="CommandBox_KeyDown" />
                         </DockPanel>
-                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Commands and scripts go to the ticked accounts. Press Enter to send." />
+                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Goes to the ticked accounts." />
 
                         <Border Style="{StaticResource Divider}" Margin="0,16,0,12" />
 
@@ -216,7 +258,7 @@
                         <Border ClipToBounds="True" Margin="-8,-4" Padding="8,4">
                             <StackPanel x:Name="ElementsHost" />
                         </Border>
-                        <TextBlock x:Name="ElementsHint" Style="{StaticResource Hint}" Text="Buttons, text boxes and labels that your scripts create show up here." />
+                        <TextBlock x:Name="ElementsHint" Style="{StaticResource Hint}" Text="Nothing yet. What your scripts create shows up here." />
 
                         <!-- What scripts listed with Nexus:Settings; not there until one did -->
                         <StackPanel x:Name="SettingsPart" Visibility="Collapsed">
@@ -246,151 +288,153 @@
                 </ScrollViewer>
             </TabItem>
 
-            <TabItem Style="{StaticResource PageTab}" x:Name="ExecutorTab" Header="Executor">
-                <DockPanel Style="{StaticResource TabBody}">
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                        <TextBlock DockPanel.Dock="Left" Text="Saved script" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                        <ComboBox x:Name="LibraryPicker" HorizontalAlignment="Stretch" VerticalAlignment="Center" DropDownOpened="LibraryPicker_Opened" SelectionChanged="LibraryPicker_Changed" />
-                    </DockPanel>
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
-                        <Button Content="Save" Click="SaveLibrary_Click" ToolTip="Any account can then run this script by its name with Nexus:Load" />
-                        <Button Content="New" Margin="8,0,0,0" Click="NewLibrary_Click" />
-                        <Button x:Name="DeleteLibraryButton" Content="Delete" Margin="8,0,0,0" IsEnabled="False" Click="DeleteLibrary_Click" />
-                        <Button Content="Open folder" Margin="8,0,0,0" Click="LibraryFolder_Click"
-                                ToolTip="Saved scripts are .lua files in the Roblox Scripts folder next to the app. Files you put there show up here." />
-                    </StackPanel>
-                    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="True">
-                        <Button DockPanel.Dock="Left" Content="Execute" Style="{StaticResource AccentButton}" MinWidth="88" Click="Execute_Click" />
-                        <Button DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" Click="ClearScript_Click"
-                                ToolTip="Empties the box. A saved script stays as it was saved. Ctrl+Z brings the text back." />
-                        <TextBlock x:Name="LibraryState" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"
-                                   Text="Runs on the ticked accounts through your own executor. This is only a proxy." />
-                    </DockPanel>
-                    <TextBox x:Name="ScriptBox" Style="{StaticResource CodeBox}" TextChanged="ScriptBox_TextChanged" />
-                </DockPanel>
-            </TabItem>
-
-            <TabItem Style="{StaticResource PageTab}" x:Name="AutoExecuteTab" Header="Auto Execute">
-                <DockPanel Style="{StaticResource TabBody}">
-                    <TextBlock x:Name="AutoExecTitle" DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"
-                               Text="Select an account to edit the script it runs each time it connects." />
-                    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="False">
-                        <Button x:Name="SaveAutoExecButton" DockPanel.Dock="Left" Content="Save" Style="{StaticResource AccentButton}" MinWidth="88" IsEnabled="False" Click="SaveAutoExec_Click" />
-                        <Button x:Name="ClearAutoExecButton" DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" IsEnabled="False" Click="ClearAutoExec_Click" />
-                        <TextBlock x:Name="AutoExecState" DockPanel.Dock="Left" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" />
-                    </DockPanel>
-                    <TextBox x:Name="AutoExecBox" Style="{StaticResource CodeBox}" IsEnabled="False"
-                             TextChanged="AutoExecBox_TextChanged" LostKeyboardFocus="AutoExecBox_LostFocus" />
-                </DockPanel>
-            </TabItem>
-
+            <!-- Every place a script can run, one beside the other -->
             <TabItem Style="{StaticResource PageTab}" x:Name="ScriptsTab" Header="Scripts">
-                <Grid Style="{StaticResource TabBody}">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="170" MinWidth="110" MaxWidth="320" />
-                        <ColumnDefinition Width="12" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="3*" MinHeight="120" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="2*" MinHeight="80" />
-                    </Grid.RowDefinitions>
-
-                    <TextBlock Grid.ColumnSpan="3" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,10"
-                               Text="Lua that runs here in the account manager, not in Roblox: list your accounts, launch them, wait for them to connect. It cannot touch files or programs on this PC. The Help tab's Documentation lists every function." />
-
-                    <!-- The explorer: every saved script, kept as a file in the Scripts folder next to the app -->
-                    <DockPanel Grid.Row="1" Grid.RowSpan="3">
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" LastChildFill="False">
-                            <TextBlock DockPanel.Dock="Left" Text="Scripts" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0" />
-                            <Button DockPanel.Dock="Right" Content="New" Click="NewScript_Click" ToolTip="Start a new script" />
+                <TabControl x:Name="ScriptTabs" Margin="16,14,16,14">
+                    <TabItem Style="{StaticResource PartTab}" x:Name="ExecutorTab" Header="Executor" Tag="Runs a script on the ticked accounts now">
+                        <DockPanel Style="{StaticResource PartBody}">
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <TextBlock DockPanel.Dock="Left" Text="Saved script" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <ComboBox x:Name="LibraryPicker" HorizontalAlignment="Stretch" VerticalAlignment="Center" DropDownOpened="LibraryPicker_Opened" SelectionChanged="LibraryPicker_Changed" />
+                            </DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                                <Button Content="Save" Click="SaveLibrary_Click" ToolTip="Any account can then run this script by its name with Nexus:Load" />
+                                <Button Content="New" Margin="8,0,0,0" Click="NewLibrary_Click" />
+                                <Button x:Name="DeleteLibraryButton" Content="Delete" Margin="8,0,0,0" IsEnabled="False" Click="DeleteLibrary_Click" />
+                                <Button Content="Open folder" Margin="8,0,0,0" Click="LibraryFolder_Click"
+                                        ToolTip="Saved scripts are .lua files in the Roblox Scripts folder next to the app. Files you put there show up here." />
+                            </StackPanel>
+                            <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="True">
+                                <Button DockPanel.Dock="Left" Content="Execute" Style="{StaticResource AccentButton}" MinWidth="88" Click="Execute_Click" />
+                                <Button DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" Click="ClearScript_Click"
+                                        ToolTip="Empties the box. A saved script stays as it was saved. Ctrl+Z brings the text back." />
+                                <TextBlock x:Name="LibraryState" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"
+                                           Text="Runs on the ticked accounts." />
+                            </DockPanel>
+                            <TextBox x:Name="ScriptBox" Style="{StaticResource CodeBox}" TextChanged="ScriptBox_TextChanged" />
                         </DockPanel>
-                        <Button DockPanel.Dock="Bottom" Content="Open folder" Margin="0,8,0,0" HorizontalAlignment="Stretch" Click="ScriptFolder_Click"
-                                ToolTip="Scripts are .lua files in the Scripts folder next to the app. Files you put there show up here." />
-                        <Border BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
-                            <ListBox x:Name="ScriptPicker" BorderThickness="0" Background="Transparent" SelectionMode="Single"
-                                     ItemContainerStyle="{StaticResource OutputLine}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                     SelectionChanged="ScriptPicker_SelectionChanged" ContextMenuOpening="ScriptPicker_ContextMenuOpening">
-                                <ListBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <DockPanel Margin="0,3" ToolTip="{Binding Name}">
-                                            <Ellipse DockPanel.Dock="Right" Width="8" Height="8" VerticalAlignment="Center" Margin="6,0,0,0"
-                                                     Fill="{DynamicResource SystemFillColorSuccessBrush}" ToolTip="Running">
-                                                <Ellipse.Style>
-                                                    <Style TargetType="Ellipse">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsRunning}" Value="True">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Ellipse.Style>
-                                            </Ellipse>
-                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                        </DockPanel>
-                                    </DataTemplate>
-                                </ListBox.ItemTemplate>
-                                <ListBox.ContextMenu>
-                                    <ContextMenu>
-                                        <MenuItem x:Name="RunScriptItem" Header="Run" Click="RunScript_Click" />
-                                        <MenuItem x:Name="StopScriptItem" Header="Stop" Click="StopScript_Click" />
-                                        <Separator />
-                                        <MenuItem Header="Rename" Click="RenameScript_Click" />
-                                        <MenuItem Header="Duplicate" Click="DuplicateScript_Click" />
-                                        <MenuItem Header="Delete" Click="DeleteScript_Click" />
-                                        <Separator />
-                                        <MenuItem Header="New script" Click="NewScript_Click" />
-                                        <MenuItem Header="Open folder" Click="ScriptFolder_Click" />
-                                    </ContextMenu>
-                                </ListBox.ContextMenu>
-                            </ListBox>
-                        </Border>
-                    </DockPanel>
+                    </TabItem>
 
-                    <GridSplitter Grid.Row="1" Grid.RowSpan="3" Grid.Column="1" Width="12" HorizontalAlignment="Stretch" Background="Transparent" Focusable="False" />
+                    <TabItem Style="{StaticResource PartTab}" x:Name="AutoExecuteTab" Header="Auto Execute" Tag="The script an account runs each time it connects">
+                        <DockPanel Style="{StaticResource PartBody}">
+                            <TextBlock x:Name="AutoExecTitle" DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"
+                                       Text="Select an account to edit its script." />
+                            <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="False">
+                                <Button x:Name="SaveAutoExecButton" DockPanel.Dock="Left" Content="Save" Style="{StaticResource AccentButton}" MinWidth="88" IsEnabled="False" Click="SaveAutoExec_Click" />
+                                <Button x:Name="ClearAutoExecButton" DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" IsEnabled="False" Click="ClearAutoExec_Click" />
+                                <TextBlock x:Name="AutoExecState" DockPanel.Dock="Left" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                            </DockPanel>
+                            <TextBox x:Name="AutoExecBox" Style="{StaticResource CodeBox}" IsEnabled="False"
+                                     TextChanged="AutoExecBox_TextChanged" LostKeyboardFocus="AutoExecBox_LostFocus" />
+                        </DockPanel>
+                    </TabItem>
 
-                    <Border Grid.Row="1" Grid.Column="2" BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
-                        <ui:LuaEditor x:Name="AppScriptBox" TextChanged="AppScriptBox_TextChanged" />
-                    </Border>
+                    <TabItem Style="{StaticResource PartTab}" x:Name="AppScriptsTab" Header="In this app" Tag="Lua that runs in the account manager instead of in Roblox: launch accounts, wait for them, tell them what to do.&#x0a;It cannot touch files or programs on this PC.">
+                        <Grid Style="{StaticResource PartBody}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="170" MinWidth="110" MaxWidth="320" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="3*" MinHeight="120" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="2*" MinHeight="80" />
+                            </Grid.RowDefinitions>
 
-                    <DockPanel Grid.Row="2" Grid.Column="2" Margin="0,10,0,10" LastChildFill="True">
-                        <Button x:Name="RunScriptButton" DockPanel.Dock="Left" Content="Run" Style="{StaticResource AccentButton}" MinWidth="88" Click="RunScript_Click" />
-                        <Button x:Name="StopScriptButton" DockPanel.Dock="Left" Content="Stop" Margin="8,0,0,0" IsEnabled="False" Click="StopScript_Click" />
-                        <Button DockPanel.Dock="Right" Content="Clear output" Click="ClearScriptOutput_Click" />
-                        <TextBlock x:Name="ScriptState" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,12,0" TextTrimming="CharacterEllipsis" />
-                    </DockPanel>
+                            <!-- The explorer: every saved script, kept as a file in the Scripts folder next to the app -->
+                            <DockPanel Grid.Row="1" Grid.RowSpan="3">
+                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" LastChildFill="False">
+                                    <TextBlock DockPanel.Dock="Left" Text="Scripts" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0" />
+                                    <Button DockPanel.Dock="Right" Content="New" Click="NewScript_Click" ToolTip="Start a new script" />
+                                </DockPanel>
+                                <Button DockPanel.Dock="Bottom" Content="Open folder" Margin="0,8,0,0" HorizontalAlignment="Stretch" Click="ScriptFolder_Click"
+                                        ToolTip="Scripts are .lua files in the Scripts folder next to the app. Files you put there show up here." />
+                                <Border BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                                    <ListBox x:Name="ScriptPicker" BorderThickness="0" Background="Transparent" SelectionMode="Single"
+                                             ItemContainerStyle="{StaticResource OutputLine}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             SelectionChanged="ScriptPicker_SelectionChanged" ContextMenuOpening="ScriptPicker_ContextMenuOpening">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,3" ToolTip="{Binding Name}">
+                                                    <Ellipse DockPanel.Dock="Right" Width="8" Height="8" VerticalAlignment="Center" Margin="6,0,0,0"
+                                                             Fill="{DynamicResource SystemFillColorSuccessBrush}" ToolTip="Running">
+                                                        <Ellipse.Style>
+                                                            <Style TargetType="Ellipse">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Ellipse.Style>
+                                                    </Ellipse>
+                                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                        <ListBox.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem x:Name="RunScriptItem" Header="Run" Click="RunScript_Click" />
+                                                <MenuItem x:Name="StopScriptItem" Header="Stop" Click="StopScript_Click" />
+                                                <Separator />
+                                                <MenuItem Header="Rename" Click="RenameScript_Click" />
+                                                <MenuItem Header="Duplicate" Click="DuplicateScript_Click" />
+                                                <MenuItem Header="Delete" Click="DeleteScript_Click" />
+                                                <Separator />
+                                                <MenuItem Header="New script" Click="NewScript_Click" />
+                                                <MenuItem Header="Open folder" Click="ScriptFolder_Click" />
+                                            </ContextMenu>
+                                        </ListBox.ContextMenu>
+                                    </ListBox>
+                                </Border>
+                            </DockPanel>
 
-                    <Border Grid.Row="3" Grid.Column="2" BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
-                        <Grid>
-                            <ListBox x:Name="ScriptOutputList" BorderThickness="0" Background="Transparent" SelectionMode="Extended"
-                                     ItemContainerStyle="{StaticResource OutputLine}"
-                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                                <ListBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Converter={x:Static ui:HideNamesConverter.Instance}}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
-                                    </DataTemplate>
-                                </ListBox.ItemTemplate>
-                                <ListBox.ContextMenu>
-                                    <ContextMenu>
-                                        <MenuItem Header="Copy" Click="CopyScriptOutputLines_Click" />
-                                        <MenuItem Header="Copy All" Click="CopyScriptOutput_Click" />
-                                        <Separator />
-                                        <MenuItem Header="Clear" Click="ClearScriptOutput_Click" />
-                                    </ContextMenu>
-                                </ListBox.ContextMenu>
-                            </ListBox>
-                            <TextBlock x:Name="ScriptOutputHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
-                                       Text="What your scripts print appears here." />
+                            <GridSplitter Grid.Row="1" Grid.RowSpan="3" Grid.Column="1" Width="12" HorizontalAlignment="Stretch" Background="Transparent" Focusable="False" />
+
+                            <Border Grid.Row="1" Grid.Column="2" BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                                <ui:LuaEditor x:Name="AppScriptBox" TextChanged="AppScriptBox_TextChanged" />
+                            </Border>
+
+                            <DockPanel Grid.Row="2" Grid.Column="2" Margin="0,10,0,10" LastChildFill="True">
+                                <Button x:Name="RunScriptButton" DockPanel.Dock="Left" Content="Run" Style="{StaticResource AccentButton}" MinWidth="88" Click="RunScript_Click" />
+                                <Button x:Name="StopScriptButton" DockPanel.Dock="Left" Content="Stop" Margin="8,0,0,0" IsEnabled="False" Click="StopScript_Click" />
+                                <Button DockPanel.Dock="Right" Content="Clear output" Click="ClearScriptOutput_Click" />
+                                <TextBlock x:Name="ScriptState" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,12,0" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+
+                            <Border Grid.Row="3" Grid.Column="2" BorderThickness="1" CornerRadius="4" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                                <Grid>
+                                    <ListBox x:Name="ScriptOutputList" BorderThickness="0" Background="Transparent" SelectionMode="Extended"
+                                             ItemContainerStyle="{StaticResource OutputLine}"
+                                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={x:Static ui:HideNamesConverter.Instance}}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                        <ListBox.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Copy" Click="CopyScriptOutputLines_Click" />
+                                                <MenuItem Header="Copy All" Click="CopyScriptOutput_Click" />
+                                                <Separator />
+                                                <MenuItem Header="Clear" Click="ClearScriptOutput_Click" />
+                                            </ContextMenu>
+                                        </ListBox.ContextMenu>
+                                    </ListBox>
+                                    <TextBlock x:Name="ScriptOutputHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                               Text="What your scripts print appears here." />
+                                </Grid>
+                            </Border>
                         </Grid>
-                    </Border>
-                </Grid>
+                    </TabItem>
+                </TabControl>
             </TabItem>
 
             <TabItem Style="{StaticResource PageTab}" x:Name="OutputTab" Header="Output">
@@ -465,13 +509,11 @@
             <TabItem Style="{StaticResource PageTab}" x:Name="TeamworkTab" Header="Teamwork">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                     <StackPanel Style="{StaticResource TabBody}">
-                        <DockPanel>
+                        <DockPanel Margin="0,0,0,8">
                             <Button DockPanel.Dock="Right" Content="Several PCs…" VerticalAlignment="Center" Click="Pcs_Click" ToolTip="Lets accounts on two or more PCs work as one team" />
                             <TextBlock Text="Accounts working together" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
                         </DockPanel>
                         <TextBlock x:Name="PcsText" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed" />
-                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,8"
-                                   Text="Accounts that can use other accounts, and the shared accounts they can lock, launch and close. Turn either on for the selected accounts on the Control tab." />
                         <Border Style="{StaticResource Card}" Padding="4">
                             <Grid MinHeight="64">
                                 <ListView x:Name="TeamView" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended" MaxHeight="270" SizeChanged="TeamView_SizeChanged"
@@ -539,13 +581,11 @@
                                     </ListView.ContextMenu>
                                 </ListView>
                                 <TextBlock x:Name="TeamHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="16,0" IsHitTestVisible="False"
-                                           Text="No account works with others yet. Select accounts in the list on the left, then tick &quot;Can use other accounts&quot; or &quot;Other accounts can use it&quot; on the Control tab." />
+                                           Text="None yet. In the Control tab, tick &quot;Can use other accounts&quot; or &quot;Other accounts can use it&quot;." />
                             </Grid>
                         </Border>
 
-                        <TextBlock Text="Waiting line" Style="{StaticResource SectionTitle}" Margin="0,16,0,8" />
-                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,8"
-                                   Text="Scripts that asked for an account with Wait while every account that fits was in use. First come, first served." />
+                        <TextBlock Text="Waiting line" Style="{StaticResource SectionTitle}" Margin="0,16,0,8" ToolTip="Scripts that wait for an account because every one that fits is in use. First come, first served." />
                         <Border Style="{StaticResource Card}" Padding="4">
                             <Grid MinHeight="48">
                                 <ListView x:Name="LineView" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended" MaxHeight="180"
@@ -618,7 +658,7 @@
                                      ToolTip="Sent as text only. A script receives it from Nexus.AccountMessage, with &quot;Account Control&quot; as the sender." />
                         </DockPanel>
                         <TextBlock x:Name="AnnounceState" Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                   Text="Scripts get it from Nexus.AccountMessage, sent by &quot;Account Control&quot;. It is never run as code." />
+                                   Visibility="Collapsed" />
 
                         <Border Style="{StaticResource Divider}" Margin="0,16,0,12" />
 
@@ -645,7 +685,7 @@
                                     </ListBox.ContextMenu>
                                 </ListBox>
                                 <TextBlock x:Name="ActivityHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="16,0" IsHitTestVisible="False"
-                                           Text="Nothing yet. Locks, launches, joins, frees and the waiting line show up here as they happen." />
+                                           Text="Nothing yet." />
                             </Grid>
                         </Border>
                         <DockPanel Margin="0,8,0,0" LastChildFill="False">
@@ -715,7 +755,7 @@
                                 </ListView.View>
                             </ListView>
                             <TextBlock x:Name="StatsHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="24,0" IsHitTestVisible="False"
-                                       Text="Nothing yet. What your scripts show with Nexus:SetStat('Gold', 500) appears here, a row for each account and a graph of the last hour, day or week." />
+                                       Text="Nothing yet. Scripts show numbers here with Nexus:SetStat('Gold', 500)." />
                         </Grid>
                     </Border>
 
@@ -731,6 +771,15 @@
             <TabItem Style="{StaticResource PageTab}" x:Name="SettingsTab" Header="Settings">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                     <StackPanel Style="{StaticResource TabBody}">
+                        <TextBlock Text="Connect your accounts" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Style="{StaticResource Hint}" Text="Put Nexus.lua in your executor's autoexec folder. Get it again whenever you change the web server password, and keep it private." />
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Button Content="Get Nexus.lua" Click="NexusDownload_Click" ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
+                            <Button Content="Documentation" Margin="8,0,0,0" Click="NexusDocs_Click" ToolTip="Opens the scripting guide for this version in your browser: every Nexus function, with examples" />
+                        </StackPanel>
+
+                        <Border Style="{StaticResource Divider}" />
+
                         <TextBlock Text="Server" Style="{StaticResource SectionTitle}" />
                         <CheckBox x:Name="StartOnLaunchBox" Style="{StaticResource SettingCheck}" Content="Start Account Control when the app starts" Tag="StartOnLaunch" Click="Setting_Click" />
                         <CheckBox x:Name="ExternalBox" Style="{StaticResource SettingCheck}" Content="Allow external connections" Tag="AllowExternalConnections" Click="Setting_Click"
@@ -824,42 +873,6 @@
                             <TextBlock Text="Max instances" Style="{StaticResource FieldLabel}"
                                        ToolTip="While auto close is on, the newest Roblox clients are closed&#x0a;until no more than this many are open" />
                         </DockPanel>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-
-            <TabItem Style="{StaticResource PageTab}" x:Name="HelpTab" Header="Help">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-                    <StackPanel Style="{StaticResource TabBody}">
-                        <TextBlock Text="Adding accounts" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
-                                   Text="Select accounts on the Accounts page, right-click and choose Add to Account Control. The + button above the list here adds whatever is selected there." />
-
-                        <Border Style="{StaticResource Divider}" />
-
-                        <TextBlock Text="Connecting your accounts" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
-                                   Text="Click Get Nexus.lua and put the file in your executor's autoexec folder. Each account connects when it joins a game, while Account Control is started. Account Control needs a web server password (Settings page, Web server): the file holds a key made from it, so get the file again whenever you change that password. Keep the file private." />
-                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                            <Button Content="Get Nexus.lua" Click="NexusDownload_Click" ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
-                            <Button Content="Documentation" Margin="8,0,0,0" Click="NexusDocs_Click" ToolTip="Opens the scripting guide for this version in your browser: every Nexus function, with examples" />
-                        </StackPanel>
-
-                        <Border Style="{StaticResource Divider}" />
-
-                        <TextBlock Text="Accounts working together" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
-                                   Text="Tick &quot;Can use other accounts&quot; for the accounts whose scripts may lock, launch and close others, and &quot;Other accounts can use it&quot; for the ones they may take. A script then asks for an account by name, group, alias or description, waits in line when all of them are in use, and gives it back when it is done; a freed account's Roblox is closed. The Teamwork tab shows who holds what, who is waiting and everything that happens. The documentation has the functions and examples." />
-
-                        <Border Style="{StaticResource Divider}" />
-
-                        <TextBlock Text="Ticked and selected accounts" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
-                                   Text="Ticked accounts are the ones commands and scripts are sent to. Selected accounts are the ones whose settings (auto relaunch, place, job and auto execute script) you are editing." />
-
-                        <Border Style="{StaticResource Divider}" />
-
-                        <TextBlock Style="{StaticResource Hint}" Text="Found a bug? Report it on GitHub." />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
