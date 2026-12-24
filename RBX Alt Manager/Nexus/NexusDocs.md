@@ -21,6 +21,7 @@ Nexus.MessageReceived:Connect(print)
 ## \<void\> Nexus:Connect(\<string\> [optional] Host = 'localhost:5242')
 ### Attempts to connect to the websocket server, this is done automatically when the script is executed
 ### The Host defaults to the port in the Nexus.lua that "Get Nexus.lua" saved. That file also holds this PC's Account Control key, which every client must send. The key is made from the web server password (Settings page, Web server) without being that password, so Account Control refuses everyone until a password of at least 6 characters is set, and you need to click "Get Nexus.lua" again whenever you change it. Connections from web pages are always refused
+### That file updates itself: each time it runs, it gets the newest Nexus.lua from the account manager on your PC, never from the internet. When the account manager is closed or Account Control is stopped, the copy inside the file runs instead. Files saved before this version do not update themselves: the Account Control page says so when a connected account runs one. Click "Get Nexus.lua" once more and replace the old file.
 ### Example
 
 ## \<void\> Nexus:Stop()

@@ -112,6 +112,7 @@ namespace RBX_Alt_Manager.UI
 
             NexusServer.AccountsChanged += QueueRefresh;
             NexusServer.RunningChanged += QueueStatus;
+            NexusServer.OldScriptsChanged += QueueStatus;
             NexusServer.Output.CollectionChanged += Output_Changed;
             NexusServer.Elements.CollectionChanged += Elements_Changed;
             NexusServer.HiveChanged += QueueTeam;
@@ -161,6 +162,7 @@ namespace RBX_Alt_Manager.UI
 
             NexusServer.AccountsChanged -= QueueRefresh;
             NexusServer.RunningChanged -= QueueStatus;
+            NexusServer.OldScriptsChanged -= QueueStatus;
             NexusServer.Output.CollectionChanged -= Output_Changed;
             NexusServer.Elements.CollectionChanged -= Elements_Changed;
             NexusServer.HiveChanged -= QueueTeam;
@@ -185,6 +187,8 @@ namespace RBX_Alt_Manager.UI
 
             LockedBanner.Visibility = NexusServer.HasPassword ? Visibility.Collapsed : Visibility.Visible; // read each time: the password is set on another page
 
+            ShowOldScripts();
+
             StatusDot.SetResourceReference(Shape.FillProperty, Running ? "SystemFillColorSuccessBrush" : "TextFillColorDisabledBrush");
             StartStopButton.Content = Running ? "Stop" : "Start";
 
@@ -198,6 +202,32 @@ namespace RBX_Alt_Manager.UI
 
             StatusText.Text = $"Listening on port {NexusServer.ListeningPort} ({(NexusServer.ListeningExternally ? "any device" : "this PC only")})" +
                 (Stale ? "  ·  stop and start to apply the new settings" : string.Empty);
+        }
+
+        // Says which connected accounts run an older Nexus.lua: files from before they updated themselves have to be replaced, and
+        // a newer one that started without Account Control only has to run again
+        private void ShowOldScripts()
+        {
+            bool Running = NexusServer.Running, Replace = true;
+            List<string> Old = Running ? NexusServer.AccountsWithOldScript(false) : new List<string>();
+
+            if (Running && Old.Count == 0)
+            {
+                Old = NexusServer.AccountsWithOldScript(true);
+                Replace = false;
+            }
+
+            OldScriptBanner.Visibility = Old.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            if (Old.Count == 0) return;
+
+            string Who = Old.Count == 1 ? $"{HiddenNames.Hide(Old[0])} runs" : $"{Old.Count} accounts run";
+
+            OldScriptButton.Visibility = Replace ? Visibility.Visible : Visibility.Collapsed;
+            OldScriptText.Text = Replace
+                ? $"{Who} an older Nexus.lua. It still works, but newer functions are missing in it. Get the new file, put it in your executor's autoexec folder in place of the old one, and join again. From then on it updates itself."
+                : $"{Who} an older Nexus.lua, from before Account Control was started or updated. It still works, and gets the newest one by itself when it joins a game again while Account Control is started.";
+            OldScriptText.ToolTip = Old.Count == 1 ? null : HiddenNames.Hide(string.Join("\n", Old.Take(30))) + (Old.Count > 30 ? "\n..." : string.Empty);
         }
 
         private void StartStop_Click(object sender, RoutedEventArgs e)
@@ -1252,7 +1282,7 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                File.WriteAllText(Target, NexusScript());
+                File.WriteAllText(Target, NexusServer.ScriptFile);
 
                 Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{Target}\"") { UseShellExecute = false })?.Dispose();
             }
@@ -1263,19 +1293,6 @@ namespace RBX_Alt_Manager.UI
                 MessageBox.Show($"Nexus.lua could not be saved to {Target}.\n\n{x.Message}", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
-
-        /// <summary>
-        /// The whole Nexus.lua with this PC's port and Account Control key written in at the top. Nothing is downloaded when
-        /// it runs, so only the code shipped with this app ever runs in the Roblox clients. The key is made from the web
-        /// server password but is not that password, so reading this file does not open the Web API.
-        /// </summary>
-        private static string NexusScript() =>
-            "-- Nexus.lua for Roblox Account Manager. Saved by \"Get Nexus.lua\"; keep it private, the key below lets a script control your accounts.\n" +
-            "-- The key is made from your web server password. If you change that password, click \"Get Nexus.lua\" again.\n" +
-            "-- To use it on another PC, change localhost to this PC's address (and turn on external connections in Account Control).\n" +
-            $"local RAM_NexusHost = 'localhost:{NexusServer.Port}'\n" +
-            $"local RAM_NexusKey = '{NexusServer.ConnectionKey}'\n\n" +
-            Properties.Resources.Nexus;
 
         // The guide that ships inside this version, as a page in the browser. It is written next to the app each time, so it is never out of date.
         private void NexusDocs_Click(object sender, RoutedEventArgs e)

@@ -88,7 +88,7 @@ end
 local errorCode = { Value = 0 }
 
 -- One Roblox client with its own globals and its own copy of Nexus.lua. Returns its globals.
-function Client(name, job)
+function Client(name, job, source)
 	local env = setmetatable({}, { __index = _G })
 	local player = { Name = name, UserId = Ids[name], OnTeleport = signal(), Idled = signal() }
 	local settings = { MasterVolume = 1, Rendering = {} }
@@ -120,6 +120,7 @@ function Client(name, job)
 	env.RAM_NexusHost = '127.0.0.1:' .. _port
 	env.RAM_NexusKey = _key
 	env.WebSocket = { connect = function(url)
+		env.LastUrl = url
 		local id = _connect(url)
 		local socket = { OnMessage = signal(), OnClose = signal() }
 		function socket:Send(text) _send(id, text) end
@@ -133,13 +134,15 @@ function Client(name, job)
 	local envs = {}
 	env.loadstring = function(code, chunkname)
 		local own = setmetatable({}, { __index = env })
+		-- the one "continue" in Nexus.lua, when the app hands it over
+		code = code:gsub('if not Success then task%.wait%(12%) continue end', 'while not Success do task.wait(1) Success, Socket = pcall(WSConnect, Url) end')
 		local f, why = load(code, chunkname, 't', own)
 		if f then envs[f] = own end
 		return f, why
 	end
 	env.getfenv = function(f) return envs[f] end
 
-	local chunk, problem = load(_source, 'Nexus.lua', 't', env)
+	local chunk, problem = load(source or _source, 'Nexus.lua', 't', env)
 
 	assert(chunk, problem)
 	resume(chunk)

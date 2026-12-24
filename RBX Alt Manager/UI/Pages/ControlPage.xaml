@@ -99,6 +99,18 @@
                 </DockPanel>
             </Border>
 
+            <!-- Shown while a connected account runs an older Nexus.lua than this app has -->
+            <Border x:Name="OldScriptBanner" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,12,0,0" Padding="12,9" CornerRadius="4" BorderThickness="1"
+                    BorderBrush="{DynamicResource SystemFillColorCautionBrush}" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE7BA;" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                    <Button x:Name="OldScriptButton" DockPanel.Dock="Right" Content="Get Nexus.lua" Margin="12,0,0,0" VerticalAlignment="Center" Click="NexusDownload_Click"
+                            ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
+                    <TextBlock x:Name="OldScriptText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
+
             <TextBlock DockPanel.Dock="Left" Text="Account Control" Style="{StaticResource PageTitle}" />
 
             <Button x:Name="StartStopButton" DockPanel.Dock="Right" Content="Start" MinWidth="76" Margin="12,0,0,0" Click="StartStop_Click"
@@ -772,7 +784,7 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                     <StackPanel Style="{StaticResource TabBody}">
                         <TextBlock Text="Connect your accounts" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Style="{StaticResource Hint}" Text="Put Nexus.lua in your executor's autoexec folder. Get it again whenever you change the web server password, and keep it private." />
+                        <TextBlock Style="{StaticResource Hint}" Text="Put Nexus.lua in your executor's autoexec folder. It updates itself when the app does. Get it again only when you change the web server password, and keep it private." />
                         <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                             <Button Content="Get Nexus.lua" Click="NexusDownload_Click" ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
                             <Button Content="Documentation" Margin="8,0,0,0" Click="NexusDocs_Click" ToolTip="Opens the scripting guide for this version in your browser: every Nexus function, with examples" />

@@ -203,6 +203,8 @@ namespace RBX_Alt_Manager.Nexus
 
             Logger.Info($"{Username} has disconnected");
 
+            NexusServer.ScriptWent();
+
             NexusServer.Left(this); // tells whoever holds it, and takes its waiting requests out of the line: its script is gone
         }
 
