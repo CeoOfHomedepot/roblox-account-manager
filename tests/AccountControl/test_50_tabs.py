@@ -13,7 +13,7 @@ async def tabs():
 async def main():
     check("-tab Auto Execute opens it, within Scripts", any("|AutoExecBox|" in line for line in await window("names")))
 
-    inside = ["ExecutorTab", "AutoExecuteTab", "AppScriptsTab"]
+    inside = ["AppScriptsTab", "ExecutorTab", "AutoExecuteTab"]
     seen = await tabs()
     check("six tabs, and three parts in Scripts", [each for each in seen if each not in inside] == ["ControlTab", "ScriptsTab", "OutputTab", "TeamworkTab", "StatsTab", "SettingsTab"] and [each for each in seen if each in inside] == inside, seen)
 

@@ -303,44 +303,6 @@
             <!-- Every place a script can run, one beside the other -->
             <TabItem Style="{StaticResource PageTab}" x:Name="ScriptsTab" Header="Scripts">
                 <TabControl x:Name="ScriptTabs" Margin="16,14,16,14">
-                    <TabItem Style="{StaticResource PartTab}" x:Name="ExecutorTab" Header="Executor" Tag="Runs a script on the ticked accounts now">
-                        <DockPanel Style="{StaticResource PartBody}">
-                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                <TextBlock DockPanel.Dock="Left" Text="Saved script" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                                <ComboBox x:Name="LibraryPicker" HorizontalAlignment="Stretch" VerticalAlignment="Center" DropDownOpened="LibraryPicker_Opened" SelectionChanged="LibraryPicker_Changed" />
-                            </DockPanel>
-                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
-                                <Button Content="Save" Click="SaveLibrary_Click" ToolTip="Any account can then run this script by its name with Nexus:Load" />
-                                <Button Content="New" Margin="8,0,0,0" Click="NewLibrary_Click" />
-                                <Button x:Name="DeleteLibraryButton" Content="Delete" Margin="8,0,0,0" IsEnabled="False" Click="DeleteLibrary_Click" />
-                                <Button Content="Open folder" Margin="8,0,0,0" Click="LibraryFolder_Click"
-                                        ToolTip="Saved scripts are .lua files in the Roblox Scripts folder next to the app. Files you put there show up here." />
-                            </StackPanel>
-                            <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="True">
-                                <Button DockPanel.Dock="Left" Content="Execute" Style="{StaticResource AccentButton}" MinWidth="88" Click="Execute_Click" />
-                                <Button DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" Click="ClearScript_Click"
-                                        ToolTip="Empties the box. A saved script stays as it was saved. Ctrl+Z brings the text back." />
-                                <TextBlock x:Name="LibraryState" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"
-                                           Text="Runs on the ticked accounts." />
-                            </DockPanel>
-                            <TextBox x:Name="ScriptBox" Style="{StaticResource CodeBox}" TextChanged="ScriptBox_TextChanged" />
-                        </DockPanel>
-                    </TabItem>
-
-                    <TabItem Style="{StaticResource PartTab}" x:Name="AutoExecuteTab" Header="Auto Execute" Tag="The script an account runs each time it connects">
-                        <DockPanel Style="{StaticResource PartBody}">
-                            <TextBlock x:Name="AutoExecTitle" DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"
-                                       Text="Select an account to edit its script." />
-                            <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="False">
-                                <Button x:Name="SaveAutoExecButton" DockPanel.Dock="Left" Content="Save" Style="{StaticResource AccentButton}" MinWidth="88" IsEnabled="False" Click="SaveAutoExec_Click" />
-                                <Button x:Name="ClearAutoExecButton" DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" IsEnabled="False" Click="ClearAutoExec_Click" />
-                                <TextBlock x:Name="AutoExecState" DockPanel.Dock="Left" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" />
-                            </DockPanel>
-                            <TextBox x:Name="AutoExecBox" Style="{StaticResource CodeBox}" IsEnabled="False"
-                                     TextChanged="AutoExecBox_TextChanged" LostKeyboardFocus="AutoExecBox_LostFocus" />
-                        </DockPanel>
-                    </TabItem>
-
                     <TabItem Style="{StaticResource PartTab}" x:Name="AppScriptsTab" Header="In this app" Tag="Lua that runs in the account manager instead of in Roblox: launch accounts, wait for them, tell them what to do.&#x0a;It cannot touch files or programs on this PC.">
                         <Grid Style="{StaticResource PartBody}">
                             <Grid.ColumnDefinitions>
@@ -445,6 +407,44 @@
                                 </Grid>
                             </Border>
                         </Grid>
+                    </TabItem>
+
+                    <TabItem Style="{StaticResource PartTab}" x:Name="ExecutorTab" Header="Executor" Tag="Runs a script on the ticked accounts now">
+                        <DockPanel Style="{StaticResource PartBody}">
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <TextBlock DockPanel.Dock="Left" Text="Saved script" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <ComboBox x:Name="LibraryPicker" HorizontalAlignment="Stretch" VerticalAlignment="Center" DropDownOpened="LibraryPicker_Opened" SelectionChanged="LibraryPicker_Changed" />
+                            </DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                                <Button Content="Save" Click="SaveLibrary_Click" ToolTip="Any account can then run this script by its name with Nexus:Load" />
+                                <Button Content="New" Margin="8,0,0,0" Click="NewLibrary_Click" />
+                                <Button x:Name="DeleteLibraryButton" Content="Delete" Margin="8,0,0,0" IsEnabled="False" Click="DeleteLibrary_Click" />
+                                <Button Content="Open folder" Margin="8,0,0,0" Click="LibraryFolder_Click"
+                                        ToolTip="Saved scripts are .lua files in the Roblox Scripts folder next to the app. Files you put there show up here." />
+                            </StackPanel>
+                            <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="True">
+                                <Button DockPanel.Dock="Left" Content="Execute" Style="{StaticResource AccentButton}" MinWidth="88" Click="Execute_Click" />
+                                <Button DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" Click="ClearScript_Click"
+                                        ToolTip="Empties the box. A saved script stays as it was saved. Ctrl+Z brings the text back." />
+                                <TextBlock x:Name="LibraryState" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"
+                                           Text="Runs on the ticked accounts." />
+                            </DockPanel>
+                            <TextBox x:Name="ScriptBox" Style="{StaticResource CodeBox}" TextChanged="ScriptBox_TextChanged" />
+                        </DockPanel>
+                    </TabItem>
+
+                    <TabItem Style="{StaticResource PartTab}" x:Name="AutoExecuteTab" Header="Auto Execute" Tag="The script an account runs each time it connects">
+                        <DockPanel Style="{StaticResource PartBody}">
+                            <TextBlock x:Name="AutoExecTitle" DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"
+                                       Text="Select an account to edit its script." />
+                            <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="False">
+                                <Button x:Name="SaveAutoExecButton" DockPanel.Dock="Left" Content="Save" Style="{StaticResource AccentButton}" MinWidth="88" IsEnabled="False" Click="SaveAutoExec_Click" />
+                                <Button x:Name="ClearAutoExecButton" DockPanel.Dock="Left" Content="Clear" Margin="8,0,0,0" IsEnabled="False" Click="ClearAutoExec_Click" />
+                                <TextBlock x:Name="AutoExecState" DockPanel.Dock="Left" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                            </DockPanel>
+                            <TextBox x:Name="AutoExecBox" Style="{StaticResource CodeBox}" IsEnabled="False"
+                                     TextChanged="AutoExecBox_TextChanged" LostKeyboardFocus="AutoExecBox_LostFocus" />
+                        </DockPanel>
                     </TabItem>
                 </TabControl>
             </TabItem>
