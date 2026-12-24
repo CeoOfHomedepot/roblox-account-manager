@@ -48,12 +48,19 @@ async def main():
     await asyncio.sleep(1.5)
     check("two accounts that flood together don't push out what another had", "What it had  (x4)" in (await names()).replace("\u00d7", "x"))  # it was still there
 
+    async def cleared():
+        return "What it had" not in await names()
+
+    async def both():
+        seen = await names()
+        return "Only one" in seen and "2 accounts: Both" in seen
+
     await window("press", "Clear")
+    await until(cleared, 10)  # the press is only on its way when it returns, and would take the next errors along
     await error(gamma, "Only one")
     await error(gamma, "Both")
     await error(beta, "Both")
-    await asyncio.sleep(1.3)
-    check("before it is removed", "Only one" in await names() and "2 accounts: Both" in await names())
+    check("before it is removed", await until(both, 10) is not None, (await names())[-2500:])
     await window("select", "gamma")
     await window("press", "\uE74D")
     await asyncio.sleep(1)

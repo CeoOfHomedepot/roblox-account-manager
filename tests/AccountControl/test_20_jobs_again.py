@@ -52,10 +52,15 @@ async def main():
     await beta.req(J + "Take", Queue="s")
     await alpha.req(J + "Add", Queue="slow", Data="1")
     handle = freeze(20)
-    await epsilon.ask(J + "Take", Queue="slow", Seconds="5")
+    first = await epsilon.ask(J + "Take", Queue="slow", Seconds="5")
     beta.cut()
     go_on(handle)
     start = time.time()
+
+    async def taken():
+        return epsilon.answer(first) is not None
+
+    await until(taken, 8, 0.02)  # else the next one, over another connection, can be the first to get the job
     got = await delta.req(J + "Take", Queue="slow", Wait="60", timeout=40)
     check("after the PC slept, a job has no more time than it was taken for", got.get("Turn") == 2 and time.time() - start < 15, (got, time.time() - start))
     got = await delta.req(J + "Take", Queue="s", Wait="60", timeout=60)
