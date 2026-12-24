@@ -678,6 +678,20 @@ internal static class Runner
         Listed.Remove(Rejoins); Call(M, "LoadSetting");
         Check("without it, it does", SpinWait.SpinUntil(() => Resting, 5000));
 
+        // An account is launched while a look that doesn't list the processes is going on: held up here, half way, by what it waits for
+        System.Threading.Tasks.Task Held;
+        bool Going;
+        lock (Static<object>(P, "Sync"))
+        {
+            Held = System.Threading.Tasks.Task.Run(() => Call(M, "Tick"));
+            Going = SpinWait.SpinUntil(() => { lock (Static<object>(M, "Sync")) return Static<bool>(M, "Busy"); }, 5000);
+            Thread.Sleep(200);
+            Set(App("Classes.RobloxClients"), "CheckedAt", -1_000_000L);
+            Call(M, "Launched");
+        }
+        Held.Wait();
+        Check("a launch in the middle of a look: the processes are listed right after it, not half a minute later", Going && SpinWait.SpinUntil(() => Static<long>(App("Classes.RobloxClients"), "CheckedAt") != -1_000_000L, 5000) && Idle && !Resting);
+
         // Everything at once from many threads, and the next launch is still seen
         int Missed = 0;
         for (int i = 0; i < 40; i++)

@@ -90,7 +90,9 @@ namespace RBX_Alt_Manager.Classes
             {
                 LaunchUntil = Environment.TickCount64 + LaunchTakesMs;
 
-                if (!Resting || Stopped) return;
+                if (Stopped) return;
+                if (Busy) { Again = true; return; } // that look may be one that doesn't list the processes
+                if (!Resting) return;
 
                 Resting = false;
                 Ticker.Change(0, Timeout.Infinite);
