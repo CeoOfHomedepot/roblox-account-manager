@@ -1326,11 +1326,12 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                int Added = AccountManager.ImportExportedAccounts(Dialog.FileName, out int Updated);
+                int Added = AccountManager.ImportExportedAccounts(Dialog.FileName, out int Updated, out List<string> Shortened);
+                string Note = Account.ShortenedNote(Shortened);
 
                 MessageBox.Show(Added == 0 && Updated == 0
                         ? "Every account in the file is already here, with nothing missing."
-                        : $"Added {Added} account{(Added == 1 ? "" : "s")} and updated {Updated}.",
+                        : $"Added {Added} account{(Added == 1 ? "" : "s")} and updated {Updated}." + (Note.Length > 0 ? $"\n\n{Note}" : ""),
                     Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception x) when (x is System.IO.InvalidDataException || x is System.IO.IOException || x is UnauthorizedAccessException)

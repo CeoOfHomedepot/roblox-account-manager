@@ -1,5 +1,6 @@
 <#
 Tests for "Hide usernames" everywhere (Classes\HiddenNames.cs) and the warning about what could not be saved (Classes\SaveProblems.cs, UI\Controls\SaveBar).
+Also importing an alias or description that is too long to save.
 
   .\run-tests.ps1              every check: offline, with made-up accounts in a throw-away folder under %TEMP%. The app's own window is made
                                inside the test, off the screen, without its start-up work. Its Settings page is never opened

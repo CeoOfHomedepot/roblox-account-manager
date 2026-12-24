@@ -87,6 +87,30 @@ namespace RBX_Alt_Manager
         /// <summary>Longer text is not saved: the setters below leave the old one as it is, so callers that report back check first.</summary>
         public const int MaxAliasLength = 50, MaxDescriptionLength = 5000;
 
+        /// <summary>
+        /// For imports: sets the alias and description, cut to the longest that can be saved. What had to be cut is added to
+        /// Shortened ("name's alias"), so the user can be told. Null leaves that one as it is.
+        /// </summary>
+        internal void ImportTexts(string NewAlias, string NewDescription, List<string> Shortened)
+        {
+            string Fit(string Text, int Most, string What)
+            {
+                if (Text == null || Text.Length <= Most) return Text;
+
+                Shortened.Add($"{Username}'s {What}");
+
+                return Text.Substring(0, char.IsHighSurrogate(Text[Most - 1]) ? Most - 1 : Most); // never half an emoji
+            }
+
+            if (NewAlias != null) Alias = Fit(NewAlias, MaxAliasLength, "alias");
+            if (NewDescription != null) Description = Fit(NewDescription, MaxDescriptionLength, "description");
+        }
+
+        /// <summary>What to tell the user after an import that had to shorten something, or an empty text.</summary>
+        internal static string ShortenedNote(List<string> Shortened) => Shortened.Count == 0 ? string.Empty
+            : $"Too long, so the end was cut off: {string.Join(", ", Shortened.Take(5))}{(Shortened.Count > 5 ? $" and {Shortened.Count - 5} more" : "")}. " +
+              $"An alias can have {MaxAliasLength} characters and a description {MaxDescriptionLength:N0}. The full text is still in the place you imported from.";
+
         public string Alias
         {
             get => _Alias;

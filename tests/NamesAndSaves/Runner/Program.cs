@@ -79,6 +79,7 @@ internal static class Runner
 
             Texts();
             LogText();
+            Imports();
             OnScreen(Ours);
             Saving(Picture);
             Stores();
@@ -184,6 +185,58 @@ internal static class Runner
 
         string Text = File.ReadAllText("log.txt");
         Check("log.txt: " + Text, Text.Contains("INFO shown Alpha_real") && Text.Contains("INFO hidden Al****") && Text.Contains("InvalidOperationException: Al**** broke") && Text.Split("Alpha_real").Length == 2);
+    }
+
+    /// <summary>An alias or description that is too long to save is cut on import, and said to be, instead of being dropped.</summary>
+    private static void Imports()
+    {
+        string Long = new string('a', 50) + "END", LongText = new string('d', 5000) + "END", Emoji = new string('e', 49) + "\U0001F600";
+        object[] Entries =
+        {
+            new { Username = "Longy", UserID = 11, Alias = Long, Description = LongText },
+            new { Username = "Exact", UserID = 12, Alias = new string('b', 50), Description = new string('c', 5000) },
+            new { Username = "Emoji", UserID = 13, Alias = Emoji, Description = (string)null },
+            new { Username = "Empty", UserID = 14, Alias = Long, Description = LongText },
+            new { Username = "Taken", UserID = 15, Alias = Long, Description = LongText }
+        };
+        string Json = Newtonsoft.Json.JsonConvert.SerializeObject(Entries);
+        File.WriteAllText("export.json", Json);
+
+        Account Get(string Name) => AccountManager.AccountsList.Single(Each => Each.Username == Name);
+        string Note(object Shortened) => (string)typeof(Account).GetMethod("ShortenedNote", Any).Invoke(null, new[] { Shortened });
+
+        void New(string From)
+        {
+            Check(From + ": too long is cut, not dropped", Get("Longy").Alias == new string('a', 50) && Get("Longy").Description == new string('d', 5000));
+            Check(From + ": the longest allowed is kept whole", Get("Exact").Alias == new string('b', 50) && Get("Exact").Description == new string('c', 5000));
+            Check(From + ": no half emoji", Get("Emoji").Alias == new string('e', 49) && Get("Emoji").Description == "");
+            Check(From + ": what was already here stays", Get("Taken").Alias == "mine" && Get("Taken").Description == "my text");
+        }
+
+        void Here()
+        {
+            Account Taken = Make("Taken", 15, "mine");
+            Taken.Description = "my text";
+            List(Make("Empty", 14), Taken);
+        }
+
+        Here();
+        int Added = AccountManager.ImportExportedAccounts("export.json", out int Updated, out List<string> Cut);
+        New("export");
+        Check("export: one already here is filled in, cut as well", Added == 3 && Updated == 1 && Get("Empty").Alias.Length == 50 && Get("Empty").Description.Length == 5000);
+        Check("export: each one cut is named: " + string.Join(", ", Cut), string.Join(", ", Cut) == "Longy's alias, Longy's description, Emoji's alias, Empty's alias, Empty's description");
+        Check("export: the note: " + Note(Cut), Note(Cut).Contains("Longy's alias") && !Note(Cut).Contains("more") && Note(new List<string>()) == "" && Note(Cut.Append("Sixth's alias").ToList()).Contains("and 1 more"));
+        AccountManager.ImportExportedAccounts("export.json", out Updated, out Cut);
+        Check("export: a second time changes and says nothing", Updated == 0 && Cut.Count == 0);
+
+        Here();
+        Type Source = App("LegacyImport").GetNestedType("ImportedAccount", Any);
+        object[] With = { Newtonsoft.Json.JsonConvert.DeserializeObject(Json, typeof(List<>).MakeGenericType(Source)), 0, 0, 0, null };
+        Check("original: three added", (int)App("LegacyImport").GetMethod("Add", Any).Invoke(null, With) == 3);
+        New("original");
+        Check("original: one already here is left alone", Get("Empty").Alias == "");
+        Check("original: each one cut is named", string.Join(", ", (List<string>)With[4]) == "Longy's alias, Longy's description, Emoji's alias");
+        List();
     }
 
     /// <summary>Every text, tooltip and title that can be seen in there.</summary>

@@ -138,7 +138,7 @@ namespace RBX_Alt_Manager.Classes
                     return;
                 }
 
-                int Added = Add(Accounts, out int AlreadyHere, out int SignedIn, out int CookiesFilled);
+                int Added = Add(Accounts, out int AlreadyHere, out int SignedIn, out int CookiesFilled, out List<string> Shortened);
                 string From = $"From: {Folder}";
 
                 Program.Logger.Info($"Transferred {Added} account(s) ({SignedIn} with a cookie) from {Folder}; {AlreadyHere} already in the list, {CookiesFilled} of those got the original's cookie");
@@ -156,7 +156,8 @@ namespace RBX_Alt_Manager.Classes
                 int Waiting = Added - SignedIn;
                 string Summary = $"{From}\n\n" +
                     (SignedIn > 0 ? $"{SignedIn} {(SignedIn == 1 ? "is" : "are")} signed in with the cookie from the original.\n" : "") +
-                    (AlreadyHere > 0 ? $"{AlreadyHere} were skipped because they are already in your list{(CookiesFilled > 0 ? $" ({CookiesFilled} of them got the original's cookie)" : "")}.\n" : "");
+                    (AlreadyHere > 0 ? $"{AlreadyHere} were skipped because they are already in your list{(CookiesFilled > 0 ? $" ({CookiesFilled} of them got the original's cookie)" : "")}.\n" : "") +
+                    (Shortened.Count > 0 ? $"\n{Account.ShortenedNote(Shortened)}\n" : "");
 
                 if (Waiting == 0)
                 {
@@ -341,13 +342,15 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>
         /// Adds the accounts that are not in the list yet, with their cookie when the original had one. Returns how many were added.
         /// SignedIn is how many of those came with a cookie; CookiesFilled is how many accounts already here, not signed in, got the original's cookie.
+        /// Shortened names each alias and description that was too long and had its end cut off.
         /// </summary>
-        private static int Add(List<ImportedAccount> Imported, out int AlreadyHere, out int SignedIn, out int CookiesFilled)
+        private static int Add(List<ImportedAccount> Imported, out int AlreadyHere, out int SignedIn, out int CookiesFilled, out List<string> Shortened)
         {
             List<Account> New = new List<Account>();
             bool KeepPasswords = AccountManager.General.Get<bool>("SavePasswords"); // Settings > Accounts > Save passwords
 
             AlreadyHere = SignedIn = CookiesFilled = 0;
+            Shortened = new List<string>();
 
             foreach (ImportedAccount Source in Imported)
             {
@@ -388,8 +391,7 @@ namespace RBX_Alt_Manager.Classes
                     BrowserTrackerID = Source.BrowserTrackerID
                 };
 
-                Created.Alias = Source.Alias ?? string.Empty;
-                Created.Description = Source.Description ?? string.Empty;
+                Created.ImportTexts(Source.Alias, Source.Description, Shortened);
                 Created.Password = KeepPasswords ? Source.Password ?? string.Empty : string.Empty;
 
                 if (!Created.NeedsLogin) SignedIn++;
