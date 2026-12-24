@@ -1,0 +1,48 @@
+# Posts a release's update log in the Discord server's #update-log and pings the "Update Pings" role.
+#
+# release.yml runs this after it publishes a version. It can also be started by hand (Actions > Discord update > Run
+# workflow, or "gh workflow run discord-update.yml -f tag=v4.3.16") to post a version again.
+#
+# The channel's webhook address is the DISCORD_UPDATE_WEBHOOK secret of the "release" environment, which only master may
+# use. Without it this only warns. If Discord fails, the release itself is not affected.
+name: Discord update
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The release to post, such as v4.3.16'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Read the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+
+      - name: Post to Discord
+        env:
+          DISCORD_UPDATE_WEBHOOK: ${{ secrets.DISCORD_UPDATE_WEBHOOK }}
+          ROLE_ID: '1585732312853651576' # Update Pings
+        run: VERSION="${TAG#v}" NOTES="$(cat "$RUNNER_TEMP/notes.md")" python3 tools/discord_update.py

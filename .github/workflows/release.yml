@@ -49,6 +49,9 @@ jobs:
     defaults:
       run:
         shell: bash
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      published: ${{ steps.publish.outputs.published }}
     env:
       PROJECT: RBX Alt Manager/RBX Alt Manager.csproj
 
@@ -124,6 +127,7 @@ jobs:
         run: dotnet run --project tools/ReleaseSigner -c Release -p:RestoreLockedMode=true -- sign "publish/Roblox Account Manager.exe" "${{ steps.version.outputs.version }}"
 
       - name: Publish the release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -138,3 +142,14 @@ jobs:
             --title "Version ${{ steps.version.outputs.version }}" \
             --notes-file notes.md \
             --latest
+
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  # Tells the Discord server. A job of its own, so a problem there cannot hold up or undo a release.
+  discord:
+    needs: release
+    if: needs.release.outputs.published == 'true'
+    uses: ./.github/workflows/discord-update.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    secrets: inherit
