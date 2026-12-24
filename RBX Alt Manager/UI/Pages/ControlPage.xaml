@@ -40,33 +40,6 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
 
-        <!-- A tab of this page: the one that is open has a line under it, the others are dimmed. The colour is set on the
-             header alone, as what is in the tab would take it over from the tab. -->
-        <Style x:Key="PageTab" TargetType="TabItem">
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TabItem">
-                        <Grid Background="Transparent" SnapsToDevicePixels="True">
-                            <ContentPresenter x:Name="Caption" ContentSource="Header" Margin="8,5,8,9" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              TextElement.Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <Border x:Name="Line" Height="2" CornerRadius="1" Margin="8,0,8,3" VerticalAlignment="Bottom" Visibility="Hidden"
-                                    Background="{DynamicResource Ram.List.Indicator}" />
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Caption" Property="TextElement.Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Caption" Property="TextElement.Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-                                <Setter TargetName="Line" Property="Visibility" Value="Visible" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="TabBody" TargetType="FrameworkElement">
             <Setter Property="Margin" Value="16,14,16,14" />
         </Style>

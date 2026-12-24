@@ -57,6 +57,8 @@ namespace RBX_Alt_Manager
 
             if (Targets.Count == 0 || PlaceId <= 0) return;
 
+            if (!FitsOrAsk(Targets)) return;
+
             string JobId = ReadJobText(JobText, out bool VIPServer);
             DateTime Asked = Resume(); // only the user launches through here
 
@@ -64,6 +66,27 @@ namespace RBX_Alt_Manager
 
             _ = Task.Run(() => AddRecentGame(new Game(PlaceId)));
             _ = Task.Run(() => RunLaunch(Targets, PlaceId, JobId, false, VIPServer, UseSaved, Destination, Asked));
+        }
+
+        /// <summary>Asks before the user launches more accounts than Windows has memory for. True to go ahead.</summary>
+        internal static bool FitsOrAsk(List<Account> Targets)
+        {
+            (int Fit, int Of)? Found;
+
+            try { Found = PcRoom.TooMany(Targets); }
+            catch (Exception x) { Program.Logger.Error($"Could not work out whether the launch fits: {x.Message}"); return true; }
+
+            if (!(Found is (int Fit, int Of))) return true;
+
+            string Text = (Fit == 0 ? "Windows has too little memory left for another Roblox, so it will probably crash, and others may too."
+                : $"There is memory for about {Fit} of the {Of} accounts that would open, counted with each account's own performance settings. After that, Roblox will probably crash.")
+                + "\n\nClose some programs or accounts first. The PC check on the Performance page shows how to make more room.";
+
+            bool Go = MessageBox.Show(Text, MessageBox.DefaultCaption, "This may be more than your PC can run", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, true, out bool Remember, "Launch anyway", "Don't launch") == DialogResult.Yes;
+
+            if (Remember && Go && PerformanceManager.Store != null) { PerformanceManager.Store.WarnBeforeTooMany = false; PerformanceManager.SettingsChanged(); }
+
+            return Go;
         }
 
         private static string ReadJobText(string JobText, out bool VIPServer)
@@ -145,6 +168,8 @@ namespace RBX_Alt_Manager
             List<Account> Targets = Accounts?.Where(Each => Each != null).Distinct().ToList() ?? new List<Account>();
 
             if (Targets.Count == 0 || UserId <= 0) return;
+
+            if (!FitsOrAsk(Targets)) return;
 
             DateTime Asked = Resume();
 
