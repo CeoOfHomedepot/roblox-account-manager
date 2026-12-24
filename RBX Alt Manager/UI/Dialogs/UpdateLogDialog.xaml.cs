@@ -1,8 +1,9 @@
 using RBX_Alt_Manager.Classes;
 using System;
-using System.Text.RegularExpressions;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 
 namespace RBX_Alt_Manager.UI
 {
@@ -12,9 +13,6 @@ namespace RBX_Alt_Manager.UI
     /// </summary>
     public partial class UpdateLogDialog : Window
     {
-        private static readonly Regex Link = new Regex(@"\[([^\]]+)\]\([^)]*\)", RegexOptions.Compiled);
-        private static readonly Regex Emphasis = new Regex(@"(\*\*|__|`)", RegexOptions.Compiled);
-
         private bool Loading;
 
         /// <summary>Opens the update log on top of the window in use.</summary>
@@ -140,57 +138,81 @@ namespace RBX_Alt_Manager.UI
             Heading.Children.Add(new TextBlock { Text = "Version " + Updater.Display(Release.Version), Style = Shared("BodyStrongTextBlockStyle") });
             Body.Children.Add(Heading);
 
-            if (Release.Published.Year > 2000)
-                Body.Children.Add(new TextBlock { Text = Release.Published.ToString("d MMMM yyyy"), Style = Shared("Hint"), Margin = new Thickness(0, 1, 0, 0) });
+            List<NoteGroup> Groups = ReleaseNotes.Parse(Release.Notes);
+            TextBlock Under = new TextBlock { Style = Shared("Hint"), Margin = new Thickness(0, 1, 0, 0) };
 
-            AddNotes(Body, Release.Notes);
+            if (Release.Published.Year > 2000) Under.Inlines.Add(new Run(Release.Published.ToString("d MMMM yyyy")));
+
+            foreach (NoteKind Kind in new[] { NoteKind.Added, NoteKind.Changed, NoteKind.Removed })
+                if (ReleaseNotes.Count(Groups, Kind) is int Count && Count > 0)
+                {
+                    Run Total = new Run($"{Count} {Look(Kind).Word.ToLowerInvariant()}") { FontWeight = FontWeights.SemiBold };
+
+                    Total.SetResourceReference(TextElement.ForegroundProperty, Look(Kind).Brush);
+
+                    if (Under.Inlines.Count > 0) Under.Inlines.Add(new Run("   "));
+                    Under.Inlines.Add(Total);
+                }
+
+            if (Under.Inlines.Count > 0) Body.Children.Add(Under);
+
+            AddNotes(Body, Groups);
 
             return new Border { Style = Shared("Card"), Padding = new Thickness(16, 12, 16, 14), Margin = new Thickness(0, 0, 0, 10), Child = Body };
         }
 
-        // Release notes are Markdown. Only what the notes actually use is laid out: headings, bullet points and plain lines.
-        private void AddNotes(StackPanel Body, string Notes)
+        private static (string Sign, string Word, string Brush) Look(NoteKind Kind) => Kind switch
         {
-            bool Any = false;
+            NoteKind.Added => ("+", "Added", "SystemFillColorSuccessBrush"),
+            NoteKind.Removed => ("\u2212", "Removed", "SystemFillColorCriticalBrush"),
+            _ => ("~", "Changed", "SystemFillColorCautionBrush")
+        };
 
-            foreach (string Raw in (Notes ?? string.Empty).Split('\n'))
+        private void AddNotes(StackPanel Body, List<NoteGroup> Groups)
+        {
+            foreach (NoteGroup Group in Groups)
             {
-                string Line = Raw.Trim();
+                if (Group.Title.Length > 0)
+                    Body.Children.Add(new TextBlock { Text = Group.Title, Style = Shared("BodyStrongTextBlockStyle"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 16, 0, 0) });
 
-                if (Line.Length == 0) continue;
-
-                Any = true;
-
-                if (Line.StartsWith("#"))
-                {
-                    Body.Children.Add(new TextBlock { Text = Plain(Line.TrimStart('#')), Style = Shared("BodyStrongTextBlockStyle"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
-                    continue;
-                }
-
-                bool Bullet = Line.Length > 2 && (Line[0] == '-' || Line[0] == '*' || Line[0] == '+') && Line[1] == ' ';
-
-                TextBlock Words = new TextBlock { Text = Plain(Bullet ? Line.Substring(2) : Line), Style = Shared("BodyTextBlockStyle"), TextWrapping = TextWrapping.Wrap };
-
-                if (!Bullet)
-                {
-                    Words.Margin = new Thickness(0, 8, 0, 0);
-                    Body.Children.Add(Words);
-                    continue;
-                }
-
-                DockPanel Row = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
-                TextBlock Dot = new TextBlock { Text = "•", Style = Shared("BodyTextBlockStyle"), Width = 16 };
-
-                DockPanel.SetDock(Dot, Dock.Left);
-                Row.Children.Add(Dot);
-                Row.Children.Add(Words);
-                Body.Children.Add(Row);
+                foreach (NoteLine Line in Group.Lines) Body.Children.Add(Row(Line));
             }
 
-            if (!Any) Body.Children.Add(new TextBlock { Text = "No notes were written for this version.", Style = Shared("Hint"), Margin = new Thickness(0, 8, 0, 0) });
+            if (Groups.Count == 0) Body.Children.Add(new TextBlock { Text = "No notes were written for this version.", Style = Shared("Hint"), Margin = new Thickness(0, 8, 0, 0) });
         }
 
-        private static string Plain(string Markdown) => Emphasis.Replace(Link.Replace(Markdown, "$1"), string.Empty).Trim();
+        // A coloured label (or a dot for a line without a sign), and next to it the name with its description below.
+        private DockPanel Row(NoteLine Line)
+        {
+            DockPanel Row = new DockPanel { Margin = new Thickness(0, Line.Kind == NoteKind.Note ? 6 : 8, 0, 0) };
+            FrameworkElement Mark = Line.Kind == NoteKind.Note ? new TextBlock { Text = "\u2022", Style = Shared("BodyTextBlockStyle"), Width = 16 } : Label(Line.Kind);
+            StackPanel Words = new StackPanel();
+
+            if (Line.Name.Length > 0)
+                Words.Children.Add(new TextBlock { Text = Line.Name, Style = Shared("BodyStrongTextBlockStyle"), TextWrapping = TextWrapping.Wrap });
+
+            if (Line.Text.Length > 0)
+                Words.Children.Add(new TextBlock { Text = Line.Text, Style = Shared(Line.Name.Length > 0 ? "Hint" : "BodyTextBlockStyle"), TextWrapping = TextWrapping.Wrap });
+
+            DockPanel.SetDock(Mark, Dock.Left);
+            Row.Children.Add(Mark);
+            Row.Children.Add(Words);
+
+            return Row;
+        }
+
+        private Grid Label(NoteKind Kind)
+        {
+            (string Sign, string Word, string Brush) = Look(Kind);
+
+            Border Tint = new Border { CornerRadius = new CornerRadius(4), Opacity = 0.16 };
+            TextBlock Words = new TextBlock { Text = $"{Sign} {Word}", Style = Shared("CaptionTextBlockStyle"), FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 1, 0, 2) };
+
+            Tint.SetResourceReference(Border.BackgroundProperty, Brush);
+            Words.SetResourceReference(TextBlock.ForegroundProperty, Brush);
+
+            return new Grid { Width = 78, Margin = new Thickness(0, 1, 12, 0), VerticalAlignment = VerticalAlignment.Top, Children = { Tint, Words } };
+        }
 
         #endregion
     }
