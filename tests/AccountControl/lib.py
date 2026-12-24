@@ -47,6 +47,16 @@ SECOND_PORT = int(os.environ.get("RAM_TEST_SECOND_PORT", "20299"))  # the second
 SECOND_DIR = os.environ.get("RAM_TEST_SECOND_DIR", ".")
 
 
+def fingerprint():
+    """What "Get Nexus.lua" writes into the file, and a client sends (NexusServer.Fingerprint)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "RBX Alt Manager", "Nexus", "Nexus.lua")
+    lines = [line.strip() for line in open(path, encoding="utf-8-sig").read().split("\n")]
+    return hashlib.sha256("\n".join(line for line in lines if line and not line.startswith("--")).encode()).hexdigest()[:16]
+
+
+BUILD = fingerprint()
+
+
 async def team(what, value="-", second=False, timeout=30):
     """Works a PC's part in a team as its window does: main, code, allow yes/no, join CODE, leave, remove, state."""
     path = os.path.join(SECOND_DIR if second else DIR, "test_switch.txt")
@@ -63,10 +73,12 @@ async def team(what, value="-", second=False, timeout=30):
     return open(path + ".said").read()
 
 
-def url(name, key=KEY, user_id=None, job=None, extra="", port=PORT):
+def url(name, key=KEY, user_id=None, job=None, extra="", port=PORT, build=BUILD):
     q = {"name": name, "id": IDS.get(name, 1) if user_id is None else user_id, "jobId": job or f"job-{name}"}
     if key is not None:
         q["key"] = key
+    if build is not None:
+        q["build"] = build
     return f"ws://127.0.0.1:{port}/Nexus?" + urllib.parse.urlencode(q) + extra
 
 

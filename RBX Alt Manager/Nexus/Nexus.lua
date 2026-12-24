@@ -759,6 +759,15 @@ do -- Nexus
                 Url = Url .. '&key=' .. HttpService:UrlEncode(RAM_NexusKey)
             end
 
+            -- Which Nexus.lua this is, also written into the file by "Get Nexus.lua": the app says so when it has a newer one
+            if RAM_NexusBuild then
+                Url = Url .. '&build=' .. HttpService:UrlEncode(RAM_NexusBuild)
+            end
+
+            if RAM_NexusUpdates then
+                Url = Url .. '&updates=1'
+            end
+
             local Success, Socket = pcall(WSConnect, Url)
 
             if not Success then task.wait(12) continue end

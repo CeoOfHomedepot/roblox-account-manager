@@ -71,6 +71,15 @@ namespace RBX_Alt_Manager.Nexus
         /// <summary>The user was told that its Nexus.lua is too old for that team.</summary>
         internal bool ToldTooOld;
 
+        /// <summary>It runs an older Nexus.lua than this version of the app has.</summary>
+        internal bool HasOldScript;
+
+        /// <summary>Its file gets the newest script each time it runs, so an older one is gone when it joins again.</summary>
+        internal bool UpdatesItself;
+
+        /// <summary>It is no account: the start of a saved Nexus.lua asks for the newest one, and goes.</summary>
+        internal bool WantsScript;
+
         /// <summary>The account whose Roblox opened it, or null when that cannot be told.</summary>
         internal Account FindOwner() => ConnectionOwner.Of(Client);
 
@@ -209,6 +218,7 @@ namespace RBX_Alt_Manager.Nexus
 
                 Account = NexusServer.Accept(this);
 
+                if (WantsScript) { await HandOverScript(Stopping); return; }
                 if (Account == null) return; // refused; Accept closed it with the reason
 
                 byte[] Buffer = new byte[16 * 1024];
@@ -256,6 +266,25 @@ namespace RBX_Alt_Manager.Nexus
 
                 NexusServer.ConnectionEnded(this);
             }
+        }
+
+        // Sent only once the client asks: what comes in the instant it connects can be lost, as it does not listen yet. The client
+        // hangs up when it has everything
+        private async Task HandOverScript(CancellationToken Stopping)
+        {
+            using CancellationTokenSource Timeout = CancellationTokenSource.CreateLinkedTokenSource(Stopping);
+
+            Timeout.CancelAfter(20000);
+
+            ArraySegment<byte> Buffer = new ArraySegment<byte>(new byte[256]);
+
+            WebSocketReceiveResult Asked = await Socket.ReceiveAsync(Buffer, Timeout.Token);
+
+            if (Asked.MessageType != WebSocketMessageType.Text || !Asked.EndOfMessage) return;
+
+            Send(QueryString["build"] == NexusServer.ScriptFingerprint ? "nexus:same" : NexusServer.ScriptToHandOver);
+
+            await Socket.ReceiveAsync(Buffer, Timeout.Token);
         }
 
         private const string HandshakeGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"; // fixed by the websocket standard (RFC 6455)
@@ -393,7 +422,9 @@ namespace RBX_Alt_Manager.Nexus
         {
             string Name = Connection.QueryString["name"];
 
-            if (string.IsNullOrEmpty(Name) || string.IsNullOrEmpty(Connection.QueryString["id"])) { Connection.Close(); return null; }
+            bool WantsScript = Connection.QueryString["get"] == "script";
+
+            if (!WantsScript && (string.IsNullOrEmpty(Name) || string.IsNullOrEmpty(Connection.QueryString["id"]))) { Connection.Close(); return null; }
 
             // Every client must send the key made from the Web API password (the Nexus.lua from "Get Nexus.lua" has it built in), even from this PC.
             // Web pages are refused as well, password or not: a browser always sends the page's Origin (http, https, "null" or
@@ -414,6 +445,8 @@ namespace RBX_Alt_Manager.Nexus
                 Connection.Close(WebSocketCloseStatus.PolicyViolation);
                 return null;
             }
+
+            if (WantsScript) { Connection.WantsScript = true; return null; }
 
             string JobId = string.IsNullOrEmpty(Connection.QueryString["jobId"]) ? "UNKNOWN" : Connection.QueryString["jobId"];
 
@@ -450,9 +483,17 @@ namespace RBX_Alt_Manager.Nexus
                 return null;
             }
 
+            Connection.HasOldScript = Connection.QueryString["build"] != ScriptFingerprint;
+            Connection.UpdatesItself = Connection.QueryString["updates"] == "1";
+
             Refusal = Account.Connect(Connection, JobId);
 
-            if (Refusal == null) return Account;
+            if (Refusal == null)
+            {
+                ScriptCame(Account, Connection);
+
+                return Account;
+            }
 
             if (Refusal.Length > 0) LogRefusal(Refusal);
 

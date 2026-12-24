@@ -33,7 +33,9 @@ internal static class Program
         Lua.Globals["_port"] = Arguments[3];
         Lua.Globals["_key"] = Arguments[4];
         Lua.Globals["_source"] = File.ReadAllText(Arguments[0]).Replace("if not Success then task.wait(12) continue end", "while not Success do task.wait(1) Success, Socket = pcall(WSConnect, Url) end"); // the one "continue", which Lua 5.2 does not have
+        Lua.Globals["_loader"] = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Arguments[0]), "NexusLoader.lua"));
         Lua.Globals["_test"] = File.ReadAllText(Arguments[2]);
+        Lua.Globals["_selftest"] = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Arguments[1]), "..", "..", "..", "SelfTest", "Nexus self-test.lua"));
         Lua.Globals["_encode"] = (Func<DynValue, string>)(Value => { StringBuilder Text = new(); Encode(Value, Text); return Text.ToString(); });
         Lua.Globals["_decode"] = (Func<string, DynValue>)(Text => { using JsonDocument Read = JsonDocument.Parse(Text); return Decode(Lua, Read.RootElement); });
         Lua.Globals["_connect"] = (Func<string, int>)Connect;

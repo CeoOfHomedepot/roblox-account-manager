@@ -97,6 +97,18 @@
                 </DockPanel>
             </Border>
 
+            <!-- Shown while a connected account runs an older Nexus.lua than this app has -->
+            <Border x:Name="OldScriptBanner" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,12,0,0" Padding="12,9" CornerRadius="4" BorderThickness="1"
+                    BorderBrush="{DynamicResource SystemFillColorCautionBrush}" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE7BA;" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                    <Button x:Name="OldScriptButton" DockPanel.Dock="Right" Content="Get Nexus.lua" Margin="12,0,0,0" VerticalAlignment="Center" Click="NexusDownload_Click"
+                            ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
+                    <TextBlock x:Name="OldScriptText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
+
             <TextBlock DockPanel.Dock="Left" Text="Account Control" Style="{StaticResource PageTitle}" />
 
             <Button x:Name="StartStopButton" DockPanel.Dock="Right" Content="Start" MinWidth="76" Margin="12,0,0,0" Click="StartStop_Click"
@@ -866,7 +878,7 @@
 
                         <TextBlock Text="Connecting your accounts" Style="{StaticResource SectionTitle}" />
                         <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
-                                   Text="Click Get Nexus.lua and put the file in your executor's autoexec folder. Each account connects when it joins a game, while Account Control is started. Account Control needs a web server password (Settings page, Web server): the file holds a key made from it, so get the file again whenever you change that password. Keep the file private." />
+                                   Text="Click Get Nexus.lua and put the file in your executor's autoexec folder. Each account connects when it joins a game, while Account Control is started. Account Control needs a web server password (Settings page, Web server): the file holds a key made from it, so get the file again whenever you change that password. The file updates itself when the app does. Keep it private." />
                         <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                             <Button Content="Get Nexus.lua" Click="NexusDownload_Click" ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
                             <Button Content="Documentation" Margin="8,0,0,0" Click="NexusDocs_Click" ToolTip="Opens the scripting guide for this version in your browser: every Nexus function, with examples" />
