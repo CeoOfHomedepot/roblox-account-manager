@@ -109,7 +109,7 @@ Download [Roblox.Account.Manager.exe](https://github.com/CeoOfHomedepot/roblox-a
 If the application doesn't start, install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 # Developer API
-To view the documentation, [click here](https://ic3w0lf22.gitbook.io/roblox-account-manager/).
+See the [web server API documentation](WEB-SERVER-API.md) for every endpoint, how to set it up and examples.
 Change the webserver port if you are planning on using any dangerous functions!
 Be careful executing random scripts when having dangerous settings enabled.
 
@@ -158,7 +158,7 @@ Be careful executing random scripts when having dangerous settings enabled.
 
 ## **Q:** Are there docs for the API?
 
-**A:** Yes, there are Docs: https://ic3w0lf22.gitbook.io/roblox-account-manager/
+**A:** Yes, see [WEB-SERVER-API.md](WEB-SERVER-API.md).
 
 
 ## **Q:** My anti virus detects this program as a virus. Should I not use it?
@@ -233,7 +233,7 @@ Make sure you click "Open Details" before screenshotting. Please make sure your 
 | Save Passwords | Upon logging into an account, RAM will automatically save that accounts password which can then be copied by right clicking the account, then selecting `Copy Password` | This can be disabled by clicking the settings button (gear cog in top-right corner), the unchecking `Save Passwords` |
 | Themes | Customize RAM to your liking (P.S. I know it's very ugly, not much I can do about it with WinForms) | Click `Edit Theme` in the main window |
 | Developer Mode | Enable hidden features not available to normal users for safety reasons | Click the settings button (gear cog in top-right corner), click `Developer`, then check the `Enable Developer Mode` box |
-| Local Web API | Easily use many RAM features by making a simple http request | [Documentation](https://ic3w0lf22.gitbook.io/roblox-account-manager/) |
+| Local Web API | Easily use many RAM features by making a simple http request | [Documentation](WEB-SERVER-API.md) |
 | Account Control | Control your in-game accounts using the `Account Control` window in RAM | Click `Account Control` in the main window - [Documentation](https://github.com/ic3w0lf22/Roblox-Account-Manager/blob/master/RBX%20Alt%20Manager/Nexus/NexusDocs.md) |
 | Import Cookies | Import accounts using their .ROBLOSECURITY cookies | You can drag and drop one or multiple cookies directly into the program, or you can enable developer mode and use the `Import` window |
 | FPS Unlocker | Unlocks the Roblox client's FPS using Roblox's ClientAppSettings.json | Settings can be found by clicking the settings cog, then miscellaneous |
