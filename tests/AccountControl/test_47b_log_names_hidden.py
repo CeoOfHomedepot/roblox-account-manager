@@ -11,6 +11,7 @@ def saved():
 
 
 async def main():
+    for each in glob.glob(os.path.join(DIR, "Output", "*.txt")): os.remove(each)  # of the test before this one, which hides nothing
     alpha, gamma = await clients("alpha", "gamma")
     await alpha.send("Log", Content="same words")
     await gamma.send("Log", Content="same words")
