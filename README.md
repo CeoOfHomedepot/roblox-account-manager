@@ -32,7 +32,7 @@ Extras such as Performance Mode, presets and favorites are in the app when you w
 
 - Every push to `master` (a merged pull request included) runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds the exe and publishes it as a GitHub release. Running copies of the app pick it up within a few hours, or the next time they start.
 - The version is `<major>.<minor>.<build>`. The first two numbers are `<VersionPrefix>` in the project file; the third counts up by itself with every release.
-- **The update log is written from commit titles**: each release lists the titles of the commits since the release before it. Write them for the people who use the app.
+- **The update log is written from commits** ([`tools/release_notes.py`](tools/release_notes.py)). Start a commit's title with the feature (`PC Check: one-click fixes`) and list what changed in its body: `+ **Name** - description` for added, `~` for changed or fixed, `-` for removed. A commit without such lines is listed by its title, or left out if its body says `Update log: none`. Write them for the people who use the app.
 - A push that only changes documentation does not make a release. Put `[skip ci]` in a commit message to skip one on purpose.
 - The app reads releases without signing in, so they have to be publicly readable: **the repository must be public** for updates and the update log to work.
 - Only builds made by the workflow replace themselves. A build made on a PC with `dotnet publish` can check for updates and show the update log, but is never overwritten.

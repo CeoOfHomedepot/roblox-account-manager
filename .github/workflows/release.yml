@@ -6,8 +6,9 @@
 # fails uses up no number, and running the workflow again for a commit that was released reuses that release.
 #
 # The .NET SDK is pinned by global.json, because the packages.lock.json files record what that SDK brings with it. To move
-# to a newer SDK, change global.json and run "dotnet restore --force-evaluate" for both projects, in the same commit. The release notes are the titles of the commits since the release before,
-# so a commit title is what users read in the update log. Write it for them.
+# to a newer SDK, change global.json and run "dotnet restore --force-evaluate" for both projects, in the same commit.
+# The release notes are written by tools/release_notes.py from the commits since the release before: the "+", "~" and "-"
+# lines in their bodies, or else their titles. That is what users read in the update log. Write it for them.
 #
 # A push that only touches documentation does not make a release. To skip one on purpose, put [skip ci] in the commit message.
 #
@@ -105,17 +106,11 @@ jobs:
         run: |
           previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
 
-          if [ -n "$previous" ] && git rev-parse --verify --quiet "refs/tags/$previous" > /dev/null; then
-            git log --no-merges --reverse --pretty='- %s' "$previous..HEAD" > notes.md
-          else
-            # The first release: the whole history is not news, so only the newest change is listed.
-            git log --no-merges -1 --pretty='- %s' > notes.md
+          if [ -z "$previous" ] || ! git rev-parse --verify --quiet "refs/tags/$previous" > /dev/null; then
+            previous="" # the first release: only the newest change is listed
           fi
 
-          if [ ! -s notes.md ]; then
-            echo "- Maintenance release, nothing you would notice." > notes.md
-          fi
-
+          python tools/release_notes.py "$previous" > notes.md
           cat notes.md
 
       - name: Build
