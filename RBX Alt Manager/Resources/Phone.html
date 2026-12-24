@@ -412,7 +412,7 @@ label.row{cursor:pointer}
 
     if (remote.x && changed("scripts", remote.s.map(function (s) { return s.concat(sending.has(s[0])); }))) {
       scripts.textContent = "";
-      if (remote.s.length === 0) scripts.appendChild(make("div", "none", "No saved scripts. Write one in Account Control's Scripts tab on the PC."));
+      if (remote.s.length === 0) scripts.appendChild(make("div", "none", "No saved scripts. Write one on the PC: Account Control, Scripts, In this app."));
       remote.s.forEach(function (s) {
         var row = make("div", "row" + (s[2] ? " in" : "")), text = make("div", "grow"), go = make("button", s[2] ? "" : "go", s[2] ? "Stop" : "Start");
         text.appendChild(make("div", "name", s[1]));

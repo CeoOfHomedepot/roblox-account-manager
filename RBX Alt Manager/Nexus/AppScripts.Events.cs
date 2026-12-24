@@ -321,7 +321,7 @@ namespace RBX_Alt_Manager.Nexus
 
             int Heard = AppScripts.Happened("OnMessage", this, Value("Content"), Content is JRaw);
 
-            Reply(Heard > 0, Heard > 0 ? null : Heard == 0 ? "No script in the Scripts tab is listening with OnMessage." : "The script in the Scripts tab has too much waiting. Try again later.", null);
+            Reply(Heard > 0, Heard > 0 ? null : Heard == 0 ? "No script under Scripts, In this app is listening with OnMessage." : "The script in the account manager has too much waiting. Try again later.", null);
 
             return true;
         }

@@ -738,7 +738,7 @@ namespace RBX_Alt_Manager.UI
             };
             Row(Rows, "Key to press", "The camera uses the left and right arrow keys. Jump uses the space bar.", Key);
 
-            Script = Toggle(Rows, "Let Account Control keep its accounts awake", "Needs the Nexus.lua from \"Get Nexus.lua\" (Account Control page, Help tab; turn on \"Show Account Control\" on the General tab to see that page) made by this version or later. Accounts with an older copy get the key press instead.",
+            Script = Toggle(Rows, "Let Account Control keep its accounts awake", "Needs the Nexus.lua from \"Get Nexus.lua\" (Account Control page, Settings tab; turn on \"Show Account Control\" on the General tab to see that page) made by this version or later. Accounts with an older copy get the key press instead.",
                 General, AntiAfk.UseScriptKey, Enabled => AntiAfk.LoadSetting());
             Script.IsChecked = !General.Exists(AntiAfk.UseScriptKey) || General.Get<bool>(AntiAfk.UseScriptKey);
 
@@ -924,7 +924,7 @@ namespace RBX_Alt_Manager.UI
 
             CheckBox Scripts = Switch(General.Get<bool>(PhoneApi.ScriptsKey));
 
-            Row(Rows, "Let paired phones run scripts", "Adds running Lua on your accounts, and starting and stopping the scripts of Account Control's Scripts tab, to the phone. Leave it off unless you use it: whoever holds a paired phone can then do with your accounts what a script can.", Scripts);
+            Row(Rows, "Let paired phones run scripts", "Adds running Lua on your accounts, and starting and stopping the scripts that run in this app (Account Control, Scripts), to the phone. Leave it off unless you use it: whoever holds a paired phone can then do with your accounts what a script can.", Scripts);
 
             Scripts.Click += (s, e) =>
             {

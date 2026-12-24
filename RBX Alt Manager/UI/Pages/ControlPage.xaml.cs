@@ -27,7 +27,7 @@ namespace RBX_Alt_Manager.UI
     /// </summary>
     public partial class ControlPage : UserControl
     {
-        private const string DefaultScript = "print(\"Hello World!\")\n\n-- This is not a built-in executor, only a proxy.\n-- Your own executor must be connected to this\n-- with Nexus (see the Help tab).";
+        private const string DefaultScript = "print(\"Hello World!\")\n\n-- This is not a built-in executor, only a proxy.\n-- Your own executor must be connected to this\n-- with Nexus (see the Settings tab).";
 
         // A number box a script creates has no range, but stepping must not overflow.
         private const decimal ElementLimit = NexusElement.MaxNumber;
@@ -85,12 +85,19 @@ namespace RBX_Alt_Manager.UI
 
             string Wanted = Arguments[Flag + 1].Replace(" ", string.Empty);
 
-            foreach (TabItem Tab in Tabs.Items)
-                if (string.Equals(((string)Tab.Header).Replace(" ", string.Empty), Wanted, StringComparison.OrdinalIgnoreCase))
-                {
-                    Tabs.SelectedItem = Tab;
-                    return;
-                }
+            bool Select(TabControl In)
+            {
+                foreach (TabItem Tab in In.Items)
+                    if (string.Equals(((string)Tab.Header).Replace(" ", string.Empty), Wanted, StringComparison.OrdinalIgnoreCase))
+                    {
+                        In.SelectedItem = Tab;
+                        return true;
+                    }
+
+                return false;
+            }
+
+            if (!Select(Tabs) && Select(ScriptTabs)) Tabs.SelectedItem = ScriptsTab; // "-tab Executor": it is in Scripts
         }
 
         private bool NamesHidden = AccountManager.State.HideUsernames;
@@ -461,7 +468,7 @@ namespace RBX_Alt_Manager.UI
 
             FillingBoxes = false;
 
-            AutoExecTitle.Text = !Any ? "Select an account to edit the script it runs each time it connects."
+            AutoExecTitle.Text = !Any ? "Select an account to edit its script."
                 : Editing.Count == 1 ? $"{First.ShownName} runs this script each time it connects."
                 : $"Showing {First.ShownName}'s script. Save applies it to all {Editing.Count} selected accounts.";
 
@@ -1185,6 +1192,8 @@ namespace RBX_Alt_Manager.UI
 
             List<ControlledAccount> Ticked = Rows.Where(Each => Each.IsChecked).ToList();
 
+            AnnounceState.Visibility = Visibility.Visible; // from now on there is something to say
+
             if (!NexusServer.Running) { AnnounceState.Text = "Account Control is stopped, so nothing was sent."; return; }
             if (Ticked.Count == 0) { AnnounceState.Text = "No account is ticked, so nothing was sent. Tick accounts in the list on the left."; return; }
 
@@ -1229,7 +1238,7 @@ namespace RBX_Alt_Manager.UI
 
         #endregion
 
-        #region Help
+        #region Nexus.lua and its guide
 
         private void NexusDownload_Click(object sender, RoutedEventArgs e)
         {

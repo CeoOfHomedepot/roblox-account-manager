@@ -11,7 +11,7 @@ namespace RBX_Alt_Manager.UI
     // The Executor tab's saved scripts: any account runs one by its name with Nexus:Load.
     public partial class ControlPage
     {
-        private const string ProxyHint = "Runs on the ticked accounts through your own executor. This is only a proxy.";
+        private const string ProxyHint = "Runs on the ticked accounts.";
 
         private string LibraryOpen;                 // the saved script in the box, or null for one without a name
         private string LibraryText = DefaultScript; // what the box held when it was opened or saved

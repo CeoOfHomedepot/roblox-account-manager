@@ -226,8 +226,8 @@ Nothing here works until you allow it. Select accounts in Account Control and, o
 
 Accounts with either box ticked can message each other. The **Teamwork** tab shows every account that takes part, who
 holds it, what it is doing (launching, joining, ready), who is waiting in line, and a list of everything that happens.
-There you can also free a lock or take a request out of the line by hand (right-click), send the ticked accounts a
-message, and set the rules below.
+There you can also free a lock or take a request out of the line by hand (right-click), and send the ticked accounts a
+message. The rules below are set in the Settings tab.
 
 ## When a lock ends
 ### A lock is freed when
@@ -254,7 +254,7 @@ local Farmer, Why = Nexus:Claim({ Group = 'Farmers', Online = false })
 ## \<string?\> Nexus:Summon(\<string | table\> [optional] Who, \<number\> [optional] PlaceId, \<string\> [optional] JobId, \<table\> [optional] Options)
 ### Finds a free shared account the same way as Claim, locks it and launches it, in one step. Without a PlaceId it joins this account's own server. An account that is not in a game is taken first
 ### Summon returns the account's name once Roblox has started. `Nexus.AccountConnected` fires when it is actually in the game, and `Nexus:WaitUntilReady` waits until its script says it is set up
-### `Retries = 2` (0 to 5, in `Who` or `Options`) tries the launch that many more times when it fails or the account never joins; each time `Nexus.Relaunching` fires. Without it the number from the Teamwork tab is used. When no tries are left the account is freed and you get the reason (from Summon if the launch failed, from `Nexus.LockLost` with "it never joined" if it never connected)
+### `Retries = 2` (0 to 5, in `Who` or `Options`) tries the launch that many more times when it fails or the account never joins; each time `Nexus.Relaunching` fires. Without it the number from the Settings tab is used. When no tries are left the account is freed and you get the reason (from Summon if the launch failed, from `Nexus.LockLost` with "it never joined" if it never connected)
 ### `Follow = true` (in `Who` or `Options`) joins this account through its Roblox profile, like the Join button there, instead of by place and server. Use it for games that do not let players in the usual way. PlaceId and JobId are then not used
 ### Following depends on who can join this account (its privacy setting on Roblox; right-click the account, Account utilities, to change it). When its joins are off, or Roblox refuses for another reason, Roblox is not started, the account is freed (so if it was in a game already, that Roblox is closed), and Summon returns nil and the reason. With joins off the `Retries` are not used, as trying again would not help
 ```lua
@@ -557,7 +557,7 @@ Boss:Send({ Area = 'Cave' })
 # Jobs
 
 A list of work that accounts share out between them. Each job is with one account at a time. If that account crashes, freezes or
-disconnects for longer than the time set in the Teamwork tab, or runs out of time, the job goes back to the front of its queue
+disconnects for longer than the time set in the Settings tab, or runs out of time, the job goes back to the front of its queue
 (behind those with a higher Priority) for another account. Jobs are kept after a restart or a crash of the account manager (each
 account then has at least half a minute to connect again); only when the PC loses power can the last second or so be missing. They
 need "Can use other accounts" or "Other accounts can use it" ticked.
@@ -612,7 +612,7 @@ end
 ```
 
 ## \<table\> Nexus.Jobs:Mine()
-### The jobs this account still has, also from before its script started again, for example after a teleport. Call it once Nexus is connected: otherwise the table is empty, and the second result is the reason. Without this they go back to the queue once the time in the Teamwork tab is over
+### The jobs this account still has, also from before its script started again, for example after a teleport. Call it once Nexus is connected: otherwise the table is empty, and the second result is the reason. Without this they go back to the queue once the time in the Settings tab is over
 
 ## \<bool\> Nexus.Jobs:Remove(\<string\> Id)
 ### Forgets a job, also one that repeats or is being done, and the jobs that wait for it. False when it was over already, or with the reason as the second result when something went wrong
@@ -854,7 +854,7 @@ local Went = Nexus:Lock('BossRoom', FightTheBoss, { Places = 3, Wait = 0 })
 # Talking to the account manager's own scripts
 
 ## \<bool, string\> Nexus:TellManager(\<value\> Message)
-### Sends text or a table to the scripts in the Scripts tab that listen with `OnMessage`. Returns true, or false and the reason, such as that none is listening. No tick boxes are needed
+### Sends text or a table to the scripts under "In this app" (Scripts tab) that listen with `OnMessage`. Returns true, or false and the reason, such as that none is listening. No tick boxes are needed
 ```lua
 Nexus:TellManager('Backpack full')
 Nexus:TellManager({ Event = 'Died', Boss = 'Dragon' })
@@ -862,7 +862,7 @@ Nexus:TellManager({ Event = 'Died', Boss = 'Dragon' })
 
 
 # Scripts that run in the account manager
-### The Scripts tab of Account Control runs Lua inside the account manager itself, not in Roblox. Use it to launch accounts, wait for their clients to connect, and tell them what to do, in whatever order and with whatever waiting you need
+### "In this app", in the Scripts tab of Account Control, runs Lua inside the account manager itself, not in Roblox. Use it to launch accounts, wait for their clients to connect, and tell them what to do, in whatever order and with whatever waiting you need
 ### Scripts are plain Lua 5.2: `local`, `if`, `for`, `while`, functions, tables, `string`, `table`, `math`, `os.time`, `os.clock`, `os.date`, `pcall` and `print` all work
 ### The explorer on the left lists your scripts. Each is a `.lua` file in the Scripts folder next to the app, so files you put there show up too. Right-click one to run, rename, duplicate or delete it. Scripts save themselves: a moment after you stop typing, when you run them, open another one, or close the app
 ### The editor colours the words, starts a new line at the right depth, and writes the `end` of a block when you press Enter after `then`, `do` or `function(...)`
