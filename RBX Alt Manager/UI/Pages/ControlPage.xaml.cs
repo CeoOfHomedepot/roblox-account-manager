@@ -69,6 +69,7 @@ namespace RBX_Alt_Manager.UI
             Tabs.SelectionChanged += (s, e) => { if (ReferenceEquals(e.OriginalSource, Tabs) && Tabs.SelectedItem == OutputTab) RefreshErrors(); };
 
             SelectStartTab();
+            ShowList(!AccountManager.AccountControl.Get<bool>(HideListKey));
 
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
@@ -258,6 +259,37 @@ namespace RBX_Alt_Manager.UI
         }
 
         private List<ControlledAccount> SelectedRows => AccountsView.SelectedItems.Cast<ControlledAccount>().ToList();
+
+        private const string HideListKey = "HideAccountList"; // remembered for the next time
+
+        private void HideList_Click(object sender, RoutedEventArgs e) => SetListHidden(true);
+
+        private void ShowList_Click(object sender, RoutedEventArgs e) => SetListHidden(false);
+
+        private void SetListHidden(bool Hidden)
+        {
+            AccountManager.AccountControl.Set(HideListKey, Hidden ? "true" : "false"); // not NexusServer.Set: that starts the auto close countdown over
+            AccountManager.SaveSettings();
+            ShowList(!Hidden);
+
+            (Hidden ? ShowListButton : HideListButton).Focus(); // the one that was clicked is gone
+        }
+
+        // Hidden, the list keeps its ticks and its selection: commands still go to the same accounts.
+        private void ShowList(bool Shown)
+        {
+            ListCaption.Visibility = ListCard.Visibility = Shown ? Visibility.Visible : Visibility.Collapsed;
+            ShowListButton.Visibility = Shown ? Visibility.Collapsed : Visibility.Visible;
+
+            ListColumn.MinWidth = Shown ? 280 : 0;
+            ListColumn.Width = Shown ? new GridLength(4, GridUnitType.Star) : new GridLength(32);
+            ListGap.Width = new GridLength(Shown ? 20 : 12);
+
+            if (!Shown) return;
+
+            UpdateLayout();
+            SizeColumns(); // what the columns show may have changed meanwhile
+        }
 
         private void AccountsView_SizeChanged(object sender, SizeChangedEventArgs e) => SizeColumns();
 

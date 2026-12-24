@@ -74,8 +74,8 @@
 
     <Grid Margin="24,18,24,18">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="4*" MinWidth="280" />
-            <ColumnDefinition Width="20" />
+            <ColumnDefinition x:Name="ListColumn" Width="4*" MinWidth="280" />
+            <ColumnDefinition x:Name="ListGap" Width="20" />
             <ColumnDefinition Width="7*" MinWidth="380" />
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
@@ -108,16 +108,29 @@
         </DockPanel>
 
         <!-- Controlled accounts: a caption row the height of the tab strip beside it, then the list -->
-        <DockPanel Grid.Row="1" LastChildFill="False">
+        <DockPanel x:Name="ListCaption" Grid.Row="1" LastChildFill="False">
             <TextBlock DockPanel.Dock="Left" Text="Accounts" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,5,0,0" />
             <TextBlock x:Name="CountText" DockPanel.Dock="Left" Style="{StaticResource Hint}" Margin="10,7,0,0" />
+            <Button x:Name="HideListButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE76B;" Height="30" Width="30" VerticalAlignment="Top" Margin="2,0,0,0" Click="HideList_Click"
+                    AutomationProperties.Name="Hide the account list" ToolTip="Hide the account list, for more room on the right" />
             <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE74D;" Height="30" Width="30" VerticalAlignment="Top" Margin="2,0,0,0" Click="Remove_Click"
                     ToolTip="Remove the selected accounts from Account Control" />
             <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE710;" Height="30" Width="30" VerticalAlignment="Top" Click="AddSelected_Click"
                     ToolTip="Add the accounts that are selected on the Accounts page (starts Account Control if it is stopped)" />
         </DockPanel>
 
-        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4">
+        <!-- What is left of the list while it is hidden: a narrow bar that brings it back -->
+        <Button x:Name="ShowListButton" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed" Click="ShowList_Click" Padding="0,8" VerticalContentAlignment="Top"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="Show the account list" ToolTip="Show the account list">
+            <StackPanel>
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE76C;" FontSize="13" HorizontalAlignment="Center" />
+                <TextBlock Text="{Binding Text, ElementName=CountText}" Margin="0,12,0,0" HorizontalAlignment="Center">
+                    <TextBlock.LayoutTransform><RotateTransform Angle="90" /></TextBlock.LayoutTransform>
+                </TextBlock>
+            </StackPanel>
+        </Button>
+
+        <Border x:Name="ListCard" Grid.Row="2" Style="{StaticResource Card}" Padding="4">
             <Grid>
                 <ListView x:Name="AccountsView" Style="{StaticResource CardList}" ItemContainerStyle="{StaticResource GridRow}" SelectionMode="Extended"
                           SizeChanged="AccountsView_SizeChanged"
