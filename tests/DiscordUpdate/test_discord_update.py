@@ -49,6 +49,18 @@ class Tests(unittest.TestCase):
         text = du.description("- Fixed a_b_c (https://github.com/x/y)\r\n\r\n* See http://a.b now\n")
         self.assertEqual(text, "- Fixed a\\_b\\_c\n- See now")
 
+    def test_added_changed_removed(self):
+        notes = ("### PC Check\n- **+** **One_click** - finds *slow* settings\n- **~** quicker\n\n"
+                 "### Other\n- **-** **Old box**\n- A **bold** title\n")
+        self.assertEqual(du.description(notes),
+                         "### PC Check\n\U0001F7E2 Added: **One\\_click** - finds \\*slow\\* settings\n\U0001F7E1 Changed: quicker\n"
+                         "### Other\n\U0001F534 Removed: **Old box**\n- A bold title")
+
+    def test_cut_off_without_a_bare_header(self):
+        text = du.description("### One\n- **+** **A** - " + "x" * 3900 + "\n### Two\n- **+** **B** - " + "y" * 200 + "\n### Three\n- c")
+        self.assertLessEqual(len(text), 4096)
+        self.assertTrue(text.endswith("x\n- ...and 2 more"))
+
     def test_empty_and_long(self):
         self.assertTrue(du.description("\n"))
         long = du.description("\n".join(f"- change number {i} " + "x" * 80 for i in range(200)))

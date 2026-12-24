@@ -15,16 +15,42 @@ LIMIT = 4000  # Discord takes 4096 characters in an embed's description
 WEBHOOK = re.compile(r"https://(?:\w+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+")
 
 
+# The signs of tools/release_notes.py. An embed's text has no colours of its own, so each kind gets a coloured dot.
+KINDS = {"+": "\U0001F7E2 Added", "~": "\U0001F7E1 Changed", "-": "\U0001F534 Removed"}
+SIGNED = re.compile(r"[-*]\s+\*\*([+~-])\*\*\s+(?:\*\*(.+?)\*\*(?:\s+-\s+|$))?(.*)")
+
+
+def plain(text):
+    """Text that Discord shows as it is written."""
+    return re.sub(r"([\\*_~`|<>\[\]])", r"\\\1", text.replace("**", "").strip())
+
+
+def shown(line):
+    """One line of the notes as Discord text."""
+    if line.startswith("#"):
+        title = plain(line.lstrip("#"))
+        return title and "### " + title
+
+    signed = SIGNED.fullmatch(line)
+
+    if signed:
+        sign, name, text = signed.groups()
+        words = " - ".join(filter(None, [name and f"**{plain(name)}**", plain(text)]))
+        return words and f"{KINDS[sign]}: {words}"
+
+    text = plain(re.sub(r"^[-*]\s+", "", line))
+    return text and "- " + text
+
+
 def description(notes):
     """The release notes as Discord text: no links (the download is not public there), no accidental formatting, not too long."""
     lines = []
 
     for line in notes.replace("\r", "").split("\n"):
-        line = re.sub(r"\s*\(?\bhttps?://\S+", "", line).strip()
-        line = re.sub(r"^[-*]\s+", "", line)
+        line = shown(re.sub(r"\s*\(?\bhttps?://\S+", "", line).strip())
 
         if line:
-            lines.append("- " + re.sub(r"([\\*_~`|<>\[\]])", r"\\\1", line))
+            lines.append(line)
 
     if not lines:
         return "- Small fixes and upkeep."
@@ -41,9 +67,12 @@ def description(notes):
     if not kept:  # one enormous line
         kept = [lines[0][:LIMIT - 40].rstrip("\\") + "..."]
 
-    left = len(lines) - len(kept)
+    left = sum(not line.startswith("### ") for line in lines[len(kept):])
 
     if left:
+        while len(kept) > 1 and kept[-1].startswith("### "):  # a feature with none of its changes
+            kept.pop()
+
         kept.append(f"- ...and {left} more")
 
     return "\n".join(kept)
