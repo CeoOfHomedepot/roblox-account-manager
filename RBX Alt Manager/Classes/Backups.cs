@@ -214,6 +214,7 @@ namespace RBX_Alt_Manager.Classes
             IniSection Alerts = Copy.Section("Alerts");
 
             Copy.RemoveSection(SettingsSection);
+            Copy.Section("General").RemoveProperty(UserCount.IdKey); // this copy's alone: on another PC it would count two as one and tie them together
             Alerts.Set(PlainWebhookKey, ClientAlerts.ReadStored(Alerts.Get(ClientAlerts.WebhookKey))?.AbsoluteUri);
             Alerts.RemoveProperty(ClientAlerts.WebhookKey);
 
@@ -497,7 +498,7 @@ namespace RBX_Alt_Manager.Classes
                 foreach (IniProperty Each in Now.Section(Section).Properties) Merged.Section(Section).Set(Each.Name, Each.Value, Each.Comment);
             }
 
-            foreach ((string Section, string Key) in new[] { ("AccountControl", "AllowExternalConnections"), ("AccountControl", "ConnectionSalt"), ("AccountControl", "StartOnLaunch"), ("General", "CustomClientSettings"), ("General", "UseProxies"), ("General", "IPApiLink"), ("General", PhoneApi.ScriptsKey) })
+            foreach ((string Section, string Key) in new[] { ("AccountControl", "AllowExternalConnections"), ("AccountControl", "ConnectionSalt"), ("AccountControl", "StartOnLaunch"), ("General", "CustomClientSettings"), ("General", "UseProxies"), ("General", "IPApiLink"), ("General", PhoneApi.ScriptsKey), ("General", UserCount.IdKey), ("General", UserCount.SettingKey) })
                 Merged.Section(Section).Set(Key, Now.Section(Section).Get(Key));
 
             IniSection Alerts = Merged.Section("Alerts");

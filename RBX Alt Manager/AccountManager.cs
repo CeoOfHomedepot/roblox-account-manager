@@ -205,6 +205,7 @@ namespace RBX_Alt_Manager
             if (!General.Exists(ClientMonitor.KeepAwakeKey)) General.Set(ClientMonitor.KeepAwakeKey, "false", "Keep the PC from going to sleep while a Roblox game is open");
             if (!General.Exists(Playtime.SettingKey)) General.Set(Playtime.SettingKey, "true", "Count how long each account has a game open (kept in Playtime.json, and in backups)");
             Playtime.LoadSetting();
+            if (!General.Exists(UserCount.SettingKey)) General.Set(UserCount.SettingKey, "true", "Count this copy in the anonymous total of people using the app. Sends a random number and the app version, nothing else");
 
             // Which Discord alerts are sent once a webhook has been set (Settings, Hotkeys & alerts). Without one, none are.
             foreach (string Alert in new[] { ClientAlerts.CrashKey, ClientAlerts.DisconnectKey, ClientAlerts.ClosedKey, ClientAlerts.SignedOutKey })
@@ -265,6 +266,8 @@ namespace RBX_Alt_Manager
             State.Load();
 
             Instance.StartWebServer();
+
+            UserCount.Start(); // before the save: it may make or forget its random number
 
             SaveSettings();
 
