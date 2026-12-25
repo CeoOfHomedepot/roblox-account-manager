@@ -216,6 +216,7 @@ namespace RBX_Alt_Manager.Classes
             Copy.RemoveSection(SettingsSection);
             Alerts.Set(PlainWebhookKey, ClientAlerts.ReadStored(Alerts.Get(ClientAlerts.WebhookKey))?.AbsoluteUri);
             Alerts.RemoveProperty(ClientAlerts.WebhookKey);
+            Alerts.RemoveProperty(PcWatch.DeviceKey); // this PC's own place on our server: no use anywhere else
 
             return Copy.ToString();
         }
@@ -504,6 +505,10 @@ namespace RBX_Alt_Manager.Classes
 
             Alerts.Set(ClientAlerts.WebhookKey, ClientAlerts.ParseWebhook(Alerts.Get(PlainWebhookKey)) is Uri Webhook ? ClientAlerts.Protect(Webhook) : null);
             Alerts.RemoveProperty(PlainWebhookKey);
+
+            // The PC watch stays as it is here. A device from a backup would take the place of the one the server knows, which
+            // could then never be erased there; and a backup must not make this PC give its webhook and name to our server.
+            foreach (string Key in new[] { PcWatch.DeviceKey, PcWatch.SettingKey }) Alerts.Set(Key, Now.Section("Alerts").Get(Key));
 
             return Merged.ToString();
         }

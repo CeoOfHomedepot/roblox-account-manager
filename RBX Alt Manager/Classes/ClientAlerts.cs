@@ -48,6 +48,9 @@ namespace RBX_Alt_Manager.Classes
         public static event Action StatusChanged;
 
         public static bool HasWebhook { get { lock (Sync) return Target != null; } }
+
+        /// <summary>The webhook in use, for the PC watch (the server posts to it when this PC can not). Null while none is set or Discord said it is gone.</summary>
+        internal static Uri Webhook { get { lock (Sync) return Gone ? null : Target; } }
         public static bool WantsCrashes => OnCrash;
 
         /// <summary>There is a webhook and, as far as is known, it works.</summary>
@@ -108,6 +111,7 @@ namespace RBX_Alt_Manager.Classes
             }
 
             ClientMonitor.LoadSetting(); // it looks for crashes
+            PcWatch.Apply(); // it uses the same webhook
 
             RaiseStatus();
         }
@@ -455,6 +459,7 @@ namespace RBX_Alt_Manager.Classes
                 OnCrash = OnDisconnect = OnClosed = OnSignedOut = false;
             }
 
+            PcWatch.Apply(); // the server must not keep posting to a webhook that is gone
             ClientMonitor.LoadSetting();
         }
 

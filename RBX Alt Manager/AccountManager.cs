@@ -210,6 +210,9 @@ namespace RBX_Alt_Manager
             foreach (string Alert in new[] { ClientAlerts.CrashKey, ClientAlerts.DisconnectKey, ClientAlerts.ClosedKey, ClientAlerts.SignedOutKey })
                 if (!Alerts.Exists(Alert)) Alerts.Set(Alert, "true");
 
+            if (!Alerts.Exists(PcWatch.SettingKey)) Alerts.Set(PcWatch.SettingKey, "false"); // off until asked for: it gives the webhook to our server
+            if (!Alerts.Exists(PcWatch.MinutesKey)) Alerts.Set(PcWatch.MinutesKey, PcWatch.DefaultMinutes.ToString());
+
             if (!Developer.Exists("DevMode")) Developer.Set("DevMode", "false");
             if (!Developer.Exists("EnableWebServer")) Developer.Set("EnableWebServer", "false");
 
@@ -235,7 +238,7 @@ namespace RBX_Alt_Manager
         {
             Instance = new AccountManager();
 
-            AppDomain.CurrentDomain.ProcessExit += (s, e) => { FlushAccounts(); Playtime.Save(); Nexus.NexusServer.SaveStores(); }; // covers Environment.Exit paths that skip the normal shutdown
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => { FlushAccounts(); Playtime.Save(); Nexus.NexusServer.SaveStores(); PcWatch.Stop(); }; // covers Environment.Exit paths that skip the normal shutdown
 
 
             PerformanceManager.Start();
@@ -426,6 +429,7 @@ namespace RBX_Alt_Manager
             PhoneControl.Stop();
             Backups.Stop();
             ClientAlerts.Stop();
+            PcWatch.Stop(); // says goodbye to the server, so closing the app is not reported as the PC going away
             Nexus.NexusServer.SaveStores();
             AntiAfk.Stop(); // first, so a window in the middle of a key press is put back
             WindowCapture.Stop(); // and one that was opened for a screenshot
