@@ -12,6 +12,7 @@ A Windows app for people who play several Roblox accounts. Your accounts sit in 
 ## Contents
 
 - [Start in three steps](#start-in-three-steps)
+- [Is it safe?](#is-it-safe)
 - [Keep these private](#keep-these-private)
 - [What you can do](#what-you-can-do)
 - [Questions and answers](#questions-and-answers)
@@ -26,6 +27,46 @@ A Windows app for people who play several Roblox accounts. Your accounts sit in 
 3. Select the accounts you want, paste a game link into the **Game** box and press **Join**.
 
 That is all you need to play. The rest of this page is for when you want more.
+
+## Is it safe?
+
+You are trusting this app with your Roblox accounts, so here is what it does with them, and how to check.
+
+- **Your accounts stay on your PC.** They are in `AccountData.json`, in the app's own folder. Windows encrypts the file (with a feature called DPAPI) so that only your Windows user on this PC can open it.
+- **Nobody collects them.** The app sends your cookies and passwords to Roblox and to nobody else. The one exception is yours to make: the [local web server](#for-people-who-write-scripts) can give cookies to your own programs, if you turn on that permission. There are no ads and no tracking.
+- **You can keep passwords out of it.** Turn off **Save passwords** under **Settings > General**. The accounts stay signed in.
+- **The code is public.** Anyone can read what the app does, and you can [build it yourself](#building-it).
+- **Updates are checked.** The app only installs an update that carries this project's signature.
+
+**What it connects to**
+
+| Where | Why |
+|---|---|
+| Roblox | Signing in, launching, and everything about your accounts and games |
+| GitHub | Looking for updates and downloading them |
+| ipwho.is | Finding a game server's region, when you look one up. It gets the server's address, not your account |
+| Discord | Only if you set up alerts, and only to your own webhook |
+
+Sign-in windows use Microsoft Edge WebView2, which may contact Microsoft by itself. Phone control, the web server and Account Control accept connections from other devices or programs, but only once you turn them on.
+
+**What it can't protect you from**
+
+- A harmful program running under your Windows user could open your accounts too, so be careful what else you run.
+- An account export is not encrypted. Delete it when you are done with it.
+- Roblox could act against accounts for how they are used. See [Will I get banned?](#can-i-really-play-several-accounts-at-once-will-i-get-banned)
+- No outside company has audited the app.
+
+### Check that your download is real
+
+Only download from this repository's [Releases](https://github.com/CeoOfHomedepot/roblox-account-manager/releases) page. From version 4.4.1 on, GitHub also keeps a signed record of each release, called an attestation. It proves that the exe was built by GitHub from the code here, and was not swapped or changed afterwards.
+
+To check yours, install the [GitHub CLI](https://cli.github.com), sign in with `gh auth login`, and run this in the folder with your download:
+
+```powershell
+gh attestation verify Roblox.Account.Manager.exe --repo CeoOfHomedepot/roblox-account-manager
+```
+
+It says that verification succeeded if the file is real. If it finds no matching attestation for version 4.4.1 or newer, do not open the file.
 
 ## Keep these private
 
@@ -158,19 +199,11 @@ The app does not come with a tool to run scripts inside Roblox. Using one can ge
 
 ## Questions and answers
 
-### Is it safe, and where are my accounts kept?
-
-Your accounts are in `AccountData.json`, in the app's own folder on your PC. Windows encrypts the file (with a feature called DPAPI) so that only your Windows user on this PC can open it.
-
-That does not protect you from everything. A harmful program running under your Windows user could open the file too, so be careful what else you run. The app talks to Roblox to sign in and launch. It also asks GitHub for updates, and ipwho.is where a server is when you look up its region.
-
-If you do not want passwords kept, turn off **Save passwords** under **Settings > General**. The accounts stay signed in.
-
 ### Why does my antivirus or Windows complain?
 
 The app does things that harmful programs also do. It keeps sign-ins, starts and closes other programs, presses keys for Anti-AFK and replaces its own file to update. The file also has no paid publisher certificate, so Windows may call the publisher unknown.
 
-A warning can be a false alarm, but do not simply ignore it. Make sure your copy came from this repository's Releases page. The code is here to read, and you can [build it yourself](#building-it).
+A warning can be a false alarm, but do not simply ignore it. Make sure your copy is real: see [Check that your download is real](#check-that-your-download-is-real).
 
 ### Can I really play several accounts at once? Will I get banned?
 
@@ -233,7 +266,7 @@ The exe is in the `publish` folder. A build you make yourself can check for upda
 
 ### Notes for maintainers
 
-- A push to `master` runs [`release.yml`](.github/workflows/release.yml), which builds, signs and publishes a release. A push that only changes documentation does not. Put `[skip ci]` in the commit message to skip one on purpose.
+- A push to `master` runs [`release.yml`](.github/workflows/release.yml), which builds, signs, attests and publishes a release. A push that only changes documentation does not. Put `[skip ci]` in the commit message to skip one on purpose.
 - The version's first two numbers are `<VersionPrefix>` in the project file. The third counts up by itself.
 - [`release_notes.py`](tools/release_notes.py) writes the update log from commits. Start the title with the feature (`PC check: one-click fixes`). In the body, use `+` for added, `~` for changed and `-` for removed lines. `Update log: none` leaves a commit out.
 - The app reads releases without signing in, so the repository must stay public. If it is renamed or forked, change `Updater.Repository` in [`Updater.cs`](RBX%20Alt%20Manager/Classes/Updater.cs).
