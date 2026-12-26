@@ -184,6 +184,9 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(App, "Keep the PC awake while Roblox is open", "Stops Windows from going to sleep by itself while an account is in a game. The screen can still turn off, and closing a laptop's lid or choosing Sleep still works.", General, ClientMonitor.KeepAwakeKey, On => ClientMonitor.LoadSetting());
 
+            if (UserCount.Available)
+                Toggle(App, "Count me in the number of people using the app", "Every few minutes the app tells our server a random number made for this alone, and its version. Nothing about you, this PC or your accounts is sent. Turning this off stops it and forgets the number.", General, UserCount.SettingKey, On => UserCount.SettingChanged());
+
             BuildRobloxFiles(Section(Body, "Roblox files"));
 
             StackPanel Advanced = Section(Body, "Advanced", "Extra pages and settings for people who run scripts or want more control. You don't need them to play.");

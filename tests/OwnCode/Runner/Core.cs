@@ -201,6 +201,8 @@ AutoUpdate=true
 KeepAwake=false
 # Count how long each account has a game open (kept in Playtime.json, and in backups)
 CountPlaytime=true
+# Count this copy in the anonymous total of people using the app. Sends a random number and the app version, nothing else
+CountMeAsUser=true
 
 ";
 
@@ -234,7 +236,7 @@ CountPlaytime=true
         Changed.Group("Mine").Set("a", "b"); Changed.Group("General").Set("Own", "c");
         Changed.SaveAs(Path_);
         AccountManager.LoadSettings();
-        Check($"an existing file keeps every value ({Names.Length}): " + string.Join(",", Names.Where(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) != "mine")), Names.Length == 60 && Names.All(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) == "mine") && AccountManager.AppSettings.Group("Mine").Get("a") == "b" && AccountManager.General.Get("Own") == "c");
+        Check($"an existing file keeps every value ({Names.Length}): " + string.Join(",", Names.Where(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) != "mine")), Names.Length == 61 && Names.All(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) == "mine") && AccountManager.AppSettings.Group("Mine").Get("a") == "b" && AccountManager.General.Get("Own") == "c");
 
         File.WriteAllText(Path_, "[General]\r\n# Visit http://ip-api.com/ to see available format options\r\nServerRegionFormat=<x>\r\nIPApiLink=http://ip-api.com/json/<ip>\r\n");
         AccountManager.LoadSettings();

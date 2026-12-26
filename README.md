@@ -33,7 +33,7 @@ That is all you need to play. The rest of this page is for when you want more.
 You are trusting this app with your Roblox accounts, so here is what it does with them, and how to check.
 
 - **Your accounts stay on your PC.** They are in `AccountData.json`, in the app's own folder. Windows encrypts the file (with a feature called DPAPI) so that only your Windows user on this PC can open it.
-- **Nobody collects them.** The app sends your cookies and passwords to Roblox and to nobody else. The one exception is yours to make: the [local web server](#for-people-who-write-scripts) can give cookies to your own programs, if you turn on that permission. There are no ads and no tracking.
+- **Nobody collects them.** The app sends your cookies and passwords to Roblox and to nobody else. The one exception is yours to make: the [local web server](#for-people-who-write-scripts) can give cookies to your own programs, if you turn on that permission. There are no ads, and nothing follows what you do. The app does count how many people use it, without knowing who: see [What it connects to](#is-it-safe).
 - **You can keep passwords out of it.** Turn off **Save passwords** under **Settings > General**. The accounts stay signed in.
 - **The code is public.** Anyone can read what the app does. You may read it, but not copy it or build your own version: see [License and credits](#license-and-credits).
 - **Updates are checked.** The app only installs an update that carries this project's signature.
@@ -46,6 +46,7 @@ You are trusting this app with your Roblox accounts, so here is what it does wit
 | GitHub | Looking for updates and downloading them |
 | ipwho.is | Finding a game server's region, when you look one up. It gets the server's address, not your account |
 | Discord | Only if you set up alerts, and only to your own webhook |
+| Our server (flams-cloud.workers.dev) | Counting how many people use the app. Every 10 to 14 minutes it gets a random number and the app's version, nothing about you or your accounts. Like any website, it sees the internet address the request comes from. Turn it off with **Settings > General > Count me in the number of people using the app** |
 
 Sign-in windows use Microsoft Edge WebView2, which may contact Microsoft by itself. Phone control, the web server and Account Control accept connections from other devices or programs, but only once you turn them on.
 

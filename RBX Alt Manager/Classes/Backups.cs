@@ -214,6 +214,7 @@ namespace RBX_Alt_Manager.Classes
             SettingsGroup Alerts = Copy.Group("Alerts");
 
             Copy.RemoveGroup(SettingsSection);
+            Copy.Group("General").Remove(UserCount.IdKey); // this copy's alone: on another PC it would count two as one and tie them together
             Alerts.Set(PlainWebhookKey, ClientAlerts.ReadStored(Alerts.Get(ClientAlerts.WebhookKey))?.AbsoluteUri);
             Alerts.Remove(ClientAlerts.WebhookKey);
 
@@ -497,7 +498,7 @@ namespace RBX_Alt_Manager.Classes
                 foreach (SavedSetting Each in Now.Group(Section).All) Merged.Group(Section).Set(Each.Name, Each.Value, Each.Note);
             }
 
-            foreach ((string Section, string Key) in new[] { ("AccountControl", "AllowExternalConnections"), ("AccountControl", "ConnectionSalt"), ("AccountControl", "StartOnLaunch"), ("General", "CustomClientSettings"), ("General", "UseProxies"), ("General", "IPApiLink"), ("General", PhoneApi.ScriptsKey) })
+            foreach ((string Section, string Key) in new[] { ("AccountControl", "AllowExternalConnections"), ("AccountControl", "ConnectionSalt"), ("AccountControl", "StartOnLaunch"), ("General", "CustomClientSettings"), ("General", "UseProxies"), ("General", "IPApiLink"), ("General", PhoneApi.ScriptsKey), ("General", UserCount.IdKey), ("General", UserCount.SettingKey) })
                 Merged.Group(Section).Set(Key, Now.Group(Section).Get(Key));
 
             SettingsGroup Alerts = Merged.Group("Alerts");

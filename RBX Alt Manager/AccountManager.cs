@@ -237,6 +237,7 @@ namespace RBX_Alt_Manager
             Switch("AutoUpdate", true, "Download new versions in the background and install them when the app closes");
             Switch(ClientMonitor.KeepAwakeKey, false, "Keep the PC from going to sleep while a Roblox game is open");
             Switch(Playtime.SettingKey, true, "Count how long each account has a game open (kept in Playtime.json, and in backups)");
+            Switch(UserCount.SettingKey, true, "Count this copy in the anonymous total of people using the app. Sends a random number and the app version, nothing else");
         }
 
         /// <summary>
@@ -280,6 +281,8 @@ namespace RBX_Alt_Manager
             State.Load();
 
             Instance.StartWebServer();
+
+            UserCount.Start(); // before the save: it may make or forget its random number
 
             SaveSettings();
 
