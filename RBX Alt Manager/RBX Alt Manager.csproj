@@ -22,7 +22,7 @@
     test-build.yml): a build made on a PC never replaces itself.
   -->
   <PropertyGroup>
-    <VersionPrefix>4.3.0</VersionPrefix>
+    <VersionPrefix>4.4.0</VersionPrefix>
     <UpdateChannel Condition="'$(UpdateChannel)' == ''">local</UpdateChannel>
   </PropertyGroup>
 
