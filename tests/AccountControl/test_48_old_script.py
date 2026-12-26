@@ -1,11 +1,11 @@
 # seed: team
 # page: Control
-"""A client with an older Nexus.lua gets in and works, and the user is told that there is a newer file."""
+"""A client with an older Hive.lua gets in and works, and the user is told that there is a newer file."""
 import asyncio
 
 from lib import *
 
-BANNER = "an older Nexus.lua"
+BANNER = "an older Hive.lua"
 
 
 async def banner(wanted):
@@ -28,11 +28,11 @@ async def old(name, build=None):
 async def main():
     current, = await clients("alpha")
     line = await banner(False)
-    check("an account with the current Nexus.lua: no note", line is None, line)
+    check("an account with the current Hive.lua: no note", line is None, line)
 
     first = await old("beta")
     line = await banner(True)
-    check("a Nexus.lua that does not say which one it is: the note names the account", line is not None and "beta runs" in line, line)
+    check("a Hive.lua that does not say which one it is: the note names the account", line is not None and "beta runs" in line, line)
 
     await first.send(json.dumps({"Name": "ping"}))
     await first.send(json.dumps({"Name": "Hive.Accounts", "Payload": {"Id": "1"}}))
@@ -84,10 +84,10 @@ async def main():
             await ws.send("script")
             return await asyncio.wait_for(ws.recv(), 5)
 
-    base = f"ws://127.0.0.1:{PORT}/Nexus?get=script&build=old"
+    base = f"ws://127.0.0.1:{PORT}/Hive?get=script&build=old"
     given = await ask(f"{base}&key={KEY}")
-    check("the newest script is handed over, whole", given.startswith(f"nexus:script {BUILD}\n") and given.rstrip().endswith("end") and len(given) > 50000, given[:80])
-    check("one that has it already is told so", await ask(f"ws://127.0.0.1:{PORT}/Nexus?get=script&build={BUILD}&key={KEY}") == "nexus:same")
+    check("the newest script is handed over, whole", given.startswith(f"hive:script {BUILD}\n") and given.rstrip().endswith("end") and len(given) > 50000, given[:80])
+    check("one that has it already is told so", await ask(f"ws://127.0.0.1:{PORT}/Hive?get=script&build={BUILD}&key={KEY}") == "hive:same")
 
     for what, address, options in (("without the key", base, {}), ("from a web page", f"{base}&key={KEY}", {"origin": "https://evil.example"})):
         try:

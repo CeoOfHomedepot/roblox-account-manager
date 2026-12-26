@@ -146,8 +146,8 @@ internal static class Runner
         Check("every entry that does something has its action", Commands.Count == 3 && GetMenuItemID(Root, 0) == 1 && GetMenuItemID(Root, 6) == 3);
         DestroyMenu(Root);
 
-        LaunchPresets.Add(new LaunchPreset { Name = "Cats & dogs", PlaceId = 5 });
-        for (int i = 1; i < 40; i++) LaunchPresets.Add(new LaunchPreset { Name = "Preset " + i, PlaceId = 5 });
+        LaunchPresets.Add(new LaunchPreset { Name = "Cats & dogs", Game = 5 });
+        for (int i = 1; i < 40; i++) LaunchPresets.Add(new LaunchPreset { Name = "Preset " + i, Game = 5 });
 
         Filled(out Root, out Commands);
         List<string> Presets = Texts(GetSubMenu(Root, 2));
@@ -172,7 +172,7 @@ internal static class Runner
         object Real = Name.GetValue(null);
 
         Name.SetValue(null, "Runner");
-        AccountManager.AccountsList = new List<Account> { new Account { Username = "alpha_name", Alias = "Bee", BrowserTrackerID = Tracker } };
+        AccountManager.ListedAccounts = new List<Account> { new Account { Username = "alpha_name", Alias = "Bee", TrackerId = Tracker } };
 
         using Process Stand = Process.Start(new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath(), ArgumentList = { "-window", "-t", "x", "-b", Tracker } });
         using Process Other = Process.Start(new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath(), ArgumentList = { "-window", "-t", "x", "-b", "990000000009" } });
@@ -188,9 +188,9 @@ internal static class Runner
             Check("hidden usernames stay hidden", AccountWindows().All(Each => !Each.Name.Contains("alpha_name")));
             AccountManager.General.Set("HideUsernames", "false");
 
-            AccountManager.AccountsList[0].Hidden = true;
+            AccountManager.ListedAccounts[0].Hidden = true;
             Check("an account on the Hidden tab is not listed", AccountWindows().Count == 0);
-            AccountManager.AccountsList[0].Hidden = false;
+            AccountManager.ListedAccounts[0].Hidden = false;
 
             Stopwatch Clock = Stopwatch.StartNew();
             for (int i = 0; i < 20; i++) AccountWindows();
@@ -380,7 +380,7 @@ internal static class Runner
             // Account Control can't have its port: that message must be findable, and must not hold up the rest of the start-up work
             TcpListener Taken = new TcpListener(IPAddress.Loopback, 0);
             Taken.Start();
-            Start($"StartInTray=true\r\nCloseToTray=true\r\n\r\n[AccountControl]\r\nStartOnLaunch=true\r\nNexusPort={((IPEndPoint)Taken.LocalEndpoint).Port}", "-startup");
+            Start($"StartInTray=true\r\nCloseToTray=true\r\n\r\n[AccountControl]\r\nStartOnLaunch=true\r\nHivePort={((IPEndPoint)Taken.LocalEndpoint).Port}", "-startup");
             IntPtr Message() => Open().FirstOrDefault(Each => Each.Title == "Account Control" && IsWindowVisible(Each.Window)).Window;
             Check("a start-up problem is told with the window hidden", Until(() => Message() != IntPtr.Zero, 30000) && !IsWindowVisible(Main));
             Check("its message has a taskbar button", GetWindow(Message(), 4) == IntPtr.Zero);

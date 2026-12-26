@@ -99,7 +99,7 @@ namespace RBX_Alt_Manager.Classes
         public bool FpsCapOnLaunch;
         public int FpsCap = 15;
 
-        // FastFlags on Roblox's allowlist, written to ClientAppSettings.json just before launch (see ClientSettingsPatcher).
+        // FastFlags on Roblox's allowlist, written to ClientAppSettings.json just before launch (see ClientFlags).
         /// <summary>No multisample anti-aliasing.</summary>
         public bool DisableAntiAliasing = true;
         public bool LowerTextureQuality = true;
@@ -232,7 +232,7 @@ namespace RBX_Alt_Manager.Classes
         public bool FastFlagsAdded;
         /// <summary>Set once "Pause lighting updates", which used to be on by default, has been turned off in saved settings.</summary>
         public bool PausedLightingRemoved;
-        /// <summary>Set once FastFlags older versions left behind have been looked for, see ClientSettingsPatcher.CleanLeftovers.</summary>
+        /// <summary>Set once FastFlags older versions left behind have been looked for, see ClientFlags.CleanLeftovers.</summary>
         public bool LeftoverFlagsCleaned;
 
         /// <summary>The FastFlags in ClientAppSettings.json that hold values written for a Performance Mode launch.</summary>
@@ -250,7 +250,7 @@ namespace RBX_Alt_Manager.Classes
         public List<SavedGraphics> WrittenGraphics = new List<SavedGraphics>();
         /// <summary>
         /// Set once the FramerateCap in Roblox's own settings file is left to the player. Older versions wrote it for
-        /// Performance Mode launches too; the FPS cap is now only set by the FastFlag (see ClientSettingsPatcher.ApplyFps).
+        /// Performance Mode launches too; the FPS cap is now only set by the FastFlag (see ClientFlags.ApplyFps).
         /// </summary>
         public bool FpsCapLeftToFlag;
 

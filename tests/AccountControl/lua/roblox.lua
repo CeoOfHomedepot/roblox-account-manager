@@ -1,4 +1,4 @@
--- Just enough of Roblox for Nexus.lua: a scheduler, signals, a few services. Then it runs the test.
+-- Just enough of Roblox for Hive.lua: a scheduler, signals, a few services. Then it runs the test.
 
 local unpack = table.unpack
 local _now, _next, _connect, _send, _close, _encode, _decode = _now, _next, _connect, _send, _close, _encode, _decode
@@ -37,6 +37,7 @@ task = {
 	delay = function(seconds, f, ...) return plan(seconds or 0, type(f) == 'function' and coroutine.create(f) or f, ...) end,
 	wait = function(seconds)
 		local start = _now()
+		if seconds == 12 then seconds = 1 end -- how long Hive.lua leaves the app alone after a connection that failed: no test has that much time
 		plan(seconds or 0, coroutine.running())
 		coroutine.yield()
 		return _now() - start
@@ -82,16 +83,18 @@ local function signal()
 		for _, each in ipairs(now) do resume(each, ...) end
 	end
 
+	function made:Clear() listeners, waiting = {}, {} end
+
 	return made
 end
 
-local errorCode = { Value = 0 }
-
--- One Roblox client with its own globals and its own copy of Nexus.lua. Returns its globals.
+-- One Roblox client with its own globals and its own copy of Hive.lua. Returns its globals.
 function Client(name, job, source)
 	local env = setmetatable({}, { __index = _G })
 	local player = { Name = name, UserId = Ids[name], OnTeleport = signal(), Idled = signal() }
-	local settings = { MasterVolume = 1, Rendering = {} }
+	local settings = { MasterVolume = 1, Rendering = { QualityLevel = 7 } }
+	-- What the script did to its game, for a test to look at. A test may change Error, the code Roblox shows
+	local did = { Drawn = true, Caps = {}, Teleports = {}, Shutdowns = 0, Error = { Value = 0 }, Settings = settings, Player = player }
 	local services = {
 		HttpService = {
 			JSONEncode = function(_, v) return _encode(v) end,
@@ -100,25 +103,31 @@ function Client(name, job, source)
 			UrlEncode = function(_, s) return s end,
 		},
 		Players = { LocalPlayer = player },
-		RunService = { Set3dRenderingEnabled = function() end },
+		RunService = { Set3dRenderingEnabled = function(_, on) did.Drawn = on end },
 		UserInputService = { WindowFocused = signal(), WindowFocusReleased = signal() },
-		GuiService = { ErrorMessageChanged = signal(), GetErrorCode = function() return errorCode end },
-		TeleportService = {},
+		GuiService = { ErrorMessageChanged = signal(), GetErrorCode = function() return did.Error end },
+		TeleportService = {
+			Teleport = function(_, place) table.insert(did.Teleports, { place }) end,
+			TeleportToPlaceInstance = function(_, place, id) table.insert(did.Teleports, { place, id }) end,
+		},
 		ScriptContext = { Error = signal() },
 		VirtualUser = {},
 	}
 
-	env.game = { PlaceId = 1818, JobId = job or ('job-' .. name), IsLoaded = function() return true end, GetService = function(_, s) return services[s] end, Shutdown = function() end }
+	env.game = { PlaceId = 1818, JobId = job or ('job-' .. name), IsLoaded = function() return true end, GetService = function(_, s) return services[s] end, Shutdown = function() did.Shutdowns = did.Shutdowns + 1 end }
+	did.Services, env.Did = services, did
+	env.settings = function() return settings end
+	env.setfpscap = function(fps) table.insert(did.Caps, fps) end
 	env.ScriptError = services.ScriptContext.Error -- a test fires it: (Message, Trace, Script)
 	env.UserSettings = function() return { GetService = function() return settings end } end
-	env.Enum = { TeleportState = { Started = 1 }, ConnectionError = { DisconnectErrors = { Value = 256 }, PlacelaunchOtherError = { Value = 600 } } }
+	env.Enum = { TeleportState = { Started = 1, Failed = 3 }, ConnectionError = { DisconnectErrors = { Value = 256 }, PlacelaunchOtherError = { Value = 600 } } }
 	env.Instance = { new = function()
 		local event = signal()
-		return { Event = event, Fire = function(_, ...) event:Fire(...) end, Destroy = function() end }
+		return { Event = event, Fire = function(_, ...) event:Fire(...) end, Destroy = function() event:Clear() end }
 	end }
 	env.getgenv = function() return env end
-	env.RAM_NexusHost = '127.0.0.1:' .. _port
-	env.RAM_NexusKey = _key
+	env.RAM_HiveHost = '127.0.0.1:' .. _port
+	env.RAM_HiveKey = _key
 	env.WebSocket = { connect = function(url)
 		env.LastUrl = url
 		local id = _connect(url)
@@ -134,22 +143,20 @@ function Client(name, job, source)
 	local envs = {}
 	env.loadstring = function(code, chunkname)
 		local own = setmetatable({}, { __index = env })
-		-- the one "continue" in Nexus.lua, when the app hands it over
-		code = code:gsub('if not Success then task%.wait%(12%) continue end', 'while not Success do task.wait(1) Success, Socket = pcall(WSConnect, Url) end')
 		local f, why = load(code, chunkname, 't', own)
 		if f then envs[f] = own end
 		return f, why
 	end
 	env.getfenv = function(f) return envs[f] end
 
-	local chunk, problem = load(source or _source, 'Nexus.lua', 't', env)
+	local chunk, problem = load(source or _source, 'Hive.lua', 't', env)
 
 	assert(chunk, problem)
 	resume(chunk)
 
 	local tries = 0
 
-	while not (env.Nexus and env.Nexus.IsConnected) do
+	while not (env.Hive and env.Hive.IsConnected) do
 		task.wait(0.05)
 		tries = tries + 1
 		assert(tries < 200, name .. ' did not connect')

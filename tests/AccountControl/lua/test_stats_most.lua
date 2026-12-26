@@ -1,9 +1,9 @@
 -- seed: team
--- Nexus:SetStat through the real Nexus.lua: how often and what it sends
+-- Hive:SetStat through the real Hive.lua: how often and what it sends
 Ids = { gamma = 103 }
 
 local C = Client('gamma')
-local gamma = C.Nexus
+local gamma = C.Hive
 local sent = {}
 local real = C.Socket.Send
 local function listen(socket) local send = socket.Send function socket:Send(text) local m = _decode(text) if m.Name == 'Stats' then sent[#sent + 1] = m.Payload.Stats end return send(self, text) end end

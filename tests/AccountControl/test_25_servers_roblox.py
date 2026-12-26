@@ -1,5 +1,5 @@
 # seed: team
-"""Nexus:GetServers with a made-up Roblox behind it: pages, errors, and the request limit. (test_23 has the options.)"""
+"""Hive:GetServers with a made-up Roblox behind it: pages, errors, and the request limit. (test_23 has the options.)"""
 import asyncio
 import http.server
 import json
@@ -64,7 +64,7 @@ async def main():
     r = await ask("6")
     check("no JSON: an error", not r["Ok"] and r["Error"] != "NO ANSWER", r)
 
-    # Roblox asks for a minute of patience each time: an answer comes before Nexus.lua gives up (here the limit is 8 seconds)
+    # Roblox asks for a minute of patience each time: an answer comes before Hive.lua gives up (here the limit is 8 seconds)
     began = time.time()
     limited, partly = await asyncio.gather(ask("3"), ask("4", beta))
     check("limited all the time: an error, in time", not limited["Ok"] and limited["Error"] != "NO ANSWER" and time.time() - began < 15, limited)

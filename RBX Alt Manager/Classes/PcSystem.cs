@@ -216,10 +216,9 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>The motherboard's maker and name, such as "ASUSTeK COMPUTER INC. ROG STRIX B550-F".</summary>
         public virtual string Board()
         {
-            foreach (ManagementObject Each in Ask("SELECT Manufacturer, Product FROM Win32_BaseBoard"))
-                using (Each) return $"{Each["Manufacturer"]} {Each["Product"]}".Trim();
+            static string Name(ManagementObject Of) { using (Of) return $"{Of["Manufacturer"]} {Of["Product"]}".Trim(); }
 
-            return string.Empty;
+            return Ask("SELECT Manufacturer, Product FROM Win32_BaseBoard").Select(Name).FirstOrDefault() ?? string.Empty;
         }
 
         private static IEnumerable<ManagementObject> Ask(string Query, string Where = null)
@@ -308,7 +307,6 @@ namespace RBX_Alt_Manager.Classes
 
         #region Native
 
-        [StructLayout(LayoutKind.Sequential)]
         private struct PERFORMANCE_INFORMATION
         {
             public int Size;
@@ -316,7 +314,6 @@ namespace RBX_Alt_Manager.Classes
             public int HandleCount, ProcessCount, ThreadCount;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
         private struct SYSTEM_POWER_STATUS { public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag; public int BatteryLifeTime, BatteryFullLifeTime; }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

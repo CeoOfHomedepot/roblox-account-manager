@@ -108,12 +108,12 @@ namespace RBX_Alt_Manager.UI
                 foreach (OnlineFriend Friend in Found)
                     Rows.Add(new ThumbTile
                     {
-                        Id = Friend.UserId,
-                        ImageId = Friend.UserId,
+                        TargetId = Friend.Id,
+                        PictureId = Friend.Id,
                         Name = Friend.Title,
                         Detail = Friend.StatusText,
                         Friend = Friend,
-                        Tip = Friend.ServerKnown ? "Join the server this friend is in" : "Roblox does not say which server this friend is in, so the accounts try to follow them instead.\nThat only works for accounts the friend lets join."
+                        ButtonHint = Friend.ServerKnown ? "Join the server this friend is in" : "Roblox does not say which server this friend is in, so the accounts try to follow them instead.\nThat only works for accounts the friend lets join."
                     });
 
                 if (Rows.Count == 0)
@@ -173,13 +173,13 @@ namespace RBX_Alt_Manager.UI
             if (Friend.ServerKnown)
             {
                 // The launch panel keeps the server, so more accounts can be sent after them later.
-                AccountManager.State.PlaceId = Friend.PlaceId.ToString();
+                AccountManager.State.PlaceId = Friend.Place.ToString();
                 AccountManager.State.JobId = Friend.JobId;
 
-                AccountManager.Instance.Launch(Order, Friend.PlaceId, Friend.JobId, string.IsNullOrEmpty(Friend.Location) ? $"{Friend.Username}'s game" : Friend.Location);
+                AccountManager.Instance.Launch(Order, Friend.Place, Friend.JobId, string.IsNullOrEmpty(Friend.Location) ? $"{Friend.Username}'s game" : Friend.Location);
             }
             else
-                AccountManager.Instance.LaunchFollow(Order, Friend.UserId, Friend.Username);
+                AccountManager.Instance.LaunchFollow(Order, Friend.Id, Friend.Username);
 
             Close();
         }

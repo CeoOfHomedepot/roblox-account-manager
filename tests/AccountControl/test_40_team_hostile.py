@@ -208,7 +208,7 @@ async def bad_main():
             break
     check("it hears what goes to the team, and nothing else", any("T9" in h for h in heard) and not any("secret" in h or "1-2" in h for h in heard), heard)
     await asyncio.sleep(0.3)  # that answer comes on another connection
-    check("an old Nexus.lua is told to be renewed", "too old" in (sue.answer("1-2") or {}).get("Error", ""))
+    check("an old Hive.lua is told to be renewed", "too old" in (sue.answer("1-2") or {}).get("Error", ""))
 
     wire.close()
     await asyncio.sleep(1)

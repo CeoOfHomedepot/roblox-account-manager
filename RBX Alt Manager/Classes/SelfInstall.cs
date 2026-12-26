@@ -125,6 +125,7 @@ namespace RBX_Alt_Manager.Classes
             try { File.Delete(OldStartMenuShortcut); } catch { }
             try { File.Delete(OldDesktopShortcut); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
+            RemoveStartupEntry(Exe);
 
             // This exe cannot delete itself while it runs: a hidden command does it a moment after this process ends.
             // The folder only goes if nothing is left in it (rmdir without /s), so accounts and settings are never removed.
@@ -133,44 +134,45 @@ namespace RBX_Alt_Manager.Classes
             try
             {
                 Process.Start(new ProcessStartInfo("cmd.exe", $"/d /c ping -n 3 127.0.0.1 >nul & del /f /q {Files} & rmdir \"{Folder}\"")
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WorkingDirectory = Path.GetTempPath()
-                })?.Dispose();
+                    { CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() })?.Dispose();
             }
             catch { }
 
             return true;
         }
 
-        private static bool IsRunning()
+        /// <summary>Stops Windows from starting this exe with every sign-in. An entry of another copy of the app stays.</summary>
+        private static void RemoveStartupEntry(string Exe)
         {
             try
             {
-                using (Mutex Instance = new Mutex(false, Program.InstanceMutexName))
-                {
-                    bool Free;
+                using (RegistryKey Run = Registry.CurrentUser.OpenSubKey(UI.SettingsPage.RunKeyPath, true))
+                    if (Run?.GetValue(UI.SettingsPage.RunValueName) is string Entry && string.Equals(UI.SettingsPage.ExeOf(Entry), Exe, StringComparison.OrdinalIgnoreCase))
+                        Run.DeleteValue(UI.SettingsPage.RunValueName, false);
+            }
+            catch (Exception x) { Program.Logger.Error($"Could not remove the start-up entry: {x.Message}"); }
+        }
 
-                    try { Free = Instance.WaitOne(TimeSpan.Zero, false); }
-                    catch (AbandonedMutexException) { Free = true; }
+        private static bool IsRunning() => LocalFiles.Succeeds(() =>
+        {
+            try
+            {
+                using Mutex Instance = new Mutex(false, Program.InstanceMutexName);
 
-                    if (Free) Instance.ReleaseMutex();
+                try { if (!Instance.WaitOne(TimeSpan.Zero, false)) return true; }
+                catch (AbandonedMutexException) { } // it was closed by force: nobody has it now
 
-                    return !Free;
-                }
+                Instance.ReleaseMutex();
+
+                return false;
             }
             catch (UnauthorizedAccessException) { return true; } // it runs as administrator
-            catch { return false; }
-        }
+        });
 
         private static bool HasData(string Folder) => DataFiles.Any(Name => File.Exists(Path.Combine(Folder, Name)));
 
-        private static bool IsTemp(string Folder)
-        {
-            try { return Folder.StartsWith(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase); }
-            catch { return false; }
-        }
+        private static bool IsTemp(string Folder) =>
+            LocalFiles.Succeeds(() => Folder.StartsWith(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase));
 
         /// <summary>True when the folder holds nothing but this exe (and files named after it, such as a downloaded update).</summary>
         private static bool FolderIsOwn(string Folder, string Exe)

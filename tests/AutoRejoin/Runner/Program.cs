@@ -4,7 +4,7 @@ using log4net.Config;
 using Newtonsoft.Json;
 using RBX_Alt_Manager;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -32,7 +32,7 @@ internal static class Runner
     private static readonly List<string> Launched = new List<string>();
     private static Func<string> LastStop;
     private static bool?[] Answers = Array.Empty<bool?>(); // what the next launches say; true once they are used up
-    private static UserPresence Seen;
+    private static UserWhereabouts Seen;
     private static bool? Joinable, Followable;  // what Roblox's join service says
     private static bool Online = true;
     private static Func<Account, Func<string>, Task<bool?>> Racing;
@@ -106,9 +106,9 @@ internal static class Runner
 
     private static void Prepare()
     {
-        A = new Account { Username = "A", UserID = 1, SecurityToken = "x", BrowserTrackerID = "990000000001", AutoRejoin = true };
-        B = new Account { Username = "B", UserID = 2, SecurityToken = "x", BrowserTrackerID = "990000000002" };
-        AccountManager.AccountsList = new List<Account> { A, B };
+        A = new Account { Username = "A", RobloxId = 1, SignInCookie = "x", TrackerId = "990000000001", AutoRejoin = true };
+        B = new Account { Username = "B", RobloxId = 2, SignInCookie = "x", TrackerId = "990000000002" };
+        AccountManager.ListedAccounts = new List<Account> { A, B };
 
         Set(R, "Wait", TimeSpan.FromMilliseconds(120));
 
@@ -116,7 +116,7 @@ internal static class Runner
         FieldInfo Start = R.GetField("StartNow", Any);
         Type Join = T("PerformanceManager").GetNestedType("JoinInfo", Any);
         Start.SetValue(null, typeof(Runner).GetMethod(nameof(Take), Any).MakeGenericMethod(Join).CreateDelegate(Start.FieldType));
-        Set(R, "WhereIs", (Func<Account, Task<UserPresence>>)(_ => Task.FromResult(Seen)));
+        Set(R, "WhereIs", (Func<Account, Task<UserWhereabouts>>)(_ => Task.FromResult(Seen)));
         Set(R, "CanJoin", (Func<long, string, Account, Task<bool?>>)((Place, Job, _) => { AskedFor.Add($"{Place} {Job}"); return Task.FromResult(Job == "dead" ? false : Joinable); }));
         Set(R, "CanFollow", (Func<long, Account, Task<bool?>>)((_, _) => Task.FromResult(Followable)));
         Set(R, "RobloxAnswers", (Func<Task<bool>>)(() => Task.FromResult(Online)));
@@ -135,7 +135,7 @@ internal static class Runner
             LastStop = Stop;
             bool? Answer = Answers.Length > 0 ? Answers[0] : true;
             Answers = Answers.Skip(1).ToArray();
-            if (Answer != null) Launched.Add($"{Owner.Username} {Of("PlaceID")} {Of("JobID")}{((bool)Of("FollowUser") ? " follow" : "")}{((bool)Of("JoinVIP") ? " vip" : "")}");
+            if (Answer != null) Launched.Add($"{Owner.Username} {Of("Place")} {Of("JobID")}{((bool)Of("FollowUser") ? " follow" : "")}{((bool)Of("JoinVIP") ? " vip" : "")}");
             return Task.FromResult(Answer);
         }
     }
@@ -145,7 +145,7 @@ internal static class Runner
     {
         Type Join = T("PerformanceManager").GetNestedType("JoinInfo", Any);
         object Made = Activator.CreateInstance(Join, true);
-        Join.GetField("PlaceID", Any).SetValue(Made, Place); Join.GetField("JobID", Any).SetValue(Made, Job); Join.GetField("FollowUser", Any).SetValue(Made, Follow); Join.GetField("JoinVIP", Any).SetValue(Made, Vip);
+        Join.GetField("Place", Any).SetValue(Made, Place); Join.GetField("JobID", Any).SetValue(Made, Job); Join.GetField("FollowUser", Any).SetValue(Made, Follow); Join.GetField("JoinVIP", Any).SetValue(Made, Vip);
         ((IDictionary)Field("PerformanceManager", "LastJoins"))[User] = Made;
     }
 
@@ -268,16 +268,16 @@ internal static class Runner
         Cancels("closed from the phone", () => Call("PhoneApi", "CloseGame", A));
         Cancels("its schedule ended", () => Call("Schedules", "Close", new List<Account> { A }, DateTime.UtcNow, DateTime.UtcNow));
 
-        Cancels("a script in Account Control closed it", () => NexusServer.CloseClient(A));
+        Cancels("a script in Account Control closed it", () => HiveServer.CloseClient(A));
 
         Cancels("unticked", () => A.AutoRejoin = false);
-        Cancels("removed", () => AccountManager.AccountsList.Remove(A), () => AccountManager.AccountsList.Insert(0, A));
+        Cancels("removed", () => AccountManager.ListedAccounts.Remove(A), () => AccountManager.ListedAccounts.Insert(0, A));
         Cancels("the user launched it", () => A.LaunchedByUserAt = DateTime.UtcNow);
         Cancels("the app is closing", () => Program_Closed(true), () => Program_Closed(false));
 
         ControlledAccount Held = new ControlledAccount(A);
-        lock (NexusServer.Accounts) NexusServer.Accounts.Add(Held);
-        void Running(bool On) => typeof(NexusServer).GetProperty("Running", Any).SetValue(null, On);
+        lock (HiveServer.Accounts) HiveServer.Accounts.Add(Held);
+        void Running(bool On) => typeof(HiveServer).GetProperty("Running", Any).SetValue(null, On);
 
         Fresh(); Running(true); Crashed(A);
         Check("in Account Control without Auto relaunch: rejoined", Result() == "A 100 job");
@@ -285,7 +285,7 @@ internal static class Runner
         Cancels("Account Control's Auto relaunch", () => { Held.AutoRelaunch = true; Running(true); }, () => { Held.AutoRelaunch = false; Running(false); });
         Held.AutoRelaunch = true; Fresh(); Crashed(A);
         Check("Auto relaunch on, but Account Control stopped: rejoined", Result() == "A 100 job");
-        lock (NexusServer.Accounts) NexusServer.Accounts.Clear();
+        lock (HiveServer.Accounts) HiveServer.Accounts.Clear();
 
         Fresh();
         Set(typeof(AccountManager), "PanicAt", DateTime.UtcNow); Set(typeof(AccountManager), "halted", true);
@@ -340,9 +340,9 @@ internal static class Runner
     private static void Together()
     {
         Fresh();
-        List<Account> Many = Enumerable.Range(100, 20).Select(Id => new Account { Username = "M" + Id, UserID = Id, SecurityToken = "x", AutoRejoin = true }).ToList();
-        AccountManager.AccountsList.AddRange(Many);
-        foreach (Account Each in Many) Went(Each.UserID, 100, "job");
+        List<Account> Many = Enumerable.Range(100, 20).Select(Id => new Account { Username = "M" + Id, RobloxId = Id, SignInCookie = "x", AutoRejoin = true }).ToList();
+        AccountManager.ListedAccounts.AddRange(Many);
+        foreach (Account Each in Many) Went(Each.RobloxId, 100, "job");
 
         int Now = 0, Most = 0;
         Set(R, "RobloxAnswers", (Func<Task<bool>>)(async () => { Most = Math.Max(Most, Interlocked.Increment(ref Now)); await Task.Delay(20); Interlocked.Decrement(ref Now); return true; }));
@@ -372,7 +372,7 @@ internal static class Runner
             if (Stop() != null) { Gave++; return false; }
             await Task.Delay(15);
             if (Stop() != null) { Gave++; return false; }
-            lock (Rejoined) Rejoined[Who.UserID] = DateTime.UtcNow;
+            lock (Rejoined) Rejoined[Who.RobloxId] = DateTime.UtcNow;
             return true;
         };
 
@@ -380,7 +380,7 @@ internal static class Runner
         {
             Crashed(Each);
             int After = Dice.Next(0, 700);
-            _ = Task.Run(async () => { await Task.Delay(After); lock (Rejoined) { Other[Each.UserID] = DateTime.UtcNow; Each.StartedOrClosedAt = DateTime.UtcNow; } });
+            _ = Task.Run(async () => { await Task.Delay(After); lock (Rejoined) { Other[Each.RobloxId] = DateTime.UtcNow; Each.StartedOrClosedAt = DateTime.UtcNow; } });
         }
 
         Result();
@@ -388,17 +388,17 @@ internal static class Runner
         Racing = null;
         int Twice = Rejoined.Count(Each => Each.Value > Other[Each.Key].AddMilliseconds(1));
         Check($"launched by something else around then: never on top of it ({Rejoined.Count} rejoined first, {Many.Count - Rejoined.Count} gave way, {Gave} of them on their way, {Twice} twice)", Twice == 0 && Rejoined.Count > 0 && Rejoined.Count < Many.Count);
-        AccountManager.AccountsList.RemoveAll(Many.Contains);
+        AccountManager.ListedAccounts.RemoveAll(Many.Contains);
     }
 
     private static void Server()
     {
         Fresh();
         Went(1, 100, "");
-        Seen = new UserPresence { userPresenceType = UserPresenceType.InGame, placeId = 100, gameId = "seen" };
+        Seen = new UserWhereabouts { Doing = UserActivity.InGame, PlaceId = 100, JobId = "seen" };
         Crashed(A);
         Check("no server was chosen: the one Roblox says it was in", Result() == "A 100 seen");
-        Seen.placeId = 101; Crashed(A);
+        Seen.PlaceId = 101; Crashed(A);
         Check("it says another place: the place it was launched into", Result() == "A 100 ");
         Seen = null; Crashed(A);
         Check("it says nothing: the same", Result() == "A 100 ");
@@ -406,7 +406,7 @@ internal static class Runner
         Fresh();
         Went(1, 55, "", Follow: true); Crashed(A);
         Check("followed someone: follows again", Result() == "A 55  follow");
-        UserPresence Mine = new UserPresence { userPresenceType = UserPresenceType.InGame, placeId = 100, rootPlaceId = 100, gameId = "seen" };
+        UserWhereabouts Mine = new UserWhereabouts { Doing = UserActivity.InGame, PlaceId = 100, StartPlace = 100, JobId = "seen" };
         Seen = Mine; Joinable = true; Followable = true; Crashed(A);
         Check("whom it followed is in a game: follows again, not its own server", Result() == "A 55  follow");
         Fresh();
@@ -414,14 +414,14 @@ internal static class Runner
         Check("whom it followed is gone (crashed too): its own server", Result() == "A 100 seen");
         Joinable = false; Crashed(A);
         Check("and that one can't be joined: follows", Result() == "A 55  follow");
-        Joinable = true; Mine.rootPlaceId = 7; Crashed(A);
+        Joinable = true; Mine.StartPlace = 7; Crashed(A);
         Check("nor one in another place of the game", Result() == "A 55  follow");
-        Mine.rootPlaceId = 100;
+        Mine.StartPlace = 100;
 
         Fresh();
         Went(1, 100, "chosen"); Crashed(A);
         Check("a chosen server, but it was in another by then: that one", Result() == "A 100 seen");
-        Mine.gameId = "dead"; Crashed(A);
+        Mine.JobId = "dead"; Crashed(A);
         Check("the server it was in has shut down: another of that game", Result() == "A 100 ");
         Seen = null; Went(1, 100, "dead"); Crashed(A);
         Check("the chosen server has shut down: the same", Result() == "A 100 ");
@@ -445,8 +445,8 @@ internal static class Runner
         AccountManager Manager = (AccountManager)RuntimeHelpers.GetUninitializedObject(typeof(AccountManager));
         typeof(AccountManager).GetField("LaunchLock", Any).SetValue(Manager, new object());
         FieldInfo Token = typeof(AccountManager).GetField("LauncherToken", Any);
-        Account Bare = new Account { Username = "Bare", UserID = 3 };
-        AccountManager.AccountsList.Add(Bare); // one that is not in the list is refused as removed
+        Account Bare = new Account { Username = "Bare", RobloxId = 3 };
+        AccountManager.ListedAccounts.Add(Bare); // one that is not in the list is refused as removed
         object Join = Call("PerformanceManager", "LastJoin", 1L);
 
         bool? Rejoin(Func<string> Stop) => ((Task<bool?>)typeof(AccountManager).GetMethod("LaunchRejoin", Any).Invoke(Manager, new object[] { Bare, Join, DateTime.UtcNow, Stop })).GetAwaiter().GetResult();
@@ -473,15 +473,15 @@ internal static class Runner
         Check("another launch is running: gives way", Rejoin(() => null) == null && !Other.IsCancellationRequested);
         Token.SetValue(Manager, null);
 
-        AccountManager.AccountsList.Remove(Bare);
+        AccountManager.ListedAccounts.Remove(Bare);
 
         // Stopped at JoinServer's first look, so nothing is asked or started
-        Bare.SecurityToken = "x";
-        Check("Cancel on the card: stopped, not failed", Rejoin(() => { Manager.CancelLaunching(); return "ERROR: x"; }) == false && Card.Status.StartsWith("Stopped") && Card.Problems == "");
+        Bare.SignInCookie = "x";
+        Check("Cancel on the card: stopped, not failed", Rejoin(() => { Manager.StopLaunching(); return "ERROR: x"; }) == false && Card.Status.StartsWith("Stopped") && Card.Problems == "");
         Check("made unneeded on its way: the same", Rejoin(() => "ERROR: x") == false && Card.Status.StartsWith("Stopped") && Card.Problems == "");
 
         using CancellationTokenSource Newer = new CancellationTokenSource();
-        Check("the user launched something else meanwhile: tried again after it", Rejoin(() => { Manager.CancelLaunching(); Token.SetValue(Manager, Newer); return "ERROR: x"; }) == null && !Newer.IsCancellationRequested);
+        Check("the user launched something else meanwhile: tried again after it", Rejoin(() => { Manager.StopLaunching(); Token.SetValue(Manager, Newer); return "ERROR: x"; }) == null && !Newer.IsCancellationRequested);
         Token.SetValue(Manager, null);
 
         FieldInfo Phone = typeof(AccountManager).GetField("RemoteWaiting", Any);
@@ -576,27 +576,27 @@ internal static class Runner
 
         const string At = "2026-01-01T00:00:00.000Z,1.000000,9e08,6 ";
         const string Join = At + "[FLog::Output] ! Joining game '12345678-1234-1234-1234-123456789012' place 1 at 1.1.1.1", Gone = At + "[DFLog::NetworkClient] Client:Disconnect";
-        Type Class = T("RobloxProcess");
-        System.Timers.Timer Reads = (System.Timers.Timer)T("RobloxWatcher").GetProperty("ReadTimer", Any).GetValue(null);
+        Type Class = T("WatchedClient");
+        System.Timers.Timer Reads = (System.Timers.Timer)T("ClientWatcher").GetProperty("ReadTimer", Any).GetValue(null);
         Reads.Enabled = true;
 
         string Closes(params string[] Lines)
         {
             Fresh();
-            using Process Each = Stand("-b " + A.BrowserTrackerID);
+            using Process Each = Stand("-b " + A.TrackerId);
             File.WriteAllLines("stand-in.log", Lines);
 
             object Client = RuntimeHelpers.GetUninitializedObject(Class); // its constructor would look for a real log
             void Put(string Name, object Value) => Class.GetField(Name, Any).SetValue(Client, Value);
             object Detector = Activator.CreateInstance(T("LostGameDetector"), true);
-            Put("RbxProcess", Process.GetProcessById(Each.Id)); Put("Reading", new object()); Put("LostGame", Detector); Put("DisconnectedTime", DateTime.Now.AddSeconds(90));
+            Put("Client", Process.GetProcessById(Each.Id)); Put("Reading", new object()); Put("LostGame", Detector); Put("OutSince", DateTime.UtcNow.AddSeconds(90));
             using FileStream Stream = new FileStream("stand-in.log", FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            Put("LogStream", Stream);
+            Put("Log", Stream);
 
-            Class.GetMethod("ReadLogFile", Any).Invoke(Client, new object[] { null, EventArgs.Empty });
+            Class.GetMethod("ReadNews", Any).Invoke(Client, null);
             FieldInfo LostAt = Detector.GetType().GetField("LostAt", Any);
             if (LostAt.GetValue(Detector) is DateTime Since) LostAt.SetValue(Detector, Since.AddSeconds(-40));
-            else Put("DisconnectedTime", DateTime.Now.AddSeconds(-500));
+            else if (Class.GetField("OutSince", Any).GetValue(Client) != null) Put("OutSince", DateTime.UtcNow.AddSeconds(-500));
             for (int i = 0; i < 2; i++) Class.GetMethod("CheckConnection", Any).Invoke(Client, null); // looked at again before it is gone
 
             bool Closed = Each.WaitForExit(1000);
@@ -615,11 +615,11 @@ internal static class Runner
     /// <summary>The Accounts page's right-click entries. The page is built but never shown, so it fetches nothing.</summary>
     private static void Menu()
     {
-        Account Hidden = new Account { Username = "Secret_one", UserID = 4, Hidden = true, Presence = new UserPresence { userPresenceType = UserPresenceType.InGame } };
-        AccountManager.AccountsList.Add(Hidden);
+        Account Hidden = new Account { Username = "Secret_one", RobloxId = 4, Hidden = true, Presence = new UserWhereabouts { Doing = UserActivity.InGame } };
+        AccountManager.ListedAccounts.Add(Hidden);
         A.AutoRejoin = false;
         B.Username = "B_2";
-        B.Presence = new UserPresence { userPresenceType = UserPresenceType.InGame };
+        B.Presence = new UserWhereabouts { Doing = UserActivity.InGame };
         B.AutoRejoin = true;
 
         System.Windows.Application Ours = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
@@ -632,7 +632,7 @@ internal static class Runner
 
         void Open(params Account[] Picked)
         {
-            AccountManager.SelectedAccounts = Picked.ToList();
+            AccountManager.PickedAccounts = Picked.ToList();
             Class.GetMethod("FillRejoinItems", Any).Invoke(Page, null);
         }
 

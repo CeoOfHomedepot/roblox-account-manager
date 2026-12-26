@@ -1,6 +1,6 @@
 # seed: team
 # script: test_24_events.lua
-"""Scripts in the Scripts tab that are called when something happens, and Nexus:TellManager."""
+"""Scripts in the Scripts tab that are called when something happens, and Hive:TellManager."""
 import json
 
 import asyncio

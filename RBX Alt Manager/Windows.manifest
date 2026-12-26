@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Windows is told about the app. -->
+<win:assembly xmlns:win="urn:schemas-microsoft-com:asm.v1" xmlns:rights="urn:schemas-microsoft-com:asm.v3" manifestVersion="1.0">
+
+  <!-- Windows' own dialogs in today's look instead of the one from Windows 2000. -->
+  <win:dependency><win:dependentAssembly>
+    <win:assemblyIdentity name="Microsoft.Windows.Common-Controls" version="6.0.0.0" publicKeyToken="6595b64144ccf1df" processorArchitecture="*" language="*" type="win32" />
+  </win:dependentAssembly></win:dependency>
+
+  <!-- Runs with the rights of whoever starts it; it never asks for administrator. -->
+  <rights:trustInfo><rights:security><rights:requestedPrivileges>
+    <rights:requestedExecutionLevel uiAccess="false" level="asInvoker" />
+  </rights:requestedPrivileges></rights:security></rights:trustInfo>
+
+</win:assembly>

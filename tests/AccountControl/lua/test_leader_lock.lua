@@ -1,9 +1,9 @@
 -- seed: team
--- Nexus:Leader and Nexus:Lock through the real Nexus.lua
+-- Hive:Leader and Hive:Lock through the real Hive.lua
 Ids = { alpha = 101, beta = 102 }
 
 local A, B = Client('alpha'), Client('beta')
-local alpha, beta = A.Nexus, B.Nexus
+local alpha, beta = A.Hive, B.Hive
 
 local one, two = alpha:Leader('Farm'), beta:Leader('Farm')
 check('the first that joined leads, and both know', one:IsLeader() and not two:IsLeader() and two:GetLeader() == 'alpha', two:GetLeader())

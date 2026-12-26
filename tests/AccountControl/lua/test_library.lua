@@ -1,9 +1,9 @@
 -- seed: team Scripts=1
--- Nexus:Load and GetScripts through the real Nexus.lua. seed.py writes the saved scripts. gamma has no tick box on.
+-- Hive:Load and GetScripts through the real Hive.lua. seed.py writes the saved scripts. gamma has no tick box on.
 Ids = { alpha = 101, beta = 102, gamma = 103 }
 
 local G = Client('gamma')
-local gamma = G.Nexus
+local gamma = G.Hive
 
 local names, why = gamma:GetScripts()
 check('the saved scripts, without a tick box', names and #names == 8 and names[1] == 'Adds', names or why)
@@ -36,10 +36,10 @@ G.Socket:Close()
 eventually(function() return not gamma.IsConnected end)
 local rounds = gamma.Rounds
 check('a script that prints and warns goes on while there is no connection', eventually(function() return gamma.Rounds > rounds + 2 end, 1) and not gamma.IsConnected, gamma.Rounds - rounds)
-gamma.Commands.execute("print(1) warn(2) Nexus.Sent = true")
+gamma.Commands.execute("print(1) warn(2) Hive.Sent = true")
 check('so does one that the app sent just before', gamma.Sent and not gamma.IsConnected)
 gamma:Stop()
 got = { gamma:Load('Adds', 1, 1) }
-check('without a connection it says so at once', got[1] == false and got[2]:find('not connected'), got)
+check('without a connection it says so at once', got[1] == false and got[2]:find('websocket'), got)
 names, why = gamma:GetScripts()
 check('and so does the list', names == nil and type(why) == 'string', why)

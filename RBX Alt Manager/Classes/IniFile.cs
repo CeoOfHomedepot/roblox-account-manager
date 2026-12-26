@@ -1,330 +1,225 @@
-﻿using System;
+using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
+using System.Threading;
 
 namespace RBX_Alt_Manager
 {
-    // https://github.com/janerist/IniFile/blob/master/IniFile/IniFile.cs
+    /// <summary>One setting as it is saved: its name, its text, and the line of explanation above it, if any.</summary>
+    public readonly record struct SavedSetting(string Name, string Value, string Note);
 
     /// <summary>
-    /// Represents a property in an INI file.
+    /// The settings under one [heading]. Safe to use from any thread: reading takes no lock, because timers and background
+    /// threads read settings all the time, and only the rare changes wait for each other.
     /// </summary>
-    public class IniProperty
+    public sealed class SettingsGroup(string Heading)
     {
-        /// <summary>
-        /// Property name (key).
-        /// </summary>
-        public string Name { get; set; }
+        // Never changed after it is made, so a reader can't see half a change. Order keeps the file in the order things were added.
+        private sealed record Entry(string Value, string Note, long Order);
+
+        private readonly ConcurrentDictionary<string, Entry> Entries = new ConcurrentDictionary<string, Entry>(1, 7, StringComparer.Ordinal);
+        private readonly Lock Changing = new Lock();
+        private long LastOrder;
+
+        public string Heading { get; } = Heading;
+
+        /// <summary>The settings as they are now, in the order they were added.</summary>
+        public SavedSetting[] All =>
+            Entries.ToArray().OrderBy(Each => Each.Value.Order).Select(Each => new SavedSetting(Each.Key, Each.Value.Value, Each.Value.Note)).ToArray();
+
+        /// <summary>The text of a setting, or null when it is not there.</summary>
+        public string Get(string Key) => Key != null && Entries.TryGetValue(Key, out Entry Found) ? Found.Value : null;
+
+        /// <summary>A setting as a number, true/false and so on. Missing or damaged gives that type's empty value (0, false, null).</summary>
+        public T Get<T>(string Key) => TryConvert(Get(Key), out T Result) ? Result : default;
+
+        /// <summary>A setting as a number, true/false and so on, or the other value when it is missing or damaged.</summary>
+        public T Get<T>(string Key, T Otherwise) where T : struct => TryConvert(Get(Key), out T Result) ? Result : Otherwise;
+
+        public bool Has(string Key) => Get(Key) != null;
 
         /// <summary>
-        /// Property value.
+        /// Adds or changes a setting; an empty value removes it. A changed one keeps its place, and its note unless a new one is given.
+        /// Names the file could not give back (they would read as a note, a heading or another setting) are not kept.
         /// </summary>
-        public string Value { get; set; }
-
-        /// <summary>
-        /// Set the comment to display above this property.
-        /// </summary>
-        public string Comment { get; set; }
-    }
-
-    /// <summary>
-    /// Represents a section in an INI file.
-    /// </summary>
-    public class IniSection
-    {
-        private readonly IDictionary<string, IniProperty> _properties;
-
-        /// <summary>
-        /// Section name.
-        /// </summary>
-        public string Name { get; set; }
-
-        /// <summary>
-        /// Set the comment to display above this section.
-        /// </summary>
-        public string Comment { get; set; }
-
-        /// <summary>
-        /// Get the properties in this section.
-        /// </summary>
-        public IniProperty[] Properties => _properties.Values.ToArray();
-
-        /// <summary>
-        /// Create a new IniSection.
-        /// </summary>
-        /// <param name="name"></param>
-        public IniSection(string name)
+        public void Set(string Key, string Text, string Note = null)
         {
-            Name = name;
-            _properties = new Dictionary<string, IniProperty>();
+            if (string.IsNullOrWhiteSpace(Text)) Remove(Key);
+            else if (CanBeSaved(Key))
+                lock (Changing)
+                {
+                    Entries.TryGetValue(Key, out Entry Old);
+                    Entries[Key] = new Entry(Text, Note ?? Old?.Note, Old?.Order ?? ++LastOrder);
+                }
         }
 
-        /// <summary>
-        /// Get a property value.
-        /// </summary>
-        /// <param name="name">Name of the property.</param>
-        /// <returns>Value of the property or null if it doesn't exist.</returns>
-        public string Get(string name)
+        public void Remove(string Key)
         {
-            if (_properties.ContainsKey(name))
-                return _properties[name].Value;
+            if (Key == null) return;
 
-            return null;
+            lock (Changing) Entries.TryRemove(Key, out _); // with the lock: a change being made to it right now would otherwise bring it back
         }
 
-        /// <summary>
-        /// Checks if a property exists.
-        /// </summary>
-        /// <param name="name">Name of the property.</param>
-        public bool Exists(string name) =>
-            _properties.ContainsKey(name);
+        private static bool CanBeSaved(string Key) =>
+            !string.IsNullOrWhiteSpace(Key) && Key[0] is not (';' or '#' or '[' or '\uFEFF') && !char.IsWhiteSpace(Key[0]) && !char.IsWhiteSpace(Key[^1]) && Key.AsSpan().IndexOfAny('=', '\r', '\n') < 0;
 
-        /// <summary>
-        /// Get a property value, coercing the type of the value
-        /// into the type given by the generic parameter.
-        /// </summary>
-        /// <param name="name">Name of the property.</param>
-        /// <typeparam name="T">The type to coerce the value into.</typeparam>
-        /// <returns></returns>
-        public T Get<T>(string name)
+        /// <summary>Adds what the file holds for this group. Nothing when it is empty.</summary>
+        internal void WriteTo(StringBuilder File)
         {
-            if (_properties.ContainsKey(name))
-                try { return (T)Convert.ChangeType(_properties[name].Value, typeof(T), CultureInfo.InvariantCulture); }
-                catch (Exception x) when (x is FormatException || x is OverflowException || x is InvalidCastException) { } // edited by hand or restored: one bad value must not stop the app
+            SavedSetting[] Now = All;
 
-            return default(T);
-        }
+            if (Now.Length > 0) File.Append('[').Append(OneLine(Heading)).Append("]\r\n");
 
-        /// <summary>A value, or the fallback when it is not there or can't be read as one.</summary>
-        public T Get<T>(string name, T fallback) where T : struct
-        {
-            if (_properties.ContainsKey(name))
-                try { return (T)Convert.ChangeType(_properties[name].Value, typeof(T), CultureInfo.InvariantCulture); }
-                catch (Exception x) when (x is FormatException || x is OverflowException || x is InvalidCastException) { }
-
-            return fallback;
-        }
-
-        /// <summary>
-        /// Set a property value.
-        /// </summary>
-        /// <param name="name">Name of the property.</param>
-        /// <param name="value">Value of the property.</param>
-        /// <param name="comment">A comment to display above the property.</param>
-        public void Set(string name, string value, string comment = null)
-        {
-            if (string.IsNullOrWhiteSpace(value))
+            foreach ((string Key, string Value, string Note) in Now)
             {
-                RemoveProperty(name);
-                return;
+                if (!string.IsNullOrWhiteSpace(Note)) File.Append("# ").Append(OneLine(Note)).Append("\r\n");
+
+                File.Append(Key).Append('=').Append(OneLine(Value)).Append("\r\n");
             }
 
-            if (!_properties.ContainsKey(name))
-                _properties.Add(name, new IniProperty { Name = name, Value = value, Comment = comment });
-            else
-            {
-                _properties[name].Value = value;
-                if (comment != null)
-                    _properties[name].Comment = comment;
-            }
+            if (Now.Length > 0) File.Append("\r\n");
         }
 
-        /// <summary>
-        /// Remove a property from this section.
-        /// </summary>
-        /// <param name="propertyName">The property name to remove.</param>
-        public void RemoveProperty(string propertyName)
+        /// <summary>A line break in a value would start a new line in the file, which would be read as another setting.</summary>
+        private static string OneLine(string Text) => Text == null || Text.AsSpan().IndexOfAny('\r', '\n') < 0 ? Text : Text.Replace('\r', ' ').Replace('\n', ' ');
+
+        // The usual types are read directly, without boxing or exceptions: this runs on every timer tick, damaged file or not.
+        private static bool TryConvert<T>(string Text, out T Result)
         {
-            if (_properties.ContainsKey(propertyName))
-                _properties.Remove(propertyName);
+            Result = default;
+
+            if (Text is null) return false;
+
+            if (typeof(T) == typeof(string)) { Result = (T)(object)Text; return true; }
+
+            if (typeof(T) == typeof(bool)) return bool.TryParse(Text, out bool Yes) && Take(Yes, out Result);
+            if (typeof(T) == typeof(int)) return int.TryParse(Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int Small) && Take(Small, out Result);
+            if (typeof(T) == typeof(long)) return long.TryParse(Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long Large) && Take(Large, out Result);
+            if (typeof(T) == typeof(decimal)) return decimal.TryParse(Text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal Exact) && Take(Exact, out Result);
+            if (typeof(T) == typeof(double)) return double.TryParse(Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double Broken) && double.IsFinite(Broken) && Take(Broken, out Result);
+
+            try { return TypeDescriptor.GetConverter(typeof(T)).ConvertFromInvariantString(Text) is T Read && Take(Read, out Result); }
+            catch (Exception) { return false; } // the converters throw all kinds of errors on text they can't read, some wrapped in a bare Exception
+        }
+
+        // T is what was read, which the compiler can't see. Through object, which costs nothing once compiled for the type.
+        private static bool Take<TRead, T>(TRead Value, out T Result)
+        {
+            Result = (T)(object)Value;
+
+            return true;
         }
     }
 
     /// <summary>
-    /// Represenst an INI file that can be read from or written to.
+    /// The settings file (RAMSettings.ini): [groups] of name=value lines. Lines starting with ; or # are notes.
+    /// Safe to use and save from any thread.
     /// </summary>
-    public class IniFile
+    public sealed class SettingsStore
     {
-        private object SaveObject = new object();
-        private readonly IDictionary<string, IniSection> _sections;
+        // One save at a time in the whole app: two would write the same temporary file, and the older text could win.
+        private static readonly Lock OneSave = new Lock();
 
-        /// <summary>
-        /// If True, writes extra spacing between the property name and the property value.
-        /// (foo=bar) vs (foo = bar)
-        /// </summary>
-        public bool WriteSpacingBetweenNameAndValue { get; set; }
+        private readonly List<SettingsGroup> Groups = new List<SettingsGroup>(); // about ten, so looking through them is as quick as a dictionary; locked while used
 
-        /// <summary>
-        /// The character a comment line will begin with. Default '#'.
-        /// </summary>
-        public char CommentChar { get; set; }
+        /// <summary>The groups there are now, in the order of the file.</summary>
+        public SettingsGroup[] All { get { lock (Groups) return Groups.ToArray(); } }
 
-        /// <summary>
-        /// Get the sections in this IniFile.
-        /// </summary>
-        public IniSection[] Sections => _sections.Values.ToArray();
-
-        /// <summary>
-        /// Create a new IniFile instance.
-        /// </summary>
-        public IniFile()
+        /// <summary>Reads a file, by default from the app's data folder. Throws the usual file errors when it can't be read.</summary>
+        public static SettingsStore Open(string FileName)
         {
-            _sections = new Dictionary<string, IniSection>();
-            CommentChar = '#';
+            using StreamReader Reader = new StreamReader(Path.Combine(Program.DataFolder ?? string.Empty, FileName));
+
+            return Read(Reader);
         }
 
-        /// <summary>
-        /// Load an INI file from the file system.
-        /// </summary>
-        /// <param name="path">Path to the INI file.</param>
-        public IniFile(string path) : this()
+        public static SettingsStore Read(TextReader From)
         {
-            Load(path);
-        }
+            SettingsStore Store = new SettingsStore();
+            SettingsGroup Current = null;
 
-        /// <summary>
-        /// Load an INI file.
-        /// </summary>
-        /// <param name="reader">A TextReader instance.</param>
-        public IniFile(TextReader reader) : this()
-        {
-            Load(reader);
-        }
-
-        private void Load(string path)
-        {
-            using (var file = new StreamReader(Path.Combine(Program.DataFolder, path)))
-                Load(file);
-        }
-
-        private void Load(TextReader reader)
-        {
-            IniSection section = null;
-
-            string line;
-            while ((line = reader.ReadLine()) != null)
+            while (From.ReadLine() is string Line)
             {
-                line = line.Trim();
+                Line = Line.Trim().TrimStart('\uFEFF'); // the mark some editors put at the start of a file
 
-                // skip empty lines
-                if (line == string.Empty)
-                    continue;
+                if (Line.Length == 0 || Line[0] is ';' or '#') continue;
 
-                // skip comments
-                if (line.StartsWith(";") || line.StartsWith("#"))
-                    continue;
-
-                if (line.StartsWith("[") && line.EndsWith("]"))
+                if (Line[0] == '[' && Line[^1] == ']')
                 {
-                    var sectionName = line.Substring(1, line.Length - 2);
-                    if (sectionName == "RBX Alt Manager") sectionName = "Roblox Account Manager"; // support old themes
-                    if (!_sections.ContainsKey(sectionName))
-                    {
-                        section = new IniSection(sectionName);
-                        _sections.Add(sectionName, section);
-                    }
-                    continue;
-                }
+                    string Heading = Line[1..^1].Trim();
 
-                if (section != null)
-                {
-                    var keyValue = line.Split(new[] { "=" }, 2, StringSplitOptions.RemoveEmptyEntries);
-                    if (keyValue.Length != 2)
-                        continue;
-
-                    section.Set(keyValue[0].Trim(), keyValue[1].Trim());
+                    Current = Store.Group(Heading == "RBX Alt Manager" ? "Roblox Account Manager" : Heading); // what the app was called in its first versions
                 }
+                else if (Line.IndexOf('=') is > 0 and int Split) Current?.Set(Line[..Split].TrimEnd(), Line[(Split + 1)..].TrimStart()); // an empty name or value is not kept
+            }
+
+            return Store;
+        }
+
+        /// <summary>The group with this heading, added when there is none yet.</summary>
+        public SettingsGroup Group(string Heading)
+        {
+            Heading ??= string.Empty;
+
+            lock (Groups)
+            {
+                SettingsGroup Found = Groups.Find(Each => Each.Heading == Heading);
+
+                if (Found == null) Groups.Add(Found = new SettingsGroup(Heading));
+
+                return Found;
             }
         }
 
-        /// <summary>
-        /// Get a section by name. If the section doesn't exist, it is created.
-        /// </summary>
-        /// <param name="sectionName">The name of the section.</param>
-        /// <returns>A section. If the section doesn't exist, it is created.</returns>
-        public IniSection Section(string sectionName)
+        public void RemoveGroup(string Heading)
         {
-            IniSection section;
-            if (!_sections.TryGetValue(sectionName, out section))
-            {
-                section = new IniSection(sectionName);
-                _sections.Add(sectionName, section);
-            }
+            lock (Groups) Groups.RemoveAll(Each => Each.Heading == Heading);
+        }
 
-            return section;
+        /// <summary>What the file holds.</summary>
+        public string FileText()
+        {
+            StringBuilder Text = new StringBuilder(4096);
+
+            foreach (SettingsGroup Each in All) Each.WriteTo(Text);
+
+            return Text.ToString();
         }
 
         /// <summary>
-        /// Remove a section.
+        /// Saves to a file, by default in the app's data folder. The text goes to a temporary file that then takes the old one's
+        /// place, so a full disk or a crash halfway never leaves a cut-off settings file.
         /// </summary>
-        /// <param name="sectionName">Name of the section to remove.</param>
-        public void RemoveSection(string sectionName)
-        {
-            if (_sections.ContainsKey(sectionName))
-                _sections.Remove(sectionName);
-        }
-
-        /// <summary>
-        /// Create a new INI file.
-        /// </summary>
-        /// <param name="path">Path to the INI file to create.</param>
-        public void Save(string path)
+        public void SaveAs(string FileName)
         {
             if (string.IsNullOrEmpty(Program.DataFolder))
             {
-                Program.Logger.Error($"Can not save {path}, CurrentDirectory does not exist");
-
+                Program.Logger.Error($"Can't save {FileName}: the app's folder is not known");
                 return;
             }
 
-            lock (SaveObject)
+            string Target = Path.Combine(Program.DataFolder, FileName), Part = Target + ".tmp";
+
+            lock (OneSave)
             {
-                using (var file = new StreamWriter(Path.Combine(Program.DataFolder, path)))
-                    Save(file);
-            }
-        }
+                byte[] Text = Encoding.UTF8.GetBytes(FileText()); // read inside the lock, so the last save to finish has the newest settings
 
-        /// <summary>
-        /// Create a new INI file.
-        /// </summary>
-        /// <param name="writer">A TextWriter instance.</param>
-        public void Save(TextWriter writer)
-        {
-            foreach (var section in _sections.Values)
-            {
-                if (section.Properties.Length == 0)
-                    continue;
-
-                if (section.Comment != null)
-                    writer.WriteLine($"{CommentChar} {section.Comment}");
-
-                writer.WriteLine($"[{section.Name}]");
-
-                foreach (var property in section.Properties)
+                try
                 {
-                    if (property.Comment != null)
-                        writer.WriteLine($"{CommentChar} {property.Comment}");
+                    using (FileStream Stream = new FileStream(Part, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.WriteThrough)) Stream.Write(Text);
 
-                    var format = WriteSpacingBetweenNameAndValue ? "{0} = {1}" : "{0}={1}";
-                    writer.WriteLine(format, property.Name, property.Value);
+                    File.Move(Part, Target, true);
                 }
-
-                writer.WriteLine();
-            }
-        }
-
-        /// <summary>
-        /// Returns the content of this INI file as a string.
-        /// </summary>
-        /// <returns>The text content of this INI file.</returns>
-        public override string ToString()
-        {
-            using (var sw = new StringWriter())
-            {
-                Save(sw);
-                return sw.ToString();
+                catch
+                {
+                    try { File.Delete(Part); } catch { }
+                    throw;
+                }
             }
         }
     }

@@ -58,7 +58,7 @@ namespace RBX_Alt_Manager.Classes
         {
             bool WantLow = Settings != null && Settings.LowGraphicsOnLaunch;
 
-            // The FPS cap is set by the FastFlag alone (ClientSettingsPatcher.ApplyFps), which wins over FramerateCap here,
+            // The FPS cap is set by the FastFlag alone (ClientFlags.ApplyFps), which wins over FramerateCap here,
             // so FramerateCap is the player's and is never changed. Older versions wrote it too: until the first pass after
             // the update, a file that matches one of those writes in full is still recognised, and its FramerateCap put back.
             bool Legacy = !Store.FpsCapLeftToFlag;
@@ -108,7 +108,7 @@ namespace RBX_Alt_Manager.Classes
             {
                 try
                 {
-                    bool Wanted = Settings != null && Settings.LowGraphicsOnLaunch; // the FPS cap is the FastFlag's job (ClientSettingsPatcher.ApplyFps)
+                    bool Wanted = Settings != null && Settings.LowGraphicsOnLaunch; // the FPS cap is the FastFlag's job (ClientFlags.ApplyFps)
 
                     if (!Wanted && Store.WrittenGraphics.Count == 0) return; // feature never used: never touch the file
 

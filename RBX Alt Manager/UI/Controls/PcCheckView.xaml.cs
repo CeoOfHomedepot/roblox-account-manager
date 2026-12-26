@@ -17,13 +17,12 @@ namespace RBX_Alt_Manager.UI
     {
         private readonly Dictionary<string, string> Results = new Dictionary<string, string>(); // what the last press did, kept while the list is made again
         private readonly HashSet<string> Opened = new HashSet<string>();                         // guides that are unfolded
-        private bool Busy;
 
         public PcCheckView()
         {
             InitializeComponent();
 
-            Loaded += async (s, e) => { if (!Busy) { Results.Clear(); await Refresh(true); } };
+            Loaded += async (s, e) => { if (!Occupied) { Results.Clear(); await Refresh(true); } };
         }
 
         private async void Again_Click(object sender, RoutedEventArgs e) { Results.Clear(); await Refresh(true); }
@@ -31,9 +30,9 @@ namespace RBX_Alt_Manager.UI
         /// <summary>Goes through everything again, away from the interface's thread.</summary>
         private async Task Refresh(bool Room)
         {
-            if (Busy) return;
+            if (Occupied) return;
 
-            SetBusy(true);
+            Occupied = true;
 
             try
             {
@@ -51,14 +50,19 @@ namespace RBX_Alt_Manager.UI
                 RoomTitle.Text = "This could not be worked out";
                 RoomText.Text = x.Message;
             }
-            finally { SetBusy(false); }
+            finally { Occupied = false; }
         }
 
-        private void SetBusy(bool On)
+        /// <summary>Something is going on: the buttons wait.</summary>
+        private bool Occupied
         {
-            Busy = On;
-            AgainButton.IsEnabled = ItemList.IsEnabled = !On;
-            AgainButton.Content = On ? "Checking…" : "Check again";
+            get;
+            set
+            {
+                field = value;
+                AgainButton.IsEnabled = ItemList.IsEnabled = !value;
+                AgainButton.Content = value ? "Checking…" : "Check again";
+            }
         }
 
         private void Show(List<PcItem> Items)
@@ -91,9 +95,9 @@ namespace RBX_Alt_Manager.UI
 
             KindList.ItemsSource = Room.Kinds.Select(Each => new
             {
-                Each.Name,
+                Name = Each.Preset,
                 Accounts = $"{Each.Accounts} account{(Each.Accounts == 1 ? "" : "s")}{(Each.Running > 0 ? $", {Each.Running} running" : "")}",
-                Room = Each.Name == PerformancePresets.Name(PerformancePreset.Main) ? (Each.More > 0 || Each.Running > 0 ? "fits" : "does not fit right now") : $"room for about {Number(Each.More)} more with these settings"
+                Room = Each.Preset == PerformancePresets.Name(PerformancePreset.Main) ? (Each.More > 0 || Each.Running > 0 ? "fits" : "does not fit right now") : $"room for about {Number(Each.More)} more with these settings"
             }).ToList();
         }
 
@@ -101,9 +105,9 @@ namespace RBX_Alt_Manager.UI
 
         private async void Fix_Click(object sender, RoutedEventArgs e)
         {
-            if (Busy || !(RowOf(sender) is PcRow Row)) return;
+            if (Occupied || !(RowOf(sender) is PcRow Row)) return;
 
-            SetBusy(true);
+            Occupied = true;
 
             try
             {
@@ -114,19 +118,19 @@ namespace RBX_Alt_Manager.UI
 
                 Results[Row.Id] = Wrong ?? "Done.";
             }
-            finally { SetBusy(false); }
+            finally { Occupied = false; }
 
             await Refresh(Row.Id == PcCheck.PageFile);
         }
 
         private async void Undo_Click(object sender, RoutedEventArgs e)
         {
-            if (Busy || !(RowOf(sender) is PcRow Row)) return;
+            if (Occupied || !(RowOf(sender) is PcRow Row)) return;
 
-            SetBusy(true);
+            Occupied = true;
 
             try { Results[Row.Id] = await Task.Run(() => PcCheck.Undo(Row.Id)) ?? "Undone: it is as it was before."; }
-            finally { SetBusy(false); }
+            finally { Occupied = false; }
 
             await Refresh(Row.Id == PcCheck.PageFile);
         }

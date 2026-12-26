@@ -54,9 +54,6 @@ namespace RBX_Alt_Manager.Classes
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr OpenProcess(uint Access, bool Inherit, int ProcessId);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CloseHandle(IntPtr Handle);
-
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool QueryFullProcessImageName(IntPtr Process, int Flags, [Out] char[] Name, ref int Size);
 
@@ -127,7 +124,7 @@ namespace RBX_Alt_Manager.Classes
             }
             finally
             {
-                CloseHandle(Handle);
+                Win32.Release(Handle);
                 System.Buffers.ArrayPool<char>.Shared.Return(Name);
             }
         }
@@ -246,7 +243,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>
         /// The open processes with the name, from the listing every periodic check shares (see above), as the caller's
         /// own: dispose each one. Values that make .NET list every process again (ProcessName, WorkingSet64,
-        /// PrivateMemorySize64, Threads and the like) are as slow as before on these; read memory with Utilities.ReadMemory.
+        /// PrivateMemorySize64, Threads and the like) are as slow as before on these; read memory with ProcessReader.ReadMemory.
         /// </summary>
         public static List<Process> Shared(string Name = ProcessName)
         {
@@ -328,7 +325,7 @@ namespace RBX_Alt_Manager.Classes
 
                 try { Pid = Each.Id; } catch (InvalidOperationException) { continue; }
 
-                string Line = Utilities.ReadCommandLine(Pid);
+                string Line = ProcessReader.ReadCommandLine(Pid);
 
                 Lines[Pid] = Line;
                 Missing |= Line == null;

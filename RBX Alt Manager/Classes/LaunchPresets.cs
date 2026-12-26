@@ -11,7 +11,7 @@ namespace RBX_Alt_Manager.Classes
     public sealed class LaunchPreset
     {
         public string Name = string.Empty;
-        public long PlaceId;
+        [JsonProperty("PlaceId")] public long Game;
 
         /// <summary>The game's name when the preset was saved, so the list can show it without asking Roblox.</summary>
         public string PlaceName = string.Empty;
@@ -28,7 +28,7 @@ namespace RBX_Alt_Manager.Classes
     /// <summary>An account in a preset. The user id finds it again; the name is only for saying which one is missing.</summary>
     public sealed class PresetAccount
     {
-        public long UserId;
+        [JsonProperty("UserId")] public long Id;
         public string Username = string.Empty;
     }
 
@@ -54,7 +54,7 @@ namespace RBX_Alt_Manager.Classes
             try
             {
                 if (File.Exists(FileName))
-                    Items = (JsonConvert.DeserializeObject<List<LaunchPreset>>(File.ReadAllText(FileName)) ?? new List<LaunchPreset>()).Where(Preset => Preset != null && Preset.PlaceId > 0).ToList();
+                    Items = (JsonConvert.DeserializeObject<List<LaunchPreset>>(File.ReadAllText(FileName)) ?? new List<LaunchPreset>()).Where(Preset => Preset != null && Preset.Game > 0).ToList();
 
                 foreach (LaunchPreset Preset in Items)
                 {
@@ -134,10 +134,10 @@ namespace RBX_Alt_Manager.Classes
         public static LaunchPreset Create(string Name, IEnumerable<Account> Accounts, long PlaceId, string PlaceName, string JobId) => new LaunchPreset
         {
             Name = Name ?? string.Empty,
-            PlaceId = PlaceId,
+            Game = PlaceId,
             PlaceName = PlaceName ?? string.Empty,
             JobId = JobId ?? string.Empty,
-            Accounts = Accounts.Select(Each => new PresetAccount { UserId = Each.UserID, Username = Each.Username ?? string.Empty }).ToList()
+            Accounts = Accounts.Select(Each => new PresetAccount { Id = Each.RobloxId, Username = Each.Username ?? string.Empty }).ToList()
         };
 
         /// <summary>
@@ -153,7 +153,7 @@ namespace RBX_Alt_Manager.Classes
 
             foreach (PresetAccount Wanted in Preset.Accounts)
             {
-                Account Match = (Wanted.UserId > 0 ? All.FirstOrDefault(Each => Each != null && Each.UserID == Wanted.UserId) : null) ??
+                Account Match = (Wanted.Id > 0 ? All.FirstOrDefault(Each => Each != null && Each.RobloxId == Wanted.Id) : null) ??
                     All.FirstOrDefault(Each => Each != null && !string.IsNullOrEmpty(Wanted.Username) && string.Equals(Each.Username, Wanted.Username, StringComparison.OrdinalIgnoreCase));
 
                 if (Match == null) Missing++;

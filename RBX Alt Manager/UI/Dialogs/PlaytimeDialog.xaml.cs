@@ -19,7 +19,7 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            var Found = Accounts.Select(Each => (Account: Each, Time: Playtime.Of(Each.UserID))).Where(Each => Chosen || Each.Time.Total > 0)
+            var Found = Accounts.Select(Each => (Account: Each, Time: Playtime.Of(Each.RobloxId))).Where(Each => Chosen || Each.Time.Total > 0)
                 .OrderByDescending(Each => Each.Time.Week).ThenByDescending(Each => Each.Time.Total).ToList();
 
             string Off = Playtime.On ? null : "Playtime is not being counted: \"Count playtime\" is off in Settings, General.";

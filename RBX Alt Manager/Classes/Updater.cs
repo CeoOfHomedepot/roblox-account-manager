@@ -150,7 +150,7 @@ namespace RBX_Alt_Manager.Classes
         public static bool CanInstall => IsReleaseBuild && IsSingleFile && !string.IsNullOrEmpty(Environment.ProcessPath);
 
         /// <summary>Whether new versions are downloaded and installed without being asked (Settings).</summary>
-        public static bool Automatic => AccountManager.General == null || !AccountManager.General.Exists("AutoUpdate") || AccountManager.General.Get<bool>("AutoUpdate");
+        public static bool Automatic => AccountManager.General == null || !AccountManager.General.Has("AutoUpdate") || AccountManager.General.Get<bool>("AutoUpdate");
 
         /// <summary>"4.0.12" for a version (the fourth number only when it is used).</summary>
         public static string Display(Version Version) => Version == null ? string.Empty : Version.Revision > 0 ? Version.ToString(4) : Version.ToString(3);
@@ -250,9 +250,9 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         private static void AdoptTestBuild()
         {
-            IniSection Developer = AccountManager.Developer;
+            SettingsGroup Developer = AccountManager.Developer;
 
-            if (BuildTag.Length == 0 || Developer == null || Developer.Exists("TestBranches")) return;
+            if (BuildTag.Length == 0 || Developer == null || Developer.Has("TestBranches")) return;
 
             Developer.Set("TestBranches", "true", "Shows the branch picker in Settings > Developer (branch test builds)");
             Developer.Set("TestBranch", BuildTag, "The branch test build to run (Settings > Developer); empty for the normal releases");
@@ -315,28 +315,30 @@ namespace RBX_Alt_Manager.Classes
             NoteVersionSeen();
             AdoptTestBuild();
 
-            Task.Run(() =>
+            _ = Task.Run(BeginInBackground);
+        }
+
+        private static void BeginInBackground()
+        {
+            CleanUp();
+
+            if (Staged != null && Staged.Tag != WantedTag) DiscardStaged(); // downloaded for a branch that is no longer picked
+
+            if (InstallFailed)
             {
-                CleanUp();
+                Program.Logger.Error("Updater: the downloaded update could not be installed (the app's file could not be replaced).");
 
-                if (Staged != null && Staged.Tag != WantedTag) DiscardStaged(); // downloaded for a branch that is no longer picked
+                Set(UpdateState.Failed, "The last update could not be installed. Check for updates to try again.");
+            }
+            else if (Staged != null)
+                SetReady();
+            else if (!CanInstall)
+                Set(UpdateState.Idle, IsReleaseBuild ? string.Empty : "This is a local build, so it does not replace itself.");
 
-                if (InstallFailed)
-                {
-                    Program.Logger.Error("Updater: the downloaded update could not be installed (the app's file could not be replaced).");
-
-                    Set(UpdateState.Failed, "The last update could not be installed. Check for updates to try again.");
-                }
-                else if (Staged != null)
-                    SetReady();
-                else if (!CanInstall)
-                    Set(UpdateState.Idle, IsReleaseBuild ? string.Empty : "This is a local build, so it does not replace itself.");
-
-                // The background checks run with "Update automatically" off as well: they then only report a new version
-                // (the sidebar card offers it) and never download it. After a failed install the next try waits for the next
-                // start or a manual check, so a PC where it cannot work is not asked every half hour.
-                if (!InstallFailed) StartChecks();
-            });
+            // The background checks run with "Update automatically" off as well: they then only report a new version
+            // (the sidebar card offers it) and never download it. After a failed install the next try waits for the next
+            // start or a manual check, so a PC where it cannot work is not asked every half hour.
+            if (!InstallFailed) StartChecks();
         }
 
         /// <summary>"Update automatically" was turned on or off (Settings). The checks keep running either way; this starts the next one soon, so turning it on downloads what was found.</summary>
@@ -637,11 +639,11 @@ namespace RBX_Alt_Manager.Classes
         // The first run after an update is the one where the version on record is older than the one running.
         private static void NoteVersionSeen()
         {
-            IniSection General = AccountManager.General;
+            SettingsGroup General = AccountManager.General;
 
             if (General == null) return;
 
-            if (General.Exists("LastSeenVersion") && TryParseVersion(General.Get("LastSeenVersion"), out Version Seen))
+            if (General.Has("LastSeenVersion") && TryParseVersion(General.Get("LastSeenVersion"), out Version Seen))
             {
                 JustUpdated = Seen < CurrentVersion;
 
@@ -920,61 +922,53 @@ namespace RBX_Alt_Manager.Classes
         /// installed first and the app starts again as the new version. Returns true when this process should exit at once.
         /// Runs before anything else in Main, so it must not touch settings, logging or the interface.
         /// </summary>
-        public static bool InstallDownloadedUpdate(string[] Arguments)
+        public static bool InstallDownloadedUpdate(string[] Arguments) => LocalFiles.Succeeds(() =>
         {
-            try
+            if (!CanInstall || Array.IndexOf(Arguments, FailedFlag) >= 0) return false;
+
+            string Download = StagedPath(Environment.ProcessPath);
+
+            if (!File.Exists(Download) || !MayInstall(Download)) return false; // a stale download is deleted by Start()
+
+            // Another copy of the app is open and still reading from this exe, so it must not be replaced now.
+            using (Mutex Instance = new Mutex(false, Program.InstanceMutexName))
             {
-                if (!CanInstall || Array.IndexOf(Arguments, FailedFlag) >= 0) return false;
+                try { if (!Instance.WaitOne(TimeSpan.Zero)) return false; }
+                catch (AbandonedMutexException) { }
 
-                string Download = StagedPath(Environment.ProcessPath);
-
-                if (!File.Exists(Download) || !MayInstall(Download)) return false; // a stale download is deleted by Start()
-
-                // Another copy of the app is open and still reading from this exe, so it must not be replaced now.
-                using (Mutex Instance = new Mutex(false, Program.InstanceMutexName))
-                {
-                    try { if (!Instance.WaitOne(TimeSpan.Zero)) return false; }
-                    catch (AbandonedMutexException) { }
-
-                    Instance.ReleaseMutex();
-                }
-
-                return StartInstaller(true, Arguments);
+                Instance.ReleaseMutex();
             }
-            catch { return false; }
-        }
+
+            return StartInstaller(true, Arguments);
+        });
 
         /// <summary>
         /// When the downloaded copy ("X.update.exe") is opened by hand instead of being started as the installer, it opens
         /// "X.exe" and exits; "X.exe" then installs it if it is newer, or deletes it if not.
         /// Returns true when this process should exit at once. Runs before anything else in Main, like InstallDownloadedUpdate.
         /// </summary>
-        public static bool StartMainExeInstead(string[] Arguments)
+        public static bool StartMainExeInstead(string[] Arguments) => LocalFiles.Succeeds(() =>
         {
-            try
-            {
-                string Exe = Environment.ProcessPath;
+            string Exe = Environment.ProcessPath;
 
-                if (!CanInstall || string.IsNullOrEmpty(Exe)) return false;
+            if (!CanInstall || string.IsNullOrEmpty(Exe)) return false;
 
-                const string Ending = ".update";
-                string Name = Path.GetFileNameWithoutExtension(Exe);
+            const string Ending = ".update";
+            string Name = Path.GetFileNameWithoutExtension(Exe);
 
-                if (!Name.EndsWith(Ending, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!Name.EndsWith(Ending, StringComparison.OrdinalIgnoreCase)) return false;
 
-                string MainExe = Path.Combine(Path.GetDirectoryName(Exe), Name.Substring(0, Name.Length - Ending.Length) + ".exe");
+            string MainExe = Path.Combine(Path.GetDirectoryName(Exe), Name.Substring(0, Name.Length - Ending.Length) + ".exe");
 
-                if (!File.Exists(MainExe)) return false;
+            if (!File.Exists(MainExe)) return false;
 
-                ProcessStartInfo Info = new ProcessStartInfo(MainExe) { UseShellExecute = false, WorkingDirectory = Program.DataFolder };
+            ProcessStartInfo Info = new ProcessStartInfo(MainExe) { UseShellExecute = false, WorkingDirectory = Program.DataFolder };
 
-                foreach (string Argument in Arguments) Info.ArgumentList.Add(Argument);
+            foreach (string Argument in Arguments) Info.ArgumentList.Add(Argument);
 
-                using (Process Started = Process.Start(Info))
-                    return Started != null;
-            }
-            catch { return false; }
-        }
+            using (Process Started = Process.Start(Info))
+                return Started != null;
+        });
 
         // Without -startup: after "Restart now" the new version opens its window, however this one was started
         private static string[] ForwardedArguments() => Environment.GetCommandLineArgs().Skip(1).Where(Argument => Argument != FailedFlag && Argument != Program.StartupFlag).ToArray();
@@ -1014,20 +1008,16 @@ namespace RBX_Alt_Manager.Classes
         /// Whether the staged "….update.exe" is the exact file this app downloaded: the hash recorded at download time
         /// matches and it has no "came from the internet" mark (the app's own downloads never get one, a browser's always do).
         /// </summary>
-        private static bool IsOwnDownload(string Staged)
+        private static bool IsOwnDownload(string Staged) => LocalFiles.Succeeds(() =>
         {
-            try
-            {
-                if (LocalFiles.CameFromInternet(Staged) || !File.Exists(DownloadRecordPath)) return false;
+            if (LocalFiles.CameFromInternet(Staged) || !File.Exists(DownloadRecordPath)) return false;
 
-                string[] Record = File.ReadAllLines(DownloadRecordPath);
+            string[] Record = File.ReadAllLines(DownloadRecordPath);
 
-                return Record.Length >= 2
-                    && string.Equals(Record[1], Path.GetFullPath(Staged), StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(Record[0], LocalFiles.Sha256Of(Staged), StringComparison.OrdinalIgnoreCase);
-            }
-            catch { return false; }
-        }
+            return Record.Length >= 2
+                && string.Equals(Record[1], Path.GetFullPath(Staged), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Record[0], LocalFiles.Sha256Of(Staged), StringComparison.OrdinalIgnoreCase);
+        });
 
         private static bool StartInstaller(bool Relaunch, string[] Forward)
         {
@@ -1041,7 +1031,6 @@ namespace RBX_Alt_Manager.Classes
 
             ProcessStartInfo Info = new ProcessStartInfo(StagedPath(Environment.ProcessPath))
             {
-                UseShellExecute = false,
                 WorkingDirectory = Program.DataFolder // the data files live in the working directory, and the new version must find them
             };
 
@@ -1115,16 +1104,11 @@ namespace RBX_Alt_Manager.Classes
             return true;
         }
 
-        private static bool WaitForExit(int ProcessId, TimeSpan Limit)
+        private static bool WaitForExit(int ProcessId, TimeSpan Limit) => LocalFiles.Succeeds(() =>
         {
-            try
-            {
-                using (Process Old = Process.GetProcessById(ProcessId))
-                    return Old.WaitForExit((int)Limit.TotalMilliseconds);
-            }
+            try { using (Process Old = Process.GetProcessById(ProcessId)) return Old.WaitForExit(Limit); }
             catch (ArgumentException) { return true; } // already gone
-            catch { return false; }
-        }
+        });
 
         /// <summary>Puts the new exe in the old one's place, keeping the old one as the backup. Puts the old one back if that fails.</summary>
         private static bool Replace(string NewExe, string Target)
@@ -1187,15 +1171,15 @@ namespace RBX_Alt_Manager.Classes
             if (Staged == null) TryDelete(DownloadRecordPath);
 
             // The copy that did the installing may still be on its way out, and its file cannot be deleted until it is.
-            for (int Attempt = 0; Attempt < 20; Attempt++)
+            for (int Tries = 20; Tries > 0 && !AllGone(); Tries--) Thread.Sleep(TimeSpan.FromSeconds(0.5));
+
+            bool AllGone()
             {
                 if (Downloaded != null) TryDelete(Download);
 
                 TryDelete(BackupPath(Exe));
 
-                if ((Downloaded == null || !File.Exists(Download)) && !File.Exists(BackupPath(Exe))) return;
-
-                Thread.Sleep(500);
+                return !File.Exists(BackupPath(Exe)) && (Downloaded == null || !File.Exists(Download));
             }
         }
 

@@ -6,7 +6,7 @@ using System.IO;
 namespace RBX_Alt_Manager.Classes
 {
     /// <summary>
-    /// The Windows Firewall rule for phone control, and with "Team" for a team of several PCs (Nexus/TeamLink.cs). Without one, Windows asks by itself the first time the app listens, and
+    /// The Windows Firewall rule for phone control, and with "Team" for a team of several PCs (Hive/TeamLink.cs). Without one, Windows asks by itself the first time the app listens, and
     /// its "Allow" lets the whole app be reached on any port. The rule made here is as narrow as it can be: this app, the
     /// one port, and only from the home network (or only from Tailscale's addresses, when that is chosen).
     ///

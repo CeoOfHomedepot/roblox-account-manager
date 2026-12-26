@@ -87,7 +87,7 @@ namespace RBX_Alt_Manager.UI
 
         public bool IsMain
         {
-            get => CanMarkMain && Store.IsMain(Targets[0].UserID);
+            get => CanMarkMain && Store.IsMain(Targets[0].RobloxId);
             set
             {
                 if (!CanMarkMain || value == IsMain) return;
@@ -99,7 +99,7 @@ namespace RBX_Alt_Manager.UI
                     return;
                 }
 
-                Store.SetMain(Targets[0].UserID, value);
+                Store.SetMain(Targets[0].RobloxId, value);
 
                 PerformanceManager.SettingsChanged();
             }
@@ -108,7 +108,7 @@ namespace RBX_Alt_Manager.UI
         /// <summary>The number shown while the live FPS limit is off, and used when it is turned on.</summary>
         private int PendingLiveFps = 10;
 
-        private IEnumerable<Account> LiveFpsTargets => HasSelection ? Targets.Where(Target => Store.GetLiveFps(Target.UserID, out _) != null) : Enumerable.Empty<Account>();
+        private IEnumerable<Account> LiveFpsTargets => HasSelection ? Targets.Where(Target => Store.GetLiveFps(Target.RobloxId, out _) != null) : Enumerable.Empty<Account>();
 
         /// <summary>A selected account has a live FPS limit.</summary>
         public bool AnyLiveFps => LiveFpsTargets.Any();
@@ -125,8 +125,8 @@ namespace RBX_Alt_Manager.UI
 
                 foreach (Account Target in Targets)
                 {
-                    Store.GetLiveFps(Target.UserID, out bool WhileFocused);
-                    Store.SetLiveFps(Target.UserID, value == true ? PendingLiveFps : null, WhileFocused);
+                    Store.GetLiveFps(Target.RobloxId, out bool WhileFocused);
+                    Store.SetLiveFps(Target.RobloxId, value == true ? PendingLiveFps : null, WhileFocused);
                 }
 
                 PerformanceManager.SettingsChanged();
@@ -136,15 +136,15 @@ namespace RBX_Alt_Manager.UI
         /// <summary>The first number found among the selected accounts. Changes only those that have a limit.</summary>
         public decimal LiveFpsValue
         {
-            get => LiveFpsTargets.Select(Target => Store.GetLiveFps(Target.UserID, out _)).FirstOrDefault() ?? PendingLiveFps;
+            get => LiveFpsTargets.Select(Target => Store.GetLiveFps(Target.RobloxId, out _)).FirstOrDefault() ?? PendingLiveFps;
             set
             {
-                if (LiveFpsTargets.All(Target => Store.GetLiveFps(Target.UserID, out _) == value)) return;
+                if (LiveFpsTargets.All(Target => Store.GetLiveFps(Target.RobloxId, out _) == value)) return;
 
                 foreach (Account Target in LiveFpsTargets)
                 {
-                    Store.GetLiveFps(Target.UserID, out bool WhileFocused);
-                    Store.SetLiveFps(Target.UserID, (int)value, WhileFocused);
+                    Store.GetLiveFps(Target.RobloxId, out bool WhileFocused);
+                    Store.SetLiveFps(Target.RobloxId, (int)value, WhileFocused);
                 }
 
                 PerformanceManager.SettingsChanged();
@@ -154,19 +154,19 @@ namespace RBX_Alt_Manager.UI
         /// <summary>Of those that have a limit.</summary>
         public bool LiveFpsWhileFocused
         {
-            get => AnyLiveFps && LiveFpsTargets.All(Target => Store.GetLiveFps(Target.UserID, out bool WhileFocused) != null && WhileFocused);
+            get => AnyLiveFps && LiveFpsTargets.All(Target => Store.GetLiveFps(Target.RobloxId, out bool WhileFocused) != null && WhileFocused);
             set
             {
                 if (value == LiveFpsWhileFocused) return;
 
-                foreach (Account Target in LiveFpsTargets) Store.SetLiveFps(Target.UserID, Store.GetLiveFps(Target.UserID, out _), value);
+                foreach (Account Target in LiveFpsTargets) Store.SetLiveFps(Target.RobloxId, Store.GetLiveFps(Target.RobloxId, out _), value);
 
                 PerformanceManager.SettingsChanged();
             }
         }
 
         /// <summary>True when a selected account has a preset picked by hand, which "Back to automatic" would drop.</summary>
-        public bool CanReset => HasSelection && Targets.Any(Target => !Store.IsAutomatic(Target.UserID));
+        public bool CanReset => HasSelection && Targets.Any(Target => !Store.IsAutomatic(Target.RobloxId));
 
         public string Status { get; private set; } = "Select an account to choose its preset.";
 
@@ -201,26 +201,26 @@ namespace RBX_Alt_Manager.UI
             if (Store == null) Line = "Performance Mode is not available.";
             else if (Targets.Count > 0)
             {
-                HashSet<long> Ids = new HashSet<long>(Targets.Select(Target => Target.UserID));
+                HashSet<long> Ids = new HashSet<long>(Targets.Select(Target => Target.RobloxId));
 
-                Restart = PerformanceManager.Snapshot().Any(Instance => !Instance.Unmatched && Ids.Contains(Instance.UserID) && Instance.NeedsRestart);
+                Restart = PerformanceManager.Snapshot().Any(Instance => !Instance.Unmatched && Ids.Contains(Instance.AccountId) && Instance.NeedsRestart);
             }
 
             if (Store != null && Targets.Count == 1)
             {
                 Describe(Targets[0], out Line, out Extra, out Detail);
 
-                Shown = Store.GetPreset(Targets[0].UserID);
+                Shown = Store.GetPreset(Targets[0].RobloxId);
                 Name = PresetLabel(Targets[0]);
             }
             else if (Store != null && Targets.Count > 1)
             {
-                List<IGrouping<PerformancePreset, Account>> Used = Targets.GroupBy(Target => Store.GetPreset(Target.UserID)).OrderBy(Group => PerformanceGroup.ForPreset(Group.Key).Order).ToList();
+                List<IGrouping<PerformancePreset, Account>> Used = Targets.GroupBy(Target => Store.GetPreset(Target.RobloxId)).OrderBy(Group => PerformanceGroup.ForPreset(Group.Key).Order).ToList();
 
                 Line = Used.Count == 1 ? $"{Targets.Count} accounts, all on {PerformancePresets.Name(Used[0].Key)}" : $"{Targets.Count} accounts on {Used.Count} different presets";
                 Extra = "Picking a preset sets it for all of them.";
 
-                if (AnyLiveFps) Extra += $" The live FPS limit is on for {LiveFpsTargets.Count()} of {Targets.Count}, at {string.Join(", ", LiveFpsTargets.Select(Target => Store.GetLiveFps(Target.UserID, out _)).Distinct().Order())} FPS.";
+                if (AnyLiveFps) Extra += $" The live FPS limit is on for {LiveFpsTargets.Count()} of {Targets.Count}, at {string.Join(", ", LiveFpsTargets.Select(Target => Store.GetLiveFps(Target.RobloxId, out _)).Distinct().Order())} FPS.";
 
                 // Who is on what, so settings meant for some of them are not given to the others by mistake.
                 Detail = string.Join("\n", Used.Select(Group =>
@@ -230,7 +230,7 @@ namespace RBX_Alt_Manager.UI
                 else Name = "Mixed";
             }
 
-            string State = Store == null ? Line : $"{Line}|{PerformanceManager.BackgroundRunning}|{Extra}|{Detail}|{Restart}|{CanReset}|{IsMain}|{string.Join(",", Targets.Select(Target => (int)Store.GetPreset(Target.UserID)))}|{IsLiveFpsOn}|{LiveFpsValue}|{LiveFpsWhileFocused}";
+            string State = Store == null ? Line : $"{Line}|{PerformanceManager.BackgroundRunning}|{Extra}|{Detail}|{Restart}|{CanReset}|{IsMain}|{string.Join(",", Targets.Select(Target => (int)Store.GetPreset(Target.RobloxId)))}|{IsLiveFpsOn}|{LiveFpsValue}|{LiveFpsWhileFocused}";
 
             if (!Force && State == LastState) return;
 
@@ -247,36 +247,36 @@ namespace RBX_Alt_Manager.UI
 
         private string PresetLabel(Account Target)
         {
-            PerformancePreset Preset = Store.GetPreset(Target.UserID);
+            PerformancePreset Preset = Store.GetPreset(Target.RobloxId);
 
-            if (Store.IsMain(Target.UserID) && Preset == PerformancePreset.Main) return "Main account";
-            if (Preset == PerformancePreset.Background && Store.IsAutomatic(Target.UserID)) return "Background (automatic)";
+            if (Store.IsMain(Target.RobloxId) && Preset == PerformancePreset.Main) return "Main account";
+            if (Preset == PerformancePreset.Background && Store.IsAutomatic(Target.RobloxId)) return "Background (automatic)";
 
             return PerformancePresets.Name(Preset);
         }
 
         private void Describe(Account Target, out string Line, out string Extra, out string Detail)
         {
-            PerformancePreset Preset = Store.GetPreset(Target.UserID);
+            PerformancePreset Preset = Store.GetPreset(Target.RobloxId);
             // The main preset only keeps off the background cores while something is running on them, and the line says which it is doing now.
-            PerformanceSettings Settings = Store.GetEffective(Target.UserID, PerformanceManager.BackgroundRunning);
-            bool Automatic = Store.IsAutomatic(Target.UserID) && Preset == PerformancePreset.Background;
+            PerformanceSettings Settings = Store.GetEffective(Target.RobloxId, PerformanceManager.BackgroundRunning);
+            bool Automatic = Store.IsAutomatic(Target.RobloxId) && Preset == PerformancePreset.Background;
 
             Line = Preset == PerformancePreset.Off
                 ? "Off: no limits"
                 : $"{PerformancePresets.Name(Preset)}{(Automatic ? " (automatic)" : "")}: {PerformancePresets.Describe(Settings)}";
 
-            if (Store.GetLiveFps(Target.UserID, out _) is int LiveFps) Line = Preset == PerformancePreset.Off ? $"Off: only the live limit of {LiveFps} FPS" : $"{Line} · live {LiveFps} FPS";
+            if (Store.GetLiveFps(Target.RobloxId, out _) is int LiveFps) Line = Preset == PerformancePreset.Off ? $"Off: only the live limit of {LiveFps} FPS" : $"{Line} · live {LiveFps} FPS";
 
             Extra = null;
 
             Detail = Preset == PerformancePreset.Off
-                ? "Once turned on it would use:\n" + string.Join("\n", PerformancePresets.Details(Store.GetSettings(Target.UserID)))
+                ? "Once turned on it would use:\n" + string.Join("\n", PerformancePresets.Details(Store.GetSettings(Target.RobloxId)))
                 : string.Join("\n", PerformancePresets.Details(Settings));
 
             if (Automatic) Extra = $"On Background because {PerformanceActions.DisplayName(Target)} has no preset of its own and another account is marked as main. Pick a preset to change that.";
 
-            List<PerformanceInstanceInfo> Running = PerformanceManager.Snapshot().Where(Instance => Instance.UserID == Target.UserID).ToList();
+            List<PerformanceInstanceInfo> Running = PerformanceManager.Snapshot().Where(Instance => Instance.AccountId == Target.RobloxId).ToList();
 
             if (Running.Count > 0)
             {
@@ -293,14 +293,14 @@ namespace RBX_Alt_Manager.UI
             }
         }
 
-        private bool AllUse(PerformancePreset Preset) => HasSelection && Targets.All(Target => Store.GetPreset(Target.UserID) == Preset);
+        private bool AllUse(PerformancePreset Preset) => HasSelection && Targets.All(Target => Store.GetPreset(Target.RobloxId) == Preset);
 
         private void Choose(PerformancePreset Preset)
         {
             if (!HasSelection || AllUse(Preset)) return;
 
             // Custom with nothing set by hand yet has no values to use, so the editor opens to collect them.
-            if (Preset == PerformancePreset.Custom && Targets.Any(Target => !Store.HasCustom(Target.UserID)))
+            if (Preset == PerformancePreset.Custom && Targets.Any(Target => !Store.HasCustom(Target.RobloxId)))
             {
                 Edit(Ui.ActiveWindow);
 
@@ -310,7 +310,7 @@ namespace RBX_Alt_Manager.UI
             }
 
             foreach (Account Target in Targets)
-                Store.SetPreset(Target.UserID, Preset);
+                Store.SetPreset(Target.RobloxId, Preset);
 
             PerformanceManager.SettingsChanged();
         }
@@ -330,7 +330,7 @@ namespace RBX_Alt_Manager.UI
             if (!HasSelection) return;
 
             foreach (Account Target in Targets)
-                Store.SetPreset(Target.UserID, null);
+                Store.SetPreset(Target.RobloxId, null);
 
             PerformanceManager.SettingsChanged();
         }

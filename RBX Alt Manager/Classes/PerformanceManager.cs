@@ -1,4 +1,4 @@
-﻿using RBX_Alt_Manager.Nexus;
+﻿using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -15,13 +15,13 @@ namespace RBX_Alt_Manager.Classes
     public class PerformanceInstanceInfo
     {
         public int Pid;
-        public long UserID;
+        public long AccountId;
         public double CpuPercent;
         public long RamMB;
         public long CommittedMB;
         public string Status;
 
-        /// <summary>No account could be matched to this instance; UserID is 0.</summary>
+        /// <summary>No account could be matched to this instance; AccountId is 0.</summary>
         public bool Unmatched;
         /// <summary>The account's FPS cap or graphics level changed since this instance started, which only a restart applies.</summary>
         public bool NeedsRestart;
@@ -127,7 +127,7 @@ namespace RBX_Alt_Manager.Classes
 
         internal sealed class JoinInfo
         {
-            public long PlaceID;
+            public long Place;
             public string JobID;
             public bool FollowUser;
             public bool JoinVIP;
@@ -139,7 +139,7 @@ namespace RBX_Alt_Manager.Classes
 
         private sealed class LaunchRecord
         {
-            public long UserID;
+            public long AccountId;
             public Account Account;
             public DateTime At;
             public string LaunchSignature;
@@ -164,9 +164,6 @@ namespace RBX_Alt_Manager.Classes
 
         /// <summary>True while a client pinned to the background cores is running, which is when the main account stays off them.</summary>
         public static bool BackgroundRunning { get; private set; }
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
 
         [DllImport("user32.dll")]
         private static extern bool IsHungAppWindow(IntPtr Window);
@@ -280,7 +277,7 @@ namespace RBX_Alt_Manager.Classes
 
         /// <summary>The settings Roblox only reads while starting, as one comparable string.</summary>
         public static string LaunchSignatureOf(PerformanceSettings Settings) =>
-            Settings == null ? "-" : $"{(Settings.FpsCapOnLaunch ? Settings.FpsCap : 0)}|{(Settings.LowGraphicsOnLaunch ? 1 : 0)}|{ClientSettingsPatcher.FlagsSignature(Settings)}";
+            Settings == null ? "-" : $"{(Settings.FpsCapOnLaunch ? Settings.FpsCap : 0)}|{(Settings.LowGraphicsOnLaunch ? 1 : 0)}|{ClientFlags.FlagsSignature(Settings)}";
 
         /// <summary>Called by an account right before it launches Roblox. Remember: false for the server a rejoin found, which is only good for now and must not replace the one that was chosen.</summary>
         public static async Task BeforeLaunch(Account Launching, long PlaceID, string JobID, bool FollowUser, bool JoinVIP, bool Remember)
@@ -290,17 +287,17 @@ namespace RBX_Alt_Manager.Classes
             if (Store == null)
             {
                 // Performance Mode is not running yet, but Settings › Unlock FPS still has to reach the launch.
-                try { ClientSettingsPatcher.ApplyFps(null, null); }
+                try { ClientFlags.ApplyFps(null, null); }
                 catch (Exception x) { Program.Logger.Error($"Could not set the FPS cap for {Launching.Username}'s launch: {x.Message}"); }
 
                 return;
             }
 
-            if (Remember) LastJoins[Launching.UserID] = new JoinInfo { PlaceID = PlaceID, JobID = JobID, FollowUser = FollowUser, JoinVIP = JoinVIP };
+            if (Remember) LastJoins[Launching.RobloxId] = new JoinInfo { Place = PlaceID, JobID = JobID, FollowUser = FollowUser, JoinVIP = JoinVIP };
 
             PcCheck.KeepGraphics();
 
-            PerformanceSettings Settings = Store.GetEffective(Launching.UserID);
+            PerformanceSettings Settings = Store.GetEffective(Launching.RobloxId);
             string Signature = LaunchSignatureOf(Settings);
 
             await LaunchFiles.WaitAsync();
@@ -312,10 +309,10 @@ namespace RBX_Alt_Manager.Classes
 
                 RobloxGraphicsSettings.PrepareForLaunch(Settings, Store);
 
-                try { ClientSettingsPatcher.ApplyFps(Settings != null && Settings.FpsCapOnLaunch ? Settings.FpsCap : (int?)null, Store); }
+                try { ClientFlags.ApplyFps(Settings != null && Settings.FpsCapOnLaunch ? Settings.FpsCap : (int?)null, Store); }
                 catch (Exception x) { Program.Logger.Error($"Could not set the FPS cap for {Launching.Username}'s launch: {x.Message}"); }
 
-                try { ClientSettingsPatcher.ApplyPerformanceFlags(Settings, Store); }
+                try { ClientFlags.ApplyPerformanceFlags(Settings, Store); }
                 catch (Exception x) { Program.Logger.Error($"Could not set the FastFlags for {Launching.Username}'s launch: {x.Message}"); }
 
                 LastFilesSignature = Signature;
@@ -323,8 +320,8 @@ namespace RBX_Alt_Manager.Classes
             }
             finally { LaunchFiles.Release(); }
 
-            if (!string.IsNullOrEmpty(Launching.BrowserTrackerID))
-                Launches[Launching.BrowserTrackerID] = new LaunchRecord { UserID = Launching.UserID, Account = Launching, At = DateTime.UtcNow, LaunchSignature = Signature };
+            if (!string.IsNullOrEmpty(Launching.TrackerId))
+                Launches[Launching.TrackerId] = new LaunchRecord { AccountId = Launching.RobloxId, Account = Launching, At = DateTime.UtcNow, LaunchSignature = Signature };
         }
 
         /// <summary>Waits until a Roblox instance started after the last settings write has a window (it has read its settings by then).</summary>
@@ -348,7 +345,7 @@ namespace RBX_Alt_Manager.Classes
         public static IntPtr WindowOf(long UserID)
         {
             lock (Sync)
-                return Instances.Values.Where(Running => Running.Account?.UserID == UserID && Running.Window != IntPtr.Zero)
+                return Instances.Values.Where(Running => Running.Account?.RobloxId == UserID && Running.Window != IntPtr.Zero)
                     .OrderByDescending(Running => Running.StartTime).Select(Running => Running.Window).FirstOrDefault();
         }
 
@@ -409,7 +406,7 @@ namespace RBX_Alt_Manager.Classes
         public static bool IsWindowOfOtherAccount(IntPtr Window, long UserID)
         {
             lock (Sync)
-                return Instances.Values.Any(Running => Running.Window == Window && Running.Account != null && Running.Account.UserID != UserID);
+                return Instances.Values.Any(Running => Running.Window == Window && Running.Account != null && Running.Account.RobloxId != UserID);
         }
 
         public static List<PerformanceInstanceInfo> Snapshot()
@@ -418,14 +415,14 @@ namespace RBX_Alt_Manager.Classes
                 return Instances.Values.Where(Running => Running.Account != null || (Running.GameClient && Running.ResolveAttempts > 0)).Select(Running => new PerformanceInstanceInfo
                 {
                     Pid = Running.Pid,
-                    UserID = Running.Account?.UserID ?? 0,
+                    AccountId = Running.Account?.RobloxId ?? 0,
                     CpuPercent = Running.CpuPercent,
                     RamMB = Running.RamMB,
                     CommittedMB = Running.CommittedMB,
                     Status = Running.Status,
                     Unmatched = Running.Account == null,
                     NeedsRestart = Running.NeedsRestart,
-                    CanRejoin = Running.Account != null && LastJoins.ContainsKey(Running.Account.UserID),
+                    CanRejoin = Running.Account != null && LastJoins.ContainsKey(Running.Account.RobloxId),
                     PeakRamMB = Math.Max(Running.LastPeakMB, Running.PeakMB),
                     AgeSeconds = (int)Math.Max(0, (DateTime.UtcNow - Running.AgeFrom).TotalSeconds),
                     Limited = Running.AppliedSignature != null && Running.HeldBack,
@@ -521,11 +518,11 @@ namespace RBX_Alt_Manager.Classes
 
             ForgetRemovedMain();
 
-            BackgroundRunning = Current.Any(Running => Running.Account != null && Store.GetPreset(Running.Account.UserID) == PerformancePreset.Background);
+            BackgroundRunning = Current.Any(Running => Running.Account != null && Store.GetPreset(Running.Account.RobloxId) == PerformancePreset.Background);
 
             UpdateTuning(Current, Now);
 
-            IntPtr Focused = GetForegroundWindow();
+            IntPtr Focused = Win32.WindowInFront();
 
             if (AntiAfk.IsBorrowed(Focused)) Focused = IntPtr.Zero; // only borrowed for a key press: not "in use", so its limits stay on
 
@@ -568,13 +565,13 @@ namespace RBX_Alt_Manager.Classes
 
             try
             {
-                List<Account> Accounts = AccountManager.AccountsList;
+                List<Account> Accounts = AccountManager.ListedAccounts;
 
-                if (Accounts == null || Accounts.Count == 0 || Accounts.Any(Candidate => Candidate.UserID == Main.Value)) return; // an empty list is one that has not loaded yet
+                if (Accounts == null || Accounts.Count == 0 || Accounts.Any(Candidate => Candidate.RobloxId == Main.Value)) return; // an empty list is one that has not loaded yet
             }
             catch (InvalidOperationException) { return; } // list changed while reading; check again next pass
 
-            if (AccountManager.AccountsAndRemoved().Any(Candidate => Candidate.UserID == Main.Value)) return; // removed a moment ago: an undo may put it back
+            if (AccountManager.AccountsAndRemoved().Any(Candidate => Candidate.RobloxId == Main.Value)) return; // removed a moment ago: an undo may put it back
 
             Store.SetMain(Main.Value, false);
             Store.Save();
@@ -611,7 +608,7 @@ namespace RBX_Alt_Manager.Classes
 
             List<Account> Accounts = null;
 
-            try { Accounts = AccountManager.AccountsList?.ToList(); } catch (InvalidOperationException) { } // list changed while copying; try again next pass
+            try { Accounts = AccountManager.ListedAccounts?.ToList(); } catch (InvalidOperationException) { } // list changed while copying; try again next pass
 
             foreach (Instance Running in Pending)
             {
@@ -655,17 +652,17 @@ namespace RBX_Alt_Manager.Classes
             // A background process a launch was handed to: its own start was long before the launch, so the launch records can't match it
             long HandedTo = RobloxBackground.AdoptedUser(Running.Pid);
 
-            if (HandedTo != 0) return Accounts.FirstOrDefault(Candidate => Candidate.UserID == HandedTo);
+            if (HandedTo != 0) return Accounts.FirstOrDefault(Candidate => Candidate.RobloxId == HandedTo);
 
             // A launch from this session is the surest match: it also tells two accounts that share a tracker id apart.
             if (Launches.TryGetValue(Running.TrackerID, out LaunchRecord Launch) && Launch.At <= Running.StartTime.AddSeconds(5) && (Running.StartTime - Launch.At).TotalMinutes < 10)
             {
                 Running.LaunchSignature = Launch.LaunchSignature;
 
-                return Accounts.FirstOrDefault(Candidate => Candidate.UserID == Launch.UserID) ?? Launch.Account;
+                return Accounts.FirstOrDefault(Candidate => Candidate.RobloxId == Launch.AccountId) ?? Launch.Account;
             }
 
-            List<Account> Sharing = Accounts.Where(Candidate => Candidate.BrowserTrackerID == Running.TrackerID).ToList();
+            List<Account> Sharing = Accounts.Where(Candidate => Candidate.TrackerId == Running.TrackerID).ToList();
 
             if (Sharing.Count > 1)
                 Program.Logger.Warn($"Roblox {Running.Pid} carries a launch id shared by {string.Join(", ", Sharing.Select(Each => Each.Username))}; it was launched before the manager started, so it is shown under {Sharing[0].Username}. Relaunching those accounts gives each its own id.");
@@ -691,7 +688,7 @@ namespace RBX_Alt_Manager.Classes
 
             // Asked of the process itself: WorkingSet64 and PrivateMemorySize64 on a refreshed Process listed every process on
             // the PC again for each client, about 12 ms apiece every 1.5 seconds (nearly all of the manager's CPU with clients open).
-            if (!Utilities.ReadMemory(Running.Pid, out long WorkingSet, out long Private)) // Windows would not answer for it (e.g. a client run as administrator)
+            if (!ProcessReader.ReadMemory(Running.Pid, out long WorkingSet, out long Private)) // Windows would not answer for it (e.g. a client run as administrator)
             {
                 WorkingSet = Running.Process.WorkingSet64;
                 Private = Running.Process.PrivateMemorySize64;
@@ -712,7 +709,7 @@ namespace RBX_Alt_Manager.Classes
 
         private static void Evaluate(Instance Running, DateTime Now, IntPtr Focused)
         {
-            PerformanceSettings Wanted = Running.Account == null ? null : Store.GetEffective(Running.Account.UserID, BackgroundRunning);
+            PerformanceSettings Wanted = Running.Account == null ? null : Store.GetEffective(Running.Account.RobloxId, BackgroundRunning);
 
             // The mute is lifted with the other limits while the window is in use, and comes back once it is not.
             UpdateMute(Running, Wanted != null && Wanted.Mute && !PausedForFocus(Running, Wanted, Focused), Now);
@@ -743,14 +740,14 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         private static void LimitFps(Instance Running, DateTime Now, IntPtr Focused)
         {
-            int? Fps = Store.GetLiveFps(Running.Account.UserID, out bool WhileFocused);
+            int? Fps = Store.GetLiveFps(Running.Account.RobloxId, out bool WhileFocused);
 
             // An account that was removed keeps its settings (an undo may put it back), but nobody could turn its limit off.
             // Roblox's background process is never paused, not even while it plays: other launches talk to it.
             if (Fps == null || !Running.GameClient || RobloxBackground.AdoptedAt(Running.Pid) != null || !AccountManager.IsListed(Running.Account)) { FrameThrottle.Remove(Running.Pid); return; }
 
             double Wait = LiveFpsDelaySeconds - (Now - Running.StartTime).TotalSeconds;
-            bool Joining = NexusServer.AwaitsClient(Running.Account, Running.StartTime.ToLocalTime(), Now.ToLocalTime().AddSeconds(-LiveFpsControlledDelaySeconds));
+            bool Joining = HiveServer.AwaitsClient(Running.Account, Running.StartTime.ToLocalTime(), Now.ToLocalTime().AddSeconds(-LiveFpsControlledDelaySeconds));
 
             if (Wait > 0 || Joining || Running.Window == IntPtr.Zero)
             {
@@ -920,12 +917,12 @@ namespace RBX_Alt_Manager.Classes
             lock (Sync)
                 foreach (Instance Running in Instances.Values.ToList())
                 {
-                    if (Running.Account == null || !Wanted.Contains(Running.Account.UserID) || Running.Restarting) continue;
+                    if (Running.Account == null || !Wanted.Contains(Running.Account.RobloxId) || Running.Restarting) continue;
                     if (OnlyIfNeeded && !Running.NeedsRestart) continue;
 
-                    if (!LastJoins.ContainsKey(Running.Account.UserID) || !AccountManager.IsListed(Running.Account)) { Skipped++; continue; }
+                    if (!LastJoins.ContainsKey(Running.Account.RobloxId) || !AccountManager.IsListed(Running.Account)) { Skipped++; continue; }
 
-                    LastRestarts[Running.Account.UserID] = Now;
+                    LastRestarts[Running.Account.RobloxId] = Now;
                     Restart(Running, "Restarting to apply new settings");
                     Restarted++;
                 }
@@ -951,7 +948,7 @@ namespace RBX_Alt_Manager.Classes
         public static (double Processor, double Card) TuneLoad { get; private set; }
 
         /// <summary>The account marked as the main one (which may have settings of its own), or any on the Main preset.</summary>
-        private static bool IsMain(Instance Running) => Store.IsMain(Running.Account.UserID) || Store.GetPreset(Running.Account.UserID) == PerformancePreset.Main;
+        private static bool IsMain(Instance Running) => Store.IsMain(Running.Account.RobloxId) || Store.GetPreset(Running.Account.RobloxId) == PerformancePreset.Main;
 
         private static bool CanTune(Instance Running, PerformanceSettings Wanted, DateTime Now) =>
             Running.GameClient && Wanted != null && !Wanted.Boosts && !IsMain(Running) && (Now - Running.AgeFrom).TotalSeconds >= TuneAfterSeconds;
@@ -960,7 +957,7 @@ namespace RBX_Alt_Manager.Classes
         private static void UpdateTuning(List<Instance> Current, DateTime Now)
         {
             List<Instance> Background = Store.AutoTune && Current.Any(Running => Running.Account != null && IsMain(Running))
-                ? Current.Where(Running => Running.Account != null && CanTune(Running, Store.GetEffective(Running.Account.UserID, BackgroundRunning), Now)).ToList() : new List<Instance>();
+                ? Current.Where(Running => Running.Account != null && CanTune(Running, Store.GetEffective(Running.Account.RobloxId, BackgroundRunning), Now)).ToList() : new List<Instance>();
             bool On = Background.Count > 0;
 
             TuneWatching = On;
@@ -1149,16 +1146,16 @@ namespace RBX_Alt_Manager.Classes
                 return;
             }
 
-            if (!LastJoins.TryGetValue(Owner.UserID, out JoinInfo Join))
+            if (!LastJoins.TryGetValue(Owner.RobloxId, out JoinInfo Join))
             {
                 Running.Status = "Active (over the memory limit, but it was not launched in this session so it cannot be rejoined)";
 
                 return;
             }
 
-            if (LastRestarts.TryGetValue(Owner.UserID, out DateTime Last) && (Now - Last).TotalSeconds < MinSecondsBetweenRestarts) return;
+            if (LastRestarts.TryGetValue(Owner.RobloxId, out DateTime Last) && (Now - Last).TotalSeconds < MinSecondsBetweenRestarts) return;
 
-            LastRestarts[Owner.UserID] = Now;
+            LastRestarts[Owner.RobloxId] = Now;
 
             Program.Logger.Info($"Restarting {Running.Pid} ({Owner.Username}): {Running.CommittedMB} MB committed");
 
@@ -1171,7 +1168,7 @@ namespace RBX_Alt_Manager.Classes
         {
             Account Owner = Running.Account;
 
-            if (!LastJoins.TryGetValue(Owner.UserID, out JoinInfo Join)) return;
+            if (!LastJoins.TryGetValue(Owner.RobloxId, out JoinInfo Join)) return;
 
             Running.Restarting = true;
             Owner.StartedOrClosedAt = DateTime.UtcNow; // brought back below: not a crash to rejoin after as well
@@ -1182,32 +1179,34 @@ namespace RBX_Alt_Manager.Classes
             int Pid = Running.Pid;
             DateTime Asked = DateTime.UtcNow;
 
-            Task.Run(async () =>
+            _ = Task.Run(() => CloseAndRejoin(Pid, Owner, Join, Asked)); // the client gets seconds to close
+        }
+
+        private static async Task CloseAndRejoin(int Pid, Account Owner, JoinInfo Join, DateTime Asked)
+        {
+            try
             {
-                try
+                using (Process Target = Process.GetProcessById(Pid))
                 {
-                    using (Process Target = Process.GetProcessById(Pid))
-                    {
-                        RobloxClients.AskToClose(Target); // lets Roblox leave the server cleanly first
+                    RobloxClients.AskToClose(Target); // lets Roblox leave the server cleanly first
 
-                        if (!Target.WaitForExit(3000) && RobloxBackground.CloseClient(Target)) // Roblox's background process only goes back to the tray
-                            Target.WaitForExit(5000);
-                    }
+                    if (!Target.WaitForExit(3000) && RobloxBackground.CloseClient(Target)) // Roblox's background process only goes back to the tray
+                        Target.WaitForExit(5000);
                 }
-                catch (Exception x) when (x is ArgumentException || x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
+            }
+            catch (Exception x) when (x is ArgumentException || x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
 
-                try
-                {
-                    await Task.Delay(3000);
+            try
+            {
+                await Task.Delay(3000);
 
-                    if (AccountManager.WhyStopped(Asked) != null) return; // everything was closed meanwhile: don't bring this one back
+                if (AccountManager.WhyStopped(Asked) != null) return; // everything was closed meanwhile: don't bring this one back
 
-                    string Result = await Owner.JoinServer(Join.PlaceID, Join.JobID, Join.FollowUser, Join.JoinVIP, Quiet: true); // nobody may be there to answer a question
+                string Result = await Owner.JoinServer(Join.Place, Join.JobID, Join.FollowUser, Join.JoinVIP, Quiet: true); // nobody may be there to answer a question
 
-                    Program.Logger.Info($"Rejoin for {Owner.Username} after restart: {Result}");
-                }
-                catch (Exception x) { Program.Logger.Error($"Failed to rejoin {Owner.Username} after restart: {x}"); }
-            });
+                Program.Logger.Info($"Rejoin for {Owner.Username} after restart: {Result}");
+            }
+            catch (Exception x) { Program.Logger.Error($"Failed to rejoin {Owner.Username} after restart: {x}"); }
         }
 
         /// <summary>Closes crash-handler helpers whose Roblox instance has already gone.</summary>
@@ -1222,7 +1221,7 @@ namespace RBX_Alt_Manager.Classes
                     {
                         int Pid = Handler.Id;
 
-                        if (!(Utilities.ReadParentProcessId(Pid) is int Parent)) continue; // Windows would not say: leave it alone
+                        if (!(ProcessReader.ReadParentProcessId(Pid) is int Parent)) continue; // Windows would not say: leave it alone
 
                         if (AliveRoblox.Contains(Parent) || ProcessExists(Parent)) continue; // still attached to something
 

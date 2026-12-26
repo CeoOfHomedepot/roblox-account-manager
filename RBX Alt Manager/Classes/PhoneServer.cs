@@ -291,7 +291,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>A name this PC has in Tailscale's network, with the certificate for it.</summary>
         internal sealed class Trusted
         {
-            public string Name;
+            public string Site;
             public byte[] Host; // the name and port as a browser sends them
             public string Print; // the certificate's fingerprint and end, kept apart: they are asked for after it may have been let go
             public DateTime Until;
@@ -336,14 +336,14 @@ namespace RBX_Alt_Manager.Classes
         };
 
         /// <summary>The trusted name phones can use, or null when there is none or its certificate has run out.</summary>
-        public string TrustedName => Named is Trusted Now && DateTime.Now < Now.Until ? Now.Name : null;
+        public string TrustedName => Named is Trusted Now && DateTime.Now < Now.Until ? Now.Site : null;
 
         /// <summary>True when this is the name and certificate in use already.</summary>
-        public bool Uses(string Name, X509Certificate2 Certificate) => Named is Trusted Now && Now.Name == Name && Now.Print == Certificate.Thumbprint;
+        public bool Uses(string Name, X509Certificate2 Certificate) => Named is Trusted Now && Now.Site == Name && Now.Print == Certificate.Thumbprint;
 
         /// <summary>Gets a name ready for <see cref="Use"/>. Takes a moment, so not under a lock.</summary>
         public Trusted Prepare(string Name, X509Certificate2 Certificate, X509Certificate2Collection Between) =>
-            new Trusted { Name = Name, Host = Encoding.ASCII.GetBytes($"{Name}:{Port}"), Certificate = Certificate, Print = Certificate.Thumbprint, Until = Certificate.NotAfter, Tls = OptionsFor(Certificate, Between) };
+            new Trusted { Site = Name, Host = Encoding.ASCII.GetBytes($"{Name}:{Port}"), Certificate = Certificate, Print = Certificate.Thumbprint, Until = Certificate.NotAfter, Tls = OptionsFor(Certificate, Between) };
 
         /// <summary>From now on phones can use this name too; null takes the name away. The certificate becomes the server's.</summary>
         public void Use(Trusted Next)
@@ -542,7 +542,7 @@ namespace RBX_Alt_Manager.Classes
 
                 // The certificate that fits what the phone asked for: the trusted one for the trusted name, otherwise the app's own
                 await Secure.AuthenticateAsServerAsync((Stream, Hello, State, Cancel) =>
-                    new ValueTask<SslServerAuthenticationOptions>(Named is Trusted Now && string.Equals(Hello.ServerName, Now.Name, StringComparison.OrdinalIgnoreCase) ? Now.Tls : Tls), null, Limit.Token);
+                    new ValueTask<SslServerAuthenticationOptions>(Named is Trusted Now && string.Equals(Hello.ServerName, Now.Site, StringComparison.OrdinalIgnoreCase) ? Now.Tls : Tls), null, Limit.Token);
                 await Talk(Secure, Address, Reached, Limit);
             }
             catch (Exception x) when (x is IOException || x is AuthenticationException || x is OperationCanceledException || x is SocketException || x is ObjectDisposedException || x is System.ComponentModel.Win32Exception) { } // gone, too slow, or not speaking TLS

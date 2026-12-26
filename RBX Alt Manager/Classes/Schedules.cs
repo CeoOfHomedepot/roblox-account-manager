@@ -324,7 +324,7 @@ namespace RBX_Alt_Manager.Classes
                         HashSet<string> Open = OpenTrackers();
 
                         // One the user launched a moment ago may not have its game open yet
-                        Accounts.RemoveAll(Each => (!string.IsNullOrEmpty(Each.BrowserTrackerID) && Open.Contains(Each.BrowserTrackerID)) || DateTime.UtcNow - Each.LaunchedByUserAt < JustLaunched);
+                        Accounts.RemoveAll(Each => (!string.IsNullOrEmpty(Each.TrackerId) && Open.Contains(Each.TrackerId)) || DateTime.UtcNow - Each.LaunchedByUserAt < JustLaunched);
 
                         if (Accounts.Count == 0)
                         {
@@ -362,7 +362,7 @@ namespace RBX_Alt_Manager.Classes
         }
 
         private static Task<List<Account>> Launch(LaunchPreset Preset, List<Account> Accounts, DateTime Asked) =>
-            AccountManager.Instance.LaunchScheduled(Accounts, Preset.PlaceId, Preset.JobId, string.IsNullOrEmpty(Preset.PlaceName) ? null : Preset.PlaceName, Asked);
+            AccountManager.Instance.LaunchScheduled(Accounts, Preset.Game, Preset.JobId, string.IsNullOrEmpty(Preset.PlaceName) ? null : Preset.PlaceName, Asked);
 
         /// <summary>The launch ids of the accounts whose Roblox is open. Not for the interface's thread.</summary>
         internal static HashSet<string> OpenTrackers()
@@ -381,7 +381,7 @@ namespace RBX_Alt_Manager.Classes
             Dictionary<string, Account> Wanted = new Dictionary<string, Account>();
 
             foreach (Account Each in Accounts)
-                if (!string.IsNullOrEmpty(Each.BrowserTrackerID) && Each.LaunchedByUserAt < StartedAt && Each.LaunchedByScheduleAt <= DoneAt) Wanted[Each.BrowserTrackerID] = Each;
+                if (!string.IsNullOrEmpty(Each.TrackerId) && Each.LaunchedByUserAt < StartedAt && Each.LaunchedByScheduleAt <= DoneAt) Wanted[Each.TrackerId] = Each;
 
             foreach (Account Each in Wanted.Values) Each.StartedOrClosedAt = DateTime.UtcNow; // also one that crashed and is about to rejoin
 

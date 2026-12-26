@@ -1,5 +1,5 @@
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -8,7 +8,7 @@ using System.Windows.Controls;
 
 namespace RBX_Alt_Manager.UI
 {
-    // The Executor tab's saved scripts: any account runs one by its name with Nexus:Load.
+    // The Executor tab's saved scripts: any account runs one by its name with Hive:Load.
     public partial class ControlPage
     {
         private const string ProxyHint = "Runs on the ticked accounts.";
@@ -22,7 +22,7 @@ namespace RBX_Alt_Manager.UI
 
         private void ShowLibrary()
         {
-            List<string> Names = NexusServer.Library.Saved();
+            List<string> Names = HiveServer.Library.Saved();
 
             if (LibraryOpen != null && !Names.Contains(LibraryOpen, StringComparer.OrdinalIgnoreCase)) LibraryOpen = LibraryText = null; // its file is gone; its text stays in the box, as one that is not saved
 
@@ -44,7 +44,7 @@ namespace RBX_Alt_Manager.UI
         private void ShowLibraryState()
         {
             DeleteLibraryButton.IsEnabled = LibraryOpen != null;
-            LibraryState.Text = LibraryOpen == null ? ProxyHint : ScriptBox.Text != LibraryText ? $"{LibraryOpen} has changes that are not saved." : $"Any account can run it with Nexus:Load(\"{LibraryOpen}\").";
+            LibraryState.Text = LibraryOpen == null ? ProxyHint : ScriptBox.Text != LibraryText ? $"{LibraryOpen} has changes that are not saved." : $"Any account can run it with Hive:Load(\"{LibraryOpen}\").";
         }
 
         private void PutInBox(string Name, string Code)
@@ -58,13 +58,13 @@ namespace RBX_Alt_Manager.UI
 
         private void OpenLibrary(string Name)
         {
-            DateTime Written = NexusServer.Library.Written(Name);
+            DateTime Written = HiveServer.Library.Written(Name);
 
-            PutInBox(Name, NexusServer.Library.Read(Name));
+            PutInBox(Name, HiveServer.Library.Read(Name));
             LibraryWritten = Written;
         }
 
-        private bool LibraryChangedOutside => LibraryOpen != null && NexusServer.Library.Exists(LibraryOpen) && NexusServer.Library.Written(LibraryOpen) != LibraryWritten;
+        private bool LibraryChangedOutside => LibraryOpen != null && HiveServer.Library.Exists(LibraryOpen) && HiveServer.Library.Written(LibraryOpen) != LibraryWritten;
 
         // The open script was changed outside the app: show that version, unless there are edits here that are not saved
         private void TakeLibraryChanges()
@@ -115,10 +115,10 @@ namespace RBX_Alt_Manager.UI
                 Name = AskScriptName("Name this script. Accounts run it by this name.");
 
                 if (Name == null) return;
-                if (NexusServer.Library.Exists(Name) && MessageBox.Show($"There is a script called {Name} already. Replace it?", "Scripts", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (HiveServer.Library.Exists(Name) && MessageBox.Show($"There is a script called {Name} already. Replace it?", "Scripts", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             }
 
-            try { NexusServer.Library.Save(Name, ScriptBox.Text); }
+            try { HiveServer.Library.Save(Name, ScriptBox.Text); }
             catch (Exception x)
             {
                 MessageBox.Show($"{Name} could not be saved.\n\n{x.Message}", "Scripts", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -128,7 +128,7 @@ namespace RBX_Alt_Manager.UI
 
             LibraryOpen = Name;
             LibraryText = ScriptBox.Text;
-            LibraryWritten = NexusServer.Library.Written(Name);
+            LibraryWritten = HiveServer.Library.Written(Name);
 
             ShowLibrary();
         }
@@ -157,7 +157,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Name == null || MessageBox.Show($"Delete the script {Name}? Accounts can then no longer load it. This cannot be undone.", "Scripts", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
-            try { NexusServer.Library.Delete(Name); }
+            try { HiveServer.Library.Delete(Name); }
             catch (Exception x)
             {
                 MessageBox.Show($"{Name} could not be deleted.\n\n{x.Message}", "Scripts", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -173,8 +173,8 @@ namespace RBX_Alt_Manager.UI
         {
             try
             {
-                System.IO.Directory.CreateDirectory(NexusServer.Library.Folder);
-                Utilities.OpenUrl(NexusServer.Library.Folder);
+                System.IO.Directory.CreateDirectory(HiveServer.Library.Folder);
+                Tools.OpenUrl(HiveServer.Library.Folder);
             }
             catch (Exception x) { Program.Logger.Error($"Scripts: could not open the folder: {x.Message}"); }
         }

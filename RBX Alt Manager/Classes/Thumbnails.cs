@@ -11,7 +11,7 @@ namespace RBX_Alt_Manager.Classes
 {
     /// <summary>
     /// thumbnails.roblox.com: the one client every picture lookup goes through, the list endpoints, and reading their
-    /// standard answer ({"data":[{"targetId","state","imageUrl"}]}). The 50 ms batching of v1/batch stays in <see cref="Batch"/>.
+    /// standard answer ({"data":[{"targetId","state","imageUrl"}]}). The 50 ms batching of v1/batch stays in <see cref="GroupedLookups"/>.
     /// </summary>
     internal static class Thumbnails
     {

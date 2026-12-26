@@ -1,8 +1,8 @@
 -- seed: team
--- The newer controls through the real Nexus.lua: made, changed, read back, removed, and whose they are
+-- The newer controls through the real Hive.lua: made, changed, read back, removed, and whose they are
 Ids = { gamma = 103, delta = 104 }
 
-local gamma, delta = Client('gamma').Nexus, Client('delta').Nexus
+local gamma, delta = Client('gamma').Hive, Client('delta').Hive
 
 gamma:CreateToggle('Farm', 'Farm gold', true)
 check('a toggle has a true or false', gamma:GetValue('Farm') == true)

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -20,7 +21,7 @@ namespace RBX_Alt_Manager
         public static LaunchProgress Progress { get; } = new LaunchProgress();
 
         private readonly object LaunchLock = new object();
-        private volatile bool LaunchNext;
+        private volatile int StartedTurn = -1; // the turn whose Roblox has started last: a launch that was replaced can't take that signal from the next one
         private int LaunchTurn; // which account of the running launch may say it has started; see NextAccount(int)
 
         /// <summary>The shortest wait between two accounts, even when the first one's window is already up.</summary>
@@ -64,9 +65,12 @@ namespace RBX_Alt_Manager
 
             foreach (Account Each in Targets) Each.LaunchedByUserAt = Asked;
 
-            _ = Task.Run(() => AddRecentGame(new Game(PlaceId)));
+            RememberGame(PlaceId);
             _ = Task.Run(() => RunLaunch(Targets, PlaceId, JobId, false, VIPServer, UseSaved, Destination, Asked));
         }
+
+        /// <summary>Puts the game on top of the recent ones, in the background: its name is asked first.</summary>
+        private static void RememberGame(long PlaceId) => _ = Task.Run(() => AddRecentGame(new RecentGame(PlaceId)));
 
         /// <summary>Asks before the user launches more accounts than Windows has memory for. True to go ahead.</summary>
         internal static bool FitsOrAsk(List<Account> Targets)
@@ -116,7 +120,7 @@ namespace RBX_Alt_Manager
         {
             List<Account> Started = new List<Account>();
 
-            return await RunLaunch(new List<Account> { Rejoining }, Join.PlaceID, Join.JobID, Join.FollowUser, Join.JoinVIP, false, "the game it was in", EndedAt, Started, Stop: Stop) ? Started.Count > 0 : null;
+            return await RunLaunch(new List<Account> { Rejoining }, Join.Place, Join.JobID, Join.FollowUser, Join.JoinVIP, false, "the game it was in", EndedAt, Started, Stop: Stop) ? Started.Count > 0 : null;
         }
 
         /// <summary>
@@ -145,7 +149,7 @@ namespace RBX_Alt_Manager
 
             foreach (Account Each in Targets) Each.LaunchedByUserAt = Asked;
 
-            _ = Task.Run(() => AddRecentGame(new Game(PlaceId)));
+            RememberGame(PlaceId);
             _ = Task.Run(() => RunLaunch(Targets, PlaceId, JobId, false, VIPServer, false, Destination, Asked, Remote: true));
 
             return null;
@@ -179,24 +183,31 @@ namespace RBX_Alt_Manager
         }
 
         private static readonly object JoinGapLock = new object();
+        private static readonly TimeSpan LongestBooking = TimeSpan.FromSeconds(10); // one start at a time books, so more is a clock that was set back
         private static DateTime LastRobloxStart = DateTime.MinValue; // UTC, under JoinGapLock
 
         /// <summary>
         /// Called by JoinServer just before it starts Roblox. A join from outside the queue waits until MinimumJoinGap has
         /// passed since the last Roblox start, queued or not, so it can't land on top of a queued account (Roblox refuses
-        /// one of two that start together). The queue spaces its own accounts out, so they never wait here.
+        /// one of two that start together). A launch spaces its own accounts out, so they don't wait here for each other.
         /// </summary>
-        internal static async Task WaitForJoinGap(bool Queued)
+        /// <param name="Launch">The queue's launch it belongs to (<see cref="CurrentLaunch"/>), or null.</param>
+        internal static async Task WaitForJoinGap(object Launch)
         {
             TimeSpan Wait;
 
             lock (JoinGapLock)
             {
-                DateTime Now = DateTime.UtcNow, Earliest = LastRobloxStart == DateTime.MinValue ? Now : LastRobloxStart + MinimumJoinGap;
+                DateTime Now = DateTime.UtcNow;
 
-                // The queue spaces out its own accounts, so it only waits here for a slot a direct join has already booked ahead.
-                DateTime At = Earliest <= Now || (Queued && LastRobloxStart <= Now) ? Now : Earliest;
+                if (LastRobloxStart > Now + LongestBooking) LastRobloxStart = DateTime.MinValue; // the PC's clock was set back
 
+                DateTime Earliest = LastRobloxStart == DateTime.MinValue ? Now : LastRobloxStart + MinimumJoinGap;
+
+                bool Spaced = Launch != null && LastStartOf != null && LastStartOf.TryGetTarget(out object Last) && Last == Launch;
+                DateTime At = Earliest <= Now || (Spaced && LastRobloxStart <= Now) ? Now : Earliest;
+
+                LastStartOf = Launch == null ? null : new WeakReference<object>(Launch);
                 LastRobloxStart = At; // reserves the slot, so two direct joins at once are spaced out as well
                 Wait = At - Now;
             }
@@ -204,7 +215,12 @@ namespace RBX_Alt_Manager
             if (Wait > TimeSpan.Zero) await Task.Delay(Wait);
         }
 
-        public void NextAccount() => LaunchNext = true;
+        /// <summary>The gap to the next one is counted from here: the settings can take longer than it lasts.</summary>
+        internal static void StartsNow() { lock (JoinGapLock) LastRobloxStart = DateTime.UtcNow; }
+
+        private static WeakReference<object> LastStartOf; // the launch that started the last Roblox, under JoinGapLock
+
+        internal object CurrentLaunch { get { lock (LaunchLock) return LauncherToken; } }
 
         /// <summary>The turn JoinServer is called in; pass it back to NextAccount(int) once that account's Roblox has started.</summary>
         public int CurrentLaunchTurn => Volatile.Read(ref LaunchTurn);
@@ -215,14 +231,25 @@ namespace RBX_Alt_Manager
         /// </summary>
         public void NextAccount(int Turn)
         {
-            if (Turn >= 0 && Turn == Volatile.Read(ref LaunchTurn)) LaunchNext = true; // -1: a join from outside the queue
+            if (Turn >= 0 && Turn == Volatile.Read(ref LaunchTurn)) StartedTurn = Turn; // -1: a join from outside the queue
         }
 
-        public void CancelLaunching()
+        /// <summary>Ends the running launch, if there is one: the accounts still waiting are not started. Any thread.</summary>
+        public void StopLaunching()
         {
-            try { LauncherToken?.Cancel(); }
-            catch (ObjectDisposedException) { }
+            CancellationTokenSource Running;
+
+            lock (LaunchLock) Running = LauncherToken;
+
+            try { Running?.Cancel(); }
+            catch (ObjectDisposedException) { } // it was over
+            finally { Volatile.Write(ref CancelledTurn, Volatile.Read(ref LaunchTurn)); } // afterwards: the launch takes a turn first and then looks at the token
         }
+
+        private int CancelledTurn = -1;
+
+        /// <summary>True for a turn that had begun when a launch was cancelled, also when it is one of a launch before that. Not after another was merely started.</summary>
+        internal bool WasCancelled(int Turn) => Turn <= Volatile.Read(ref CancelledTurn);
 
         /// <summary>When Close all Roblox was last pressed (UTC). A launch that began before then does not start its game.</summary>
         public static DateTime ClosedAllAt { get; private set; } = DateTime.MinValue;
@@ -233,9 +260,9 @@ namespace RBX_Alt_Manager
         /// </summary>
         public int CloseAllRoblox()
         {
-            ClosedAllAt = DateTime.UtcNow;
+            DateTime Pressed = ClosedAllAt = DateTime.UtcNow;
 
-            CancelLaunching();
+            StopLaunching();
 
             int Closed = KillRoblox();
 
@@ -243,11 +270,18 @@ namespace RBX_Alt_Manager
             _ = Task.Run(async () =>
             {
                 await Task.Delay(1500);
-                KillRoblox();
+                KillRoblox(FirstStartAfter(Pressed)); // not the game somebody launched since
             });
 
             return Closed;
         }
+
+        private static long NewStart; // UTC ticks: the first Roblox started after ClosedAllAt
+
+        /// <summary>Called before Roblox is started, by a launch that Close all Roblox did not stop.</summary>
+        internal static void RobloxStarts() { if (Interlocked.Read(ref NewStart) <= ClosedAllAt.Ticks) Interlocked.Exchange(ref NewStart, DateTime.UtcNow.Ticks); }
+
+        private static DateTime FirstStartAfter(DateTime Time) { long At = Interlocked.Read(ref NewStart); return At > Time.Ticks ? new DateTime(At, DateTimeKind.Utc) : DateTime.MaxValue; }
 
         private static readonly object PanicLock = new object();
         private static volatile bool halted;
@@ -264,6 +298,7 @@ namespace RBX_Alt_Manager
 
         /// <summary>Why a launch asked for at this time (UTC) must not start Roblox any more, as JoinServer's result; null when it may.</summary>
         internal static string WhyStopped(DateTime Asked) =>
+            Program.Closed ? "ERROR: The app is closing" :
             Panicked(Asked) ? "ERROR: Stopped by the panic stop. Launch an account in the manager to allow launches again." :
             ClosedAllAt >= Asked ? "ERROR: Stopped by Close all Roblox" : null;
 
@@ -285,6 +320,8 @@ namespace RBX_Alt_Manager
                 }
                 else if (PanicAt >= Now) PanicAt = Now.AddTicks(-1); // the PC's clock was set back since
 
+                if (ClosedAllAt >= Now) ClosedAllAt = Now.AddTicks(-1);
+
                 return Now;
             }
         }
@@ -305,9 +342,9 @@ namespace RBX_Alt_Manager
             try { CloseAllRoblox(); }
             finally
             {
-                Nexus.AppScripts.StopAll();
+                Hive.AppScripts.StopAll();
 
-                if (Nexus.NexusServer.Running) UI.Ui.Post(Nexus.NexusServer.Stop); // started again with its Start button
+                if (Hive.HiveServer.Running) UI.Ui.Post(Hive.HiveServer.Stop); // started again with its Start button
 
                 int[] Updating = InstallerIds();
                 bool Start;
@@ -370,13 +407,17 @@ namespace RBX_Alt_Manager
             return Ids;
         }
 
-        private static int KillRoblox()
+        private static int KillRoblox() => KillRoblox(DateTime.MaxValue);
+
+        private static int KillRoblox(DateTime StartedBefore)
         {
             int Closed = 0;
 
             foreach (System.Diagnostics.Process Client in RobloxClients.Open(RobloxClients.ClientAndLauncherNames)) // disposed by Open
                 try
                 {
+                    if (StartedBefore != DateTime.MaxValue && Client.StartTime.ToUniversalTime() >= StartedBefore) continue;
+
                     Client.Kill();
                     Closed++;
                 }
@@ -413,6 +454,9 @@ namespace RBX_Alt_Manager
                 if (Quiet && RemoteWaiting) return false; // a phone was told its launch is on its way
                 if ((Quiet || Remote) && Previous != null && !Previous.IsCancellationRequested) return false; // cancelled as soon as a launch is over
 
+                // Asked for before Close all Roblox (a name was still being looked up): what the user launched since goes on
+                if (Previous != null && !Previous.IsCancellationRequested && WhyStopped(Asked) != null) return true;
+
                 LauncherToken = Token;
             }
 
@@ -421,9 +465,9 @@ namespace RBX_Alt_Manager
 
             if (WhyStopped(Asked) != null) Token.Cancel(); // closed or panicked after the click, before there was a token to cancel
 
-            int Count = Accounts.Count, Started = 0;
+            int Count = Accounts.Count, Started = 0, Elsewhere = 0;
             int Delay = Math.Max(0, General.Get("AccountJoinDelay", 8));
-            bool AsyncJoin = General.Get<bool>("AsyncJoin");
+            bool WaitForWindow = General.Get<bool>("AsyncJoin");
 
             // Batches: start BatchSize accounts, then let them load for BatchPause before the next ones start.
             int BatchSize = LaunchBatchSize;
@@ -450,11 +494,10 @@ namespace RBX_Alt_Manager
             string Where = !string.IsNullOrWhiteSpace(Destination) ? Destination.Trim() : FollowUser ? "a user" : $"place {PlaceID}";
             string Together = string.Empty;
 
-            // Nobody asked for a rejoin just now, so Cancel and a newer launch stop it until Roblox starts, unlike the user's own launch of one account
+            // Nobody asked for a rejoin just now, so a newer launch stops it until Roblox starts. An account the user launched themself still starts then,
+            // unless it is the one that is launched again (see Account.JoinServer)
             string StoppedBy = null;
             Func<string> StopNow = Stop == null ? null : () => StoppedBy = Token.IsCancellationRequested ? "ERROR: Cancelled" : Stop();
-
-            LaunchNext = false;
 
             Progress.Begin(Token, $"Launching {Who} {(FollowUser ? "to join" : "into")} {Where}", Count, FollowUser ? $"Launching {Who} to join a user" : null);
 
@@ -463,7 +506,7 @@ namespace RBX_Alt_Manager
                 // Without a job id every account lands wherever Roblox puts it, which is rarely the same server.
                 if (Count > 1 && !FollowUser && !VIPServer && string.IsNullOrEmpty(JobID) && State.SameServer)
                 {
-                    int Unplaced = UseSaved ? Accounts.Count(Each => string.IsNullOrEmpty(Each.GetField("SavedPlaceId")) && string.IsNullOrEmpty(Each.GetField("SavedJobId"))) : Count;
+                    int Unplaced = UseSaved ? Accounts.Count(Each => OwnTarget(Each, PlaceID, JobID, VIPServer) == (PlaceID, JobID, VIPServer)) : Count;
 
                     if (Unplaced > 1)
                     {
@@ -479,16 +522,11 @@ namespace RBX_Alt_Manager
                 for (int Index = 0; Index < Count && !Token.IsCancellationRequested; Index++)
                 {
                     Account account = Accounts[Index];
-                    long PlaceId = PlaceID;
-                    string JobId = JobID;
-
-                    if (UseSaved && Count > 1 && !FollowUser)
-                    {
-                        if (!string.IsNullOrEmpty(account.GetField("SavedPlaceId")) && long.TryParse(account.GetField("SavedPlaceId"), out long PID)) PlaceId = PID;
-                        if (!string.IsNullOrEmpty(account.GetField("SavedJobId"))) JobId = account.GetField("SavedJobId");
-                    }
+                    (long PlaceId, string JobId, bool Private) = UseSaved && Count > 1 && !FollowUser ? OwnTarget(account, PlaceID, JobID, VIPServer) : (PlaceID, JobID, VIPServer);
 
                     await WaitForRobloxUpdate(Token, Index, Count);
+
+                    int Turn = Interlocked.Increment(ref LaunchTurn); // before the look at the token, see StopLaunching
 
                     if (Token.IsCancellationRequested) break;
 
@@ -496,14 +534,11 @@ namespace RBX_Alt_Manager
 
                     string Result;
 
-                    LaunchNext = false;
-                    Interlocked.Increment(ref LaunchTurn);
-
                     DateTime StartedBefore = account.LaunchedByScheduleAt;
 
                     if (Quiet && Stop == null) account.LaunchedByScheduleAt = DateTime.UtcNow; // from here on: another schedule's closing may fall due while Roblox starts
 
-                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, VIPServer, FromQueue: true, Quiet: Quiet || Remote, Stop: StopNow) ?? string.Empty; }
+                    try { Result = await account.JoinServer(PlaceId, JobId, FollowUser, Private, FromQueue: true, Quiet: Quiet || Remote, Stop: StopNow) ?? string.Empty; }
                     catch (Exception x)
                     {
                         Program.Logger.Error($"Failed to launch {account.Username}: {x}");
@@ -511,13 +546,14 @@ namespace RBX_Alt_Manager
                         Result = $"ERROR: {x.Message}";
                     }
 
-                    bool Succeeded = Result.Contains("Success");
+                    bool Succeeded = Result == "Success"; // an account can be called that
 
                     if (Quiet && Stop == null && !Succeeded) account.LaunchedByScheduleAt = StartedBefore;
 
-                    if (StoppedBy != null) { Token.Cancel(); break; } // stopped, not failed: nothing to read on the card
+                    if (StoppedBy != null || (Token.IsCancellationRequested && (Account.WasStopped(Result) || WhyStopped(Asked) != null) && !Succeeded)) { Token.Cancel(); break; } // stopped, not failed: nothing to read on the card
 
                     if (Succeeded) { Started++; StartedInBatch++; Scheduled?.Add(account); }
+                    else if (Account.WasStopped(Result)) Elsewhere++; // something else launched it meanwhile: nothing went wrong
                     else
                     {
                         string Name = NameOf(account);
@@ -541,19 +577,16 @@ namespace RBX_Alt_Manager
 
                     if (EndOfBatch) StartedInBatch = 0;
 
-                    if (Index == Count - 1 || (!Succeeded && !PauseForBatch)) { LaunchNext = false; continue; }
+                    if (Index == Count - 1 || (!Succeeded && !PauseForBatch)) continue;
 
                     // Roblox needs a moment between accounts, or it refuses the next one.
                     if (Succeeded)
                     {
-                        if (AsyncJoin)
-                            while (!LaunchNext && !Token.IsCancellationRequested)
-                                await Task.Delay(50);
-                        else
-                            await WaitBeforeNextAccount(Token, Index, Count, TimeSpan.FromSeconds(Delay));
+                        // Async launching: the next one goes once this Roblox has a window, however long that takes (a minute at most, see
+                        // Account.SignalWhenStarted, and a little more when Roblox handed it on; the limit is for a signal that never comes)
+                        if (WaitForWindow) for (System.Diagnostics.Stopwatch Waited = System.Diagnostics.Stopwatch.StartNew(); StartedTurn != Turn && !Token.IsCancellationRequested && Waited.Elapsed < TimeSpan.FromMinutes(3);) await Task.Delay(50);
+                        else await WaitBeforeNextAccount(Token, Turn, Index, Count, TimeSpan.FromSeconds(Delay));
                     }
-
-                    LaunchNext = false;
 
                     if (PauseForBatch) await WaitForBatchToLoad(Token, Index, Count, Index / BatchSize + 1, Batches, BatchPause);
                 }
@@ -567,12 +600,11 @@ namespace RBX_Alt_Manager
             }
             finally
             {
-                LaunchNext = false;
-
-                bool Stopped = Token.IsCancellationRequested && Started + Failed.Count < Count;
+                bool Stopped = Token.IsCancellationRequested && Started + Elsewhere + Failed.Count < Count;
 
                 string Outcome =
                     Stopped ? $"Stopped  ·  {Started} of {Count} started" :
+                    Failed.Count == 0 && Elsewhere > 0 ? (Count == 1 ? $"{Who} was launched by something else" : $"{Started} of {Count} started  ·  {Elsewhere} launched by something else") :
                     Failed.Count == 0 ? (Count == 1 ? $"{Who} was started" : $"All {Count} accounts were started{Together}") :
                     Count == 1 ? $"{Who} could not be started" : $"{Started} of {Count} started  ·  {Failed.Count} failed";
 
@@ -580,9 +612,9 @@ namespace RBX_Alt_Manager
                     FailedNames.Count > 0 ? $"Not started: {string.Join(", ", FailedNames)}. The PC shows why." : Failed.Count > 0 ? "The launch stopped early. The PC shows why." : string.Empty);
 
                 // Not one that was cancelled, replaced or closed by the user, and a rejoin tells its own (AutoRejoin.Tell)
-                Notify = Stop == null && !Token.IsCancellationRequested;
+                Notify = Stop == null && !Token.IsCancellationRequested && Started + Failed.Count > 0;
 
-                try { Token.Cancel(); } // marks the launch as over for CancelLaunching
+                try { Token.Cancel(); } // marks the launch as over for StopLaunching
                 catch (ObjectDisposedException) { }
             }
 
@@ -591,7 +623,7 @@ namespace RBX_Alt_Manager
             void Tell() { if (Notify) NotifyOutcome(Accounts, NotStarted, Started, Failed.Count > 0, Quiet, Remote); }
 
             // One account failing is worth a message of its own, as it always was; several are listed on the progress card.
-            if (Count == 1 && FailedInFull.Count == 1 && !Quiet && !Remote)
+            if (Count == 1 && FailedInFull.Count == 1 && !Quiet && !Remote && !Program.Closed)
                 UI.Ui.Invoke(() => // both from the interface thread: the notification then waits until the box is open, and is left out if that is in front
                 {
                     Tell();
@@ -600,6 +632,28 @@ namespace RBX_Alt_Manager
             else Tell();
 
             return true;
+        }
+
+        /// <summary>
+        /// Where an account goes that is launched with others: into its own saved place and server, as far as it has them. A server
+        /// belongs to one place, so the launch's is not taken along to another.
+        /// </summary>
+        private static (long Place, string Job, bool Private) OwnTarget(Account Of, long Place, string Job, bool Private)
+        {
+            string Text = Of.GetField("SavedPlaceId");
+
+            // Saved as it was typed: an id, a link or the name of a recent game
+            if (!LaunchState.TryGetPlace(Text, out long Own) || Own <= 0)
+            {
+                if (!string.IsNullOrWhiteSpace(Text)) return (Place, Job, Private); // its server would be in a game nobody knows
+
+                Own = Place;
+            }
+
+            if (Own != Place) (Place, Job, Private) = (Own, string.Empty, false);
+            if (Of.GetField("SavedJobId") is { Length: > 0 } Saved) Job = ReadJobText(Saved, out Private);
+
+            return (Place, Job, Private);
         }
 
         /// <summary>The Windows notification for a launch that is over. The reasons are left to the app: they could hold a name or a code.</summary>
@@ -660,7 +714,7 @@ namespace RBX_Alt_Manager
         /// The wait between two accounts when async launching is off. The launch delay is the longest it waits: the next
         /// account goes as soon as this one's Roblox window has opened, but never sooner than MinimumJoinGap.
         /// </summary>
-        private async Task WaitBeforeNextAccount(CancellationTokenSource Token, int Index, int Count, TimeSpan Longest)
+        private async Task WaitBeforeNextAccount(CancellationTokenSource Token, int Turn, int Index, int Count, TimeSpan Longest)
         {
             TimeSpan Shortest = Longest < MinimumJoinGap ? Longest : MinimumJoinGap;
             System.Diagnostics.Stopwatch Waited = System.Diagnostics.Stopwatch.StartNew();
@@ -670,7 +724,7 @@ namespace RBX_Alt_Manager
             {
                 TimeSpan Elapsed = Waited.Elapsed;
 
-                if (Elapsed >= Longest || (LaunchNext && Elapsed >= Shortest)) return;
+                if (Elapsed >= Longest || (StartedTurn == Turn && Elapsed >= Shortest)) return;
 
                 int Left = (int)Math.Ceiling((Longest - Elapsed).TotalSeconds);
 
@@ -721,34 +775,31 @@ namespace RBX_Alt_Manager
             {
                 // "Shuffle chooses the lowest server" only applies with shuffle on, as its setting says.
                 bool Emptiest = ShuffleJobID && General.Get<bool>("ShuffleChoosesLowestServer");
-                List<ServerData> Fits = new List<ServerData>();
+                List<GameServer> Fits = new List<GameServer>();
                 ServerQuery Query = new ServerQuery { PlaceId = PlaceId, SortOrder = Emptiest ? "Asc" : "Desc", ExcludeFullGames = true, MaxPages = 3, Viewer = Viewer };
 
                 // A page Roblox refuses ends the search with whatever fitted so far.
                 await PublicServers.ForEachPage(Query, Listed =>
                 {
-                    Fits.AddRange(Listed.data.Where(Server => !string.IsNullOrEmpty(Server.id) && Server.maxPlayers - Server.playing >= Needed));
+                    Fits.AddRange(Listed.Servers.Where(Server => !string.IsNullOrEmpty(Server.JobId) && Server.Slots - Server.PlayerCount >= Needed));
 
                     return !(Fits.Count > 0 && (!ShuffleJobID || Emptiest));
                 }, Cancel);
 
-                if (Fits.Count == 0) return string.Empty;
+                if (Fits.Count > 0 && ShuffleJobID && !Emptiest) return Fits[new Random().Next(Fits.Count)].JobId; // shuffle is on: any server with room will do
 
-                if (ShuffleJobID && !Emptiest) return Fits[new Random().Next(Fits.Count)].id; // shuffle is on: any server with room will do
-
-                List<ServerData> Roomy = Fits.Where(Server => Server.maxPlayers - Server.playing >= Needed + 2).ToList();
+                List<GameServer> Roomy = Fits.Where(Server => Server.Slots - Server.PlayerCount >= Needed + 2).ToList();
 
                 if (Roomy.Count > 0) Fits = Roomy;
 
-                return (Emptiest ? Fits.OrderBy(Server => Server.playing) : Fits.OrderByDescending(Server => Server.playing)).First().id;
-            }
-            catch (OperationCanceledException) { return string.Empty; }
-            catch (Exception x)
-            {
-                Program.Logger.Error($"Could not pick a shared server for place {PlaceId}: {x.Message}");
+                GameServer Best = Emptiest ? Fits.MinBy(Server => Server.PlayerCount) : Fits.MaxBy(Server => Server.PlayerCount);
 
-                return string.Empty;
+                if (Best != null) return Best.JobId;
             }
+            catch (OperationCanceledException) { }
+            catch (Exception x) { Program.Logger.Error($"Could not pick a shared server for place {PlaceId}: {x.Message}"); }
+
+            return string.Empty;
         }
 
         /// <summary>The name of a place, or an empty string when Roblox does not say.</summary>
@@ -799,6 +850,8 @@ namespace RBX_Alt_Manager
         public string PhoneTitle { get; private set; } = string.Empty;
         public string PhoneProblems { get; private set; } = string.Empty;
 
+        // One at a time: a launch that was just replaced may still be reporting, and must not change the card of the next one
+        [MethodImpl(MethodImplOptions.Synchronized)]
         internal void Begin(object Launch, string Title, int Total, string ForPhone = null)
         {
             Owner = Launch;
@@ -815,6 +868,7 @@ namespace RBX_Alt_Manager
             Visible = true;
         }
 
+        [MethodImpl(MethodImplOptions.Synchronized)]
         internal void Report(object Launch, double Value, string Status)
         {
             if (!ReferenceEquals(Owner, Launch)) return;
@@ -823,6 +877,7 @@ namespace RBX_Alt_Manager
             this.Status = Status;
         }
 
+        [MethodImpl(MethodImplOptions.Synchronized)]
         internal void End(object Launch, string Outcome, string Problems, string Details, bool HideSoon, string ForPhone = null)
         {
             if (!ReferenceEquals(Owner, Launch)) return;
@@ -836,10 +891,11 @@ namespace RBX_Alt_Manager
 
             // A launch that went well does not need to stay on screen; one with failures waits to be read.
             if (HideSoon)
-                _ = Task.Delay(6000).ContinueWith(Done => { if (ReferenceEquals(Owner, Launch) && !Active) Visible = false; });
+                _ = Task.Delay(6000).ContinueWith(Done => { if (ReferenceEquals(Owner, Launch)) Dismiss(); });
         }
 
         /// <summary>Takes the finished launch off the screen.</summary>
+        [MethodImpl(MethodImplOptions.Synchronized)]
         public void Dismiss()
         {
             if (!Active) Visible = false;

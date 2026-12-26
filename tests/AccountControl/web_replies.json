@@ -1,0 +1,2300 @@
+{
+ "switches on": {
+  "000 /Running {\"password\": \"False\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "true"
+  ],
+  "001 /v2/Running {\"password\": \"False\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Flam's Account Manager is running\"}"
+  ],
+  "002 /Running?x=1 {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "true"
+  ],
+  "003 /v2/Running?x=1 {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Flam's Account Manager is running\"}"
+  ],
+  "004 /Running/ {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "005 /v2/Running/ {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Empty Account\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Empty Account\"}"
+  ],
+  "006 /running {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "007 /v2/running {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Empty Account\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Empty Account\"}"
+  ],
+  "008 /Running {\"body\": \"b'body'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "true"
+  ],
+  "009 /v2/Running {\"body\": \"b'body'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Flam's Account Manager is running\"}"
+  ],
+  "010 /favicon.ico {\"password\": \"False\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "011 /v2/favicon.ico {\"password\": \"False\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "012 / {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "013 /v2/ {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Empty Account\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Empty Account\"}"
+  ],
+  "014  {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "015 /v2 {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "016 //GetAccounts {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "017 /v2//GetAccounts {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Empty Account\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Empty Account\"}"
+  ],
+  "018 /v2/GetAccounts {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"alpha,beta,gamma,delta,epsilon\"}"
+  ],
+  "019 /v2/v2/GetAccounts {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Empty Account\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Empty Account\"}"
+  ],
+  "020 /V2/GetAccounts {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "021 /v2/V2/GetAccounts {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Empty Account\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Empty Account\"}"
+  ],
+  "022 /v2GetAccounts {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "023 /v2/v2GetAccounts {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Empty Account\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Empty Account\"}"
+  ],
+  "024 /Nothing {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "025 /v2/Nothing {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Empty Account\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Empty Account\"}"
+  ],
+  "026 /Nothing?Account=beta {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "027 /v2/Nothing?Account=beta {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "028 /GetAccounts {\"password\": \"False\"}": [
+   401,
+   "Invalid Password",
+   "text/plain; charset=utf-8",
+   "Invalid Password"
+  ],
+  "029 /v2/GetAccounts {\"password\": \"False\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}"
+  ],
+  "030 /GetAccounts {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': 'wrong one'}\"}": [
+   401,
+   "Invalid Password",
+   "text/plain; charset=utf-8",
+   "Invalid Password"
+  ],
+  "031 /v2/GetAccounts {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': 'wrong one'}\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}"
+  ],
+  "032 /GetAccounts {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': ''}\"}": [
+   401,
+   "Invalid Password",
+   "text/plain; charset=utf-8",
+   "Invalid Password"
+  ],
+  "033 /v2/GetAccounts {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': ''}\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}"
+  ],
+  "034 /GetAccounts?Password=test%20pass%2099 {\"password\": \"False\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "alpha,beta,gamma,delta,epsilon"
+  ],
+  "035 /v2/GetAccounts?Password=test%20pass%2099 {\"password\": \"False\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"alpha,beta,gamma,delta,epsilon\"}"
+  ],
+  "036 /GetAccounts?password=test+pass+99 {\"password\": \"False\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "alpha,beta,gamma,delta,epsilon"
+  ],
+  "037 /v2/GetAccounts?password=test+pass+99 {\"password\": \"False\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"alpha,beta,gamma,delta,epsilon\"}"
+  ],
+  "038 /GetAccounts?Password=test%20pass%2099 {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': 'wrong one'}\"}": [
+   401,
+   "Invalid Password",
+   "text/plain; charset=utf-8",
+   "Invalid Password"
+  ],
+  "039 /v2/GetAccounts?Password=test%20pass%2099 {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': 'wrong one'}\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}"
+  ],
+  "040 /GetAccounts?Password=wrong {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "alpha,beta,gamma,delta,epsilon"
+  ],
+  "041 /v2/GetAccounts?Password=wrong {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"alpha,beta,gamma,delta,epsilon\"}"
+  ],
+  "042 /GetAccounts {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': 'test pass 999'}\"}": [
+   401,
+   "Invalid Password",
+   "text/plain; charset=utf-8",
+   "Invalid Password"
+  ],
+  "043 /v2/GetAccounts {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': 'test pass 999'}\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}"
+  ],
+  "044 /GetAccounts {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': 'TEST PASS 99'}\"}": [
+   401,
+   "Invalid Password",
+   "text/plain; charset=utf-8",
+   "Invalid Password"
+  ],
+  "045 /v2/GetAccounts {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': 'TEST PASS 99'}\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}"
+  ],
+  "046 /GetAccounts {\"headers\": \"{'Origin': 'https://example.test'}\"}": [
+   403,
+   "Forbidden",
+   "text/plain; charset=utf-8",
+   "Forbidden"
+  ],
+  "047 /v2/GetAccounts {\"headers\": \"{'Origin': 'https://example.test'}\"}": [
+   403,
+   "{\"Success\":false,\"Message\":\"Requests from web pages are not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Requests from web pages are not allowed\"}"
+  ],
+  "048 /Running {\"headers\": \"{'Origin': 'null'}\"}": [
+   403,
+   "Forbidden",
+   "text/plain; charset=utf-8",
+   "Forbidden"
+  ],
+  "049 /v2/Running {\"headers\": \"{'Origin': 'null'}\"}": [
+   403,
+   "{\"Success\":false,\"Message\":\"Requests from web pages are not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Requests from web pages are not allowed\"}"
+  ],
+  "050 /GetAccounts {\"headers\": \"{'Sec-Fetch-Site': 'cross-site'}\"}": [
+   403,
+   "Forbidden",
+   "text/plain; charset=utf-8",
+   "Forbidden"
+  ],
+  "051 /v2/GetAccounts {\"headers\": \"{'Sec-Fetch-Site': 'cross-site'}\"}": [
+   403,
+   "{\"Success\":false,\"Message\":\"Requests from web pages are not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Requests from web pages are not allowed\"}"
+  ],
+  "052 /GetAccounts {\"headers\": \"{'Sec-Fetch-Site': 'same-origin'}\"}": [
+   403,
+   "Forbidden",
+   "text/plain; charset=utf-8",
+   "Forbidden"
+  ],
+  "053 /v2/GetAccounts {\"headers\": \"{'Sec-Fetch-Site': 'same-origin'}\"}": [
+   403,
+   "{\"Success\":false,\"Message\":\"Requests from web pages are not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Requests from web pages are not allowed\"}"
+  ],
+  "054 /GetAccounts {\"headers\": \"{'Sec-Fetch-Site': 'none'}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "alpha,beta,gamma,delta,epsilon"
+  ],
+  "055 /v2/GetAccounts {\"headers\": \"{'Sec-Fetch-Site': 'none'}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"alpha,beta,gamma,delta,epsilon\"}"
+  ],
+  "056 /GetAccounts {\"headers\": \"{'Host': 'example.test'}\"}": [
+   400,
+   null,
+   "text/html; charset=us-ascii",
+   "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"\"http://www.w3.org/TR/html4/strict.dtd\">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV=\"Content-Type\" Content=\"text/html; charset=us-ascii\"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n"
+  ],
+  "057 /v2/GetAccounts {\"headers\": \"{'Host': 'example.test'}\"}": [
+   400,
+   null,
+   "text/html; charset=us-ascii",
+   "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"\"http://www.w3.org/TR/html4/strict.dtd\">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV=\"Content-Type\" Content=\"text/html; charset=us-ascii\"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n"
+  ],
+  "058 /GetAccounts {\"headers\": \"{'Host': '127.0.0.1:PORT'}\"}": [
+   400,
+   null,
+   "text/html; charset=us-ascii",
+   "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"\"http://www.w3.org/TR/html4/strict.dtd\">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV=\"Content-Type\" Content=\"text/html; charset=us-ascii\"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n"
+  ],
+  "059 /v2/GetAccounts {\"headers\": \"{'Host': '127.0.0.1:PORT'}\"}": [
+   400,
+   null,
+   "text/html; charset=us-ascii",
+   "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"\"http://www.w3.org/TR/html4/strict.dtd\">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV=\"Content-Type\" Content=\"text/html; charset=us-ascii\"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n"
+  ],
+  "060 /GetAccounts {\"method\": \"DELETE\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "alpha,beta,gamma,delta,epsilon"
+  ],
+  "061 /v2/GetAccounts {\"method\": \"DELETE\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"alpha,beta,gamma,delta,epsilon\"}"
+  ],
+  "062 /GetAccounts {\"method\": \"HEAD\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "063 /v2/GetAccounts {\"method\": \"HEAD\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "064 /GetAccounts {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "alpha,beta,gamma,delta,epsilon"
+  ],
+  "065 /v2/GetAccounts {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"alpha,beta,gamma,delta,epsilon\"}"
+  ],
+  "066 /GetAccounts?Group=Farmers {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "beta,gamma"
+  ],
+  "067 /v2/GetAccounts?Group=Farmers {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"beta,gamma\"}"
+  ],
+  "068 /GetAccounts?Group=2%20Farmers {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "epsilon"
+  ],
+  "069 /v2/GetAccounts?Group=2%20Farmers {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"epsilon\"}"
+  ],
+  "070 /GetAccounts?Group=farmers {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "071 /v2/GetAccounts?Group=farmers {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"\"}"
+  ],
+  "072 /GetAccounts?Group= {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "alpha,beta,gamma,delta,epsilon"
+  ],
+  "073 /v2/GetAccounts?Group= {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"alpha,beta,gamma,delta,epsilon\"}"
+  ],
+  "074 /GetAccounts?Group=Nobody {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "075 /v2/GetAccounts?Group=Nobody {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"\"}"
+  ],
+  "076 /GetAccountsJson {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "[{\"Username\":\"alpha\",\"UserID\":101,\"Alias\":\"\",\"Description\":\"\",\"Group\":\"Mains\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}},{\"Username\":\"beta\",\"UserID\":102,\"Alias\":\"Bee\",\"Description\":\"gold farmer\",\"Group\":\"Farmers\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}},{\"Username\":\"gamma\",\"UserID\":103,\"Alias\":\"\",\"Description\":\"\",\"Group\":\"Farmers\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}},{\"Username\":\"delta\",\"UserID\":104,\"Alias\":\"\",\"Description\":\"\",\"Group\":\"Mains\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}},{\"Username\":\"epsilon\",\"UserID\":105,\"Alias\":\"Eps\",\"Description\":\"wood farmer\",\"Group\":\"2 Farmers\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}}]"
+  ],
+  "077 /v2/GetAccountsJson {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"[{\\\"Username\\\":\\\"alpha\\\",\\\"UserID\\\":101,\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Group\\\":\\\"Mains\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}},{\\\"Username\\\":\\\"beta\\\",\\\"UserID\\\":102,\\\"Alias\\\":\\\"Bee\\\",\\\"Description\\\":\\\"gold farmer\\\",\\\"Group\\\":\\\"Farmers\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}},{\\\"Username\\\":\\\"gamma\\\",\\\"UserID\\\":103,\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Group\\\":\\\"Farmers\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}},{\\\"Username\\\":\\\"delta\\\",\\\"UserID\\\":104,\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Group\\\":\\\"Mains\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}},{\\\"Username\\\":\\\"epsilon\\\",\\\"UserID\\\":105,\\\"Alias\\\":\\\"Eps\\\",\\\"Description\\\":\\\"wood farmer\\\",\\\"Group\\\":\\\"2 Farmers\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}}]\"}"
+  ],
+  "078 /GetAccountsJson?Group=Farmers {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "[{\"Username\":\"beta\",\"UserID\":102,\"Alias\":\"Bee\",\"Description\":\"gold farmer\",\"Group\":\"Farmers\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}},{\"Username\":\"gamma\",\"UserID\":103,\"Alias\":\"\",\"Description\":\"\",\"Group\":\"Farmers\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}}]"
+  ],
+  "079 /v2/GetAccountsJson?Group=Farmers {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"[{\\\"Username\\\":\\\"beta\\\",\\\"UserID\\\":102,\\\"Alias\\\":\\\"Bee\\\",\\\"Description\\\":\\\"gold farmer\\\",\\\"Group\\\":\\\"Farmers\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}},{\\\"Username\\\":\\\"gamma\\\",\\\"UserID\\\":103,\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Group\\\":\\\"Farmers\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}}]\"}"
+  ],
+  "080 /GetAccountsJson?Group=Nobody {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "[]"
+  ],
+  "081 /v2/GetAccountsJson?Group=Nobody {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"[]\"}"
+  ],
+  "082 /GetAccountsJson?IncludeCookies=true&Group=Mains {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "[{\"Username\":\"alpha\",\"UserID\":101,\"Alias\":\"\",\"Description\":\"\",\"Group\":\"Mains\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}},{\"Username\":\"delta\",\"UserID\":104,\"Alias\":\"\",\"Description\":\"\",\"Group\":\"Mains\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}}]"
+  ],
+  "083 /v2/GetAccountsJson?IncludeCookies=true&Group=Mains {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"[{\\\"Username\\\":\\\"alpha\\\",\\\"UserID\\\":101,\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Group\\\":\\\"Mains\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}},{\\\"Username\\\":\\\"delta\\\",\\\"UserID\\\":104,\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Group\\\":\\\"Mains\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}}]\"}"
+  ],
+  "084 /GetAccountsJson?IncludeCookies=True&Group=Mains {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "[{\"Username\":\"alpha\",\"UserID\":101,\"Alias\":\"\",\"Description\":\"\",\"Group\":\"Mains\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}},{\"Username\":\"delta\",\"UserID\":104,\"Alias\":\"\",\"Description\":\"\",\"Group\":\"Mains\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}}]"
+  ],
+  "085 /v2/GetAccountsJson?IncludeCookies=True&Group=Mains {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"[{\\\"Username\\\":\\\"alpha\\\",\\\"UserID\\\":101,\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Group\\\":\\\"Mains\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}},{\\\"Username\\\":\\\"delta\\\",\\\"UserID\\\":104,\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Group\\\":\\\"Mains\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}}]\"}"
+  ],
+  "086 /ImportCookie {}": [
+   400,
+   "false",
+   "text/plain; charset=utf-8",
+   "false"
+  ],
+  "087 /v2/ImportCookie {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"[ImportCookie] No cookie was given\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"[ImportCookie] No cookie was given\"}"
+  ],
+  "088 /ImportCookie {\"body\": \"b'   '\", \"headers\": \"{}\"}": [
+   400,
+   "false",
+   "text/plain; charset=utf-8",
+   "false"
+  ],
+  "089 /v2/ImportCookie {\"body\": \"b'   '\", \"headers\": \"{}\"}": [
+   400,
+   "{\"Success\":false,\"Message\":\"[ImportCookie] No cookie was given\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"[ImportCookie] No cookie was given\"}"
+  ],
+  "090 /ImportCookie?Cookie= {}": [
+   400,
+   "false",
+   "text/plain; charset=utf-8",
+   "false"
+  ],
+  "091 /v2/ImportCookie?Cookie= {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"[ImportCookie] No cookie was given\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"[ImportCookie] No cookie was given\"}"
+  ],
+  "092 /GetAlias {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "093 /v2/GetAlias {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Empty Account\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Empty Account\"}"
+  ],
+  "094 /GetAlias?Account= {}": [
+   400,
+   "Empty Account",
+   "text/plain; charset=utf-8",
+   "Empty Account"
+  ],
+  "095 /v2/GetAlias?Account= {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Empty Account\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Empty Account\"}"
+  ],
+  "096 /GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Bee"
+  ],
+  "097 /v2/GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Bee\"}"
+  ],
+  "098 /GetAlias?Account=102 {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Bee"
+  ],
+  "099 /v2/GetAlias?Account=102 {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Bee\"}"
+  ],
+  "100 /GetAlias?Account=0102 {}": [
+   400,
+   "Invalid Account",
+   "text/plain; charset=utf-8",
+   "Invalid Account"
+  ],
+  "101 /v2/GetAlias?Account=0102 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid Account, the account's cookie may have expired and resulted in the account being logged out\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Account, the account's cookie may have expired and resulted in the account being logged out\"}"
+  ],
+  "102 /GetAlias?Account=Beta {}": [
+   400,
+   "Invalid Account",
+   "text/plain; charset=utf-8",
+   "Invalid Account"
+  ],
+  "103 /v2/GetAlias?Account=Beta {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid Account, the account's cookie may have expired and resulted in the account being logged out\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Account, the account's cookie may have expired and resulted in the account being logged out\"}"
+  ],
+  "104 /GetAlias?Account=nobody {}": [
+   400,
+   "Invalid Account",
+   "text/plain; charset=utf-8",
+   "Invalid Account"
+  ],
+  "105 /v2/GetAlias?Account=nobody {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid Account, the account's cookie may have expired and resulted in the account being logged out\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Account, the account's cookie may have expired and resulted in the account being logged out\"}"
+  ],
+  "106 /GetAlias?Account=beta&Account=gamma {}": [
+   400,
+   "Invalid Account",
+   "text/plain; charset=utf-8",
+   "Invalid Account"
+  ],
+  "107 /v2/GetAlias?Account=beta&Account=gamma {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid Account, the account's cookie may have expired and resulted in the account being logged out\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Account, the account's cookie may have expired and resulted in the account being logged out\"}"
+  ],
+  "108 /GetAlias?account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Bee"
+  ],
+  "109 /v2/GetAlias?account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Bee\"}"
+  ],
+  "110 /GetAlias?Account=alpha {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "111 /v2/GetAlias?Account=alpha {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"\"}"
+  ],
+  "112 /getalias?Account=beta {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "113 /v2/getalias?Account=beta {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "114 /GetAlias/?Account=beta {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "115 /v2/GetAlias/?Account=beta {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "116 /GetAlias?Account=beta {\"body\": \"b'not needed'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Bee"
+  ],
+  "117 /v2/GetAlias?Account=beta {\"body\": \"b'not needed'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Bee\"}"
+  ],
+  "118 /GetDescription?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "gold farmer"
+  ],
+  "119 /v2/GetDescription?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"gold farmer\"}"
+  ],
+  "120 /GetDescription?Account=alpha {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "121 /v2/GetDescription?Account=alpha {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"\"}"
+  ],
+  "122 /GetCSRFToken?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "test"
+  ],
+  "123 /v2/GetCSRFToken?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"test\"}"
+  ],
+  "124 /LaunchAccount?Account=beta {}": [
+   400,
+   "Invalid PlaceId",
+   "text/plain; charset=utf-8",
+   "Invalid PlaceId"
+  ],
+  "125 /v2/LaunchAccount?Account=beta {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}"
+  ],
+  "126 /LaunchAccount?Account=beta&PlaceId=abc {}": [
+   400,
+   "Invalid PlaceId",
+   "text/plain; charset=utf-8",
+   "Invalid PlaceId"
+  ],
+  "127 /v2/LaunchAccount?Account=beta&PlaceId=abc {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}"
+  ],
+  "128 /LaunchAccount?Account=beta&PlaceId=99999999999999999999 {}": [
+   400,
+   "Invalid PlaceId",
+   "text/plain; charset=utf-8",
+   "Invalid PlaceId"
+  ],
+  "129 /v2/LaunchAccount?Account=beta&PlaceId=99999999999999999999 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}"
+  ],
+  "130 /LaunchAccount?Account=beta&PlaceId=abc&FollowUser=true {}": [
+   400,
+   "Invalid PlaceId",
+   "text/plain; charset=utf-8",
+   "Invalid PlaceId"
+  ],
+  "131 /v2/LaunchAccount?Account=beta&PlaceId=abc&FollowUser=true {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}"
+  ],
+  "132 /FollowUser?Account=beta {}": [
+   400,
+   "Invalid Username Parameter",
+   "text/plain; charset=utf-8",
+   "Invalid Username Parameter"
+  ],
+  "133 /v2/FollowUser?Account=beta {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid Username Parameter\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Username Parameter\"}"
+  ],
+  "134 /FollowUser?Account=beta&Username= {}": [
+   400,
+   "Invalid Username Parameter",
+   "text/plain; charset=utf-8",
+   "Invalid Username Parameter"
+  ],
+  "135 /v2/FollowUser?Account=beta&Username= {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid Username Parameter\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Username Parameter\"}"
+  ],
+  "136 /BlockUser?Account=beta {}": [
+   400,
+   "Invalid UserId",
+   "text/plain; charset=utf-8",
+   "Invalid UserId"
+  ],
+  "137 /v2/BlockUser?Account=beta {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}"
+  ],
+  "138 /BlockUser?Account=beta&UserId= {}": [
+   400,
+   "Invalid UserId",
+   "text/plain; charset=utf-8",
+   "Invalid UserId"
+  ],
+  "139 /v2/BlockUser?Account=beta&UserId= {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}"
+  ],
+  "140 /BlockUser?Account=beta&UserId=0 {}": [
+   400,
+   "Invalid UserId",
+   "text/plain; charset=utf-8",
+   "Invalid UserId"
+  ],
+  "141 /v2/BlockUser?Account=beta&UserId=0 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}"
+  ],
+  "142 /BlockUser?Account=beta&UserId=-1 {}": [
+   400,
+   "Invalid UserId",
+   "text/plain; charset=utf-8",
+   "Invalid UserId"
+  ],
+  "143 /v2/BlockUser?Account=beta&UserId=-1 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}"
+  ],
+  "144 /BlockUser?Account=beta&UserId=1/../2 {}": [
+   400,
+   "Invalid UserId",
+   "text/plain; charset=utf-8",
+   "Invalid UserId"
+  ],
+  "145 /v2/BlockUser?Account=beta&UserId=1/../2 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}"
+  ],
+  "146 /BlockUser?Account=beta&UserId=%201 {}": [
+   400,
+   "Invalid UserId",
+   "text/plain; charset=utf-8",
+   "Invalid UserId"
+  ],
+  "147 /v2/BlockUser?Account=beta&UserId=%201 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}"
+  ],
+  "148 /UnblockUser?Account=beta&UserId=+5 {}": [
+   400,
+   "Invalid UserId",
+   "text/plain; charset=utf-8",
+   "Invalid UserId"
+  ],
+  "149 /v2/UnblockUser?Account=beta&UserId=+5 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}"
+  ],
+  "150 /UnblockUser?Account=beta&UserId=builderman {}": [
+   400,
+   "Invalid UserId",
+   "text/plain; charset=utf-8",
+   "Invalid UserId"
+  ],
+  "151 /v2/UnblockUser?Account=beta&UserId=builderman {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid UserId\"}"
+  ],
+  "152 /SetServer?Account=beta {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "153 /v2/SetServer?Account=beta {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "154 /SetServer?Account=beta&PlaceId=1 {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "155 /v2/SetServer?Account=beta&PlaceId=1 {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "156 /SetServer?Account=beta&JobId=1 {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "157 /v2/SetServer?Account=beta&JobId=1 {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "158 /SetServer?Account=beta&PlaceId=abc&JobId=1 {}": [
+   400,
+   "Invalid PlaceId",
+   "text/plain; charset=utf-8",
+   "Invalid PlaceId"
+  ],
+  "159 /v2/SetServer?Account=beta&PlaceId=abc&JobId=1 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}"
+  ],
+  "160 /SetRecommendedServer?Account=beta&PlaceId=abc {}": [
+   400,
+   "Invalid PlaceId",
+   "text/plain; charset=utf-8",
+   "Invalid PlaceId"
+  ],
+  "161 /v2/SetRecommendedServer?Account=beta&PlaceId=abc {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}"
+  ],
+  "162 /SetRecommendedServer?Account=beta&PlaceId=0 {}": [
+   400,
+   "No server with free slots was found",
+   "text/plain; charset=utf-8",
+   "No server with free slots was found"
+  ],
+  "163 /v2/SetRecommendedServer?Account=beta&PlaceId=0 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"No server with free slots was found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"No server with free slots was found\"}"
+  ],
+  "164 /SetRecommendedServer?Account=beta&PlaceId=-5 {}": [
+   400,
+   "No server with free slots was found",
+   "text/plain; charset=utf-8",
+   "No server with free slots was found"
+  ],
+  "165 /v2/SetRecommendedServer?Account=beta&PlaceId=-5 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"No server with free slots was found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"No server with free slots was found\"}"
+  ],
+  "166 /GetField?Account=beta {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "167 /v2/GetField?Account=beta {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "168 /GetField?Account=beta&Field=Level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "169 /v2/GetField?Account=beta&Field=Level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"\"}"
+  ],
+  "170 /SetField?Account=beta&Field=Level&Value=12 {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Field Level to 12 for beta"
+  ],
+  "171 /v2/SetField?Account=beta&Field=Level&Value=12 {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Field Level to 12 for beta\"}"
+  ],
+  "172 /GetField?Account=beta&Field=Level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "12"
+  ],
+  "173 /v2/GetField?Account=beta&Field=Level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"12\"}"
+  ],
+  "174 /GetField?Account=beta&Field=level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "175 /v2/GetField?Account=beta&Field=level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"\"}"
+  ],
+  "176 /SetField?Account=beta&Field=Level&Value= {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "177 /v2/SetField?Account=beta&Field=Level&Value= {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "178 /SetField?Account=beta&Field=&Value=1 {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "179 /v2/SetField?Account=beta&Field=&Value=1 {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "180 /SetField?Account=beta&Field=Two%20words&Value=a%3Db%26c%C3%A9%F0%9F%98%80+d {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Field Two words to a=b&cé😀 d for beta"
+  ],
+  "181 /v2/SetField?Account=beta&Field=Two%20words&Value=a%3Db%26c%C3%A9%F0%9F%98%80+d {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Field Two words to a=b&cé😀 d for beta\"}"
+  ],
+  "182 /GetField?Account=beta&Field=Two+words {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "a=b&cé😀 d"
+  ],
+  "183 /v2/GetField?Account=beta&Field=Two+words {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"a=b&cé😀 d\"}"
+  ],
+  "184 /SetField?Account=beta&Field=Lines&Value=a%0D%0Ab%09c {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Field Lines to a\r\nb\tc for beta"
+  ],
+  "185 /v2/SetField?Account=beta&Field=Lines&Value=a%0D%0Ab%09c {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Field Lines to a\\r\\nb\\tc for beta\"}"
+  ],
+  "186 /GetField?Account=beta&Field=Lines {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "a\r\nb\tc"
+  ],
+  "187 /v2/GetField?Account=beta&Field=Lines {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"a\\r\\nb\\tc\"}"
+  ],
+  "188 /RemoveField?Account=beta {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "189 /v2/RemoveField?Account=beta {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "190 /RemoveField?Account=beta&Field=Level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Removed Field Level from beta"
+  ],
+  "191 /v2/RemoveField?Account=beta&Field=Level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Removed Field Level from beta\"}"
+  ],
+  "192 /RemoveField?Account=beta&Field=Level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Removed Field Level from beta"
+  ],
+  "193 /v2/RemoveField?Account=beta&Field=Level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Removed Field Level from beta\"}"
+  ],
+  "194 /GetField?Account=beta&Field=Level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "195 /v2/GetField?Account=beta&Field=Level {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"\"}"
+  ],
+  "196 /GetAccountsJson?Group=Farmers {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "[{\"Username\":\"beta\",\"UserID\":102,\"Alias\":\"Bee\",\"Description\":\"gold farmer\",\"Group\":\"Farmers\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{\"Two words\":\"a=b&cé😀 d\",\"Lines\":\"a\\r\\nb\\tc\"}},{\"Username\":\"gamma\",\"UserID\":103,\"Alias\":\"\",\"Description\":\"\",\"Group\":\"Farmers\",\"CSRFToken\":null,\"LastUsed\":-62135596800.0,\"Cookie\":null,\"Fields\":{}}]"
+  ],
+  "197 /v2/GetAccountsJson?Group=Farmers {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"[{\\\"Username\\\":\\\"beta\\\",\\\"UserID\\\":102,\\\"Alias\\\":\\\"Bee\\\",\\\"Description\\\":\\\"gold farmer\\\",\\\"Group\\\":\\\"Farmers\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{\\\"Two words\\\":\\\"a=b&cé😀 d\\\",\\\"Lines\\\":\\\"a\\\\r\\\\nb\\\\tc\\\"}},{\\\"Username\\\":\\\"gamma\\\",\\\"UserID\\\":103,\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Group\\\":\\\"Farmers\\\",\\\"CSRFToken\\\":null,\\\"LastUsed\\\":-62135596800.0,\\\"Cookie\\\":null,\\\"Fields\\\":{}}]\"}"
+  ],
+  "198 /SetAlias?Account=beta {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "199 /v2/SetAlias?Account=beta {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "200 /SetAlias?Account=beta {\"body\": \"b''\", \"headers\": \"{}\"}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "201 /v2/SetAlias?Account=beta {\"body\": \"b''\", \"headers\": \"{}\"}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "202 /SetAlias?Account=beta {\"body\": \"b' Bee \\\\xc3\\\\xa9\\\\xf0\\\\x9f\\\\x98\\\\x80\\\\nnext \\\"quoted\\\" '\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Alias of beta to  Bee é😀\nnext \"quoted\" "
+  ],
+  "203 /v2/SetAlias?Account=beta {\"body\": \"b' Bee \\\\xc3\\\\xa9\\\\xf0\\\\x9f\\\\x98\\\\x80\\\\nnext \\\"quoted\\\" '\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Alias of beta to  Bee é😀\\nnext \\\"quoted\\\" \"}"
+  ],
+  "204 /GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   " Bee é😀\nnext \"quoted\" "
+  ],
+  "205 /v2/GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\" Bee é😀\\nnext \\\"quoted\\\" \"}"
+  ],
+  "206 /SetAlias?Account=beta {\"body\": \"b'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'\", \"headers\": \"{}\"}": [
+   400,
+   "Alias too long",
+   "text/plain; charset=utf-8",
+   "Alias too long"
+  ],
+  "207 /v2/SetAlias?Account=beta {\"body\": \"b'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'\", \"headers\": \"{}\"}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Alias not saved: it is 51 characters long, 50 at most\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Alias not saved: it is 51 characters long, 50 at most\"}"
+  ],
+  "208 /GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   " Bee é😀\nnext \"quoted\" "
+  ],
+  "209 /v2/GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\" Bee é😀\\nnext \\\"quoted\\\" \"}"
+  ],
+  "210 /SetAlias?Account=beta {\"body\": \"b'caf\\\\xe9'\", \"headers\": \"{'Content-Type': 'text/plain; charset=iso-8859-1'}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Alias of beta to café"
+  ],
+  "211 /v2/SetAlias?Account=beta {\"body\": \"b'caf\\\\xe9'\", \"headers\": \"{'Content-Type': 'text/plain; charset=iso-8859-1'}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Alias of beta to café\"}"
+  ],
+  "212 /GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "café"
+  ],
+  "213 /v2/GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"café\"}"
+  ],
+  "214 /SetAlias?Account=beta {\"body\": \"b'bad charset'\", \"headers\": \"{'Content-Type': 'text/plain; charset=nonsense'}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Alias of beta to bad charset"
+  ],
+  "215 /v2/SetAlias?Account=beta {\"body\": \"b'bad charset'\", \"headers\": \"{'Content-Type': 'text/plain; charset=nonsense'}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Alias of beta to bad charset\"}"
+  ],
+  "216 /GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "bad charset"
+  ],
+  "217 /v2/GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"bad charset\"}"
+  ],
+  "218 /SetAlias?Account=beta {\"body\": \"b'\\\\xef\\\\xbb\\\\xbfmarked'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Alias of beta to marked"
+  ],
+  "219 /v2/SetAlias?Account=beta {\"body\": \"b'\\\\xef\\\\xbb\\\\xbfmarked'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Alias of beta to marked\"}"
+  ],
+  "220 /GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "marked"
+  ],
+  "221 /v2/GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"marked\"}"
+  ],
+  "222 /SetAlias?Account=beta {\"body\": \"b'\\\\xff\\\\xfeA'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Alias of beta to �"
+  ],
+  "223 /v2/SetAlias?Account=beta {\"body\": \"b'\\\\xff\\\\xfeA'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Alias of beta to �\"}"
+  ],
+  "224 /GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "�"
+  ],
+  "225 /v2/GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"�\"}"
+  ],
+  "226 /SetAlias?Account=beta {\"body\": \"b'put'\", \"method\": \"PUT\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Alias of beta to put"
+  ],
+  "227 /v2/SetAlias?Account=beta {\"body\": \"b'put'\", \"method\": \"PUT\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Alias of beta to put\"}"
+  ],
+  "228 /GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "put"
+  ],
+  "229 /v2/GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"put\"}"
+  ],
+  "230 /SetDescription?Account=beta {\"body\": \"b'one'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Description of beta to one"
+  ],
+  "231 /v2/SetDescription?Account=beta {\"body\": \"b'one'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Description of beta to one\"}"
+  ],
+  "232 /AppendDescription?Account=beta {\"body\": \"b' two'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Appended Description of beta with  two"
+  ],
+  "233 /v2/AppendDescription?Account=beta {\"body\": \"b' two'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Appended Description of beta with  two\"}"
+  ],
+  "234 /GetDescription?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "one two two"
+  ],
+  "235 /v2/GetDescription?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"one two two\"}"
+  ],
+  "236 /AppendDescription?Account=beta {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "237 /v2/AppendDescription?Account=beta {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "238 /SetDescription?Account=beta {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "239 /v2/SetDescription?Account=beta {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "240 /SetDescription?Account=beta {\"body\": \"b'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\", \"headers\": \"{}\"}": [
+   400,
+   "Description too long",
+   "text/plain; charset=utf-8",
+   "Description too long"
+  ],
+  "241 /v2/SetDescription?Account=beta {\"body\": \"b'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\", \"headers\": \"{}\"}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Description not saved: it is 5001 characters long, 5000 at most\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Description not saved: it is 5001 characters long, 5000 at most\"}"
+  ],
+  "242 /AppendDescription?Account=beta {\"body\": \"b'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\", \"headers\": \"{}\"}": [
+   400,
+   "Description too long",
+   "text/plain; charset=utf-8",
+   "Description too long"
+  ],
+  "243 /v2/AppendDescription?Account=beta {\"body\": \"b'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\", \"headers\": \"{}\"}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Nothing added: the description would be 5010 characters long, 5000 at most\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Nothing added: the description would be 5010 characters long, 5000 at most\"}"
+  ],
+  "244 /GetDescription?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "one two two"
+  ],
+  "245 /v2/GetDescription?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"one two two\"}"
+  ],
+  "246 /AppendDescription?Account=alpha {\"body\": \"b'first'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Appended Description of alpha with first"
+  ],
+  "247 /v2/AppendDescription?Account=alpha {\"body\": \"b'first'\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Appended Description of alpha with first\"}"
+  ],
+  "248 /GetDescription?Account=alpha {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "firstfirst"
+  ],
+  "249 /v2/GetDescription?Account=alpha {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"firstfirst\"}"
+  ],
+  "250 /SetAlias?Account=beta {\"body\": \"b'in parts'\", \"headers\": \"{'Transfer-Encoding': 'chunked'}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Set Alias of beta to in parts"
+  ],
+  "251 /v2/SetAlias?Account=beta {\"body\": \"b'in parts'\", \"headers\": \"{'Transfer-Encoding': 'chunked'}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Set Alias of beta to in parts\"}"
+  ],
+  "252 /GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "in parts"
+  ],
+  "253 /v2/GetAlias?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"in parts\"}"
+  ],
+  "254 /SetDescription?Account=beta {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{}\"}": [
+   400,
+   "Description too long",
+   "text/plain; charset=utf-8",
+   "Description too long"
+  ],
+  "255 /v2/SetDescription?Account=beta {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{}\"}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Description not saved: it is 65536 characters long, 5000 at most\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Description not saved: it is 65536 characters long, 5000 at most\"}"
+  ],
+  "256 /SetDescription?Account=beta {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{}\"}": [
+   413,
+   "Too large",
+   "text/plain; charset=utf-8",
+   "Too large"
+  ],
+  "257 /v2/SetDescription?Account=beta {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{}\"}": [
+   413,
+   "{\"Success\":false,\"Message\":\"Request body too large\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Request body too large\"}"
+  ],
+  "258 /SetDescription?Account=beta {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{'Transfer-Encoding': 'chunked'}\"}": [
+   413,
+   "Too large",
+   "text/plain; charset=utf-8",
+   "Too large"
+  ],
+  "259 /v2/SetDescription?Account=beta {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{'Transfer-Encoding': 'chunked'}\"}": [
+   413,
+   "{\"Success\":false,\"Message\":\"Request body too large\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Request body too large\"}"
+  ],
+  "260 /GetDescription?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "one two two"
+  ],
+  "261 /v2/GetDescription?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"one two two\"}"
+  ],
+  "262 /Running {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "true"
+  ],
+  "263 /v2/Running {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{}\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Flam's Account Manager is running\"}"
+  ],
+  "264 /GetAccounts {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{}\"}": [
+   413,
+   "Too large",
+   "text/plain; charset=utf-8",
+   "Too large"
+  ],
+  "265 /v2/GetAccounts {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{}\"}": [
+   413,
+   "{\"Success\":false,\"Message\":\"Request body too large\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Request body too large\"}"
+  ],
+  "266 /GetAccounts {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{}\", \"password\": \"False\"}": [
+   401,
+   "Invalid Password",
+   "text/plain; charset=utf-8",
+   "Invalid Password"
+  ],
+  "267 /v2/GetAccounts {\"body\": \"b'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"headers\": \"{}\", \"password\": \"False\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}"
+  ],
+  "268 /SetAvatar?Account=beta {}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "269 /v2/SetAvatar?Account=beta {}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "270 /SetAvatar?Account=beta {\"body\": \"b'not json'\", \"headers\": \"{}\"}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "271 /v2/SetAvatar?Account=beta {\"body\": \"b'not json'\", \"headers\": \"{}\"}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "272 /SetAvatar?Account=beta {\"body\": \"b'{\\\"a\\\":1} more'\", \"headers\": \"{}\"}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "273 /v2/SetAvatar?Account=beta {\"body\": \"b'{\\\"a\\\":1} more'\", \"headers\": \"{}\"}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "274 /GetLocks {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "[{\"Name\":\"alpha\",\"UserId\":101,\"Group\":\"Mains\",\"Alias\":\"\",\"Description\":\"firstfirst\",\"Online\":false,\"Ready\":false,\"Joining\":false,\"JobId\":\"\",\"Shared\":false,\"CanUseOthers\":true,\"Pc\":\"\",\"LockedBy\":\"\",\"HeldSeconds\":N,\"SecondsLeft\":-1,\"Mine\":false,\"Free\":false,\"Self\":false},{\"Name\":\"beta\",\"UserId\":102,\"Group\":\"Farmers\",\"Alias\":\"in parts\",\"Description\":\"one two two\",\"Online\":false,\"Ready\":false,\"Joining\":false,\"JobId\":\"\",\"Shared\":true,\"CanUseOthers\":false,\"Pc\":\"\",\"LockedBy\":\"\",\"HeldSeconds\":N,\"SecondsLeft\":-1,\"Mine\":false,\"Free\":true,\"Self\":false},{\"Name\":\"delta\",\"UserId\":104,\"Group\":\"Mains\",\"Alias\":\"\",\"Description\":\"\",\"Online\":false,\"Ready\":false,\"Joining\":false,\"JobId\":\"\",\"Shared\":false,\"CanUseOthers\":true,\"Pc\":\"\",\"LockedBy\":\"\",\"HeldSeconds\":N,\"SecondsLeft\":-1,\"Mine\":false,\"Free\":false,\"Self\":false},{\"Name\":\"epsilon\",\"UserId\":105,\"Group\":\"2 Farmers\",\"Alias\":\"Eps\",\"Description\":\"wood farmer\",\"Online\":false,\"Ready\":false,\"Joining\":false,\"JobId\":\"\",\"Shared\":true,\"CanUseOthers\":false,\"Pc\":\"\",\"LockedBy\":\"\",\"HeldSeconds\":N,\"SecondsLeft\":-1,\"Mine\":false,\"Free\":true,\"Self\":false}]"
+  ],
+  "275 /v2/GetLocks {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"[{\\\"Name\\\":\\\"alpha\\\",\\\"UserId\\\":101,\\\"Group\\\":\\\"Mains\\\",\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"firstfirst\\\",\\\"Online\\\":false,\\\"Ready\\\":false,\\\"Joining\\\":false,\\\"JobId\\\":\\\"\\\",\\\"Shared\\\":false,\\\"CanUseOthers\\\":true,\\\"Pc\\\":\\\"\\\",\\\"LockedBy\\\":\\\"\\\",\\\"HeldSeconds\\\":N,\\\"SecondsLeft\\\":-1,\\\"Mine\\\":false,\\\"Free\\\":false,\\\"Self\\\":false},{\\\"Name\\\":\\\"beta\\\",\\\"UserId\\\":102,\\\"Group\\\":\\\"Farmers\\\",\\\"Alias\\\":\\\"in parts\\\",\\\"Description\\\":\\\"one two two\\\",\\\"Online\\\":false,\\\"Ready\\\":false,\\\"Joining\\\":false,\\\"JobId\\\":\\\"\\\",\\\"Shared\\\":true,\\\"CanUseOthers\\\":false,\\\"Pc\\\":\\\"\\\",\\\"LockedBy\\\":\\\"\\\",\\\"HeldSeconds\\\":N,\\\"SecondsLeft\\\":-1,\\\"Mine\\\":false,\\\"Free\\\":true,\\\"Self\\\":false},{\\\"Name\\\":\\\"delta\\\",\\\"UserId\\\":104,\\\"Group\\\":\\\"Mains\\\",\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Online\\\":false,\\\"Ready\\\":false,\\\"Joining\\\":false,\\\"JobId\\\":\\\"\\\",\\\"Shared\\\":false,\\\"CanUseOthers\\\":true,\\\"Pc\\\":\\\"\\\",\\\"LockedBy\\\":\\\"\\\",\\\"HeldSeconds\\\":N,\\\"SecondsLeft\\\":-1,\\\"Mine\\\":false,\\\"Free\\\":false,\\\"Self\\\":false},{\\\"Name\\\":\\\"epsilon\\\",\\\"UserId\\\":105,\\\"Group\\\":\\\"2 Farmers\\\",\\\"Alias\\\":\\\"Eps\\\",\\\"Description\\\":\\\"wood farmer\\\",\\\"Online\\\":false,\\\"Ready\\\":false,\\\"Joining\\\":false,\\\"JobId\\\":\\\"\\\",\\\"Shared\\\":true,\\\"CanUseOthers\\\":false,\\\"Pc\\\":\\\"\\\",\\\"LockedBy\\\":\\\"\\\",\\\"HeldSeconds\\\":N,\\\"SecondsLeft\\\":-1,\\\"Mine\\\":false,\\\"Free\\\":true,\\\"Self\\\":false}]\"}"
+  ],
+  "276 /GetQueue {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "[]"
+  ],
+  "277 /v2/GetQueue {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"[]\"}"
+  ],
+  "278 /LockAccount {}": [
+   400,
+   "Invalid Owner",
+   "text/plain; charset=utf-8",
+   "Invalid Owner"
+  ],
+  "279 /v2/LockAccount {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Owner must be an account in Account Control that has \\\"Can use other accounts\\\" turned on\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Owner must be an account in Account Control that has \\\"Can use other accounts\\\" turned on\"}"
+  ],
+  "280 /LockAccount?Owner=nobody {}": [
+   400,
+   "Invalid Owner",
+   "text/plain; charset=utf-8",
+   "Invalid Owner"
+  ],
+  "281 /v2/LockAccount?Owner=nobody {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Owner must be an account in Account Control that has \\\"Can use other accounts\\\" turned on\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Owner must be an account in Account Control that has \\\"Can use other accounts\\\" turned on\"}"
+  ],
+  "282 /LockAccount?Owner=beta {}": [
+   400,
+   "Invalid Owner",
+   "text/plain; charset=utf-8",
+   "Invalid Owner"
+  ],
+  "283 /v2/LockAccount?Owner=beta {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Owner must be an account in Account Control that has \\\"Can use other accounts\\\" turned on\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Owner must be an account in Account Control that has \\\"Can use other accounts\\\" turned on\"}"
+  ],
+  "284 /LockAccount?Owner=alpha&Account=gamma {}": [
+   400,
+   "No shared account matches username \"gamma\".",
+   "text/plain; charset=utf-8",
+   "No shared account matches username \"gamma\"."
+  ],
+  "285 /v2/LockAccount?Owner=alpha&Account=gamma {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"No shared account matches username \\\"gamma\\\".\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"No shared account matches username \\\"gamma\\\".\"}"
+  ],
+  "286 /LockAccount?Owner=alpha&Account=nobody {}": [
+   400,
+   "No shared account matches username \"nobody\".",
+   "text/plain; charset=utf-8",
+   "No shared account matches username \"nobody\"."
+  ],
+  "287 /v2/LockAccount?Owner=alpha&Account=nobody {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"No shared account matches username \\\"nobody\\\".\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"No shared account matches username \\\"nobody\\\".\"}"
+  ],
+  "288 /UnlockAccount {}": [
+   400,
+   "Not locked",
+   "text/plain; charset=utf-8",
+   "Not locked"
+  ],
+  "289 /v2/UnlockAccount {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}"
+  ],
+  "290 /UnlockAccount?Account=beta {}": [
+   400,
+   "Not locked",
+   "text/plain; charset=utf-8",
+   "Not locked"
+  ],
+  "291 /v2/UnlockAccount?Account=beta {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}"
+  ],
+  "292 /UnlockAccount?Account=beta&Owner=alpha {}": [
+   400,
+   "Not locked",
+   "text/plain; charset=utf-8",
+   "Not locked"
+  ],
+  "293 /v2/UnlockAccount?Account=beta&Owner=alpha {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}"
+  ],
+  "294 /LockAccount?Owner=alpha&Account=beta&Seconds=600 {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "beta"
+  ],
+  "295 /v2/LockAccount?Owner=alpha&Account=beta&Seconds=600 {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"beta\"}"
+  ],
+  "296 /GetLocks {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "[{\"Name\":\"alpha\",\"UserId\":101,\"Group\":\"Mains\",\"Alias\":\"\",\"Description\":\"firstfirst\",\"Online\":false,\"Ready\":false,\"Joining\":false,\"JobId\":\"\",\"Shared\":false,\"CanUseOthers\":true,\"Pc\":\"\",\"LockedBy\":\"\",\"HeldSeconds\":N,\"SecondsLeft\":-1,\"Mine\":false,\"Free\":false,\"Self\":false},{\"Name\":\"beta\",\"UserId\":102,\"Group\":\"Farmers\",\"Alias\":\"in parts\",\"Description\":\"one two two\",\"Online\":false,\"Ready\":false,\"Joining\":false,\"JobId\":\"\",\"Shared\":true,\"CanUseOthers\":false,\"Pc\":\"\",\"LockedBy\":\"alpha\",\"HeldSeconds\":N,\"SecondsLeft\":N,\"Mine\":false,\"Free\":false,\"Self\":false},{\"Name\":\"delta\",\"UserId\":104,\"Group\":\"Mains\",\"Alias\":\"\",\"Description\":\"\",\"Online\":false,\"Ready\":false,\"Joining\":false,\"JobId\":\"\",\"Shared\":false,\"CanUseOthers\":true,\"Pc\":\"\",\"LockedBy\":\"\",\"HeldSeconds\":N,\"SecondsLeft\":-1,\"Mine\":false,\"Free\":false,\"Self\":false},{\"Name\":\"epsilon\",\"UserId\":105,\"Group\":\"2 Farmers\",\"Alias\":\"Eps\",\"Description\":\"wood farmer\",\"Online\":false,\"Ready\":false,\"Joining\":false,\"JobId\":\"\",\"Shared\":true,\"CanUseOthers\":false,\"Pc\":\"\",\"LockedBy\":\"\",\"HeldSeconds\":N,\"SecondsLeft\":-1,\"Mine\":false,\"Free\":true,\"Self\":false}]"
+  ],
+  "297 /v2/GetLocks {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"[{\\\"Name\\\":\\\"alpha\\\",\\\"UserId\\\":101,\\\"Group\\\":\\\"Mains\\\",\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"firstfirst\\\",\\\"Online\\\":false,\\\"Ready\\\":false,\\\"Joining\\\":false,\\\"JobId\\\":\\\"\\\",\\\"Shared\\\":false,\\\"CanUseOthers\\\":true,\\\"Pc\\\":\\\"\\\",\\\"LockedBy\\\":\\\"\\\",\\\"HeldSeconds\\\":N,\\\"SecondsLeft\\\":-1,\\\"Mine\\\":false,\\\"Free\\\":false,\\\"Self\\\":false},{\\\"Name\\\":\\\"beta\\\",\\\"UserId\\\":102,\\\"Group\\\":\\\"Farmers\\\",\\\"Alias\\\":\\\"in parts\\\",\\\"Description\\\":\\\"one two two\\\",\\\"Online\\\":false,\\\"Ready\\\":false,\\\"Joining\\\":false,\\\"JobId\\\":\\\"\\\",\\\"Shared\\\":true,\\\"CanUseOthers\\\":false,\\\"Pc\\\":\\\"\\\",\\\"LockedBy\\\":\\\"alpha\\\",\\\"HeldSeconds\\\":N,\\\"SecondsLeft\\\":N,\\\"Mine\\\":false,\\\"Free\\\":false,\\\"Self\\\":false},{\\\"Name\\\":\\\"delta\\\",\\\"UserId\\\":104,\\\"Group\\\":\\\"Mains\\\",\\\"Alias\\\":\\\"\\\",\\\"Description\\\":\\\"\\\",\\\"Online\\\":false,\\\"Ready\\\":false,\\\"Joining\\\":false,\\\"JobId\\\":\\\"\\\",\\\"Shared\\\":false,\\\"CanUseOthers\\\":true,\\\"Pc\\\":\\\"\\\",\\\"LockedBy\\\":\\\"\\\",\\\"HeldSeconds\\\":N,\\\"SecondsLeft\\\":-1,\\\"Mine\\\":false,\\\"Free\\\":false,\\\"Self\\\":false},{\\\"Name\\\":\\\"epsilon\\\",\\\"UserId\\\":105,\\\"Group\\\":\\\"2 Farmers\\\",\\\"Alias\\\":\\\"Eps\\\",\\\"Description\\\":\\\"wood farmer\\\",\\\"Online\\\":false,\\\"Ready\\\":false,\\\"Joining\\\":false,\\\"JobId\\\":\\\"\\\",\\\"Shared\\\":true,\\\"CanUseOthers\\\":false,\\\"Pc\\\":\\\"\\\",\\\"LockedBy\\\":\\\"\\\",\\\"HeldSeconds\\\":N,\\\"SecondsLeft\\\":-1,\\\"Mine\\\":false,\\\"Free\\\":true,\\\"Self\\\":false}]\"}"
+  ],
+  "298 /UnlockAccount?Account=beta&Owner=delta {}": [
+   400,
+   "Not the owner",
+   "text/plain; charset=utf-8",
+   "Not the owner"
+  ],
+  "299 /v2/UnlockAccount?Account=beta&Owner=delta {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"delta does not hold beta\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"delta does not hold beta\"}"
+  ],
+  "300 /UnlockAccount?Account=beta&Owner=nobody {}": [
+   400,
+   "Not the owner",
+   "text/plain; charset=utf-8",
+   "Not the owner"
+  ],
+  "301 /v2/UnlockAccount?Account=beta&Owner=nobody {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"nobody does not hold beta\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"nobody does not hold beta\"}"
+  ],
+  "302 /UnlockAccount?Account=beta&Owner=alpha {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "beta"
+  ],
+  "303 /v2/UnlockAccount?Account=beta&Owner=alpha {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}"
+  ],
+  "304 /LockAccount?Owner=ALPHA&Match=farmer&All=true&Online=true {}": [
+   400,
+   "Invalid Owner",
+   "text/plain; charset=utf-8",
+   "Invalid Owner"
+  ],
+  "305 /v2/LockAccount?Owner=ALPHA&Match=farmer&All=true&Online=true {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Owner must be an account in Account Control that has \\\"Can use other accounts\\\" turned on\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Owner must be an account in Account Control that has \\\"Can use other accounts\\\" turned on\"}"
+  ],
+  "306 /LockAccount?Owner=delta&Group=Farmers&Online=false&Seconds=NaN {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "epsilon"
+  ],
+  "307 /v2/LockAccount?Owner=delta&Group=Farmers&Online=false&Seconds=NaN {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"beta\"}"
+  ],
+  "308 /LockAccount?Owner=delta&Alias=eps&Seconds=-1&Online=maybe {}": [
+   400,
+   "epsilon is in use by delta.",
+   "text/plain; charset=utf-8",
+   "epsilon is in use by delta."
+  ],
+  "309 /v2/LockAccount?Owner=delta&Alias=eps&Seconds=-1&Online=maybe {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"epsilon is in use by delta.\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"epsilon is in use by delta.\"}"
+  ],
+  "310 /UnlockAccount?Account=beta {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "beta"
+  ],
+  "311 /v2/UnlockAccount?Account=beta {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}"
+  ],
+  "312 /UnlockAccount?Account=epsilon {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "epsilon"
+  ],
+  "313 /v2/UnlockAccount?Account=epsilon {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"That account is not locked\"}"
+  ],
+  "314 /LaunchAndLock?Owner=alpha {}": [
+   400,
+   "Invalid PlaceId",
+   "text/plain; charset=utf-8",
+   "Invalid PlaceId"
+  ],
+  "315 /v2/LaunchAndLock?Owner=alpha {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}"
+  ],
+  "316 /LaunchAndLock?Owner=alpha&PlaceId=0 {}": [
+   400,
+   "Invalid PlaceId",
+   "text/plain; charset=utf-8",
+   "Invalid PlaceId"
+  ],
+  "317 /v2/LaunchAndLock?Owner=alpha&PlaceId=0 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}"
+  ],
+  "318 /LaunchAndLock?Owner=alpha&PlaceId=x {}": [
+   400,
+   "Invalid PlaceId",
+   "text/plain; charset=utf-8",
+   "Invalid PlaceId"
+  ],
+  "319 /v2/LaunchAndLock?Owner=alpha&PlaceId=x {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid PlaceId provided\"}"
+  ],
+  "320 /LaunchAndLock?PlaceId=5 {}": [
+   400,
+   "Invalid Owner",
+   "text/plain; charset=utf-8",
+   "Invalid Owner"
+  ],
+  "321 /v2/LaunchAndLock?PlaceId=5 {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"Owner must be an account in Account Control that has \\\"Can use other accounts\\\" turned on\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Owner must be an account in Account Control that has \\\"Can use other accounts\\\" turned on\"}"
+  ],
+  "322 /LaunchAndLock?Owner=alpha&PlaceId=5&Account=gamma {}": [
+   400,
+   "No shared account matches username \"gamma\".",
+   "text/plain; charset=utf-8",
+   "No shared account matches username \"gamma\"."
+  ],
+  "323 /v2/LaunchAndLock?Owner=alpha&PlaceId=5&Account=gamma {}": [
+   400,
+   "{\"Success\":false,\"Message\":\"No shared account matches username \\\"gamma\\\".\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"No shared account matches username \\\"gamma\\\".\"}"
+  ],
+  "324 /LaunchAndLock?Owner=alpha&PlaceId=5&JobId=job&Retries=9 {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "beta"
+  ],
+  "325 /v2/LaunchAndLock?Owner=alpha&PlaceId=5&JobId=job&Retries=9 {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"epsilon\"}"
+  ],
+  "326 /GetAccounts {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "alpha,beta,gamma,delta,epsilon"
+  ],
+  "327 /v2/GetAccounts {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"alpha,beta,gamma,delta,epsilon\"}"
+  ]
+ },
+ "switches off": {
+  "000 /GetAccounts?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Include {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "001 /v2/GetAccounts?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Include {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `GetAccounts` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `GetAccounts` not allowed\"}"
+  ],
+  "002 /GetAccountsJson?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Inc {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "003 /v2/GetAccountsJson?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Inc {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `GetAccountsJson` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `GetAccountsJson` not allowed\"}"
+  ],
+  "004 /ImportCookie?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Includ {\"body\": \"b'changed'\"}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "005 /v2/ImportCookie?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Includ {\"body\": \"b'changed'\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `ImportCookie` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `ImportCookie` not allowed\"}"
+  ],
+  "006 /ImportCookie?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Includ {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "007 /v2/ImportCookie?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Includ {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `ImportCookie` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `ImportCookie` not allowed\"}"
+  ],
+  "008 /GetCookie?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCo {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "009 /v2/GetCookie?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCo {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `GetCookie` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `GetCookie` not allowed\"}"
+  ],
+  "010 /LaunchAccount?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Inclu {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "011 /v2/LaunchAccount?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Inclu {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `LaunchAccount` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `LaunchAccount` not allowed\"}"
+  ],
+  "012 /FollowUser?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeC {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "013 /v2/FollowUser?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeC {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `FollowUser` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `FollowUser` not allowed\"}"
+  ],
+  "014 /SetField?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "015 /v2/SetField?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `SetField` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `SetField` not allowed\"}"
+  ],
+  "016 /GetField?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   ""
+  ],
+  "017 /v2/GetField?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"\"}"
+  ],
+  "018 /RemoveField?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Include {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "019 /v2/RemoveField?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Include {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `RemoveField` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `RemoveField` not allowed\"}"
+  ],
+  "020 /SetAlias?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {\"body\": \"b'changed'\"}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "021 /v2/SetAlias?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {\"body\": \"b'changed'\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `SetAlias` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `SetAlias` not allowed\"}"
+  ],
+  "022 /GetAlias?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "Bee"
+  ],
+  "023 /v2/GetAlias?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Bee\"}"
+  ],
+  "024 /SetDescription?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Incl {\"body\": \"b'changed'\"}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "025 /v2/SetDescription?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Incl {\"body\": \"b'changed'\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `SetDescription` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `SetDescription` not allowed\"}"
+  ],
+  "026 /AppendDescription?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&I {\"body\": \"b'changed'\"}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "027 /v2/AppendDescription?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&I {\"body\": \"b'changed'\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `AppendDescription` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `AppendDescription` not allowed\"}"
+  ],
+  "028 /GetDescription?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Incl {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "gold farmer"
+  ],
+  "029 /v2/GetDescription?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Incl {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"gold farmer\"}"
+  ],
+  "030 /SetAvatar?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCo {\"body\": \"b'{}'\"}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "031 /v2/SetAvatar?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCo {\"body\": \"b'{}'\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `SetAvatar` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `SetAvatar` not allowed\"}"
+  ],
+  "032 /SetAvatar?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCo {\"body\": \"b'no'\"}": [
+   404,
+   "404 not found",
+   "text/plain; charset=utf-8",
+   "404 not found"
+  ],
+  "033 /v2/SetAvatar?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCo {\"body\": \"b'no'\"}": [
+   404,
+   "{\"Success\":false,\"Message\":\"404 not found\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"404 not found\"}"
+  ],
+  "034 /GetLocks?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "035 /v2/GetLocks?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `GetLocks` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `GetLocks` not allowed\"}"
+  ],
+  "036 /GetQueue?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "037 /v2/GetQueue?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCoo {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `GetQueue` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `GetQueue` not allowed\"}"
+  ],
+  "038 /LockAccount?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Include {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "039 /v2/LockAccount?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Include {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `LockAccount` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `LockAccount` not allowed\"}"
+  ],
+  "040 /LaunchAndLock?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Inclu {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "041 /v2/LaunchAndLock?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Inclu {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `LaunchAndLock` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `LaunchAndLock` not allowed\"}"
+  ],
+  "042 /UnlockAccount?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Inclu {}": [
+   401,
+   "Method not allowed",
+   "text/plain; charset=utf-8",
+   "Method not allowed"
+  ],
+  "043 /v2/UnlockAccount?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&Inclu {}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Method `UnlockAccount` not allowed\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Method `UnlockAccount` not allowed\"}"
+  ],
+  "044 /Running?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCook {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "true"
+  ],
+  "045 /v2/Running?Account=beta&PlaceId=5&JobId=x&Username=x&Field=f&Value=v&Owner=alpha&IncludeCook {}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Flam's Account Manager is running\"}"
+  ]
+ },
+ "short password": {
+  "000 /GetAccounts {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': 'five5'}\"}": [
+   401,
+   "Invalid Password",
+   "text/plain; charset=utf-8",
+   "Invalid Password"
+  ],
+  "001 /v2/GetAccounts {\"password\": \"False\", \"headers\": \"{'X-RAM-Password': 'five5'}\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}"
+  ],
+  "002 /GetAccounts?Password=five5 {\"password\": \"False\"}": [
+   401,
+   "Invalid Password",
+   "text/plain; charset=utf-8",
+   "Invalid Password"
+  ],
+  "003 /v2/GetAccounts?Password=five5 {\"password\": \"False\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}"
+  ],
+  "004 /GetAccounts {\"password\": \"False\"}": [
+   401,
+   "Invalid Password",
+   "text/plain; charset=utf-8",
+   "Invalid Password"
+  ],
+  "005 /v2/GetAccounts {\"password\": \"False\"}": [
+   401,
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}",
+   "text/plain; charset=utf-8",
+   "{\"Success\":false,\"Message\":\"Invalid Password, make sure your password contains 6 or more characters\"}"
+  ],
+  "006 /Running {\"password\": \"False\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "true"
+  ],
+  "007 /v2/Running {\"password\": \"False\"}": [
+   200,
+   null,
+   "text/plain; charset=utf-8",
+   "{\"Success\":true,\"Message\":\"Flam's Account Manager is running\"}"
+  ]
+ }
+}

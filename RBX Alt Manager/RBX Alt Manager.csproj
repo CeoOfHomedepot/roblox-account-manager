@@ -1,43 +1,48 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- What is built: one Windows program. -->
   <PropertyGroup>
-    <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF>
-    <RootNamespace>RBX_Alt_Manager</RootNamespace>
-    <AssemblyName>Roblox Account Manager</AssemblyName>
-    <ApplicationIcon>Resources\app_icon.ico</ApplicationIcon>
-    <ApplicationManifest>app1.manifest</ApplicationManifest>
-
-    <Platforms>x64</Platforms>
-    <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <!-- packages.lock.json pins every package to the exact version and hash restored before; the release build refuses anything else -->
-    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
     <SelfContained>false</SelfContained>
+    <UseWPF>true</UseWPF>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>Roblox Account Manager</AssemblyName> <!-- the exe's name: updates and shortcuts look for it -->
+    <ApplicationIcon>Resources\app_icon.ico</ApplicationIcon>
+    <ApplicationManifest>Windows.manifest</ApplicationManifest>
+    <DebugType Condition="'$(Configuration)' == 'Release'">embedded</DebugType>
+  </PropertyGroup>
 
-    <Nullable>disable</Nullable>
-    <ImplicitUsings>disable</ImplicitUsings>
-
-    <!--
-      The app's version. Change the first two numbers here by hand; the third is filled in by the Release workflow
-      (.github/workflows/release.yml), which counts up with every release so the updater can tell which build is newer.
-      UpdateChannel is "release" only for builds made by that workflow ("test" for branch test builds, made by
-      test-build.yml): a build made on a PC never replaces itself.
-    -->
+  <!--
+    The app's version. Change the first two numbers here by hand; the third is filled in by the Release workflow
+    (.github/workflows/release.yml), which counts up with every release so the updater can tell which build is newer.
+    UpdateChannel is "release" only for builds made by that workflow ("test" for branch test builds, made by
+    test-build.yml): a build made on a PC never replaces itself.
+  -->
+  <PropertyGroup>
     <VersionPrefix>4.3.0</VersionPrefix>
     <UpdateChannel Condition="'$(UpdateChannel)' == ''">local</UpdateChannel>
-    <Deterministic>true</Deterministic>
+  </PropertyGroup>
 
+  <!-- How the code is compiled. -->
+  <PropertyGroup>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- WPF0001: the built-in Windows 11 (Fluent) theme is still flagged as a preview API. -->
+    <NoWarn>$(NoWarn);NU1701;CA1416;SYSLIB0014;WPF0001</NoWarn>
+    <!-- packages.lock.json pins every package to the exact version and hash restored before; the release build refuses anything else -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <!-- Only ship English resources; satellite assemblies from dependencies are dead weight. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <!-- Memory over throughput: workstation, non-concurrent GC and no PGO instrumentation suit a small desktop tool. -->
+  </PropertyGroup>
+
+  <!-- Memory over throughput: workstation, non-concurrent GC and no PGO instrumentation suit a small desktop tool. -->
+  <PropertyGroup>
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>false</TieredPGO>
-
-    <!-- WPF0001: the built-in Windows 11 (Fluent) theme is still flagged as a preview API. -->
-    <NoWarn>$(NoWarn);NU1701;CA1416;SYSLIB0014;WPF0001</NoWarn>
   </PropertyGroup>
 
   <!-- Properties/AssemblyInfo.cs holds the fixed assembly details; only the version and the update channel are generated per build. -->
@@ -72,11 +77,6 @@
   <!-- Only for testing the updater against a local server: dotnet publish -p:UpdateTestFeed=true (see Classes/Updater.cs). -->
   <PropertyGroup Condition="'$(UpdateTestFeed)' == 'true'">
     <DefineConstants>$(DefineConstants);UPDATE_TEST_FEED</DefineConstants>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
-    <DebugType>embedded</DebugType>
-    <Optimize>true</Optimize>
   </PropertyGroup>
 
   <!-- `dotnet publish -c Release` produces one small exe that runs on the installed .NET 10 Desktop Runtime. -->
@@ -119,10 +119,9 @@
 
     <!-- Files the app writes to disk on demand (log4.config on first run); read straight from the assembly so they are never held in memory. -->
     <None Remove="log4.config" />
-    <EmbeddedResource Include="Resources\handle.exe" LogicalName="handle.exe" />
-    <EmbeddedResource Include="Nexus\Nexus.lua" LogicalName="Nexus.lua" />
-    <EmbeddedResource Include="Nexus\NexusLoader.lua" LogicalName="NexusLoader.lua" />
-    <EmbeddedResource Include="Nexus\NexusDocs.md" LogicalName="NexusDocs.md" />
+    <EmbeddedResource Include="Hive\Hive.lua" LogicalName="Hive.lua" />
+    <EmbeddedResource Include="Hive\HiveLoader.lua" LogicalName="HiveLoader.lua" />
+    <EmbeddedResource Include="Hive\HiveDocs.md" LogicalName="HiveDocs.md" />
     <EmbeddedResource Include="log4.config" LogicalName="log4.config" />
     <!-- The page a paired phone opens (Classes/PhoneApi.cs). -->
     <EmbeddedResource Include="Resources\Phone.html" LogicalName="Phone.html" />

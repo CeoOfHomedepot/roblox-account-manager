@@ -159,7 +159,7 @@ internal static class Runner
 
     private static void Data()
     {
-        Account Made(string Name, long Id, string Alias = null, string Group = null, string Description = null) => new Account { Username = Name, UserID = Id, Alias = Alias ?? "", Group = Group, Description = Description ?? "", SecurityToken = "made-up" };
+        Account Made(string Name, long Id, string Alias = null, string Group = null, string Description = null) => new Account { Username = Name, RobloxId = Id, Alias = Alias ?? "", Group = Group, Description = Description ?? "", SignInCookie = "made-up" };
 
         Alpha = Made("Alpha_real", 1, "Farmer", "001 Mains", "first line\r\nsecond line");
         Alpha.DisplayName = "Sunny";
@@ -168,17 +168,17 @@ internal static class Runner
         Secret = Made("Secret_real", 4, "Sec");
         Secret.Hidden = true;
         InHiddenGroup = Made("Quiet_real", 5, null, "Hush");
-        AccountManager.AccountsList = new List<Account> { Alpha, Bravo, Zed, Secret, InHiddenGroup };
+        AccountManager.ListedAccounts = new List<Account> { Alpha, Bravo, Zed, Secret, InHiddenGroup };
 
         LaunchPresets.Add(LaunchPresets.Create("Night farm", new[] { Alpha, Secret }, 100, "Grow Things", ""));
-        ServerList.AddFavorite(new FavoriteGame("Pets", 200, "") { Details = GameDetails.Unknown(200, "Pets") });
-        ServerList.AddFavorite(new FavoriteGame("Pets (VIP)", 200, "VIP:very-secret-code") { Details = GameDetails.Unknown(200, "Pets") });
-        lock (AccountManager.RecentGames)
+        ServerList.AddFavorite(new FavoriteGame(200, "Pets", "") { Place = PlaceInfo.Placeholder(200, "Pets") });
+        ServerList.AddFavorite(new FavoriteGame(200, "Pets (VIP)", "VIP:very-secret-code") { Place = PlaceInfo.Placeholder(200, "Pets") });
+        lock (AccountManager.LatestGames)
             foreach ((long Place, string Name) in new[] { (300L, "Older Game"), (200L, "Pets"), (400L, "Unknown"), (500L, "Newest Game") })
             {
-                Game Each = (Game)RuntimeHelpers.GetUninitializedObject(typeof(Game));
-                Each.Details = GameDetails.Unknown(Place, Name);
-                AccountManager.RecentGames.Add(Each);
+                RecentGame Each = (RecentGame)RuntimeHelpers.GetUninitializedObject(typeof(RecentGame));
+                Each.Place = PlaceInfo.Placeholder(Place, Name);
+                AccountManager.LatestGames.Add(Each);
             }
     }
 
@@ -447,7 +447,7 @@ internal static class Runner
         return FocusManager.GetFocusedElement(Shell) == Row;
     }
 
-    private static bool Only(Account Row) => AccountManager.SelectedAccounts.Count == 1 && AccountManager.SelectedAccount == Row;
+    private static bool Only(Account Row) => AccountManager.PickedAccounts.Count == 1 && AccountManager.PickedAccount == Row;
 
     // The question is answered with No. If it ever stopped coming up, the two that ask this would close real games: never with one open
     private static bool Playing(string Skipped)
@@ -476,7 +476,7 @@ internal static class Runner
         Pump(50);
         Check("a group is picked", Part<string>(Page, "GroupShown") != null);
         Pick(Part<string>(Page, "GroupShown") == "Folded" ? "alpha" : "zed");
-        Check("a group filter that leaves it out is cleared", Part<string>(Page, "GroupShown") == null && AccountManager.SelectedAccounts.Count == 1);
+        Check("a group filter that leaves it out is cleared", Part<string>(Page, "GroupShown") == null && AccountManager.PickedAccounts.Count == 1);
 
         AccountManager.State.PlaceId = "";
         Pick("bravo", true);
@@ -519,12 +519,12 @@ internal static class Runner
         Press(Shell, Key.K, ModifierKeys.Control); Pump(60);
         Part<TextBox>(Opened, "Box").Text = "bravo";
         SearchBox.Text = "real";
-        AccountManager.AccountsList.Remove(Bravo);
+        AccountManager.ListedAccounts.Remove(Bravo);
         TextBox Box = Part<TextBox>(Opened, "Box");
         Press(Box, Key.Enter, ModifierKeys.Control);
-        Check("an account that was removed meanwhile is not joined with", Asked() == "" && AccountManager.SelectedAccounts.Count == 0 && SearchBox.Text == "real");
+        Check("an account that was removed meanwhile is not joined with", Asked() == "" && AccountManager.PickedAccounts.Count == 0 && SearchBox.Text == "real");
         SearchBox.Clear();
-        AccountManager.AccountsList.Insert(1, Bravo);
+        AccountManager.ListedAccounts.Insert(1, Bravo);
         AccountManager.RaiseAccountsChanged();
         Pump(100);
     }
@@ -590,12 +590,12 @@ internal static class Runner
         Pick("bravo", true);
         string Came = Asked();
         Check("a waiting message keeps the keyboard, and no key gets past it: " + Came, Kept && Came.StartsWith("Flam") && Came.Contains("Choose a game first") && !Came.Contains(" | "));
-        Zed.SecurityToken = "";
+        Zed.SignInCookie = "";
         Pick("zed", true);
         ReloginDialog Ask = Application.Current.Windows.OfType<ReloginDialog>().FirstOrDefault();
         Check("joining with one that must sign in opens that window, and leaves it the keyboard", Ask?.IsActive == true && Only(Zed));
         Ask?.Close();
-        Zed.SecurityToken = "made-up";
+        Zed.SignInCookie = "made-up";
         Pump(100);
         List.SelectedItems.Clear();
         List.SelectedItem = Bravo;
@@ -652,7 +652,7 @@ internal static class Runner
         Press(Row, Key.Enter, Repeat: true); Check("a held Enter doesn't", Asked() == "");
         Press(Row, Key.Enter, ModifierKeys.Shift); Check("nor one with Shift", Asked() == "");
         Press(Row, Key.Delete);
-        Check("Delete asks, and No keeps it", Asked().StartsWith("Remove Account: Are you sure you want to remove Bravo_real?") && AccountManager.AccountsList.Contains(Bravo));
+        Check("Delete asks, and No keeps it", Asked().StartsWith("Remove Account: Are you sure you want to remove Bravo_real?") && AccountManager.ListedAccounts.Contains(Bravo));
         Button Inside = Ui.Descendants<Button>(Row).First();
         AccountManager.State.PlaceId = "";
         Press(Inside, Key.Enter); Check("Enter on a card's button is the button's, once", Asked().Split('|').Length == 1);
@@ -678,7 +678,7 @@ internal static class Runner
         Check("Esc clears it", Press(SearchBox, Key.Escape) && SearchBox.Text == "");
         Check("Esc in an empty one is left alone", !Press(SearchBox, Key.Escape));
         SearchBox.Text = "nobody at all"; Pump(50); List.SelectedItems.Clear();
-        Press(SearchBox, Key.Down); Pump(50); Check("Down without results", AccountManager.SelectedAccounts.Count == 0);
+        Press(SearchBox, Key.Down); Pump(50); Check("Down without results", AccountManager.PickedAccounts.Count == 0);
         SearchBox.Clear();
         Pump(50);
 
@@ -697,7 +697,7 @@ internal static class Runner
         Press(Alias, Key.Delete);
         Check("Delete in a text box deletes a letter, not an account: " + Alias.Text, Asked() == "" && Alias.Text == "bc");
         Alias.SelectAll();
-        Check("Ctrl+A in a text box is its own", Press(Alias, Key.A, ModifierKeys.Control) && AccountManager.SelectedAccounts.Count == 1);
+        Check("Ctrl+A in a text box is its own", Press(Alias, Key.A, ModifierKeys.Control) && AccountManager.PickedAccounts.Count == 1);
 
         // The script editor, as the Account Control page has it
         LuaEditor Editor = new LuaEditor { Text = "print(1)" };
@@ -785,9 +785,9 @@ internal static class Runner
         Random Dice = new Random(5);
         List<Account> Lots = new List<Account>();
 
-        for (int i = 0; i < 1000; i++) Lots.Add(new Account { Username = $"Player{Dice.Next(100000, 999999)}x{i}", UserID = 1000 + i, Alias = i % 3 == 0 ? "Alias " + i : "", Group = "Group " + i % 8, Description = "Level " + i, SecurityToken = "made-up" });
+        for (int i = 0; i < 1000; i++) Lots.Add(new Account { Username = $"Player{Dice.Next(100000, 999999)}x{i}", RobloxId = 1000 + i, Alias = i % 3 == 0 ? "Alias " + i : "", Group = "Group " + i % 8, Description = "Level " + i, SignInCookie = "made-up" });
 
-        AccountManager.AccountsList = Lots;
+        AccountManager.ListedAccounts = Lots;
         AccountManager.RaiseAccountsChanged();
         Pump(800);
 
@@ -822,8 +822,8 @@ internal static class Runner
         Shell.Navigate(AppPage.Logs);
         Account Moved = Lots[400]; // from "Group 0"
         Moved.Group = "Group 7";
-        Account Late = new Account { Username = "Latecomer", UserID = 5000, Group = "Group 3", SecurityToken = "made-up" };
-        AccountManager.AccountsList.Insert(0, Late);
+        Account Late = new Account { Username = "Latecomer", RobloxId = 5000, Group = "Group 3", SignInCookie = "made-up" };
+        AccountManager.ListedAccounts.Insert(0, Late);
         foreach (Account Each in new[] { Moved, Late })
         {
             Shell.Navigate(AppPage.Logs);
@@ -835,7 +835,7 @@ internal static class Runner
             Check($"cards: {Each.Username}, new or moved meanwhile, is in its group, on screen and has the keyboard ({At})", Only(Each) && ((AccountGroup)Group.Name).Name == Each.Group && Row != null && At.Top >= -1 && At.Bottom <= List.ActualHeight + 1 && HasKeyboard(Row));
             if (Each == Late) Check("and a new one is in its place in the order", Group.Items.IndexOf(Late) == 0);
         }
-        AccountManager.AccountsList.Remove(Late);
+        AccountManager.ListedAccounts.Remove(Late);
 
         Part<RadioButton>(Page, "TableButton").IsChecked = true;
         Pump(200);
@@ -857,9 +857,9 @@ internal static class Runner
         List<Account> All = new List<Account>();
         void Do(string Name, params object[] With) => typeof(AccountsPage).GetMethod(Name, Any).Invoke(Page, With);
 
-        for (int i = 0; i < 300; i++) All.Add(new Account { Username = "User" + i, UserID = 9000 + i, Alias = "Alias " + i, Group = "G" + i % 6, Description = "Level " + i % 10, SecurityToken = "made-up", Hidden = i % 9 == 0 });
+        for (int i = 0; i < 300; i++) All.Add(new Account { Username = "User" + i, RobloxId = 9000 + i, Alias = "Alias " + i, Group = "G" + i % 6, Description = "Level " + i % 10, SignInCookie = "made-up", Hidden = i % 9 == 0 });
 
-        AccountManager.AccountsList = All;
+        AccountManager.ListedAccounts = All;
         AccountManager.RaiseAccountsChanged();
         Pump(300);
 
@@ -884,8 +884,8 @@ internal static class Runner
             Pump(20);
             if (Chance(40, "left")) { Shell.Navigate(AppPage.Logs); Pump(20); }
 
-            List<Account> Now = AccountManager.AccountsList;
-            if (Chance(20, "new list")) AccountManager.AccountsList = Now = new List<Account>(Now);
+            List<Account> Now = AccountManager.ListedAccounts;
+            if (Chance(20, "new list")) AccountManager.ListedAccounts = Now = new List<Account>(Now);
             Account Row = Now[Dice.Next(Now.Count)];
             if (Chance(25, "regrouped")) Row.Group = "G" + Dice.Next(6);
             if (Chance(15, "hidden or back")) Row.Hidden = !Row.Hidden;
@@ -912,7 +912,7 @@ internal static class Runner
             Account[] Order = View.Cast<Account>().ToArray();
             string Count = Part<TextBlock>(Page, "CountText").Text;
             if (!Count.StartsWith(Order.Length + " ")) Bad.Add($"count \"{Count}\" of {Order.Length}");
-            Do("RefreshView"); View.Refresh();
+            Do("CatchUp"); View.Refresh();
             if (!View.Cast<Account>().SequenceEqual(Order)) Bad.Add("order");
             if (Bad.Count > 0) Wrong.Add($"{Round} ({string.Join(", ", Did)}): {string.Join(", ", Bad)}");
         }

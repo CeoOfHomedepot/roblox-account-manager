@@ -2,8 +2,8 @@
 -- Jobs that end while the connection is down, or whose script is gone before they arrive
 Ids = { w1 = 201, w2 = 202, w3 = 203 }
 
-local w1, C2, w3 = Client('w1').Nexus, Client('w2'), Client('w3').Nexus
-local w2 = C2.Nexus
+local w1, C2, w3 = Client('w1').Hive, Client('w2'), Client('w3').Hive
+local w2 = C2.Hive
 local over = {}
 
 w1.Jobs.Finished:Connect(function(info) over[info.Data] = info end)

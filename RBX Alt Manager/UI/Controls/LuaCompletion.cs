@@ -42,7 +42,7 @@ namespace RBX_Alt_Manager.UI
             ("Username", "The account's username"), ("DisplayName", "The name Roblox shows for it"), ("Alias", "Its alias"), ("Description", "Its description"),
             ("Group", "The group it is in"), ("UserId", "Its Roblox user id"), ("SignedIn", "true when the account is signed in here"),
             ("InAccountControl", "true when it is in Account Control's list"), ("Connected", "true while its client is connected to Account Control"),
-            ("Ready", "true once its own script called Nexus:SetReady()"), ("JobId", "The server it is in, while connected"), ("LockedBy", "The account that holds it, or \"\""),
+            ("Ready", "true once its own script called Hive:SetReady()"), ("JobId", "The server it is in, while connected"), ("LockedBy", "The account that holds it, or \"\""),
         };
 
         private static readonly (string Name, string About)[] FilterKeys =

@@ -93,7 +93,7 @@ internal static class Runner
         Console.WriteLine($"{Pids.Count} games open");
         if (Pids.Count != Expected || Expected < 2) { Console.WriteLine($"Expected {Expected}: nothing was touched."); return 1; }
 
-        AccountManager.AccountsList = Pids.Select((Pid, At) => new Account { Username = "Game" + (At + 1), UserID = At + 1, Alias = "", Description = "", SecurityToken = "made-up", BrowserTrackerID = (string)Back.GetMethod("TrackerOf", Any).Invoke(null, new object[] { Pid, Lines[Pid] }) }).ToList();
+        AccountManager.ListedAccounts = Pids.Select((Pid, At) => new Account { Username = "Game" + (At + 1), RobloxId = At + 1, Alias = "", Description = "", SignInCookie = "made-up", TrackerId = (string)Back.GetMethod("TrackerOf", Any).Invoke(null, new object[] { Pid, Lines[Pid] }) }).ToList();
         File.WriteAllText("PerformanceSettings.json", "{\"StartDelayUpdated\":true,\"FastFlagsAdded\":true,\"PausedLightingRemoved\":true,\"LeftoverFlagsCleaned\":true}");
         PerformanceManager.Start();
         PerformanceStore Store = PerformanceManager.Store;
@@ -127,7 +127,7 @@ internal static class Runner
                 Store.SetMain(1, true);
                 PerformanceManager.SettingsChanged();
                 Thread.Sleep(8000);
-                foreach (PerformanceInstanceInfo Each in PerformanceManager.Snapshot()) Console.WriteLine($"  game {Each.UserID}: {Each.Status}; held back {Each.Limited}; as set {Each.AsSet}; {Each.CpuPercent:0.0}% CPU, {Each.RamMB} MB");
+                foreach (PerformanceInstanceInfo Each in PerformanceManager.Snapshot()) Console.WriteLine($"  game {Each.AccountId}: {Each.Status}; held back {Each.Limited}; as set {Each.AsSet}; {Each.CpuPercent:0.0}% CPU, {Each.RamMB} MB");
                 Check("background games are on their few cores, the main one on the others: " + Masks(), Mask(Pids[0]) == 0xFFF && Pids.Skip(1).All(Each => Mask(Each) == 0xF000));
                 RoomEstimate Held = PcRoom.Estimate(4000);
                 Say("Main + background", Held);
@@ -158,16 +158,16 @@ internal static class Runner
                 if (PerformanceManager.TuneLoad.Processor < 95 && Burning < Environment.ProcessorCount && At % 2 == 0) { Busier(); Burning++; if (At == 0) for (; Burning < 6; Burning++) Busier(); }
                 Thread.Sleep(1000);
                 Highest = Math.Max(Highest, PerformanceManager.TuneStep);
-                if (At % 3 == 0) Console.WriteLine($"  {At} s: {Burning} busy threads, watching {PerformanceManager.TuneWatching}, processor {PerformanceManager.TuneLoad.Processor:0}%, games {string.Join(" ", PerformanceManager.Snapshot().OrderBy(Each => Each.UserID).Select(Each => $"{Each.CpuPercent:0.0}"))}, step {PerformanceManager.TuneStep}");
+                if (At % 3 == 0) Console.WriteLine($"  {At} s: {Burning} busy threads, watching {PerformanceManager.TuneWatching}, processor {PerformanceManager.TuneLoad.Processor:0}%, games {string.Join(" ", PerformanceManager.Snapshot().OrderBy(Each => Each.AccountId).Select(Each => $"{Each.CpuPercent:0.0}"))}, step {PerformanceManager.TuneStep}");
             }
             Console.WriteLine($"PC full (processor {PerformanceManager.TuneLoad.Processor:0}%, card {PerformanceManager.TuneLoad.Card:0.0}%): step {PerformanceManager.TuneStep}, background games used {Loose:0.0}% before");
-            foreach (PerformanceInstanceInfo Each in PerformanceManager.Snapshot()) Console.WriteLine($"  game {Each.UserID}: {Each.Status}");
+            foreach (PerformanceInstanceInfo Each in PerformanceManager.Snapshot()) Console.WriteLine($"  game {Each.AccountId}: {Each.Status}");
             Volatile.Write(ref Burn, false);
             Thread.Sleep(1500);
             double Tight = Cpu(Pids.Skip(1), 4000);
             Console.WriteLine($"Background games {Loose:0.0}% before, {Tight:0.0}% at step {PerformanceManager.TuneStep}");
             Check(Loose >= 8 ? "a full PC holds background games back" : "too little to win: nothing is held back", Loose >= 8 ? Highest > 0 && Tight < Loose : Highest == 0);
-            Check("the main game is never held back", !PerformanceManager.Snapshot().First(Each => Each.UserID == 1).Status.Contains("held back"));
+            Check("the main game is never held back", !PerformanceManager.Snapshot().First(Each => Each.AccountId == 1).Status.Contains("held back"));
             Store.AutoTune = false;
             PerformanceManager.SettingsChanged();
             Thread.Sleep(4000);
@@ -725,7 +725,7 @@ internal static class Runner
         Application Ours = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext()); // as inside the app, where every click comes from the dispatcher
         AppTheme.Apply(Ours);
-        AccountManager.AccountsList = Enumerable.Range(1, 7).Select(Each => new Account { Username = "Made_up" + Each, UserID = Each, Alias = "", Description = "", SecurityToken = "made-up" }).ToList();
+        AccountManager.ListedAccounts = Enumerable.Range(1, 7).Select(Each => new Account { Username = "Made_up" + Each, RobloxId = Each, Alias = "", Description = "", SignInCookie = "made-up" }).ToList();
         PerformanceStore Store = new PerformanceStore { MainUserID = 1 };
         typeof(PerformanceManager).GetProperty("Store", Any).SetValue(null, Store);
 

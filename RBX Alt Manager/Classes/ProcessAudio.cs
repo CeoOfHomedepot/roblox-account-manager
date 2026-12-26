@@ -14,7 +14,7 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public static bool SetMute(int Pid, bool Mute)
         {
-            bool Found = false;
+            int Set = 0; // sessions
             IMMDeviceEnumerator Enumerator = null;
             IMMDeviceCollection Devices = null;
 
@@ -55,7 +55,7 @@ namespace RBX_Alt_Manager.Classes
 
                                 Guid Context = Guid.Empty;
 
-                                if (Volume.SetMute(Mute, ref Context) == 0) Found = true;
+                                if (Volume.SetMute(Mute, ref Context) == 0) Set++;
                             }
                             finally { Release(Control); }
                         }
@@ -78,7 +78,7 @@ namespace RBX_Alt_Manager.Classes
                 Release(Enumerator);
             }
 
-            return Found;
+            return Set > 0;
         }
 
         private static void Release(object ComObject)

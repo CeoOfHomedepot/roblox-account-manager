@@ -1,6 +1,6 @@
 # seed: team General.AntiAfk=false
 """Anti-AFK switched off: a script that connects is told "off" once (it may still have its own on from an earlier run of
-the manager), and a script that never answers (an older Nexus.lua) is not told again and again."""
+the manager), and a script that never answers (an older Hive.lua) is not told again and again."""
 import asyncio
 
 from lib import *
@@ -13,7 +13,7 @@ async def main():
     check("and not told to switch it on", "hive:antiafk on" not in alpha.inbox, alpha.inbox)
 
     alpha.take()
-    await asyncio.sleep(12)  # no answer, like an older Nexus.lua
+    await asyncio.sleep(12)  # no answer, like an older Hive.lua
     check("a script that does not answer is told only once", not any("antiafk" in m for m in alpha.inbox), alpha.inbox)
 
     await alpha.close()

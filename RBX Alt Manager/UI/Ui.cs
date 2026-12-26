@@ -92,7 +92,6 @@ namespace RBX_Alt_Manager.UI
         }
 
         [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool IsWindowEnabled(IntPtr Window);
 
         /// <summary>Copies text to the clipboard. The clipboard is shared with every other program and is sometimes briefly locked, so this retries.</summary>
@@ -276,20 +275,20 @@ namespace RBX_Alt_Manager.UI
 
         private static readonly Brush Online = Ui.Frozen(0, 162, 255), InGame = Ui.Frozen(2, 183, 87), InStudio = Ui.Frozen(120, 96, 235);
 
-        public static Brush For(UserPresence Presence)
+        public static Brush For(UserWhereabouts Presence)
         {
             if (Presence == null || AccountManager.General == null || !AccountManager.General.Get<bool>("ShowPresence")) return Brushes.Transparent;
 
-            switch (Presence.userPresenceType)
+            switch (Presence.Doing)
             {
-                case UserPresenceType.Online: return Online;
-                case UserPresenceType.InGame: return InGame;
-                case UserPresenceType.InStudio: return InStudio;
+                case UserActivity.Online: return Online;
+                case UserActivity.InGame: return InGame;
+                case UserActivity.InStudio: return InStudio;
                 default: return Brushes.Transparent;
             }
         }
 
-        public object Convert(object Value, Type TargetType, object Parameter, CultureInfo Culture) => For(Value as UserPresence);
+        public object Convert(object Value, Type TargetType, object Parameter, CultureInfo Culture) => For(Value as UserWhereabouts);
         public object ConvertBack(object Value, Type TargetType, object Parameter, CultureInfo Culture) => throw new NotSupportedException();
     }
 

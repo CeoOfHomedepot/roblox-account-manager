@@ -28,7 +28,7 @@ namespace RBX_Alt_Manager.Classes
     /// </summary>
     public static class CookieRotation
     {
-        private const string CookieName = ".ROBLOSECURITY";
+        private const string CookieName = ".ROBLOSECURITY", Site = "https://www.roblox.com";
 
         // Roblox's description of the outdated formats: the warning text, optionally "GgIQAQ.", then only hex digits
         private static readonly Regex Outdated = new Regex(@"^_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_(GgIQAQ\.)?[0-9A-F]+\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -37,7 +37,7 @@ namespace RBX_Alt_Manager.Classes
         internal static Func<IEnumerable<Account>> Accounts = AccountManager.AccountsAndRemoved;
 
         /// <summary>Saves the accounts after a cookie changed. Tests replace it.</summary>
-        internal static Action Save = () => AccountManager.SaveAccounts(true); // true: also in the app's first two seconds, when an ordinary save is skipped
+        internal static Action Save = () => AccountManager.RequestSave(true); // true: also in the app's first two seconds, when an ordinary save is skipped
 
         /// <summary>Whether a refresh pass may go on (Settings > "Refresh cookies automatically"). Tests replace it.</summary>
         internal static Func<bool> RefreshOn = () => AccountManager.General?.Get<bool>("AutoCookieRefresh") ?? true;
@@ -213,13 +213,13 @@ namespace RBX_Alt_Manager.Classes
             List<Account> Renewing = new List<Account>();
 
             // Usually one account; a copy of the same account (same cookie) is renewed with it
-            foreach (Account Owner in Accounts().Where(Each => Each != null && Each.SecurityToken == Sent))
+            foreach (Account Owner in Accounts().Where(Each => Each != null && Each.SignInCookie == Sent))
                 lock (Owner)
                 {
-                    if (Owner.SecurityToken != Sent) continue; // changed in the meantime
+                    if (Owner.SignInCookie != Sent) continue; // changed in the meantime
 
-                    Owner.SecurityToken = Renewed;
-                    Owner.CSRFToken = null; // tied to the old session; asked for again when needed
+                    Owner.SignInCookie = Renewed;
+                    Owner.RequestToken = null; // tied to the old session; asked for again when needed
                     Renewing.Add(Owner);
                 }
 
@@ -248,13 +248,13 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public static bool AcceptFromBrowser(Account Owner, string Original, string Renewed)
         {
-            if (Owner == null || Owner.UserID <= 0 || string.IsNullOrEmpty(Original) || string.IsNullOrEmpty(Renewed) || Renewed == Original || Owner.SecurityToken != Original) return false;
+            if (Owner == null || Owner.RobloxId <= 0 || string.IsNullOrEmpty(Original) || string.IsNullOrEmpty(Renewed) || Renewed == Original || Owner.SignInCookie != Original) return false;
 
             RestRequest Check = new RestRequest("v1/users/authenticated").AddCookie(CookieName, Renewed, "/", ".roblox.com");
             RestResponse Me = AccountManager.UsersClient.Execute(Check);
 
-            if (Me.StatusCode != HttpStatusCode.OK || !Utilities.TryParseJson(Me.Content, out Newtonsoft.Json.Linq.JObject Data) || Data?["id"] == null) return false;
-            if (Data["id"].ToObject<long>() != Owner.UserID) { Program.Logger.Info($"{Owner.Username}'s browser window ended signed in as another account; its cookie was not kept"); return false; }
+            if (Me.StatusCode != HttpStatusCode.OK || !Tools.TryParseJson(Me.Content, out Newtonsoft.Json.Linq.JObject Data) || Data?["id"] == null) return false;
+            if (Data["id"].ToObject<long>() != Owner.RobloxId) { Program.Logger.Info($"{Owner.Username}'s browser window ended signed in as another account; its cookie was not kept"); return false; }
 
             // The check's own reply may have renewed it once more: keep the newest
             return Accept(Original, Newest(Check, Renewed), "a browser window");
@@ -271,7 +271,7 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Target == null || Target.NeedsLogin) return RefreshResult.SignedOut;
 
-            string Asked = Target.SecurityToken;
+            string Asked = Target.SignInCookie;
 
             Interlocked.Increment(ref Working);
 
@@ -280,7 +280,7 @@ namespace RBX_Alt_Manager.Classes
                 // One refresh of an account at a time (Check Health and the automatic pass may ask together); the second
                 // finds it renewed already and leaves it, instead of renewing the cookie the first one just replaced
                 lock (Gates.GetValue(Target, _ => new object()))
-                    return Target.SecurityToken != Asked ? RefreshResult.Renewed : RefreshNow(Target);
+                    return Target.SignInCookie != Asked ? RefreshResult.Renewed : RefreshNow(Target);
             }
             finally { Interlocked.Decrement(ref Working); }
         }
@@ -290,31 +290,34 @@ namespace RBX_Alt_Manager.Classes
 
         private static RefreshResult RefreshNow(Account Target)
         {
-            string Before = Target.SecurityToken;
-            RestResponse Response = null;
+            string Before = Target.SignInCookie;
+            RestResponse Response = Ask();
 
             // Roblox answers the first try with 403 and a security token in "x-csrf-token"; the second try carries it
-            for (int Attempt = 0, Tries = 2; Attempt < Tries; Attempt++)
+            if (GotToken()) { Response = Ask(); GotToken(); }
+
+            RestResponse Ask()
             {
-                RestRequest Request = Target.MakeRequest("v1/session/refresh", Method.Post)
-                    .AddHeader("Referer", "https://www.roblox.com/")
-                    .AddHeader("Origin", "https://www.roblox.com");
+                RestRequest Request = Target.MakeRequest("v1/session/refresh", Method.Post).AddHeader("Referer", Site + "/").AddHeader("Origin", Site);
 
-                if (!string.IsNullOrEmpty(Target.CSRFToken)) Request.AddHeader("X-CSRF-TOKEN", Target.CSRFToken);
+                if (!string.IsNullOrEmpty(Target.RequestToken)) Request.AddHeader("X-CSRF-TOKEN", Target.RequestToken);
 
-                Response = AccountManager.AuthClient.Execute(Request);
+                return AccountManager.AuthClient.Execute(Request);
+            }
 
-                string Token = Response.Headers?.FirstOrDefault(Each => string.Equals(Each.Name, "x-csrf-token", StringComparison.OrdinalIgnoreCase))?.Value as string;
+            bool GotToken()
+            {
+                if (Response.StatusCode != HttpStatusCode.Forbidden || !(RobloxWeb.TokenIn(Response) is string Token) || Token == Target.RequestToken) return false;
 
-                if (Response.StatusCode != HttpStatusCode.Forbidden || string.IsNullOrEmpty(Token) || Token == Target.CSRFToken) break;
+                Target.RequestToken = Token;
+                Target.RequestTokenAt = DateTime.Now;
 
-                Target.CSRFToken = Token;
-                Target.TokenSet = DateTime.Now;
+                return true;
             }
 
             RefreshResult Result = Response.StatusCode switch
             {
-                HttpStatusCode.OK or HttpStatusCode.NoContent => Target.SecurityToken != Before ? RefreshResult.Renewed : RefreshResult.Unchanged,
+                HttpStatusCode.OK or HttpStatusCode.NoContent => Target.SignInCookie != Before ? RefreshResult.Renewed : RefreshResult.Unchanged,
                 HttpStatusCode.Unauthorized => RefreshResult.SignedOut,
                 HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.Gone => RefreshResult.NotOffered,
                 _ => RefreshResult.Failed
@@ -355,7 +358,7 @@ namespace RBX_Alt_Manager.Classes
 
             FailedUntil.TryRemove(Target, out _);
 
-            Target.LastAttemptedRefresh = DateTime.Now; // Roblox answered: the next regular refresh is in a few days
+            Target.CookieCheckedAt = DateTime.Now; // Roblox answered: the next regular refresh is in a few days
 
             Save();
         }
@@ -376,11 +379,11 @@ namespace RBX_Alt_Manager.Classes
         private static DateTime NotOfferedUntil = DateTime.MinValue;
 
         /// <summary>A number from 0 to 1 that stays the same for an account, to spread accounts over time.</summary>
-        private static double Spread(Account Each) => (uint)(Each.UserID * 2654435761L) / (double)uint.MaxValue;
+        private static double Spread(Account Each) => (uint)(Each.RobloxId * 2654435761L) / (double)uint.MaxValue;
 
         /// <summary>When the account is next due: three days after its last refresh, moved by up to half a day either way. An outdated cookie: six hours after the last try.</summary>
         internal static DateTime DueAt(Account Each) =>
-            IsOutdated(Each.SecurityToken) ? Each.LastAttemptedRefresh.AddHours(6) : Each.LastAttemptedRefresh + RefreshEvery + TimeSpan.FromHours((Spread(Each) - 0.5) * 24);
+            IsOutdated(Each.SignInCookie) ? Each.CookieCheckedAt.AddHours(6) : Each.CookieCheckedAt + RefreshEvery + TimeSpan.FromHours((Spread(Each) - 0.5) * 24);
 
         /// <summary>
         /// An account never refreshed (or not for a month, as every account just after this update) gets a first refresh
@@ -389,9 +392,9 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         private static bool SpreadOut(Account Each, DateTime Now)
         {
-            if (IsOutdated(Each.SecurityToken) || Now - Each.LastAttemptedRefresh <= TimeSpan.FromDays(30)) return false;
+            if (IsOutdated(Each.SignInCookie) || Now - Each.CookieCheckedAt <= TimeSpan.FromDays(30)) return false;
 
-            Each.LastAttemptedRefresh = Now - RefreshEvery + TimeSpan.FromTicks((long)(RefreshEvery.Ticks * Spread(Each))) - TimeSpan.FromHours((Spread(Each) - 0.5) * 24);
+            Each.CookieCheckedAt = Now - RefreshEvery + TimeSpan.FromTicks((long)(RefreshEvery.Ticks * Spread(Each))) - TimeSpan.FromHours((Spread(Each) - 0.5) * 24);
 
             return true;
         }
@@ -456,12 +459,12 @@ namespace RBX_Alt_Manager.Classes
                     }
                 }
 
-                if ((Now - Each.LastUse).TotalDays > 20 && (Now - Each.LastAttemptedRefresh).TotalDays >= 7)
+                if ((Now - Each.LastUse).TotalDays > 20 && (Now - Each.CookieCheckedAt).TotalDays >= 7)
                 {
                     Program.Logger.Info($"Attempting to refresh {Each.Username} by signing out its other sessions | Last Use: {Each.LastUse}");
 
-                    Each.LastAttemptedRefresh = Now;
-                    await Task.Run(() => Each.LogOutOfOtherSessions(true));
+                    Each.CookieCheckedAt = Now;
+                    await Task.Run(() => Each.EndOtherSessions(true));
                     Done++;
                     await Pause();
                 }

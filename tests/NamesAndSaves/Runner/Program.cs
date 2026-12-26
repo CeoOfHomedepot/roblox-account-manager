@@ -4,7 +4,7 @@ using log4net.Config;
 using log4net.Layout;
 using RBX_Alt_Manager;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using RBX_Alt_Manager.UI;
 using RBX_Alt_Manager.UI.Theming;
 using System;
@@ -124,9 +124,51 @@ internal static class Runner
     private static string Hide(string Text) => (string)Call("HiddenNames", "Hide", Text);
     private static T Part<T>(object Of, string Name) => (T)Of.GetType().GetField(Name, Any).GetValue(Of);
     private static void Press(object Of, string Handler) => Of.GetType().GetMethod(Handler, Any).Invoke(Of, new object[] { null, null });
-    private static Account Make(string Name, long Id, string Alias = "") => new Account { Username = Name, UserID = Id, Group = "Default", SecurityToken = "COOKIE-" + Name, Valid = true, Alias = Alias };
+    private static Account Make(string Name, long Id, string Alias = "") => new Account { Username = Name, RobloxId = Id, Group = "Default", SignInCookie = "COOKIE-" + Name, SignInWorked = true, Alias = Alias };
 
-    private static void List(params Account[] All) { AccountManager.AccountsList = All.ToList(); AccountManager.RaiseAccountsChanged(); }
+    /// <summary>Several that need the Account Control list at the same moment, before anything has read it: each gets all of it.</summary>
+    private static void FirstReaders()
+    {
+        FieldInfo Loaded = typeof(HiveServer).GetField("AccountsLoaded", Any);
+        string Before = File.ReadAllText("AccountControlData.json"), Name = AccountManager.ListedAccounts[0].Username;
+        List<int> Counts = new List<int>();
+        int Told = 0;
+        Action Tell = () => Interlocked.Increment(ref Told);
+
+        // Large, so that reading it takes long enough for the others to come in
+        File.WriteAllText("AccountControlData.json", "[" + string.Join(",", Enumerable.Repeat($"{{\"Username\":\"{Name}\",\"AutoExecute\":\"{new string('x', 200)}\"}}", 20000)) + "]");
+        HiveServer.Accounts.Clear();
+        Loaded.SetValue(null, false);
+        HiveServer.AccountsChanged += Tell;
+
+        using (Barrier Together = new Barrier(8))
+        {
+            Thread[] Readers = Enumerable.Range(0, 8).Select(_ => new Thread(() =>
+            {
+                Together.SignalAndWait();
+                HiveServer.EnsureLoaded();
+
+                int Found;
+                lock (HiveServer.Accounts) Found = HiveServer.Accounts.Count;
+                lock (Counts) Counts.Add(Found);
+            })).ToArray();
+
+            foreach (Thread Each in Readers) Each.Start();
+            foreach (Thread Each in Readers) Each.Join();
+        }
+
+        HiveServer.AccountsChanged -= Tell;
+
+        Check("eight first readers at once all get the whole Account Control list: " + string.Join(" ", Counts), Counts.Count == 8 && Counts.All(Count => Count == 20000));
+        Check("and it is read once", Told == 1);
+
+        File.WriteAllText("AccountControlData.json", Before);
+        HiveServer.Accounts.Clear();
+        Loaded.SetValue(null, false);
+        HiveServer.EnsureLoaded();
+    }
+
+    private static void List(params Account[] All) { AccountManager.ListedAccounts = All.ToList(); AccountManager.RaiseAccountsChanged(); }
 
     private static void AnswerBoxes()
     {
@@ -202,7 +244,7 @@ internal static class Runner
         string Json = Newtonsoft.Json.JsonConvert.SerializeObject(Entries);
         File.WriteAllText("export.json", Json);
 
-        Account Get(string Name) => AccountManager.AccountsList.Single(Each => Each.Username == Name);
+        Account Get(string Name) => AccountManager.ListedAccounts.Single(Each => Each.Username == Name);
         string Note(object Shortened) => (string)typeof(Account).GetMethod("ShortenedNote", Any).Invoke(null, new[] { Shortened });
 
         void New(string From)
@@ -221,13 +263,21 @@ internal static class Runner
         }
 
         Here();
-        int Added = AccountManager.ImportExportedAccounts("export.json", out int Updated, out List<string> Cut);
+        int Added = AccountManager.ImportExportedAccounts("export.json", out int Updated, out List<string> Cut, out _);
         New("export");
         Check("export: one already here is filled in, cut as well", Added == 3 && Updated == 1 && Get("Empty").Alias.Length == 50 && Get("Empty").Description.Length == 5000);
         Check("export: each one cut is named: " + string.Join(", ", Cut), string.Join(", ", Cut) == "Longy's alias, Longy's description, Emoji's alias, Empty's alias, Empty's description");
         Check("export: the note: " + Note(Cut), Note(Cut).Contains("Longy's alias") && !Note(Cut).Contains("more") && Note(new List<string>()) == "" && Note(Cut.Append("Sixth's alias").ToList()).Contains("and 1 more"));
-        AccountManager.ImportExportedAccounts("export.json", out Updated, out Cut);
+        AccountManager.ImportExportedAccounts("export.json", out Updated, out Cut, out _);
         Check("export: a second time changes and says nothing", Updated == 0 && Cut.Count == 0);
+
+        Here();
+        File.WriteAllText("export2.json", "[5,{\"username\":\"x\"},{\"UserID\":4242},{\"Username\":\"Dated\",\"UserID\":77,\"Alias\":\"2024-01-01T10:00:00\",\"SecurityToken\":\"COOKIE-D\"}]");
+        Check("export: what can't be read is counted", AccountManager.ImportExportedAccounts("export2.json", out Updated, out Cut, out int Skipped) == 1 && Skipped == 3);
+        Check("export: an alias like a date, and an account file's cookie", Get("Dated").Alias == "2024-01-01T10:00:00" && Get("Dated").SignInCookie == "COOKIE-D");
+        bool Refused = false;
+        try { AccountManager.ExportAccounts("accountdata.json", false, out _); } catch (IOException) { Refused = true; }
+        Check("export: never over the app's own file", Refused);
 
         Here();
         Type Source = App("LegacyImport").GetNestedType("ImportedAccount", Any);
@@ -259,7 +309,7 @@ internal static class Runner
     {
         Account Alpha = Make("Alpha_real", 1), Bravo = Make("Bravo_real", 2, "Farmer"), Gone = Make("Gone_real", 3);
         List(Alpha, Bravo, Gone);
-        AccountManager.SelectedAccounts = new List<Account> { Alpha };
+        AccountManager.PickedAccounts = new List<Account> { Alpha };
 
         Shell = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000, Top = 0, Width = 1160, Height = 760, ShowInTaskbar = false, ShowActivated = false };
         typeof(MainWindow).GetField("StartedUp", Any).SetValue(Shell, true);
@@ -268,11 +318,11 @@ internal static class Runner
         Pump(300);
 
         ControlledAccount Leader = new ControlledAccount(Alpha), Helper = new ControlledAccount(Bravo);
-        lock (NexusServer.Accounts) { NexusServer.Accounts.Add(Leader); NexusServer.Accounts.Add(Helper); }
+        lock (HiveServer.Accounts) { HiveServer.Accounts.Add(Leader); HiveServer.Accounts.Add(Helper); }
         typeof(ControlledAccount).GetProperty("LockedBy", Any).SetValue(Helper, "Alpha_real");
-        NexusServer.Output.Add(new OutputLine("Alpha_real says hi"));
-        NexusServer.Activity.Add("Alpha_real locked Bravo_real.");
-        ((IList)typeof(NexusServer).Assembly.GetType("RBX_Alt_Manager.Nexus.AppScripts", true).GetProperty("Output", Any)?.GetValue(null) ?? (IList)typeof(NexusServer).Assembly.GetType("RBX_Alt_Manager.Nexus.AppScripts", true).GetField("Output", Any).GetValue(null)).Add("print Bravo_real");
+        HiveServer.Output.Add(new OutputLine("Alpha_real says hi"));
+        HiveServer.Activity.Add("Alpha_real locked Bravo_real.");
+        ((IList)typeof(HiveServer).Assembly.GetType("RBX_Alt_Manager.Hive.AppScripts", true).GetProperty("Output", Any)?.GetValue(null) ?? (IList)typeof(HiveServer).Assembly.GetType("RBX_Alt_Manager.Hive.AppScripts", true).GetField("Output", Any).GetValue(null)).Add("print Bravo_real");
         Logger.Info("Alpha_real was launched");
         Call("LiveLog", "Attach");
         Logger.Info("Gone_real was launched");
@@ -282,14 +332,14 @@ internal static class Runner
         foreach (AppPage Each in All) Open(Each); // built, and seen, with the names showing
         TabControl Tabs = Part<TabControl>(Open(AppPage.Control), "Tabs");
 
-        NexusElement Script(CommandCreateElement Kind) => new NexusElement { Kind = Kind, Name = "E" + Kind, Text = "Farm with Alpha_real" };
+        HiveElement Script(ControlKind Kind) => new HiveElement { Kind = Kind, Id = "E" + Kind, Text = "Farm with Alpha_real" };
 
         string[] ByTab(bool Select)
         {
             List<string> Found = new List<string>();
             Open(AppPage.Control);
             if (Select) { Part<ListView>(Open(AppPage.Control), "AccountsView").SelectedIndex = 0; Pump(50); }
-            if (NexusServer.Elements.Count == 0) { NexusServer.Elements.Add(Script(CommandCreateElement.CreateButton)); NexusServer.Elements.Add(Script(CommandCreateElement.CreateLabel)); Pump(50); }
+            if (HiveServer.Elements.Count == 0) { HiveServer.Elements.Add(Script(ControlKind.Button)); HiveServer.Elements.Add(Script(ControlKind.Label)); Pump(50); }
             foreach (TabItem Tab in Tabs.Items) { Tabs.SelectedItem = Tab; Pump(120); Found.AddRange(Real()); }
             return Found.ToArray();
         }
@@ -345,13 +395,13 @@ internal static class Runner
         AccountManager.FlushAccounts();
         Check("no warning while all is saved: " + Says, Says == null);
 
-        Account First = AccountManager.AccountsList[0];
+        Account First = AccountManager.ListedAccounts[0];
         DateTime Before = File.GetLastWriteTimeUtc("AccountData.json");
 
         using (new FileStream("AccountData.json", FileMode.Open, FileAccess.Read, FileShare.None))
         {
             First.Alias = "Changed";
-            AccountManager.SaveAccounts(true); AccountManager.FlushAccounts(); Pump(100);
+            AccountManager.RequestSave(true); AccountManager.FlushAccounts(); Pump(100);
             Check("the accounts can't be saved: " + Says, Says == "Not saved: your accounts");
             Check("with the reason", Part<TextBlock>(Bar, "Why").Text.Split('\n')[0].Length > 10);
             if (Picture != null) { Pump(200); Save(Shell, Picture); }
@@ -359,7 +409,7 @@ internal static class Runner
             Press(Bar, "Retry_Click"); Pump(400);
             Check("tried again too early: still there", Says == "Not saved: your accounts");
 
-            Press(Bar, "Hide_Click"); AccountManager.SaveAccounts(true); AccountManager.FlushAccounts(); Pump(100);
+            Press(Bar, "Hide_Click"); AccountManager.RequestSave(true); AccountManager.FlushAccounts(); Pump(100);
             Check("put away, it stays away for the same problem", Says == null);
 
             using (new FileStream("RAMSettings.ini", FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -393,7 +443,8 @@ internal static class Runner
         }
 
         One("PerformanceSettings.json", "the performance settings", () => Performance.Save());
-        One("AccountControlData.json", "the Account Control list", NexusServer.SaveAccounts);
+        One("AccountControlData.json", "the Account Control list", HiveServer.SaveList);
+        FirstReaders();
         One("Widgets.json", "the dashboard", () => typeof(AccountManager).Assembly.GetTypes().Single(Each => Each.Name == "WidgetStore").GetMethod("Write", Any).Invoke(null, null));
 
         // A theme that could not be saved and is then deleted
@@ -407,11 +458,45 @@ internal static class Runner
 
         // An account file that could not be read
         typeof(AccountManager).GetField("SavingBlocked", Any).SetValue(null, true);
-        AccountManager.SaveAccounts(true); AccountManager.FlushAccounts(); Pump(100);
+        AccountManager.RequestSave(true); AccountManager.FlushAccounts(); Pump(100);
         Check("saving is off because the file couldn't be read: told, with nothing to try again", Says == "Not saved: your accounts" && Part<TextBlock>(Bar, "Why").Text.Contains("Restore a backup") && !Part<Button>(Bar, "RetryButton").IsVisible);
         Check("and closing doesn't ask", (bool)typeof(AccountManager).GetMethod("MayClose", Any).Invoke(null, null));
-        Call2("AllowSaving"); AccountManager.SaveAccounts(true); AccountManager.FlushAccounts(); Pump(100);
+        Call2("AllowSaving"); AccountManager.RequestSave(true); AccountManager.FlushAccounts(); Pump(100);
         Check("a backup was restored: gone", Says == null);
+
+        // Account Control's list while the accounts cannot be read: nobody is in the list, and nobody may be lost from the file
+        FieldInfo Read = typeof(HiveServer).GetField("AccountsLoaded", Any);
+        string[] InFile() => Newtonsoft.Json.Linq.JArray.Parse(File.ReadAllText("AccountControlData.json")).Select(Each => (string)Each["Username"]).ToArray();
+        List<Account> Everyone = AccountManager.ListedAccounts;
+        List<ControlledAccount> Under = HiveServer.Accounts.ToList();
+        void Again() { HiveServer.Accounts.Clear(); Read.SetValue(null, false); HiveServer.EnsureLoaded(); }
+        Account Uma = Make("Uma_real", 71), Vic = Make("Vic_real", 72);
+        File.WriteAllText("AccountControlData.json", "[{\"Username\":\"Uma_real\",\"AutoExecute\":\"print(1)\",\"PlaceId\":5},{\"Username\":\"Vic_real\"}]");
+        AccountManager.ListedAccounts = new List<Account>(); Again();
+        int Nobody = HiveServer.Accounts.Count;
+        AccountManager.ListedAccounts = new List<Account> { Vic };
+        HiveServer.AddAccounts(new[] { Vic });
+        Check("without the accounts nobody is under Account Control, and saving keeps them: " + string.Join(" ", InFile()), Nobody == 0 && InFile().OrderBy(Each => Each).SequenceEqual(new[] { "Uma_real", "Vic_real" }));
+        AccountManager.ListedAccounts = new List<Account> { Uma, Vic }; Again();
+        ControlledAccount Known = HiveServer.Find("Uma_real");
+        Check("and once they are back so is what was set", HiveServer.Accounts.Count == 2 && Known?.AutoExecute == "print(1)" && Known.RelaunchPlace == 5);
+
+        // Renamed on Roblox
+        PropertyInfo Locked = typeof(ControlledAccount).GetProperty("LockedBy", Any);
+        Locked.SetValue(Known, "Vic_real"); Uma.Username = "Uma_new";
+        typeof(HiveServer).GetMethod("Relink", Any).Invoke(null, null);
+        Check("a renamed account that is in use: its name stays, the file has the new one, and it is found by both", Known.Username == "Uma_real" && InFile().Contains("Uma_new") && HiveServer.Find("Uma_new") == Known && HiveServer.Find("Uma_real") == Known);
+        Locked.SetValue(Known, null);
+        typeof(HiveServer).GetMethod("Relink", Any).Invoke(null, null);
+        Check("then it takes the new name", Known.Username == "Uma_new"); Again();
+        Check("and keeps what was set after a start", HiveServer.Find("Uma_new")?.AutoExecute == "print(1)");
+
+        // Read while the accounts could not be, added again and then removed: that is what counts
+        AccountManager.ListedAccounts = new List<Account>(); Again();
+        AccountManager.ListedAccounts = new List<Account> { Uma, Vic };
+        HiveServer.AddAccounts(new[] { Uma }); HiveServer.RemoveAccounts(new[] { HiveServer.Find("Uma_new") });
+        Check("removed by the user: it does not come back: " + string.Join(" ", InFile()), InFile().SequenceEqual(new[] { "Vic_real" }));
+        AccountManager.ListedAccounts = Everyone; HiveServer.Accounts.Clear(); HiveServer.Accounts.AddRange(Under); HiveServer.SaveList();
 
         // Old copies of the account file: asked about once, after a good start
         FieldInfo Now = typeof(AccountManager).GetField("KeptCopyNow", Any), Blocked = typeof(AccountManager).GetField("SavingBlocked", Any);
@@ -427,9 +512,9 @@ internal static class Runner
         Blocked.SetValue(null, true);
         Check("not while the accounts could not be read", Offer(true).Length == 0 && There() == 3);
         Blocked.SetValue(null, false);
-        List<Account> Kept = AccountManager.AccountsList; AccountManager.AccountsList = new List<Account>();
+        List<Account> Kept = AccountManager.ListedAccounts; AccountManager.ListedAccounts = new List<Account>();
         Check("not with an empty list", Offer(true).Length == 0 && There() == 3);
-        AccountManager.AccountsList = Kept;
+        AccountManager.ListedAccounts = Kept;
         string[] First2 = Offer(false);
         Check("asked, naming all three; kept: " + First2.FirstOrDefault(), First2.Length == 1 && Copies.All(First2[0].Contains) && There() == 3);
         Check("only once", Offer(true).Length == 0 && There() == 3);
@@ -461,7 +546,7 @@ internal static class Runner
     private sealed class Store
     {
         private readonly object It;
-        private readonly Type Kind = typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager.Nexus.NexusStore");
+        private readonly Type Kind = typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager.Hive.HiveStore");
 
         public Store(string File, int MaxKeys = 100)
         {

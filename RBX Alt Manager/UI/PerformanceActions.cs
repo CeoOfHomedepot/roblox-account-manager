@@ -31,7 +31,7 @@ namespace RBX_Alt_Manager.UI
             if (Store == null || Accounts == null) return;
 
             foreach (Account Owner in Accounts)
-                Store.SetEnabled(Owner.UserID, Enabled);
+                Store.SetEnabled(Owner.RobloxId, Enabled);
 
             PerformanceManager.SettingsChanged();
         }
@@ -48,13 +48,13 @@ namespace RBX_Alt_Manager.UI
 
             if (Store == null || Accounts == null || Accounts.Count == 0) return;
 
-            ILookup<long, int> Pids = PerformanceManager.Snapshot().ToLookup(Instance => Instance.UserID, Instance => Instance.Pid);
-            List<string> Names = Accounts.Select(Selected => InstanceLabel(Selected, Pids[Selected.UserID])).ToList();
+            ILookup<long, int> Pids = PerformanceManager.Snapshot().ToLookup(Instance => Instance.AccountId, Instance => Instance.Pid);
+            List<string> Names = Accounts.Select(Selected => InstanceLabel(Selected, Pids[Selected.RobloxId])).ToList();
             string Editing = string.Join(", ", Names.Take(3)) + (Names.Count > 3 ? $" and {Names.Count - 3} more" : "");
 
-            bool AnyCustom = Accounts.Any(Selected => Store.HasCustom(Selected.UserID));
+            bool AnyCustom = Accounts.Any(Selected => Store.HasCustom(Selected.RobloxId));
 
-            PerformanceSettingsDialog Editor = new PerformanceSettingsDialog("Advanced settings", Editing, Store.GetSettings(Accounts[0].UserID).Clone(), AnyCustom);
+            PerformanceSettingsDialog Editor = new PerformanceSettingsDialog("Advanced settings", Editing, Store.GetSettings(Accounts[0].RobloxId).Clone(), AnyCustom);
 
             Show(Editor, Owner);
 
@@ -66,16 +66,16 @@ namespace RBX_Alt_Manager.UI
                 {
                     // "Use default settings": drop the account's own values and use the default profile. Dropping them
                     // alone sent it to Off (or to Background while a main account is marked).
-                    Store.SetCustom(Selected.UserID, null);
-                    Store.SetPreset(Selected.UserID, PerformancePreset.Default);
+                    Store.SetCustom(Selected.RobloxId, null);
+                    Store.SetPreset(Selected.RobloxId, PerformancePreset.Default);
 
                     continue;
                 }
 
-                Store.SetCustom(Selected.UserID, Editor.Settings.Clone());
+                Store.SetCustom(Selected.RobloxId, Editor.Settings.Clone());
 
                 // Values edited by hand are no longer any of the fixed presets.
-                Store.SetPreset(Selected.UserID, PerformancePreset.Custom);
+                Store.SetPreset(Selected.RobloxId, PerformancePreset.Custom);
             }
 
             PerformanceManager.SettingsChanged();
@@ -91,10 +91,10 @@ namespace RBX_Alt_Manager.UI
             // Accounts on a preset (Main, Balanced, Background) do not use the default settings, which is easy to miss once a main account is marked.
             List<Account> All;
 
-            try { All = AccountManager.AccountsList?.ToList() ?? new List<Account>(); } catch (System.InvalidOperationException) { All = new List<Account>(); }
+            try { All = AccountManager.ListedAccounts?.ToList() ?? new List<Account>(); } catch (System.InvalidOperationException) { All = new List<Account>(); }
 
-            int UsingDefault = All.Count(Each => Store.GetPreset(Each.UserID) == PerformancePreset.Default);
-            int OnPreset = All.Count(Each => Store.GetPreset(Each.UserID) is PerformancePreset.Main or PerformancePreset.Balanced or PerformancePreset.Background);
+            int UsingDefault = All.Count(Each => Store.GetPreset(Each.RobloxId) == PerformancePreset.Default);
+            int OnPreset = All.Count(Each => Store.GetPreset(Each.RobloxId) is PerformancePreset.Main or PerformancePreset.Balanced or PerformancePreset.Background);
 
             string Editing = $"Used by accounts on the Default preset: {UsingDefault} right now.";
 
@@ -120,8 +120,8 @@ namespace RBX_Alt_Manager.UI
         {
             if (Accounts == null || Accounts.Count == 0) return;
 
-            HashSet<long> Ids = new HashSet<long>(Accounts.Select(Each => Each.UserID));
-            List<PerformanceInstanceInfo> Running = PerformanceManager.Snapshot().Where(Each => !Each.Unmatched && Ids.Contains(Each.UserID) && Each.NeedsRestart).ToList();
+            HashSet<long> Ids = new HashSet<long>(Accounts.Select(Each => Each.RobloxId));
+            List<PerformanceInstanceInfo> Running = PerformanceManager.Snapshot().Where(Each => !Each.Unmatched && Ids.Contains(Each.AccountId) && Each.NeedsRestart).ToList();
 
             if (Running.Count == 0)
             {
@@ -141,7 +141,7 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            string Names = string.Join(", ", Accounts.Where(Each => Running.Any(Instance => Instance.UserID == Each.UserID && Instance.CanRejoin)).Select(DisplayName).Take(5));
+            string Names = string.Join(", ", Accounts.Where(Each => Running.Any(Instance => Instance.AccountId == Each.RobloxId && Instance.CanRejoin)).Select(DisplayName).Take(5));
 
             if (MessageBox.Show($"Close and rejoin the same server for {Rejoinable} Roblox window{(Rejoinable == 1 ? "" : "s")} ({Names}{(Rejoinable > 5 ? ", ..." : "")})?\n\nRoblox only reads the FPS cap and graphics level while starting, so this is how a change reaches a running game.",
                     Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
@@ -162,11 +162,11 @@ namespace RBX_Alt_Manager.UI
 
             List<Account> All;
 
-            try { All = AccountManager.AccountsList?.ToList() ?? new List<Account>(); } catch (System.InvalidOperationException) { All = new List<Account>(); }
+            try { All = AccountManager.ListedAccounts?.ToList() ?? new List<Account>(); } catch (System.InvalidOperationException) { All = new List<Account>(); }
 
             // Accounts put on the Main preset by hand also go back to automatic (see PerformanceStore.SetMain): only one account keeps the main cores.
-            List<Account> Moving = All.Where(Each => Each.UserID != Target.UserID && Store.GetPreset(Each.UserID) != PerformancePreset.Background
-                                                     && (Store.IsAutomatic(Each.UserID) || Store.GetPreset(Each.UserID) == PerformancePreset.Main)).ToList();
+            List<Account> Moving = All.Where(Each => Each.RobloxId != Target.RobloxId && Store.GetPreset(Each.RobloxId) != PerformancePreset.Background
+                                                     && (Store.IsAutomatic(Each.RobloxId) || Store.GetPreset(Each.RobloxId) == PerformancePreset.Main)).ToList();
 
             if (Moving.Count == 0) return true;
 

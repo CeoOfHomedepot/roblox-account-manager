@@ -31,7 +31,7 @@ namespace RBX_Alt_Manager
         /// </summary>
         internal static Account[] AccountsAndRemoved()
         {
-            lock (ListLock) return LastRemoval == null ? AccountsSnapshot() : AccountsList.Concat(LastRemoval.Gone).ToArray();
+            lock (ListLock) return LastRemoval == null ? AccountsSnapshot() : ListedAccounts.Concat(LastRemoval.Gone).ToArray();
         }
 
         /// <summary>Removes accounts from the list and from disk. They can be put back for a few seconds. Interface thread.</summary>
@@ -41,13 +41,13 @@ namespace RBX_Alt_Manager
 
             lock (ListLock)
             {
-                Gone.IntersectWith(AccountsList);
+                Gone.IntersectWith(ListedAccounts);
 
                 if (Gone.Count == 0) return;
 
                 DropRemoved();
-                LastRemoval = new Removal(Gone, AccountsList.ToArray());
-                AccountsList.RemoveAll(Gone.Contains);
+                LastRemoval = new Removal(Gone, ListedAccounts.ToArray());
+                ListedAccounts.RemoveAll(Gone.Contains);
             }
 
             UndoTimer ??= new DispatcherTimer(UndoTime, DispatcherPriority.Normal, (s, e) => ForgetRemoved(), Dispatcher.CurrentDispatcher);
@@ -73,16 +73,16 @@ namespace RBX_Alt_Manager
 
                 (HashSet<Account> Gone, Account[] Before) = LastRemoval;
                 HashSet<Account> Old = new HashSet<Account>(Before);
-                List<Account> Added = AccountsList.Where(Each => !Old.Contains(Each)).ToList();
+                List<Account> Added = ListedAccounts.Where(Each => !Old.Contains(Each)).ToList();
                 int At = 0;
 
                 foreach (Account Row in Before)
                 {
                     if (!Gone.Contains(Row))
                     {
-                        int Now = AccountsList.IndexOf(Row, At);
+                        int Now = ListedAccounts.IndexOf(Row, At);
 
-                        if (Now < 0) Now = AccountsList.IndexOf(Row); // moved or sorted since
+                        if (Now < 0) Now = ListedAccounts.IndexOf(Row); // moved or sorted since
                         if (Now >= 0) At = Now + 1;
 
                         continue;
@@ -92,16 +92,16 @@ namespace RBX_Alt_Manager
                     {
                         Added.Remove(Again);
 
-                        int Now = AccountsList.IndexOf(Again);
+                        int Now = ListedAccounts.IndexOf(Again);
 
-                        AccountsList.RemoveAt(Now);
+                        ListedAccounts.RemoveAt(Now);
                         if (Now < At) At--;
 
                         // Not a copy from a file or backup, unless there is nothing better: its cookie is older
                         if (!Again.NeedsLogin && (Row.NeedsLogin || Again.LastUse > Row.LastUse)) TakeSignIn(Row, Again);
                     }
 
-                    AccountsList.Insert(At++, Row);
+                    ListedAccounts.Insert(At++, Row);
                     Back.Add(Row);
                 }
 
@@ -131,12 +131,12 @@ namespace RBX_Alt_Manager
         {
             if (LastRemoval == null) return;
 
-            LastRemoval.Gone.ExceptWith(AccountsList);
+            LastRemoval.Gone.ExceptWith(ListedAccounts);
 
             foreach (Account Each in LastRemoval.Gone) Each.ForgetSignIn();
 
             Playtime.ForgetRemoved();
-            Nexus.NexusServer.ForgetStates(LastRemoval.Gone);
+            Hive.HiveServer.ForgetStates(LastRemoval.Gone);
 
             LastRemoval = null;
         }
@@ -145,11 +145,11 @@ namespace RBX_Alt_Manager
         internal static void Used(Account By)
         {
             lock (ListLock)
-                if (AccountsList.Contains(By)) LastValidAccount = By;
+                if (ListedAccounts.Contains(By)) AnySignedIn = By;
         }
 
-        internal static bool IsSame(Account One, Account Other) => One.UserID > 0 && Other.UserID > 0
-            ? One.UserID == Other.UserID
+        internal static bool IsSame(Account One, Account Other) => One.RobloxId > 0 && Other.RobloxId > 0
+            ? One.RobloxId == Other.RobloxId
             : !string.IsNullOrEmpty(One.Username) && string.Equals(One.Username, Other.Username, StringComparison.OrdinalIgnoreCase);
 
         private static void ListEdited()
@@ -158,9 +158,9 @@ namespace RBX_Alt_Manager
             // the selection may not be on screen, and the last account used makes requests for others
             HashSet<Account> Listed = AccountsSnapshot().ToHashSet();
 
-            SelectedAccounts = SelectedAccounts.Where(Listed.Contains).ToList();
-            if (!Listed.Contains(SelectedAccount)) SelectedAccount = null;
-            if (!Listed.Contains(LastValidAccount)) LastValidAccount = null;
+            PickedAccounts = PickedAccounts.Where(Listed.Contains).ToList();
+            if (!Listed.Contains(PickedAccount)) PickedAccount = null;
+            if (!Listed.Contains(AnySignedIn)) AnySignedIn = null;
 
             PickValidAccount();
             SaveWithBackup(); // first: what is removed leaves the disk whatever happens on screen
@@ -174,7 +174,7 @@ namespace RBX_Alt_Manager
         private static void SaveWithBackup()
         {
             RefreshBackup = true;
-            SaveAccounts(true, true);
+            RequestSave(true, true);
             FlushAccounts();
         }
     }

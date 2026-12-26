@@ -39,9 +39,9 @@ namespace RBX_Alt_Manager.Classes
 
         // Replaced by the tests, so nothing is launched or asked there
         internal static Func<Account, PerformanceManager.JoinInfo, DateTime, Func<string>, Task<bool?>> StartNow = (Owner, Join, EndedAt, Stop) => AccountManager.Instance.LaunchRejoin(Owner, Join, EndedAt, Stop);
-        internal static Func<Account, Task<UserPresence>> WhereIs = Owner => Presence.GetPresenceSingular(Owner.UserID, Owner);
-        internal static Func<long, string, Account, Task<bool?>> CanJoin = Presence.CanJoinServer;
-        internal static Func<long, Account, Task<bool?>> CanFollow = async (UserId, Owner) => (await Presence.CanFollow(UserId, Owner)).Joinable;
+        internal static Func<Account, Task<UserWhereabouts>> WhereIs = Owner => Whereabouts.FindOne(Owner.RobloxId, Owner);
+        internal static Func<long, string, Account, Task<bool?>> CanJoin = Whereabouts.CanJoinServer;
+        internal static Func<long, Account, Task<bool?>> CanFollow = async (UserId, Owner) => (await Whereabouts.CanFollow(UserId, Owner)).Joinable;
         internal static Func<Task<bool>> RobloxAnswers = Reachable;
 
         /// <summary>Whether any account has it on: ClientMonitor only looks for crashes while something wants them.</summary>
@@ -61,15 +61,15 @@ namespace RBX_Alt_Manager.Classes
             if (Owner?.AutoRejoin != true) return false;
 
             if (WhyNot(Owner, EndedAt) is string Reason) { Tell(Owner, $"{What}, not rejoined. {Reason}"); return false; }
-            if (!(PerformanceManager.LastJoin(Owner.UserID) is PerformanceManager.JoinInfo Join)) { Tell(Owner, $"{What}, not rejoined: it was not launched from the app since the app was opened", GaveUp: true); return true; }
+            if (!(PerformanceManager.LastJoin(Owner.RobloxId) is PerformanceManager.JoinInfo Join)) { Tell(Owner, $"{What}, not rejoined: it was not launched from the app since the app was opened", GaveUp: true); return true; }
 
             bool TooMany;
 
             lock (Sync)
             {
-                TooMany = LimitReached(Owner.UserID, DateTime.UtcNow);
+                TooMany = LimitReached(Owner.RobloxId, DateTime.UtcNow);
 
-                if (!TooMany && !Waiting.Add(Owner.UserID)) return false;
+                if (!TooMany && !Waiting.Add(Owner.RobloxId)) return false;
             }
 
             if (TooMany) { Tell(Owner, $"{What} again, left closed: it was already rejoined {MaxRejoins} times in {Within.TotalMinutes} minutes", GaveUp: true); return true; }
@@ -88,18 +88,18 @@ namespace RBX_Alt_Manager.Classes
             Volatile.Read(ref CancelledTicks) >= (EndedAt - OwnDoing).Ticks ? "ERROR: Every Roblox was closed" :
             !Owner.AutoRejoin ? "ERROR: Rejoining was turned off for it" :
             Owner.StartedOrClosedAt + OwnDoing >= EndedAt || Owner.LaunchedByUserAt >= EndedAt ? "ERROR: It was closed or launched by the app itself" :
-            Nexus.NexusServer.Launches(Owner) ? "ERROR: Account Control launches it" :
+            Hive.HiveServer.Launches(Owner) ? "ERROR: Account Control launches it" :
             !AccountManager.IsListed(Owner) ? "ERROR: The account was removed" : null;
 
         private static async Task Rejoin(Account Owner, PerformanceManager.JoinInfo Last, DateTime EndedAt)
         {
             try
             {
-                Task<UserPresence> Asked = WhereIs(Owner); // only Roblox knows which server it ended up in, and only for a short while
+                Task<UserWhereabouts> Asked = WhereIs(Owner); // only Roblox knows which server it ended up in, and only for a short while
 
                 await Task.Delay(Wait);
 
-                UserPresence Seen = await Asked;
+                UserWhereabouts Seen = await Asked;
 
                 while (!await Turn.WaitAsync(1000)) // one that is not wanted any more does not stay in line
                     if (WhyNot(Owner, EndedAt) is string Gone) { Tell(Owner, $"not rejoined. {Gone}"); return; }
@@ -122,7 +122,7 @@ namespace RBX_Alt_Manager.Classes
                         if (Reason == null) await AccountManager.WaitForLaunchDelay();
 
                         Reason ??= WhyNot(Owner, EndedAt) ??
-                            (!string.IsNullOrEmpty(Owner.BrowserTrackerID) && Schedules.OpenTrackers().Contains(Owner.BrowserTrackerID) ? "ERROR: It has another Roblox open" : null);
+                            (!string.IsNullOrEmpty(Owner.TrackerId) && Schedules.OpenTrackers().Contains(Owner.TrackerId) ? "ERROR: It has another Roblox open" : null);
 
                         if (Reason != null) { Tell(Owner, $"was not rejoined. {Reason}", Reason == TooLate ? true : null); return; }
 
@@ -134,7 +134,7 @@ namespace RBX_Alt_Manager.Classes
                     if (Started == true)
                         lock (Sync)
                         {
-                            if (!Done.TryGetValue(Owner.UserID, out Queue<DateTime> Times)) Done[Owner.UserID] = Times = new Queue<DateTime>();
+                            if (!Done.TryGetValue(Owner.RobloxId, out Queue<DateTime> Times)) Done[Owner.RobloxId] = Times = new Queue<DateTime>();
 
                             Times.Enqueue(DateTime.UtcNow);
                         }
@@ -150,29 +150,29 @@ namespace RBX_Alt_Manager.Classes
                 Program.Logger.Error($"Rejoining {Owner.Username} failed: {x}");
                 Tell(Owner, "could not be rejoined", WhyNot(Owner, EndedAt) == null ? true : null);
             }
-            finally { lock (Sync) Waiting.Remove(Owner.UserID); }
+            finally { lock (Sync) Waiting.Remove(Owner.RobloxId); }
         }
 
         /// <summary>
         /// Where it goes back to: the server Roblox saw it in, or the one it was launched into. When Roblox says that one can't be joined
         /// (it shut down or is full), another of the same game: a Roblox sent there anyway only shows a message and stays out.
         /// </summary>
-        private static async Task<PerformanceManager.JoinInfo> Destination(Account Owner, PerformanceManager.JoinInfo Last, UserPresence Seen)
+        private static async Task<PerformanceManager.JoinInfo> Destination(Account Owner, PerformanceManager.JoinInfo Last, UserWhereabouts Seen)
         {
             if (Last.JoinVIP || LaunchLink.FindLinkCode(Last.JobID).Length > 0) return Last; // Roblox opens a private server again by itself
 
-            string SeenIn = Seen?.userPresenceType == UserPresenceType.InGame && !string.IsNullOrEmpty(Seen.gameId) ? Seen.gameId : null;
+            string SeenIn = Seen?.Doing == UserActivity.InGame && !string.IsNullOrEmpty(Seen.JobId) ? Seen.JobId : null;
 
             if (Last.FollowUser)
                 // The one it followed may have crashed as well, or have left: then its own server, if that can be joined
-                return SeenIn != null && Seen.placeId is long Place && Place == Seen.rootPlaceId && await CanFollow(Last.PlaceID, Owner) == false && await CanJoin(Place, SeenIn, Owner) == true
-                    ? new PerformanceManager.JoinInfo { PlaceID = Place, JobID = SeenIn } : Last;
+                return SeenIn != null && Seen.PlaceId is long Place && Place == Seen.StartPlace && await CanFollow(Last.Place, Owner) == false && await CanJoin(Place, SeenIn, Owner) == true
+                    ? new PerformanceManager.JoinInfo { Place = Place, JobID = SeenIn } : Last;
 
-            string Server = SeenIn != null && Seen.placeId == Last.PlaceID ? SeenIn : Last.JobID;
+            string Server = SeenIn != null && Seen.PlaceId == Last.Place ? SeenIn : Last.JobID;
 
-            if (!string.IsNullOrEmpty(Server) && await CanJoin(Last.PlaceID, Server, Owner) == false) Server = string.Empty;
+            if (!string.IsNullOrEmpty(Server) && await CanJoin(Last.Place, Server, Owner) == false) Server = string.Empty;
 
-            return new PerformanceManager.JoinInfo { PlaceID = Last.PlaceID, JobID = Server };
+            return new PerformanceManager.JoinInfo { Place = Last.Place, JobID = Server };
         }
 
         private static async Task<bool> Reachable()

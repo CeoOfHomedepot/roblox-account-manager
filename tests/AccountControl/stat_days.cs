@@ -13,7 +13,7 @@ string Dll = args[0];
 AssemblyLoadContext.Default.Resolving += (Context, Name) => File.Exists(Path.Combine(Path.GetDirectoryName(Dll), Name.Name + ".dll")) ? Context.LoadFromAssemblyPath(Path.Combine(Path.GetDirectoryName(Dll), Name.Name + ".dll")) : null;
 
 const BindingFlags Any = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-Type Days = AssemblyLoadContext.Default.LoadFromAssemblyPath(Dll).GetType("RBX_Alt_Manager.Nexus.StatDays");
+Type Days = AssemblyLoadContext.Default.LoadFromAssemblyPath(Dll).GetType("RBX_Alt_Manager.Hive.StatDays");
 string Folder = (string)Days.GetField("Folder", Any).GetValue(null);
 object Do(string Name, params object[] With) => Days.GetMethods(Any).Single(Each => Each.Name == Name && Each.GetParameters().Length == With.Length).Invoke(null, With);
 void Add(params (string, string, double)[] Numbers) => Do("Add", Numbers.ToList());

@@ -1,8 +1,8 @@
--- The real Nexus.lua on a PC that is part of another PC's team (test_42_team_real.py runs it there)
+-- The real Hive.lua on a PC that is part of another PC's team (test_42_team_real.py runs it there)
 Ids = { sue = 502 }
 
 local S = Client('sue')
-local sue, news, lost = S.Nexus, {}, 0
+local sue, news, lost = S.Hive, {}, 0
 
 sue.Shared:OnChange('Gold', function(value) news[#news + 1] = value end)
 sue.LockLost:Connect(function() lost = lost + 1 end)

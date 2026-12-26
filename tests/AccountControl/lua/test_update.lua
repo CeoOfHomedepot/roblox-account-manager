@@ -1,17 +1,17 @@
 -- seed: team
--- The start of a saved Nexus.lua gets the newest script from the app; the copy in the file is for when that does not work
+-- The start of a saved Hive.lua gets the newest script from the app; the copy in the file is for when that does not work
 
 Ids = { alpha = 101, beta = 102, gamma = 103, delta = 104 }
 local function file(host, key, build)
-	return ("local RAM_NexusHost = '%s'\nlocal RAM_NexusKey = '%s'\nlocal RAM_NexusBuild = '%s'\n"):format(host, key, build) .. _loader ..
-		"Copy = { Host = RAM_NexusHost, Build = RAM_NexusBuild, Updates = RAM_NexusUpdates }\nNexus = { IsConnected = true }\ngetgenv().Nexus = Nexus"
+	return ("local RAM_HiveHost = '%s'\nlocal RAM_HiveKey = '%s'\nlocal RAM_HiveBuild = '%s'\n"):format(host, key, build) .. _loader ..
+		"Copy = { Host = RAM_HiveHost, Build = RAM_HiveBuild, Updates = RAM_HiveUpdates }\nHive = { IsConnected = true }\ngetgenv().Hive = Hive"
 end
 
 local here = '127.0.0.1:' .. _port
 
 local alpha = Client('alpha', nil, file(here, _key, 'old'))
-check('an old file runs the script of the app, not its own copy', alpha.Copy == nil and type(alpha.Nexus.GetAccounts) == 'function', alpha.Copy)
-local accounts = alpha.Nexus:GetAccounts()
+check('an old file runs the script of the app, not its own copy', alpha.Copy == nil and type(alpha.Hive.GetAccounts) == 'function', alpha.Copy)
+local accounts = alpha.Hive:GetAccounts()
 check('and it is connected and answered', type(accounts) == 'table' and #accounts > 0, accounts)
 
 -- what the app would write into the file now: taken from the address the newest script connected with

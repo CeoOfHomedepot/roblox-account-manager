@@ -1,21 +1,21 @@
 using RBX_Alt_Manager;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-// What scripts saved with Nexus:SaveState: whose it is, and when it goes.
+// What scripts saved with Hive:SaveState: whose it is, and when it goes.
 internal static partial class Runner
 {
     private static void Progress()
     {
-        Type Server = App("Nexus.NexusServer");
+        Type Server = App("Hive.HiveServer");
         object States = Static<object>(Server, "States");
         string Saved(string Key) => States.GetType().GetMethod("Get").Invoke(States, new object[] { Key }) is object Found ? Part<string>(Found, "Json") : null;
         int Count() => ((System.Collections.ICollection)States.GetType().GetMethod("List").Invoke(States, new object[] { null })).Count;
-        void Save(ControlledAccount By, string Value, string Name = "") => By.HandleMessage(Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = "State.Save", Payload = new { Name, Value } }));
+        void Save(ControlledAccount By, string Value, string Name = "") => By.Receive(Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = "State.Save", Payload = new { Name, Value } }));
 
         // A client can be back before everything from the last run was read
         File.WriteAllText("AccountControlState.json", "[{\"Key\":\"2/\",\"Json\":\"1\"},{\"Key\":\"1/\",\"Json\":\"7\"}]");
@@ -45,10 +45,10 @@ internal static partial class Runner
         Figures();
     }
 
-    // The last week of what scripts showed with Nexus:SetStat goes with the account as well, also in the files
+    // The last week of what scripts showed with Hive:SetStat goes with the account as well, also in the files
     private static void Figures()
     {
-        Type Days = App("Nexus.StatDays");
+        Type Days = App("Hive.StatDays");
         System.Collections.IDictionary All = Static<System.Collections.IDictionary>(Days, "All");
 
         bool Until(Func<bool> True)
@@ -83,10 +83,10 @@ internal static partial class Runner
         Restart();
         Check("and stay gone after a restart", Only("1/", "3/", "999/"));
 
-        Call(App("Nexus.NexusServer"), "ForgetStatesOfRemoved");
+        Call(App("Hive.HiveServer"), "ForgetStatesOfRemoved");
         Check("those of an account that went from the list some other way go too", Until(() => Only("1/", "3/") && InFiles().Contains("- \"999/\"")));
 
-        Call(App("Nexus.NexusServer"), "RemoveAccounts", new List<ControlledAccount> { new ControlledAccount(Listed[0]) });
+        Call(App("Hive.HiveServer"), "RemoveAccounts", new List<ControlledAccount> { new ControlledAccount(Listed[0]) });
         Check("and those of one removed from Account Control", Until(() => Only("3/") && InFiles().Contains("- \"1/\"")));
 
         // Signed in to again: from there on it has figures as any other
@@ -105,7 +105,7 @@ internal static partial class Runner
         Check("a figure of more than a week ago makes room", Until(() => Mine.Count == 0 && Static<int>(Days, "Count") == 2));
     }
 
-    // Windows notifications of a script's text (Nexus:Notify)
+    // Windows notifications of a script's text (Hive:Notify)
     private static void ScriptTexts()
     {
         string TextFor(Account Owner, string Text) => (string)Call(typeof(ControlledAccount), "TextFor", Owner, Text);

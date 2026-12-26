@@ -1,204 +1,229 @@
--- DOCUMENTATION: https://ic3w0lf22.gitbook.io/roblox-account-manager/
+--[[
+	Controls Flam's Account Manager from a Roblox script, through its local web server. WEB-SERVER-API.md has the details.
 
-local Account = {} Account.__index = Account
+	Turn the web server on first: Settings > Developer > Enable the web server, with a password of at least 6 characters.
+	Some functions also need a switch there; the comments below name it.
 
-local WebserverSettings = {
-    Port = '7963',
-    Password = ''
-}
+		local Account, Settings = loadstring(readfile('RAMAccount.lua'))()
 
-function WebserverSettings:SetPort(Port) self.Port = Port end
-function WebserverSettings:SetPassword(Password) self.Password = Password end
+		Settings:SetPassword('your password')
 
-local HttpService = game:GetService'HttpService'
-local Request = (syn and syn.request) or request or (http and http.request) or http_request
+		local Alt = Account.new('MyAlt')
 
--- Every request except /Running needs the web server password; it goes in a header so it stays out of URLs and logs
-local function Headers()
-    return { ['X-RAM-Password'] = WebserverSettings.Password or '' }
+		if Alt then Alt:SetAlias('Farmer 1') end
+
+	Every function gives false when the account manager refuses or cannot be reached, otherwise its answer (text, unless the
+	comment says something else).
+]]
+
+local HttpService = game:GetService('HttpService')
+
+-- Each script tool has its function for web requests in a place of its own
+local function FindRequest()
+	for _, Library in ipairs({ syn or {}, { request = request }, http or {} }) do
+		if Library.request then return Library.request end
+	end
+
+	return http_request
 end
 
-local function GET(Method, Account, ...)
-    local Arguments = {...}
-    local Url = 'http://localhost:' .. WebserverSettings.Port .. '/' .. Method .. '?Account=' .. HttpService:UrlEncode(Account)
+local Request = FindRequest()
+local Settings = { Port = '7963', Password = '' }
 
-    for Index, Parameter in pairs(Arguments) do
-        if typeof(Parameter) == 'boolean' then continue end
-        
-        Url = Url .. '&' .. Parameter
-    end
-
-    local Response = Request {
-        Method = 'GET',
-        Url = Url,
-        Headers = Headers()
-    }
-
-    if Response.StatusCode ~= 200 then return false end
-
-    return Response.Body
+-- Settings:SetPort(7963) and Settings:SetPassword('your password')
+for _, Name in ipairs({ 'Port', 'Password' }) do
+	Settings['Set' .. Name] = function(self, Value) self[Name] = Value end
 end
 
-local function POST(Method, Account, Body, ...)
-    local Arguments = {...}
-    local Url = 'http://localhost:' .. WebserverSettings.Port .. '/' .. Method .. '?Account=' .. HttpService:UrlEncode(Account)
+-- Whole numbers are written in full: a long id must not turn into 1e+15
+local function Text(Value)
+	if type(Value) == 'number' and Value % 1 == 0 and math.abs(Value) < 2 ^ 53 then return ('%.0f'):format(Value) end
 
-    for Index, Parameter in pairs(Arguments) do
-        Url = Url .. '&' .. Parameter
-    end
-
-    local Response = Request {
-        Method = 'POST',
-        Url = Url,
-        Body = Body,
-        Headers = Headers()
-    }
-
-    if Response.StatusCode ~= 200 then return false end
-
-    return Response.Body
+	return tostring(Value)
 end
 
-function Account.new(Username, SkipValidation)
-    local self = {} setmetatable(self, Account)
+-- Asks for /Method with these values. With a Body it is sent as POST
+local function Ask(Method, Values, Body)
+	if not Request then error('RAMAccount needs an HTTP request function', 0) end
 
-    local IsValid = SkipValidation or GET('GetCSRFToken', Username)
+	local Parts = {}
 
-    if not IsValid or IsValid == 'Invalid Account' then return false end
+	for Name, Value in pairs(Values or {}) do
+		Parts[#Parts + 1] = Name .. '=' .. HttpService:UrlEncode(Text(Value))
+	end
 
-    self.Username = Username
+	local Address = 'http://localhost:' .. Text(Settings.Port) .. '/' .. Method
 
-    return self
+	if #Parts > 0 then Address = Address .. '?' .. table.concat(Parts, '&') end
+
+	local Options = { Url = Address, Method = Body and 'POST' or 'GET', Headers = { ['X-RAM-Password'] = Text(Settings.Password) } }
+
+	if Body then
+		Options.Body = Text(Body)
+		Options.Headers['Content-Type'] = 'text/plain; charset=utf-8'
+	end
+
+	local Worked, Reply = pcall(Request, Options)
+
+	if not Worked or type(Reply) ~= 'table' or Reply.StatusCode ~= 200 then return false end
+
+	return Reply.Body or ''
 end
 
-function Account:GetCSRFToken() return GET('GetCSRFToken', self.Username) end
+local function AskForTable(Method, Values)
+	local Reply = Ask(Method, Values)
 
-function Account:BlockUser(Argument)
-    if typeof(Argument) == 'string' then
-        return GET('BlockUser', self.Username, 'UserId=' .. Argument)
-    elseif typeof(Argument) == 'Instance' and Argument:IsA'Player' then
-        return self:BlockUser(tostring(Argument.UserId))
-    elseif typeof(Argument) == 'number' then
-        return self:BlockUser(tostring(Argument))
-    end
-end
-function Account:UnblockUser(Argument)
-    if typeof(Argument) == 'string' then
-        return GET('UnblockUser', self.Username, 'UserId=' .. Argument)
-    elseif typeof(Argument) == 'Instance' and Argument:IsA'Player' then
-        return self:UnblockUser(tostring(Argument.UserId))
-    elseif typeof(Argument) == 'number' then
-        return self:UnblockUser(tostring(Argument))
-    end
-end
-function Account:GetBlockedList() return GET('GetBlockedList', self.Username) end
-function Account:UnblockEveryone() return GET('UnblockEveryone', self.Username) end
-
-function Account:GetAlias() return GET('GetAlias', self.Username) end
-function Account:GetDescription() return GET('GetDescription', self.Username) end
-function Account:SetAlias(Alias) return POST('SetAlias', self.Username, Alias) end
-function Account:SetDescription(Description) return POST('SetDescription', self.Username, Description) end
-function Account:AppendDescription(Description) return POST('AppendDescription', self.Username, Description) end
-
-function Account:GetField(Field) return GET('GetField', self.Username, 'Field=' .. HttpService:UrlEncode(Field)) end
-function Account:SetField(Field, Value) return GET('SetField', self.Username, 'Field=' .. HttpService:UrlEncode(Field), 'Value=' .. HttpService:UrlEncode(tostring(Value))) end
-function Account:RemoveField(Field) return GET('RemoveField', self.Username, 'Field=' .. HttpService:UrlEncode(Field)) end
-
-function Account:SetServer(PlaceId, JobId) return GET('SetServer', self.Username, 'PlaceId=' .. PlaceId, 'JobId=' .. JobId) end
-function Account:SetRecommendedServer(PlaceId) return GET('SetRecommendedServer', self.Username, PlaceId and ('PlaceId=' .. PlaceId)) end
-
--- The cookie goes in the request body, so it stays out of URLs and logs (needs "Allow account modification methods")
-function Account:ImportCookie(Token) return POST('ImportCookie', '', Token) end
-function Account:GetCookie() return GET('GetCookie', self.Username) end
-function Account:LaunchAccount(PlaceId, JobId, FollowUser, JoinVip) -- if you want to follow someone, PlaceId must be their user id
-    return GET('LaunchAccount', self.Username, 'PlaceId=' .. PlaceId, JobId and ('JobId=' .. JobId), FollowUser and 'FollowUser=true', JoinVip and 'JoinVIP=true')
+	return Reply and HttpService:JSONDecode(Reply)
 end
 
--- Joins the game a user is in, by their username (needs "Allow LaunchAccount")
-function Account:FollowUser(Username) return GET('FollowUser', self.Username, 'Username=' .. HttpService:UrlEncode(Username)) end
+-- A user id from a number, a text or a Player
+local function IdOf(Who)
+	if Who == nil or type(Who) == 'number' or type(Who) == 'string' then return Who end
 
--- Wears an avatar: a table (or JSON text) like the one the account manager saves (needs "Allow account modification methods")
-function Account:SetAvatar(Avatar)
-    return POST('SetAvatar', self.Username, typeof(Avatar) == 'table' and HttpService:JSONEncode(Avatar) or Avatar)
+	return Who.UserId
 end
 
--- The usernames of every account, or of one group's (needs "Allow GetAccounts")
+-- With a colon the account itself would be taken for the group's name
+local function NeedsDot(Group, Name)
+	if type(Group) == 'table' then error('Use a dot: Account.' .. Name .. '(Group)', 3) end
+end
+
+local Account = {}
+Account.__index = Account
+
+-- An account by its username. False when it is not in the account manager or is signed out; SkipValidation does not ask
+function Account.new(Name, SkipValidation)
+	local Made = setmetatable({ Username = Name }, Account)
+
+	return (SkipValidation or Made:GetCSRFToken()) and Made or false
+end
+
+-- A request about this account
+local function AskFor(Self, Method, Values, Body)
+	Values = Values or {}
+	Values.Account = Self.Username
+
+	return Ask(Method, Values, Body)
+end
+
+--- What is asked with nothing but the account, as in Alt:GetAlias()
+
+for _, Method in ipairs({
+	'GetCSRFToken',
+	'GetCookie',       -- needs Allow GetCookie; anyone who has the cookie can take over the account
+	'GetAlias',
+	'GetDescription',
+	'GetBlockedList',  -- as JSON text
+	'UnblockEveryone', -- carries on in the background
+}) do
+	Account[Method] = function(self) return AskFor(self, Method) end
+end
+
+--- Accounts
+
+-- Needs Allow account modification methods. Adds the account of this cookie, or renews its sign-in
+function Account:ImportCookie(Cookie) return Ask('ImportCookie', nil, Cookie) end
+
+-- Needs Allow GetAccounts. A table of usernames, of one group or of all
 function Account.GetAccounts(Group)
-    local Body = GET('GetAccounts', '', Group and ('Group=' .. HttpService:UrlEncode(Group)))
+	NeedsDot(Group, 'GetAccounts')
 
-    if not Body then return false end
+	local Reply = Ask('GetAccounts', { Group = Group })
 
-    local Names = {}
+	if not Reply then return false end
 
-    for Name in string.gmatch(Body, '[^,]+') do table.insert(Names, Name) end
+	local Names = {}
 
-    return Names
+	for Name in Reply:gmatch('[^,]+') do Names[#Names + 1] = Name end
+
+	return Names
 end
 
--- Every account (or one group's) as a table: Username, UserID, Alias, Description, Group, LastUsed, Fields and, with
--- IncludeCookies and "Allow GetCookie" on, Cookie (needs "Allow GetAccounts")
+-- Needs Allow GetAccounts, and Allow GetCookie for the cookies. A table of accounts with all their details
 function Account.GetAccountsJson(Group, IncludeCookies)
-    local Body = GET('GetAccountsJson', '', Group and ('Group=' .. HttpService:UrlEncode(Group)), IncludeCookies and 'IncludeCookies=true')
+	NeedsDot(Group, 'GetAccountsJson')
 
-    return Body and HttpService:JSONDecode(Body)
+	return AskForTable('GetAccountsJson', { Group = Group, IncludeCookies = IncludeCookies and 'true' or nil })
 end
 
--- Accounts working together through Account Control (it must be running, and the accounts need "Can use other
--- accounts" / "Other accounts can use it" turned on there). These go through the web server, so unlike Nexus:Claim they
--- never wait in line: they answer straight away. Each returns false when the web server refuses.
+--- Alias, description and fields. Changing them needs Allow account modification methods
 
--- Who is a username, or a table with any of Account, Group, Alias, Description, Match, All, Online, Seconds and Retries
-local function Wanted(Who)
-    if typeof(Who) ~= 'table' then return Who and tostring(Who) or '', {} end
+function Account:SetAlias(Alias) return AskFor(self, 'SetAlias', nil, Alias or '') end -- 50 characters at most
+function Account:SetDescription(Description) return AskFor(self, 'SetDescription', nil, Description or '') end -- 5000 characters at most
+function Account:AppendDescription(Description) return AskFor(self, 'AppendDescription', nil, Description or '') end
 
-    local Name, Parameters = '', {}
+function Account:GetField(Field) return AskFor(self, 'GetField', { Field = Field }) end -- empty text when there is no such field
+function Account:SetField(Field, Value) return AskFor(self, 'SetField', { Field = Field, Value = Value }) end
+function Account:RemoveField(Field) return AskFor(self, 'RemoveField', { Field = Field }) end
 
-    for Key, Value in pairs(Who) do
-        if Key == 'Account' or Key == 'Username' then
-            Name = tostring(Value)
-        else
-            table.insert(Parameters, Key .. '=' .. HttpService:UrlEncode(tostring(Value)))
-        end
-    end
+--- Blocking. Who is a user id or a Player
 
-    return Name, Parameters
+function Account:BlockUser(Who) return AskFor(self, 'BlockUser', { UserId = IdOf(Who) }) end
+function Account:UnblockUser(Who) return AskFor(self, 'UnblockUser', { UserId = IdOf(Who) }) end
+
+--- Launching and servers
+
+-- Needs Allow LaunchAccount. Answers once Roblox was started. With FollowUser, PlaceId is the user id to follow; with JoinVip,
+-- JobId is a private server's access code
+function Account:LaunchAccount(PlaceId, JobId, FollowUser, JoinVip)
+	local Values = { PlaceId = PlaceId, JobId = JobId }
+
+	if FollowUser then Values.FollowUser = 'true' end
+	if JoinVip then Values.JoinVIP = 'true' end
+
+	return AskFor(self, 'LaunchAccount', Values)
 end
 
--- The accounts that work together and who holds each: a list of tables (Name, Online, Ready, LockedBy, Free, ...)
-function Account.GetLocks()
-    local Body = GET('GetLocks', '')
+-- Needs Allow LaunchAccount. Joins the game this user is in, if their privacy settings allow it
+function Account:FollowUser(Username) return AskFor(self, 'FollowUser', { Username = Username }) end
 
-    return Body and HttpService:JSONDecode(Body)
+-- These ask Roblox to put the account in a server; they do not start Roblox. Without a PlaceId the second one uses the place on
+-- the account manager's Servers page
+function Account:SetServer(PlaceId, JobId) return AskFor(self, 'SetServer', { PlaceId = PlaceId, JobId = JobId }) end
+function Account:SetRecommendedServer(PlaceId) return AskFor(self, 'SetRecommendedServer', { PlaceId = PlaceId }) end
+
+--- Avatar
+
+-- Needs Allow account modification methods. Takes a table or JSON text. The answer does not say whether Roblox accepted it
+function Account:SetAvatar(Avatar)
+	return AskFor(self, 'SetAvatar', nil, type(Avatar) == 'table' and HttpService:JSONEncode(Avatar) or Avatar or '')
 end
 
--- Who is waiting in line for an account, oldest first
-function Account.GetQueue()
-    local Body = GET('GetQueue', '')
+--- Accounts working together. Account Control must be running, and this account needs "Can use other accounts" there
 
-    return Body and HttpService:JSONDecode(Body)
+local Filters = { 'Group', 'Alias', 'Description', 'Match', 'All', 'Online', 'Seconds', 'Retries' }
+
+-- Who: a username, a table with any of Account (or Username) and the filters above, or nothing for any free account
+local function AskToLock(Self, Method, Who, Values)
+	Values.Owner = Self.Username
+
+	if type(Who) == 'table' then
+		Values.Account = rawget(Who, 'Account') or rawget(Who, 'Username')
+
+		for _, Name in ipairs(Filters) do Values[Name] = rawget(Who, Name) end
+	else
+		Values.Account = Who
+	end
+
+	return Ask(Method, Values)
 end
 
--- Locks a free shared account for this account and returns its name
-function Account:LockAccount(Who)
-    local Name, Parameters = Wanted(Who)
+-- Need Allow LaunchAccount. Both give the username of the account that is now locked for this one; LaunchAndLock also launches it
+-- and answers before that is done
+function Account:LockAccount(Who) return AskToLock(self, 'LockAccount', Who, {}) end
+function Account:LaunchAndLock(Who, PlaceId, JobId) return AskToLock(self, 'LaunchAndLock', Who, { PlaceId = PlaceId, JobId = JobId }) end
 
-    return GET('LockAccount', Name, 'Owner=' .. HttpService:UrlEncode(self.Username), table.unpack(Parameters))
-end
-
--- Locks a free shared account for this account, launches it into the place and returns its name
-function Account:LaunchAndLock(Who, PlaceId, JobId)
-    local Name, Parameters = Wanted(Who)
-
-    return GET('LaunchAndLock', Name, 'Owner=' .. HttpService:UrlEncode(self.Username), 'PlaceId=' .. tostring(PlaceId), JobId and ('JobId=' .. HttpService:UrlEncode(tostring(JobId))), table.unpack(Parameters))
-end
-
--- Frees an account this account holds (its Roblox is closed). Account.ForceUnlock frees it whoever holds it.
+-- Need Allow LaunchAccount, and close that account's Roblox. The first only when this account holds it, the second whoever does
 function Account:UnlockAccount(Name)
-    return GET('UnlockAccount', Name, 'Owner=' .. HttpService:UrlEncode(self.Username))
+	if not self.Username or self.Username == '' then return false end -- without an owner it would be freed whoever holds it
+
+	return Ask('UnlockAccount', { Account = Name, Owner = self.Username })
 end
 
-function Account.ForceUnlock(Name)
-    return GET('UnlockAccount', Name)
-end
+function Account.ForceUnlock(Name) return Ask('UnlockAccount', { Account = Name }) end
 
-return Account, WebserverSettings
+-- Need Allow GetAccounts, and work without Account Control running. A table of the accounts and who holds each, and of who waits
+function Account.GetLocks() return AskForTable('GetLocks') end
+function Account.GetQueue() return AskForTable('GetQueue') end
+
+return Account, Settings

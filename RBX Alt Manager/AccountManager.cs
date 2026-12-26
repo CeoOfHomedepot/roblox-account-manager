@@ -1,7 +1,7 @@
 ﻿using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using RBX_Alt_Manager.UI;
 using RBX_Alt_Manager.UI.Theming;
 using RestSharp;
@@ -17,8 +17,6 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-#pragma warning disable CS0618 // parameter warnings
-
 namespace RBX_Alt_Manager
 {
     /// <summary>
@@ -30,47 +28,39 @@ namespace RBX_Alt_Manager
     {
         public static AccountManager Instance { get; private set; }
 
-        public static List<Account> AccountsList = new List<Account>();
+        /// <summary>Every account, in the order the user gave them. Changed under ListLock; other threads read <see cref="AccountsSnapshot"/>.</summary>
+        public static List<Account> ListedAccounts = new();
 
-        /// <summary>Every account selected in the Accounts page, in list order.</summary>
-        public static List<Account> SelectedAccounts = new List<Account>();
+        /// <summary>What is selected on the Accounts page.</summary>
+        public static List<Account> PickedAccounts = new();
 
-        /// <summary>The selected account when exactly one is selected, otherwise null.</summary>
-        public static Account SelectedAccount;
+        /// <summary>The selected account, or null when none or several are.</summary>
+        public static Account PickedAccount;
 
-        public static Account LastValidAccount; // this is used for the Batch class since getting place details requires authorization, auto updates whenever an account is used
-        public static List<Game> RecentGames = new List<Game>();
+        /// <summary>For what only a signed-in account may ask Roblox, whichever one it is.</summary>
+        public static Account AnySignedIn;
 
-        public static RestClient MainClient;
-        public static RestClient AvatarClient;
-        public static RestClient FriendsClient;
-        public static RestClient UsersClient;
-        public static RestClient AuthClient;
-        public static RestClient EconClient;
-        public static RestClient AccountClient;
-        public static RestClient GameJoinClient;
-        public static RestClient Web13Client;
-        public static RestClient ApisClient;
+        /// <summary>The recent games, oldest first. It is its own lock.</summary>
+        public static List<RecentGame> LatestGames = new();
+
+        // One for each Roblox site, made in Start
+        public static RestClient MainClient, AvatarClient, FriendsClient, UsersClient, AuthClient, EconClient, AccountClient, GameJoinClient, Web13Client, ApisClient;
 
         /// <summary>What the Accounts page's launch panel currently holds. Bind to it, or set it from other pages.</summary>
         public static LaunchState State { get; } = new LaunchState();
 
-        public static string CurrentPlaceId => State.PlaceId;
-        public static string CurrentJobId => State.JobId;
+        /// <summary>Launches say that they come from another place of the same game (a Developer setting, for this session only).</summary>
+        public static bool IsTeleport;
 
-        public static bool IsTeleport = false;
-        public static bool ShuffleJobID = false;
-
-        public static IniFile IniSettings;
-        public static IniSection General;
-        public static IniSection Developer;
-        public static IniSection WebServer;
+        /// <summary>Accounts launched without a job id each go to a server picked at random.</summary>
+        public static bool ShuffleJobID;
 
         public const string DefaultRegionLookup = "https://ipwho.is/<ip>";
-        public static IniSection AccountControl;
-        public static IniSection Watcher;
-        public static IniSection Prompts;
-        public static IniSection Alerts;
+
+        /// <summary>RAMSettings.ini. The sections below are parts of it, see <see cref="LoadSettings"/>.</summary>
+        public static SettingsStore AppSettings;
+        public static SettingsGroup General, Developer, WebServer, AccountControl, Watcher, Prompts;
+        public static SettingsGroup Alerts;
 
         /// <summary>The account list changed shape: accounts were added, removed, reordered or regrouped. May be raised on any thread.</summary>
         public static event Action AccountsChanged;
@@ -78,17 +68,19 @@ namespace RBX_Alt_Manager
         /// <summary>The recent games list changed. May be raised on any thread.</summary>
         public static event Action RecentGamesChanged;
 
-        public System.Timers.Timer AutoCookieRefresh { get; private set; }
+        /// <summary>Renews the accounts' sign-ins every now and then. Null until it was turned on.</summary>
+        public static System.Timers.Timer RenewalTimer { get; private set; }
 
-        private readonly static DateTime startTime = DateTime.Now;
-        private readonly static string RecentGamesFilePath = Path.Combine(Program.DataFolder, "RecentGames.json"); // i shouldve combined everything that isnt accountdata into one file but oh well im too lazy : |
-        private readonly static object rgSaveLock = new object();
+        private static readonly long AppStarted = Environment.TickCount64;
+
+        private static readonly string RecentGamesPath = Path.Combine(Program.DataFolder, "RecentGames.json");
+        private static readonly object RecentGamesFile = new object(); // held while the file is written
         private readonly static object ListLock = new object(); // held while the account list is added to, removed from or replaced
 
         /// <summary>A copy of the account list, safe to make from any thread.</summary>
-        internal static Account[] AccountsSnapshot() { lock (ListLock) return AccountsList?.ToArray() ?? Array.Empty<Account>(); }
+        internal static Account[] AccountsSnapshot() { lock (ListLock) return ListedAccounts?.ToArray() ?? Array.Empty<Account>(); }
 
-        private WebServer AltManagerWS;
+        private LocalWebServer AltManagerWS;
 
         private AccountManager() { }
 
@@ -111,6 +103,8 @@ namespace RBX_Alt_Manager
         /// <summary>Whether Settings shows its Watcher and Developer tabs (see SettingsPage.ShowAdvancedTabs).</summary>
         public const string ShowAdvancedSettingsKey = "ShowAdvancedSettings";
 
+        private const string SettingsPath = "RAMSettings.ini";
+
         /// <summary>Saves RAMSettings.ini. When that fails the main window says so, and the settings stay as they are until the app closes.</summary>
         public static void SaveSettings()
         {
@@ -118,7 +112,7 @@ namespace RBX_Alt_Manager
 
             try
             {
-                IniSettings.Save("RAMSettings.ini");
+                AppSettings.SaveAs(SettingsPath);
                 SaveProblems.Saved(What);
             }
             catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
@@ -130,101 +124,119 @@ namespace RBX_Alt_Manager
 
         #region Start-up and shutdown
 
-        /// <summary>Reads RAMSettings.ini and fills in any setting that is missing. Shows nothing, so it can run before the interface exists.</summary>
+        /// <summary>
+        /// Reads RAMSettings.ini and adds every setting it does not have yet; what is in it stays as the user left it.
+        /// Shows nothing: there is no interface yet when it is called.
+        /// </summary>
         public static void LoadSettings()
         {
-            bool HadSettings = File.Exists(Path.Combine(Program.DataFolder, "RAMSettings.ini"));
+            bool UsedBefore = File.Exists(Path.Combine(Program.DataFolder, SettingsPath));
+            bool UsedAccountControl = UsedBefore || File.Exists(Path.Combine(Program.DataFolder, "AccountControlData.json"));
 
-            IniSettings = HadSettings ? new IniFile("RAMSettings.ini") : new IniFile();
+            AppSettings = UsedBefore ? SettingsStore.Open(SettingsPath) : new SettingsStore();
 
-            General = IniSettings.Section("General");
-            Developer = IniSettings.Section("Developer");
-            WebServer = IniSettings.Section("WebServer");
-            AccountControl = IniSettings.Section("AccountControl");
-            Watcher = IniSettings.Section("Watcher");
-            Prompts = IniSettings.Section("Prompts");
-            Alerts = IniSettings.Section("Alerts");
+            // In the order a new file has them
+            SettingsGroup[] Parts = new[] { "General", "Developer", "WebServer", "AccountControl", "Watcher", "Prompts", "Alerts" }.Select(Name => AppSettings.Group(Name)).ToArray();
 
-            if (!General.Exists("AccountJoinDelay")) General.Set("AccountJoinDelay", "8");
-            if (!General.Exists("AsyncJoin")) General.Set("AsyncJoin", "false");
-            // Account Control is for people who run scripts in game, and its page means nothing to someone new: a new install
-            // starts with it hidden. Someone who already used the app (settings or Account Control's own file next to it) keeps
-            // seeing it, so nobody loses a page they use.
-            if (!General.Exists(ShowAccountControlKey)) General.Set(ShowAccountControlKey, HadSettings || File.Exists(Path.Combine(Program.DataFolder, "AccountControlData.json")) ? "true" : "false", "Show the Account Control page in the sidebar");
-            // Settings' Watcher and Developer tabs are hidden on a new install for the same reason; existing users keep them.
-            if (!General.Exists(ShowAdvancedSettingsKey)) General.Set(ShowAdvancedSettingsKey, HadSettings ? "true" : "false", "Show the Watcher and Developer tabs in Settings");
-            // On unless turned off: playing several accounts at once is what most people get an account manager for, and a
-            // new user would not know to look for it in Settings. Someone who turned it off has it saved as false.
-            if (!General.Exists("EnableMultiRbx")) General.Set("EnableMultiRbx", "true", "Let more than one Roblox window be open at the same time");
-            if (!General.Exists("LaunchBatchSize")) General.Set("LaunchBatchSize", "0"); // 0 or 1: no batches
-            if (!General.Exists("LaunchBatchPause")) General.Set("LaunchBatchPause", "30");
-            if (!General.Exists("DisableAgingAlert")) General.Set("DisableAgingAlert", "false");
-            if (!General.Exists("SavePasswords")) General.Set("SavePasswords", "true");
-            // Also rewrites the comment saved by older versions, which pointed to ip-api.com (no longer what regions are looked up with).
-            General.Set("ServerRegionFormat", string.IsNullOrWhiteSpace(General.Get("ServerRegionFormat")) ? "<city>, <countryCode>" : General.Get("ServerRegionFormat"), "Visit https://ipwho.is to see available format options");
-            if (!General.Exists("MaxRecentGames")) General.Set("MaxRecentGames", "8");
-            if (!General.Exists("CacheWarning")) General.Set("CacheWarning", "true");
-            if (!General.Exists("CacheWarningMB")) General.Set("CacheWarningMB", "2048");
-            if (!General.Exists("ShuffleChoosesLowestServer")) General.Set("ShuffleChoosesLowestServer", "false");
-            if (!General.Exists("ShufflePageCount")) General.Set("ShufflePageCount", "5");
-            // Hidden settings (no Settings row): browser windows use the first working proxy in proxies.txt. The numbers are AccountBrowser's own fallbacks.
-            if (!General.Exists("UseProxies")) General.Set("UseProxies", "false", "Browser windows use the first working proxy listed in proxies.txt next to the app");
-            if (!General.Exists("ProxyTimeout")) General.Set("ProxyTimeout", "3000", "How long each proxy gets to answer when it is tested, in milliseconds");
-            if (!General.Exists("ProxyTestLimit")) General.Set("ProxyTestLimit", "10", "How many proxies from proxies.txt are tested before giving up");
-            // Server regions are looked up over https. The old default (ip-api.com) only offers plain http for free, which
-            // anyone on the network can read and change; a saved copy of that default moves to the new one.
-            if (!General.Exists("IPApiLink") || General.Get("IPApiLink") == "http://ip-api.com/json/<ip>") General.Set("IPApiLink", DefaultRegionLookup);
-            if (!General.Exists("AutoCookieRefresh")) General.Set("AutoCookieRefresh", "true");
-            if (!General.Exists("AutoCloseLastProcess")) General.Set("AutoCloseLastProcess", "true");
-            if (!General.Exists(RobloxBackground.SettingKey)) General.Set(RobloxBackground.SettingKey, "true", "Turn off Roblox's own \"run in the background\" and \"start with Windows\" options before each launch");
-            if (!General.Exists("ShowPresence")) General.Set("ShowPresence", "true");
-            if (!General.Exists(TrayIcon.ShowKey)) General.Set(TrayIcon.ShowKey, "true", "Show the app's icon next to the clock");
-            if (!General.Exists(TrayIcon.CloseToTrayKey)) General.Set(TrayIcon.CloseToTrayKey, "false", "Closing the window hides it; the app keeps running next to the clock");
-            if (!General.Exists(TrayIcon.StartHiddenKey)) General.Set(TrayIcon.StartHiddenKey, "false", "When Windows starts the app, it stays next to the clock instead of opening its window");
-            if (!General.Exists(Notifier.SettingKey)) General.Set(Notifier.SettingKey, "true", "Windows notifications while you are not looking at the app (they need the icon next to the clock)");
-            if (!General.Exists(WindowNames.SettingKey)) General.Set(WindowNames.SettingKey, "false"); // opt-in: some macros and tools look for a window titled exactly "Roblox"
+            (General, Developer, WebServer, AccountControl, Watcher, Prompts, Alerts) = (Parts[0], Parts[1], Parts[2], Parts[3], Parts[4], Parts[5], Parts[6]);
+
+            AddGeneralSettings(UsedBefore, UsedAccountControl);
+
+            foreach (string Kind in new[] { ClientAlerts.CrashKey, ClientAlerts.DisconnectKey, ClientAlerts.ClosedKey, ClientAlerts.SignedOutKey }) AddSetting(Alerts, Kind, true);
+
+            AddSetting(Developer, "DevMode", false);
+            AddSetting(Developer, "EnableWebServer", false);
+
+            // Everything the web server can give away stays off until the user turns it on
+            AddSetting(WebServer, "WebServerPort", 7963);
+            foreach (string Permission in new[] { "AllowGetCookie", "AllowGetAccounts", "AllowLaunchAccount", "AllowAccountEditing" }) AddSetting(WebServer, Permission, false);
+            AddSetting(WebServer, "AllowExternalConnections", false);
+
+            AddSetting(AccountControl, "AllowExternalConnections", false);
+            AddSetting(AccountControl, "RelaunchDelay", 60);
+            AddSetting(AccountControl, "LauncherDelayNumber", 9);
+            AddSetting(AccountControl, "HivePort", 5242);
+
             WindowNames.LoadSetting();
             HiddenNames.LoadSetting();
-            if (!General.Exists(AntiAfk.SettingKey)) General.Set(AntiAfk.SettingKey, "false", "Keep idle Roblox accounts from being kicked after 20 minutes");
-            if (!General.Exists(AntiAfk.MinutesKey)) General.Set(AntiAfk.MinutesKey, AntiAfk.DefaultMinutes.ToString());
-            if (!General.Exists(AntiAfk.KeyKey)) General.Set(AntiAfk.KeyKey, nameof(AntiAfk.NudgeKey.Camera), "Camera (turn the camera a little and back) or Jump");
-            if (!General.Exists(AntiAfk.UseScriptKey)) General.Set(AntiAfk.UseScriptKey, "true", "Accounts connected to Account Control keep themselves awake from inside the game");
             AntiAfk.LoadSetting();
-            if (!General.Exists("PresenceUpdateRate")) General.Set("PresenceUpdateRate", "5");
-            if (!General.Exists("UnlockFPS")) General.Set("UnlockFPS", "false");
-            if (!General.Exists("MaxFPSValue")) General.Set("MaxFPSValue", "120");
-            if (!General.Exists("TrimMemoryWhenIdle")) General.Set("TrimMemoryWhenIdle", "true", "Release memory back to Windows while the account manager is in the background");
-            if (!General.Exists("BrowserLowMemory")) General.Set("BrowserLowMemory", "true", "Run browser windows without GPU acceleration, which uses roughly 20% less memory");
-            if (!General.Exists("HardwareRendering")) General.Set("HardwareRendering", "false", "Draw the interface with the graphics card: smoother, but uses roughly 25 MB more memory");
-            if (!General.Exists("Theme")) General.Set("Theme", "Dark", "Dark, Light or System (follow Windows)");
-            if (!General.Exists(GifPlayer.SettingKey)) General.Set(GifPlayer.SettingKey, GifPlayer.InUse, "When GIFs in themes and widgets move: InUse (while the account manager is the window in use), Always or Never");
             GifPlayer.LoadSetting();
-            if (!General.Exists("LaunchSameServer")) General.Set("LaunchSameServer", "true", "When several accounts are launched without a Job ID, send them all to one server that has room for them");
-            if (!General.Exists("AutoUpdate")) General.Set("AutoUpdate", "true", "Download new versions in the background and install them when the app closes");
-
-            if (!General.Exists(ClientMonitor.KeepAwakeKey)) General.Set(ClientMonitor.KeepAwakeKey, "false", "Keep the PC from going to sleep while a Roblox game is open");
-            if (!General.Exists(Playtime.SettingKey)) General.Set(Playtime.SettingKey, "true", "Count how long each account has a game open (kept in Playtime.json, and in backups)");
             Playtime.LoadSetting();
+        }
 
-            // Which Discord alerts are sent once a webhook has been set (Settings, Hotkeys & alerts). Without one, none are.
-            foreach (string Alert in new[] { ClientAlerts.CrashKey, ClientAlerts.DisconnectKey, ClientAlerts.ClosedKey, ClientAlerts.SignedOutKey })
-                if (!Alerts.Exists(Alert)) Alerts.Set(Alert, "true");
+        private static void AddSetting(SettingsGroup Section, string Name, string Value, string Comment = null)
+        {
+            if (!Section.Has(Name)) Section.Set(Name, Value, Comment);
+        }
 
-            if (!Developer.Exists("DevMode")) Developer.Set("DevMode", "false");
-            if (!Developer.Exists("EnableWebServer")) Developer.Set("EnableWebServer", "false");
+        private static void AddSetting(SettingsGroup Section, string Name, bool Value, string Comment = null) => AddSetting(Section, Name, Value ? "true" : "false", Comment);
+        private static void AddSetting(SettingsGroup Section, string Name, int Value, string Comment = null) => AddSetting(Section, Name, Value.ToString(System.Globalization.CultureInfo.InvariantCulture), Comment);
 
-            if (!WebServer.Exists("WebServerPort")) WebServer.Set("WebServerPort", "7963");
-            if (!WebServer.Exists("AllowGetCookie")) WebServer.Set("AllowGetCookie", "false");
-            if (!WebServer.Exists("AllowGetAccounts")) WebServer.Set("AllowGetAccounts", "false");
-            if (!WebServer.Exists("AllowLaunchAccount")) WebServer.Set("AllowLaunchAccount", "false");
-            if (!WebServer.Exists("AllowAccountEditing")) WebServer.Set("AllowAccountEditing", "false");
-            if (!WebServer.Exists("Password")) WebServer.Set("Password", "");
-            if (!WebServer.Exists("AllowExternalConnections")) WebServer.Set("AllowExternalConnections", "false");
+        // In the order a new file has them
+        private static void AddGeneralSettings(bool UsedBefore, bool UsedAccountControl)
+        {
+            void Add(string Name, string Value, string Comment = null) => AddSetting(General, Name, Value, Comment);
+            void Switch(string Name, bool On, string Comment = null) => AddSetting(General, Name, On, Comment);
+            void Number(string Name, int Value, string Comment = null) => AddSetting(General, Name, Value, Comment);
 
-            if (!AccountControl.Exists("AllowExternalConnections")) AccountControl.Set("AllowExternalConnections", "false");
-            if (!AccountControl.Exists("RelaunchDelay")) AccountControl.Set("RelaunchDelay", "60");
-            if (!AccountControl.Exists("LauncherDelayNumber")) AccountControl.Set("LauncherDelayNumber", "9");
-            if (!AccountControl.Exists("NexusPort")) AccountControl.Set("NexusPort", "5242");
+            Number("AccountJoinDelay", 8);
+            Switch("AsyncJoin", false);
+
+            // These mean nothing to somebody new, but nobody may lose a page they already use
+            Switch(ShowAccountControlKey, UsedAccountControl, "Show the Account Control page in the sidebar");
+            Switch(ShowAdvancedSettingsKey, UsedBefore, "Show the Watcher and Developer tabs in Settings");
+
+            Switch("EnableMultiRbx", true, "Let more than one Roblox window be open at the same time"); // it is why people get the app
+            Number("LaunchBatchSize", 0); // 0 or 1: no batches
+            Number("LaunchBatchPause", 30);
+            Switch("DisableAgingAlert", false);
+            Switch("SavePasswords", true);
+
+            // The comment is written every time: older versions saved one that points to another website
+            const string RegionFormat = "ServerRegionFormat";
+            General.Set(RegionFormat, General.Get(RegionFormat) is string Format && !string.IsNullOrWhiteSpace(Format) ? Format : "<city>, <countryCode>", "Visit https://ipwho.is to see available format options");
+
+            Number("MaxRecentGames", 8);
+            Switch("CacheWarning", true);
+            Number("CacheWarningMB", 2048);
+            Switch("ShuffleChoosesLowestServer", false);
+            Number("ShufflePageCount", 5);
+
+            // Without a row in Settings, so the file is the only place that explains them
+            Switch("UseProxies", false, "Browser windows use the first working proxy listed in proxies.txt next to the app");
+            Number("ProxyTimeout", 3000, "How long each proxy gets to answer when it is tested, in milliseconds");
+            Number("ProxyTestLimit", 10, "How many proxies from proxies.txt are tested before giving up");
+
+            // The default of older versions, over plain http: anyone on the network could read and change the answers
+            const string RegionLookup = "IPApiLink";
+            if (General.Get(RegionLookup) == "http://ip-api.com/json/<ip>") General.Set(RegionLookup, DefaultRegionLookup);
+            else Add(RegionLookup, DefaultRegionLookup);
+
+            Switch("AutoCookieRefresh", true);
+            Switch("AutoCloseLastProcess", true);
+            Switch(RobloxBackground.SettingKey, true, "Turn off Roblox's own \"run in the background\" and \"start with Windows\" options before each launch");
+            Switch("ShowPresence", true);
+            Switch(TrayIcon.ShowKey, true, "Show the app's icon next to the clock");
+            Switch(TrayIcon.CloseToTrayKey, false, "Closing the window hides it; the app keeps running next to the clock");
+            Switch(TrayIcon.StartHiddenKey, false, "When Windows starts the app, it stays next to the clock instead of opening its window");
+            Switch(Notifier.SettingKey, true, "Windows notifications while you are not looking at the app (they need the icon next to the clock)");
+            Switch(WindowNames.SettingKey, false); // some macros look for a window called exactly "Roblox"
+            Switch(AntiAfk.SettingKey, false, "Keep idle Roblox accounts from being kicked after 20 minutes");
+            Number(AntiAfk.MinutesKey, AntiAfk.DefaultMinutes);
+            Add(AntiAfk.KeyKey, nameof(AntiAfk.NudgeKey.Camera), "Camera (turn the camera a little and back) or Jump");
+            Switch(AntiAfk.UseScriptKey, true, "Accounts connected to Account Control keep themselves awake from inside the game");
+            Number("PresenceUpdateRate", 5);
+            Switch("UnlockFPS", false);
+            Number("MaxFPSValue", 120);
+            Switch("TrimMemoryWhenIdle", true, "Release memory back to Windows while the account manager is in the background");
+            Switch("BrowserLowMemory", true, "Run browser windows without GPU acceleration, which uses roughly 20% less memory");
+            Switch("HardwareRendering", false, "Draw the interface with the graphics card: smoother, but uses roughly 25 MB more memory");
+            Add("Theme", "Dark", "Dark, Light or System (follow Windows)");
+            Add(GifPlayer.SettingKey, GifPlayer.InUse, "When GIFs in themes and widgets move: InUse (while the account manager is the window in use), Always or Never");
+            Switch("LaunchSameServer", true, "When several accounts are launched without a Job ID, send them all to one server that has room for them");
+            Switch("AutoUpdate", true, "Download new versions in the background and install them when the app closes");
+            Switch(ClientMonitor.KeepAwakeKey, false, "Keep the PC from going to sleep while a Roblox game is open");
+            Switch(Playtime.SettingKey, true, "Count how long each account has a game open (kept in Playtime.json, and in backups)");
         }
 
         /// <summary>
@@ -235,25 +247,28 @@ namespace RBX_Alt_Manager
         {
             Instance = new AccountManager();
 
-            AppDomain.CurrentDomain.ProcessExit += (s, e) => { FlushAccounts(); Playtime.Save(); Nexus.NexusServer.SaveStores(); }; // covers Environment.Exit paths that skip the normal shutdown
-
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => { FlushAccounts(); Playtime.Save(); Hive.HiveServer.SaveStores(); }; // covers Environment.Exit paths that skip the normal shutdown
 
             PerformanceManager.Start();
             AntiAfk.Start();
 
-            // Every client to Roblox saves the new sign-in cookie Roblox sends now and then (see CookieRotation)
+            // All of them save the renewed cookies that Roblox sends with an answer now and then
             MainClient = CookieRotation.Client("https://www.roblox.com/");
             AvatarClient = CookieRotation.Client("https://avatar.roblox.com/");
-            AuthClient = CookieRotation.Client("https://auth.roblox.com/");
+            AuthClient = SignInClient("https://auth.roblox.com/");
             EconClient = CookieRotation.Client("https://economy.roblox.com/");
-            AccountClient = CookieRotation.Client("https://accountsettings.roblox.com/");
-            RestClientOptions GameJoin = CookieRotation.Options("https://gamejoin.roblox.com/");
-            GameJoin.UserAgent = "Roblox/WinInet";
-            GameJoinClient = new RestClient(GameJoin);
+            AccountClient = SignInClient("https://accountsettings.roblox.com/");
             UsersClient = CookieRotation.Client("https://users.roblox.com");
             FriendsClient = CookieRotation.Client("https://friends.roblox.com");
             Web13Client = CookieRotation.Client("https://web.roblox.com/");
             ApisClient = CookieRotation.Client("https://apis.roblox.com/");
+
+            RestClientOptions AsRoblox = CookieRotation.Options("https://gamejoin.roblox.com/");
+
+            AsRoblox.UserAgent = "Roblox/WinInet"; // this one only answers the game itself
+            GameJoinClient = new RestClient(AsRoblox);
+
+            if (WebPassword.Seal()) SaveSettings();
 
             ServerList.Start();
             WatcherControl.Start();
@@ -270,8 +285,7 @@ namespace RBX_Alt_Manager
 
             RecentGamesLoad = Task.Run(LoadRecentGames);
 
-            if (General.Get<bool>("AutoCookieRefresh"))
-                Instance.StartCookieRefresh();
+            Instance.SetCookieRefresh(General.Get<bool>("AutoCookieRefresh"));
 
             return true;
         }
@@ -286,7 +300,7 @@ namespace RBX_Alt_Manager
                 string ThisPC = $"http://localhost:{Port}/";
                 string EveryAddress = $"http://+:{Port}/";
 
-                if (WebServer.Get<bool>("AllowExternalConnections"))
+                if (Allowed("AllowExternalConnections"))
                 {
                     // Listening on every address needs Windows' permission for this port (a URL reservation). It is asked for once,
                     // with one administrator prompt for netsh, instead of running the whole app as administrator as older versions did.
@@ -301,16 +315,15 @@ namespace RBX_Alt_Manager
 
                 // While the port is reserved (allowed earlier), Windows refuses the localhost-only form, so the reserved form is used;
                 // with external connections off the Web API still refuses every request that does not come from this PC.
-                AltManagerWS ??= TryStartWebServer(ThisPC) ?? TryStartWebServer(EveryAddress) ?? new WebServer(SendResponse, ThisPC);
-                AltManagerWS.Run();
+                AltManagerWS ??= TryStartWebServer(ThisPC) ?? TryStartWebServer(EveryAddress) ?? new LocalWebServer(AnswerWebRequest, ThisPC);
             }
             catch (Exception x) { MessageBox.Show($"Failed to start webserver!\n\n{x}", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
 
         /// <summary>Starts the web server on these addresses, or returns null if Windows does not allow this app to listen on them.</summary>
-        private WebServer TryStartWebServer(params string[] Prefixes)
+        private LocalWebServer TryStartWebServer(params string[] Prefixes)
         {
-            try { return new WebServer(SendResponse, Prefixes); }
+            try { return new LocalWebServer(AnswerWebRequest, Prefixes); }
             catch (HttpListenerException x) when (x.ErrorCode == 5) { return null; } // access denied: no URL reservation for this user
         }
 
@@ -345,26 +358,29 @@ namespace RBX_Alt_Manager
             catch (System.ComponentModel.Win32Exception) { return false; } // the administrator prompt was declined
         }
 
-        private int CookieRefreshBusy;
+        private int RefreshingCookies;
 
-        private void StartCookieRefresh()
+        private async void RenewSignIns(object sender, System.Timers.ElapsedEventArgs e)
         {
-            AutoCookieRefresh = new System.Timers.Timer(60000 * 5) { Enabled = true };
-            AutoCookieRefresh.Elapsed += async (s, e) =>
-            {
-                if (Interlocked.Exchange(ref CookieRefreshBusy, 1) == 1) return; // the last pass is still going (it waits between accounts)
+            if (Interlocked.Exchange(ref RefreshingCookies, 1) == 1) return; // the last pass is still busy: it waits between accounts
 
-                try { await CookieRotation.RefreshPass(); }
-                catch (Exception x) { Program.Logger.Error($"Automatic sign-in refresh failed: {x.Message}"); }
-                finally { Volatile.Write(ref CookieRefreshBusy, 0); }
-            };
+            try { await CookieRotation.RefreshPass(); }
+            catch (Exception x) { Program.Logger.Error($"The automatic sign-in refresh failed: {x.Message}"); }
+            finally { Volatile.Write(ref RefreshingCookies, 0); }
         }
 
-        /// <summary>Turns the automatic cookie refresh on or off (Settings).</summary>
-        public void SetCookieRefresh(bool Enabled)
+        /// <summary>Turns the automatic cookie refresh on or off (at the start, and in Settings).</summary>
+        public void SetCookieRefresh(bool On)
         {
-            if (Enabled && AutoCookieRefresh == null) StartCookieRefresh();
-            else if (AutoCookieRefresh != null) AutoCookieRefresh.Enabled = Enabled;
+            if (RenewalTimer == null)
+            {
+                if (!On) return;
+
+                RenewalTimer = new System.Timers.Timer(TimeSpan.FromMinutes(5));
+                RenewalTimer.Elapsed += RenewSignIns;
+            }
+
+            RenewalTimer.Enabled = On;
         }
 
         /// <summary>Multi Roblox's set-up when the window opened; launches wait for it. Done already until then.</summary>
@@ -387,8 +403,7 @@ namespace RBX_Alt_Manager
                     Ui.Post(() => MessageBox.Show(MultiRobloxBlocked, MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning));
             });
 
-            if (General.Get<bool>("TrimMemoryWhenIdle"))
-                MemoryTrimmer.Start();
+            if (General.Get<bool>("TrimMemoryWhenIdle")) MemoryTrimmer.Start();
 
             Hotkeys.Start();
             ClientMonitor.Start();
@@ -398,8 +413,7 @@ namespace RBX_Alt_Manager
             _ = Task.Run(Schedules.Start); // reads the launch presets
             _ = Task.Run(PhoneControl.Start); // off the interface's thread: it reads and decrypts a file; nothing more happens while it is off
 
-            if (AccountControl.Get<bool>("StartOnLaunch"))
-                NexusServer.Start();
+            if (AccountControl.Get<bool>("StartOnLaunch")) HiveServer.Start();
 
 #if DEBUG
             AppScripts.RunTestScript();
@@ -410,11 +424,24 @@ namespace RBX_Alt_Manager
             LegacyImport.OfferOnFirstRun();
         }
 
+        /// <summary>For the two sites that are sent passwords: a redirect does not take what was sent along to another address.</summary>
+        private static RestClient SignInClient(string Site)
+        {
+            RestClientOptions Options = CookieRotation.Options(Site);
+
+            Options.RedirectOptions.ForwardBody = false;
+
+            return new RestClient(Options);
+        }
+
         /// <summary>Saves everything and stops the background services. Called when the main window closes.</summary>
         public void Shutdown()
         {
             Program.Closed = true;
-            FrameThrottle.StopAll(); // first: no Roblox may be left paused
+            FrameThrottle.StopAll(); // before the rest: no Roblox may be left paused
+
+            AltManagerWS?.ShutDown(); // and scripts can't ask for a launch any more
+            StopLaunching();    // the rest takes some seconds, in which it would start more
 
             ForgetRemoved();
             FlushAccounts();
@@ -426,17 +453,16 @@ namespace RBX_Alt_Manager
             PhoneControl.Stop();
             Backups.Stop();
             ClientAlerts.Stop();
-            Nexus.NexusServer.SaveStores();
+            Hive.HiveServer.SaveStores();
             AntiAfk.Stop(); // first, so a window in the middle of a key press is put back
             WindowCapture.Stop(); // and one that was opened for a screenshot
             PerformanceManager.Shutdown();
 
-            AltManagerWS?.Stop();
-            AutoCookieRefresh?.Dispose();
+            RenewalTimer?.Dispose();
 
-            // Both boxes are saved as they are: an empty Game box means no game is chosen, which is what the next start shows.
-            General.Set("SavedFollowUser", State.FollowUser ?? string.Empty);
-            General.Set("SavedPlaceId", State.PlaceId ?? string.Empty);
+            // An empty one is removed, and its box is then empty at the next start too
+            General.Set("SavedFollowUser", State.FollowUser);
+            General.Set("SavedPlaceId", State.PlaceId);
 
             SaveSettings();
         }
@@ -450,105 +476,96 @@ namespace RBX_Alt_Manager
 
         #region Accounts
 
-        public static bool GetUserID(string Username, out long UserId, out RestResponse response)
+        /// <summary>
+        /// The user id that belongs to a name, or -1. Blocking. Answer is what Roblox said: it tells why when there is no id.
+        /// </summary>
+        public static (long Id, RestResponse Answer) FindUserId(string Name)
         {
-            RestRequest request = LastValidAccount?.MakeRequest("v1/usernames/users", Method.Post) ?? new RestRequest("v1/usernames/users", Method.Post);
-            request.AddJsonBody(new { usernames = new string[] { Username } });
+            const string Address = "https://users.roblox.com/v1/usernames/users";
 
-            response = UsersClient.Execute(request);
+            RestRequest Request = null;
 
-            if (response.StatusCode == HttpStatusCode.OK && response.Content.TryParseJson(out JObject UserData) && UserData.ContainsKey("data") && UserData["data"].Count() >= 1)
-            {
-                UserId = UserData["data"]?[0]?["id"].Value<long>() ?? -1;
+            try { Request = AnySignedIn?.MakeRequest(Address, Method.Post); }
+            catch (CookieException) { } // its saved cookie is damaged; a stranger may ask this as well
 
-                return true;
-            }
+            Request ??= new RestRequest(Address, Method.Post);
 
-            UserId = -1;
+            RestResponse Answer = UsersClient.Execute(Request.AddJsonBody(new { usernames = new[] { Name } }));
+            JToken User = Answer.StatusCode == HttpStatusCode.OK && Tools.TryParseJson(Answer.Content, out JToken Read) && (Read as JObject)?["data"] is JArray { Count: > 0 } Users ? Users[0] : null;
 
-            return false;
+            return (long.TryParse((User as JObject)?["id"]?.ToString(), out long Id) ? Id : -1, Answer);
         }
 
-        /// <summary>Adds an account from its cookie, or refreshes the cookie of an account that is already in the list. Makes a blocking web request.</summary>
-        public static Account AddAccount(string SecurityToken, string Password = "", string AccountJSON = null)
+        /// <summary>
+        /// Signs an account in with a cookie: adds it, or gives the one that is listed already its new sign-in. Returns the account
+        /// in the list, or null when the cookie is no good. Blocking: without Details (see <see cref="Account.FromCookie"/>) it asks Roblox.
+        /// </summary>
+        public static Account AddByCookie(string Cookie, string Password = "", string Details = null)
         {
-            Account account;
+            if (string.IsNullOrWhiteSpace(Cookie)) return null;
 
-            // A value that can't be a cookie (a pasted line with ";" or ",") is refused by the cookie code with the whole
-            // value in its message: only the type is logged
-            try { account = new Account(SecurityToken, AccountJSON); }
-            catch (System.Net.CookieException) { Program.Logger.Warn("Could not add an account: what was given is not a valid sign-in cookie"); return null; }
+            Account Fresh;
 
-            if (!account.Valid) return null;
-
-            if (!General.Get<bool>("SavePasswords")) Password = ""; // Settings > Accounts > Save passwords
-
-            account.Password = Password;
-
-            Account exists;
-
-            lock (ListLock)
+            try { Fresh = Account.FromCookie(Cookie, Details); }
+            catch (CookieException)
             {
-                // An imported account is matched by name too, in case the file it came from had no user id for it.
-                exists = AccountsList.FirstOrDefault(acc => acc.UserID == account.UserID) ??
-                    AccountsList.FirstOrDefault(acc => acc.UserID <= 0 && acc.NeedsLogin && string.Equals(acc.Username, account.Username, StringComparison.OrdinalIgnoreCase));
+                Program.Logger.Warn("An account was not added: that was not a valid cookie"); // without the exception, which can quote it
 
-                if (exists == null) AccountsList.Add(account);
+                return null;
             }
 
-            if (exists != null)
+            if (!Fresh.SignInWorked) return null;
+
+            Fresh.Password = General.Get<bool>("SavePasswords") ? Password : string.Empty;
+
+            Account Kept;
+
+            lock (ListLock) // looking and adding in one go, or two at once could both add it
             {
-                Account Fresh = account; // what was just signed in to; its values go to the listed account
+                Kept = ListedAccounts.Find(Each => Each.RobloxId == Fresh.RobloxId)
+                    ?? ListedAccounts.Find(Each => Each.RobloxId <= 0 && Each.NeedsLogin && string.Equals(Each.Username, Fresh.Username, StringComparison.OrdinalIgnoreCase)); // imported by name
 
-                account = exists;
-
-                TakeSignIn(exists, Fresh);
+                if (Kept == null) ListedAccounts.Add(Fresh);
             }
+
+            if (Kept != null) TakeSignIn(Kept, Fresh);
 
             RaiseAccountsChanged();
-            SaveAccounts(true);
+            RequestSave(true);
 
-            return account;
+            return Kept ?? Fresh;
         }
 
         /// <summary>Gives an account the sign-in of a newer copy of it that isn't kept.</summary>
         private static void TakeSignIn(Account Kept, Account Fresh)
         {
-            if (LastValidAccount == Fresh) LastValidAccount = Kept; // requests on Fresh's behalf would use a cookie that is never renewed
+            if (AnySignedIn == Fresh) AnySignedIn = Kept; // requests on Fresh's behalf would use a cookie that is never renewed
 
-            lock (Kept) Kept.SecurityToken = Fresh.SecurityToken; // the one it has now: Roblox may have renewed it while Fresh was made
-            if (Fresh.UserID > 0) Kept.UserID = Fresh.UserID; // a copy from a file may not have one
+            lock (Kept) Kept.SignInCookie = Fresh.SignInCookie; // the one it has now: Roblox may have renewed it while Fresh was made
+            if (Fresh.RobloxId > 0) Kept.RobloxId = Fresh.RobloxId; // a copy from a file may not have one
             Kept.Username = Fresh.Username;
-            Kept.Valid = true;
+            Kept.SignInWorked = true;
             if (!string.IsNullOrEmpty(Fresh.Password) || string.IsNullOrEmpty(Kept.Password)) Kept.Password = Fresh.Password; // signing in again without typing a password keeps the saved one
             Kept.LastUse = DateTime.Now;
             Kept.NotifyChanged();
         }
 
-        /// <summary>Imports every .ROBLOSECURITY cookie found in a piece of text. Returns how many were added.</summary>
-        public static int ImportCookies(string Text)
-        {
-            if (string.IsNullOrEmpty(Text)) return 0;
+        // The last character is never a dot: that one ends the sentence the cookie stands in
+        private static readonly Regex CookieInText = new Regex(
+            Regex.Escape("_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_") + "[A-Za-z0-9._+/=%-]*[A-Za-z0-9_+/=%-]");
 
-            int Added = 0;
-
-            // The characters a cookie holds: newer cookies (and "GgIQAQ."-style ones) have dots, dashes and more, which \w stopped at.
-            // A dot at the end is the end of a sentence.
-            foreach (Match Cookie in Regex.Matches(Text, @"(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_[A-Za-z0-9._+/=%-]+)"))
-                if (AddAccount(Cookie.Value.TrimEnd('.')) != null)
-                    Added++;
-
-            return Added;
-        }
+        /// <summary>Adds an account for every cookie in the text, whatever else is in it. Returns how many Roblox accepted. Blocking.</summary>
+        public static int ImportCookies(string Text) =>
+            string.IsNullOrEmpty(Text) ? 0 : CookieInText.Matches(Text).Count(Each => AddByCookie(Each.Value) != null);
 
         /// <summary>Adds accounts transferred from another account manager. Those without a cookie stay in the list as "sign in needed" until their owner signs in.</summary>
         public static void AddImported(List<Account> Imported)
         {
             lock (ListLock)
-                AccountsList.AddRange(Imported);
+                ListedAccounts.AddRange(Imported);
 
             RaiseAccountsChanged();
-            SaveAccounts(true, true);
+            RequestSave(true, true);
 
             if (Imported.Exists(Each => Each.AutoRejoin)) ClientMonitor.LoadSetting(); // from a backup: it may not be looking for crashes yet
         }
@@ -556,7 +573,7 @@ namespace RBX_Alt_Manager
         /// <summary>Whether the account is still in the list. Safe from any thread.</summary>
         public static bool IsListed(Account Account)
         {
-            lock (ListLock) return AccountsList.Contains(Account);
+            lock (ListLock) return ListedAccounts.Contains(Account);
         }
 
         /// <summary>Clears every saved password (when "Save passwords" is turned off) and saves at once.</summary>
@@ -565,57 +582,66 @@ namespace RBX_Alt_Manager
             int Cleared = 0;
 
             lock (ListLock)
-                foreach (Account account in AccountsAndRemoved())
-                    if (!string.IsNullOrEmpty(account.Password)) { account.Password = ""; Cleared++; }
+                foreach (Account Each in AccountsAndRemoved().Where(Each => !string.IsNullOrEmpty(Each.Password)))
+                {
+                    Each.Password = string.Empty;
+                    Cleared++;
+                }
 
             if (Cleared > 0) SaveWithBackup();
+
+            if (OldCopies.Any())
+            {
+                General.Remove(OldCopiesKept); // the passwords are in those as well: the next start asks about them again
+                SaveSettings();
+            }
 
             return Cleared;
         }
 
-        /// <summary>Moves accounts to just before (or after) another account in the list, and into its group.</summary>
+        /// <summary>Moves accounts right before another one (After: right behind it), in the order given and into its group.</summary>
         public static void MoveAccounts(List<Account> Moved, Account Target, bool After = false)
         {
             if (Target == null || Moved == null || Moved.Count == 0 || Moved.Contains(Target)) return;
 
             lock (ListLock)
             {
-                foreach (Account account in Moved)
-                {
-                    account.Group = Target.Group;
+                List<Account> Moving = Moved.Where(ListedAccounts.Contains).Distinct().ToList(); // one may have been removed while it was dragged
 
-                    AccountsList.Remove(account);
-                }
+                ListedAccounts.RemoveAll(Moving.Contains);
 
-                int At = AccountsList.IndexOf(Target);
+                int At = ListedAccounts.IndexOf(Target);
 
-                AccountsList.InsertRange(At < 0 ? AccountsList.Count : At + (After ? 1 : 0), Moved);
+                ListedAccounts.InsertRange(At < 0 ? ListedAccounts.Count : After ? At + 1 : At, Moving);
+
+                foreach (Account Each in Moving) Each.Group = Target.Group;
             }
 
             RaiseAccountsChanged();
-            SaveAccounts();
+            RequestSave();
         }
 
         /// <summary>Moves accounts into a group, keeping their place in the list. Used when the group has no other account to place them next to.</summary>
         public static void MoveAccountsToGroup(List<Account> Moved, string Group)
         {
-            if (Moved == null || Moved.Count == 0) return;
+            if (!(Moved?.Count > 0)) return;
 
-            lock (ListLock)
-                foreach (Account account in Moved)
-                    account.Group = Group;
+            lock (ListLock) Moved.ForEach(Each => Each.Group = Group);
 
             RaiseAccountsChanged();
-            SaveAccounts();
+            RequestSave();
         }
 
+        /// <summary>Puts the whole list in the order of the usernames: numbers, then names, then what has neither letters nor only digits.</summary>
         public static void SortAccountsAlphabetically()
         {
-            lock (ListLock)
-                AccountsList = AccountsList.OrderByDescending(x => x.Username.All(char.IsDigit)).ThenByDescending(x => x.Username.Any(char.IsLetter)).ThenBy(x => x.Username).ToList();
+            static int Kind(string Name) => string.IsNullOrEmpty(Name) ? 2 : Name.All(char.IsDigit) ? 0 : Name.Any(char.IsLetter) ? 1 : 2;
+
+            lock (ListLock) // a new list: that is how the Accounts page notices
+                ListedAccounts = ListedAccounts.OrderBy(Each => Kind(Each.Username)).ThenBy(Each => Each.Username ?? string.Empty, StringComparer.CurrentCulture).ToList();
 
             RaiseAccountsChanged();
-            SaveAccounts();
+            RequestSave();
         }
 
         /// <summary>
@@ -626,16 +652,20 @@ namespace RBX_Alt_Manager
         /// </summary>
         public static int ExportAccounts(string FileName, bool CookiesOnly, out int WithoutCookie)
         {
+            // The window offers it, among the other .json files here. An export holds no passwords and is not read as signed in: the accounts would be gone
+            if (string.Equals(Path.GetDirectoryName(Path.GetFullPath(FileName)), Path.GetFullPath(Program.DataFolder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) && Path.GetFileName(FileName).StartsWith("AccountData", StringComparison.OrdinalIgnoreCase))
+                throw new IOException($"{Path.GetFileName(FileName)} belongs to the app itself. Choose another name or folder.");
+
             Account[] Accounts;
 
             lock (ListLock)
-                Accounts = AccountsList.Where(Account => Account != null).ToArray();
+                Accounts = ListedAccounts.Where(Account => Account != null).ToArray();
 
             WithoutCookie = Accounts.Count(Account => Account.NeedsLogin);
 
             if (CookiesOnly)
             {
-                string[] Cookies = Accounts.Where(Account => !Account.NeedsLogin).Select(Account => Account.SecurityToken).ToArray();
+                string[] Cookies = Accounts.Where(Account => !Account.NeedsLogin).Select(Account => Account.SignInCookie).ToArray();
 
                 File.WriteAllLines(FileName, Cookies);
 
@@ -645,11 +675,11 @@ namespace RBX_Alt_Manager
             File.WriteAllText(FileName, JsonConvert.SerializeObject(Accounts.Select(Account => new
             {
                 Account.Username,
-                Account.UserID,
+                UserID = Account.RobloxId,
                 Account.Alias,
                 Account.Description,
                 Account.Group,
-                Cookie = Account.SecurityToken
+                Cookie = Account.SignInCookie
             }), Newtonsoft.Json.Formatting.Indented));
 
             return Accounts.Length;
@@ -664,11 +694,17 @@ namespace RBX_Alt_Manager
         /// that was too long and had its end cut off (see <see cref="Account.ShortenedNote"/>). Throws <see cref="InvalidDataException"/>
         /// when the file is not such an export (a cookies-only export is read with "From cookies..." instead).
         /// </summary>
-        public static int ImportExportedAccounts(string FileName, out int Updated, out List<string> Shortened)
+        /// <param name="Skipped">How many entries don't say whose they are.</param>
+        public static int ImportExportedAccounts(string FileName, out int Updated, out List<string> Shortened, out int Skipped)
         {
             JArray Entries;
 
-            try { Entries = JArray.Parse(File.ReadAllText(FileName)); }
+            try
+            {
+                using JsonTextReader Reader = new JsonTextReader(new StringReader(File.ReadAllText(FileName))) { DateParseHandling = DateParseHandling.None }; // an alias can look like a date
+
+                Entries = JArray.Load(Reader);
+            }
             catch (JsonException) { throw new InvalidDataException("This is not an account export made by this app. A file with one cookie per line can be imported with \"From cookies...\"."); }
 
             List<Account> New = new List<Account>();
@@ -676,22 +712,23 @@ namespace RBX_Alt_Manager
 
             Updated = 0;
             Shortened = new List<string>();
+            Skipped = Entries.Count(Each => Each is not JObject);
 
             foreach (JObject Entry in Entries.OfType<JObject>())
             {
                 string Text(string Name) => Entry[Name]?.Type == JTokenType.String ? (string)Entry[Name] : null; // a hand-edited file may hold anything
 
                 string Username = Text("Username")?.Trim();
-                long UserId = Entry["UserID"]?.Type == JTokenType.Integer ? Entry.Value<long>("UserID") : 0;
+                long UserId = Entry["UserID"]?.Type == JTokenType.Integer && long.TryParse(Entry["UserID"].ToString(), out long Id) ? Id : 0;
                 string Alias = Text("Alias") ?? string.Empty;
                 string Description = Text("Description") ?? string.Empty;
                 string Group = Text("Group");
-                string Cookie = Text("Cookie")?.Trim();
+                string Cookie = (Text("Cookie") ?? Text("SecurityToken"))?.Trim(); // the second: an account file that is not encrypted
 
-                if (string.IsNullOrEmpty(Username) && UserId <= 0) continue;
+                if (string.IsNullOrEmpty(Username) && UserId <= 0) { Skipped++; continue; }
 
-                bool Same(Account Other) => UserId > 0 && Other.UserID > 0
-                    ? Other.UserID == UserId
+                bool Same(Account Other) => UserId > 0 && Other.RobloxId > 0
+                    ? Other.RobloxId == UserId
                     : !string.IsNullOrEmpty(Username) && string.Equals(Other.Username, Username, StringComparison.OrdinalIgnoreCase);
 
                 if (Listed.FirstOrDefault(Same) is Account Existing)
@@ -700,12 +737,12 @@ namespace RBX_Alt_Manager
 
                     if (Existing.NeedsLogin && !string.IsNullOrEmpty(Cookie))
                     {
-                        lock (Existing) Existing.SecurityToken = Cookie;
-                        Existing.Valid = true;
+                        lock (Existing) Existing.SignInCookie = Cookie;
+                        Existing.SignInWorked = true;
                         Changed = true;
                     }
 
-                    if (Existing.UserID <= 0 && UserId > 0) { Existing.UserID = UserId; Changed = true; }
+                    if (Existing.RobloxId <= 0 && UserId > 0) { Existing.RobloxId = UserId; Changed = true; }
                     if (string.IsNullOrEmpty(Existing.Alias) && Alias.Length > 0) { Existing.ImportTexts(Alias, null, Shortened); Changed = true; }
                     if (string.IsNullOrEmpty(Existing.Description) && Description.Length > 0) { Existing.ImportTexts(null, Description, Shortened); Changed = true; }
                     if ((string.IsNullOrEmpty(Existing.Group) || Existing.Group == "Default") && !string.IsNullOrEmpty(Group) && Group != "Default") { Existing.Group = Group; Changed = true; }
@@ -719,15 +756,16 @@ namespace RBX_Alt_Manager
                     continue;
                 }
 
-                if (string.IsNullOrEmpty(Username) || New.Any(Same)) continue; // a name is needed to show it; a second copy in the file adds nothing
+                if (string.IsNullOrEmpty(Username)) { Skipped++; continue; } // a name is needed to show it
+                if (New.Any(Same)) continue; // a second copy in the file adds nothing
 
                 Account Created = new Account
                 {
-                    Valid = true,
+                    SignInWorked = true,
                     Username = Username,
-                    UserID = UserId,
+                    RobloxId = UserId,
                     Group = string.IsNullOrEmpty(Group) ? "Default" : Group,
-                    SecurityToken = string.IsNullOrEmpty(Cookie) ? null : Cookie
+                    SignInCookie = string.IsNullOrEmpty(Cookie) ? null : Cookie
                 };
 
                 Created.ImportTexts(Alias, Description, Shortened);
@@ -738,49 +776,63 @@ namespace RBX_Alt_Manager
             if (New.Count > 0) AddImported(New);
             else if (Updated > 0) RaiseAccountsChanged();
 
-            if (Updated > 0) SaveAccounts(true);
+            if (Updated > 0) RequestSave(true);
 
             return New.Count;
         }
 
-        /// <summary>Writes a text file with everything known about each account into AccountDumps and opens it.</summary>
+        /// <summary>Writes what Roblox knows about each account to a text file and opens it. In the background. Never its cookie or password.</summary>
         public static void DumpDetails(IEnumerable<Account> Accounts)
         {
-            string Folder = Path.Combine(Program.DataFolder, "AccountDumps");
+            Account[] All = Accounts.ToArray();
 
-            Directory.CreateDirectory(Folder);
-
-            foreach (Account Account in Accounts.ToList())
+            _ = Task.Run(async () =>
             {
-                Task.Run(async () =>
+                // A few at a time: Roblox limits how much it is asked, and launches need their share
+                await Parallel.ForEachAsync(All, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (Each, _) =>
                 {
                     try
                     {
-                        var UserInfo = await Account.GetUserInfo();
-                        double AccountAge = -1;
+                        string Written = await DumpDetails(Each);
 
-                        if (DateTime.TryParse(UserInfo["created"].Value<string>(), out DateTime CreationTime))
-                            AccountAge = (DateTime.UtcNow - CreationTime).TotalDays;
-
-                        StringBuilder builder = new StringBuilder();
-
-                        builder.AppendLine($"Username: {Account.Username}");
-                        builder.AppendLine($"UserId: {Account.UserID}");
-                        builder.AppendLine($"Robux: {await Account.GetRobux()}");
-                        builder.AppendLine($"Account Age: {(AccountAge >= 0 ? $"{AccountAge:F1}" : "UNKNOWN")}");
-                        builder.AppendLine($"Email Status: {await Account.GetEmailJSON()}");
-                        builder.AppendLine($"User Info: {UserInfo}");
-                        builder.AppendLine($"Fields: {JsonConvert.SerializeObject(Account.Fields)}");
-
-                        string FileName = Path.Combine(Folder, string.Join("_", Account.Username.Split(Path.GetInvalidFileNameChars())) + ".txt");
-
-                        File.WriteAllText(FileName, builder.ToString());
-
-                        Utilities.OpenUrl(FileName);
+                        if (All.Length <= MostOpened) Tools.OpenUrl(Written);
                     }
-                    catch (Exception x) { Program.Logger.Error($"Failed to dump details of {Account.Username}: {x.Message}"); }
+                    catch (Exception x) { Program.Logger.Error($"The details of {Each.Username} could not be written: {x.Message}"); }
                 });
-            }
+
+                if (All.Length > MostOpened && Directory.Exists(DumpFolder)) Tools.OpenUrl(DumpFolder); // not a window for each
+            });
+        }
+
+        private const int MostOpened = 10;
+        private static string DumpFolder => Path.Combine(Program.DataFolder, "AccountDumps");
+
+        private static async Task<string> DumpDetails(Account Of)
+        {
+            JToken Info = await Of.GetUserInfo();
+            string Age = "UNKNOWN";
+
+            if ((Info as JObject)?["created"] is JToken Created && DateTimeOffset.TryParse(JsonConvert.SerializeObject(Created).Trim('"'), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out DateTimeOffset Since))
+                Age = (DateTimeOffset.UtcNow - Since).TotalDays.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+
+            string[] Lines =
+            {
+                $"Username: {Of.Username}",
+                $"UserId: {Of.RobloxId}",
+                $"Robux: {await Of.GetRobux()}",
+                $"Account Age: {Age}",
+                $"Email Status: {await Of.GetEmailJSON()}",
+                $"User Info: {Info?.ToString() ?? "UNKNOWN"}",
+                $"Fields: {JsonConvert.SerializeObject(Of.SavedValues)}"
+            };
+
+            string Name = string.IsNullOrEmpty(Of.Username) ? Of.RobloxId.ToString() : string.Join("_", Of.Username.Split(Path.GetInvalidFileNameChars()));
+            string Target = Path.Combine(DumpFolder, Name + ".txt");
+
+            Directory.CreateDirectory(DumpFolder);
+            WriteRestricted(Target, System.Text.Encoding.UTF8.GetBytes(string.Join(Environment.NewLine, Lines) + Environment.NewLine)); // a saved private server's code is among the fields
+
+            return Target;
         }
 
         #endregion
@@ -789,78 +841,79 @@ namespace RBX_Alt_Manager
 
         // The launching itself (the queue, its progress and the choice of a shared server) is in AccountManager.Launch.cs.
 
-        /// <summary>Joins the place in the launch panel with every selected account.</summary>
+        /// <summary>Launches the selected accounts into what the launch panel holds. The game box takes an id, a game or private server link, or a recent game's name.</summary>
         public void JoinServer()
         {
-            string PlaceText = State.PlaceId ?? string.Empty, JobText = State.JobId ?? string.Empty;
-            string Destination = long.TryParse(PlaceText.Trim(), out _) ? State.PlaceName : null;
+            string Typed = (State.PlaceId ?? string.Empty).Trim(), Job = State.JobId, Name = null, Id;
 
-            string LinkPlace = LaunchLink.FindGamesPlaceText(PlaceText); // idiotproofing: a game link pasted into the Place ID box
-
-            if (PlaceText.Contains("privateServerLinkCode") && LinkPlace != null)
-                JobText = PlaceText;
-
-            Game G = FindRecentGame(PlaceText); // a recent game picked by name
-
-            if (G != null)
+            if (Typed.Length > 0 && Typed.All(char.IsAsciiDigit))
             {
-                PlaceText = G.Details.placeId.ToString();
-                if (!G.HasUnknownName) Destination = G.Details.name;
+                Id = Typed;
+                Name = State.PlaceName;
             }
+            else if (FindRecentGame(Typed) is RecentGame Recent)
+            {
+                Id = Recent.Place.PlaceId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                Name = Recent.HasUnknownName ? null : Recent.Place.Name;
+            }
+            else if (LaunchLink.FindGamesPlaceText(Typed) is string InLink)
+            {
+                Id = InLink;
 
-            PlaceText = LinkPlace ?? Regex.Replace(PlaceText, "[^0-9]", "");
+                if (Typed.Contains("privateServerLinkCode")) Job = Typed;
+            }
+            else if (LaunchLink.Parse(Typed) is { PlaceId: > 0 } Link)
+            {
+                Id = Link.PlaceId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-            State.JobId = JobText;
-            State.PlaceId = PlaceText;
+                if (Link.JobText.Length > 0) Job = Link.JobText;
+            }
+            else Id = string.Concat(Typed.Where(char.IsAsciiDigit));
 
-            if (!long.TryParse(PlaceText, out long PlaceId) || PlaceId <= 0)
+            if (!long.TryParse(Id, out long PlaceId) || PlaceId <= 0)
             {
                 MessageBox.Show("Choose a game first: paste a game link from your browser into the Game box, or find a game on the Servers page (Games tab).", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            Launch(SelectedAccounts, PlaceId, JobText, Destination, true);
+            State.JobId = Job;
+            State.PlaceId = Id;
+
+            Launch(PickedAccounts, PlaceId, Job, Name, true);
         }
 
-        /// <summary>Follows the user named in the launch panel into their game with every selected account.</summary>
+        /// <summary>Sends the selected accounts after the user in the launch panel, into the game that user is in.</summary>
         public async Task FollowUser()
         {
-            string Target = State.FollowUser;
+            string Name = State.FollowUser?.Trim();
 
-            if (string.IsNullOrWhiteSpace(Target)) return;
+            if (string.IsNullOrEmpty(Name)) return;
 
             DateTime Asked = Resume();
-            RestResponse Response = null;
-            long UserId = -1;
+            List<Account> Following = PickedAccounts.ToList(); // the selection can change while Roblox is asked
+            (long UserId, RestResponse Response) = await Task.Run(() => FindUserId(Name));
 
-            Target = Target.Trim();
-
-            if (!await Task.Run(() => GetUserID(Target, out UserId, out Response)))
+            if (UserId < 0)
             {
-                MessageBox.Show(Response?.StatusCode == HttpStatusCode.OK
-                    ? $"Could not find a Roblox user named \"{Target}\"."
-                    : $"[{Response?.StatusCode} {Response?.StatusDescription}] Failed to get UserId: {Response?.Content}");
+                MessageBox.Show(Response.StatusCode == HttpStatusCode.OK ? $"Could not find a Roblox user named \"{Name}\"."
+                    : $"Roblox could not look up \"{Name}\" ({(int)Response.StatusCode} {Response.StatusDescription}).\n\n{(Response.StatusCode == 0 ? Response.ErrorMessage : Response.Content)}",
+                    MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            List<Account> Targets = SelectedAccounts.ToList();
+            // Asked as somebody who will follow: a stranger may not be told which game the user is in
+            (bool? Joinable, string Reason) = await Classes.Whereabouts.CanFollow(UserId, Following.Find(Each => !Each.NeedsLogin) ?? AnySignedIn);
 
-            // Roblox only tells signed-in accounts where someone is, and tells a friend more than a stranger,
-            // so ask as one of the accounts that is about to follow.
-            Account Viewer = Targets.FirstOrDefault(acc => !acc.NeedsLogin) ?? LastValidAccount;
+            if (Joinable != true && !string.IsNullOrEmpty(Reason)
+                && !Questions.Ask("Warning", Joinable == false ? $"Roblox says this user can't be followed right now: {Reason}" : Reason, "Do you want to attempt to join anyways?")) return;
 
-            // Presence hides the game from non-friends and from anyone the user's privacy settings exclude, even when their
-            // joins are on, so warn only when Roblox's join service says the follow would fail (or, if it can't be asked,
-            // when presence doesn't show them in a game).
-            var (Joinable, Reason) = await Presence.CanFollow(UserId, Viewer);
+            if (Following.Count == 0) return;
 
-            if (Joinable != true && Reason != null &&
-                !Utilities.YesNoPrompt("Warning", Joinable == false ? $"Roblox says this user can't be followed right now: {Reason}" : Reason, "Do you want to attempt to join anyways?")) return;
+            if (WhyStopped(Asked) != null) return; // or it would end what was launched since, and start nothing itself
 
-            foreach (Account Each in Targets) Each.LaunchedByUserAt = DateTime.UtcNow;
+            foreach (Account Each in Following) Each.LaunchedByUserAt = DateTime.UtcNow;
 
-            if (Targets.Count > 0)
-                await Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Target, Asked));
+            _ = Task.Run(() => RunLaunch(Following, UserId, string.Empty, true, false, false, Name, Asked));
         }
 
         #endregion
@@ -870,139 +923,145 @@ namespace RBX_Alt_Manager
         private static Task RecentGamesLoad = Task.CompletedTask;
 
         /// <summary>The text a recent game is listed by: its name, or its place id when the name is unknown or has no plain letters.</summary>
-        public static string RecentGameLabel(Game G)
+        public static string RecentGameLabel(RecentGame G)
         {
-            GameDetails D = G?.Details;
+            PlaceInfo D = G?.Place;
 
-            if (D == null || D.placeId <= 0) return null;
+            if (D == null || D.PlaceId <= 0) return null;
 
-            string Name = D.filteredName?.Trim();
+            string Name = D.PlainName?.Trim();
 
-            return string.IsNullOrEmpty(Name) || G.HasUnknownName ? D.placeId.ToString(System.Globalization.CultureInfo.InvariantCulture) : Name;
+            return string.IsNullOrEmpty(Name) || G.HasUnknownName ? D.PlaceId.ToString(System.Globalization.CultureInfo.InvariantCulture) : Name;
         }
 
         /// <summary>The recent games, newest first, one per place.</summary>
-        public static Game[] RecentGamesNewestFirst()
+        public static RecentGame[] RecentGamesNewestFirst()
         {
-            Game[] Recent;
+            RecentGame[] Recent;
 
-            lock (RecentGames) Recent = RecentGames.ToArray();
+            lock (LatestGames) Recent = LatestGames.ToArray();
 
-            return Recent.Reverse().Where(Each => Each?.Details != null && Each.Details.placeId > 0).GroupBy(Each => Each.Details.placeId).Select(Same => Same.First()).ToArray();
+            return Recent.Reverse().Where(Each => Each?.Place != null && Each.Place.PlaceId > 0).GroupBy(Each => Each.Place.PlaceId).Select(Same => Same.First()).ToArray();
         }
 
         /// <summary>The recent game that the place box text was picked from, if any.</summary>
-        public static Game FindRecentGame(string Text)
+        public static RecentGame FindRecentGame(string Text)
         {
             Text = Text?.Trim();
 
-            if (string.IsNullOrEmpty(Text)) return null;
-
-            return RecentGamesNewestFirst().FirstOrDefault(Each => RecentGameLabel(Each) == Text);
+            return string.IsNullOrEmpty(Text) ? null : RecentGamesNewestFirst().FirstOrDefault(Each => RecentGameLabel(Each) == Text);
         }
 
-        private static async Task LoadRecentGames()
+        private static int MostRecentGames => Math.Max(1, General.Get("MaxRecentGames", 8));
+
+        private static void TrimRecentGames() // under LatestGames' lock
         {
-            if (!File.Exists(RecentGamesFilePath)) return;
+            if (LatestGames.Count > MostRecentGames) LatestGames.RemoveRange(0, LatestGames.Count - MostRecentGames);
+        }
 
-            List<Game> Saved;
-
-            try { Saved = JsonConvert.DeserializeObject<List<Game>>(File.ReadAllText(RecentGamesFilePath)) ?? new List<Game>(); }
-            catch (Exception x) { Program.Logger.Error($"Failed to load recent games: {x.Message}"); return; }
-
-            Saved.RemoveAll(Each => Each?.Details == null || Each.Details.placeId <= 0);
-
-            lock (RecentGames)
+        private static void LoadRecentGames()
+        {
+            try
             {
-                // Games joined while the file was being read are newer than everything in it.
-                List<Game> JoinedMeanwhile = RecentGames.ToList();
+                if (!File.Exists(RecentGamesPath)) return;
 
-                RecentGames.Clear();
+                List<RecentGame> Saved = JsonConvert.DeserializeObject<List<RecentGame>>(File.ReadAllText(RecentGamesPath)) ?? new List<RecentGame>();
 
-                foreach (Game Each in Saved)
-                    if (!RecentGames.Concat(JoinedMeanwhile).Any(Other => Other?.Details?.placeId == Each.Details.placeId))
-                        RecentGames.Add(Each);
+                lock (LatestGames)
+                {
+                    HashSet<long> Known = LatestGames.Where(Each => Each?.Place != null).Select(Each => Each.Place.PlaceId).ToHashSet(); // joined while the file was read: newer than what it says
 
-                RecentGames.AddRange(JoinedMeanwhile);
+                    for (int i = Saved.Count - 1; i >= 0; i--) // from the newest: only that one of a place is kept
+                        if (Saved[i]?.Place is PlaceInfo Details && Details.PlaceId > 0 && Known.Add(Details.PlaceId)) LatestGames.Insert(0, Saved[i]);
 
-                TrimRecentGames();
+                    TrimRecentGames();
+                }
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"The recent games could not be read: {x.Message}"); // the file stays as it is until a game is added
+                return;
             }
 
             RecentGamesChanged?.Invoke();
 
-            // Games saved before their names were found (for example while images were turned off) are looked up again.
-            bool Renamed = false;
-
-            foreach (Game Each in RecentGamesNewestFirst().Where(Each => Each.HasUnknownName))
-            {
-                try { Renamed |= await Each.RefreshDetails(); }
-                catch (Exception x) { Program.Logger.Error($"Could not look up recent game {Each.Details?.placeId}: {x.Message}"); }
-            }
-
-            if (Renamed)
-            {
-                RecentGamesChanged?.Invoke();
-                SaveRecentGames();
-            }
+            _ = Task.Run(NameRecentGames); // on its own: a game that is added waits for the file, not for Roblox
         }
 
-        private static void TrimRecentGames() // call with RecentGames locked
+        /// <summary>Asks again for the names Roblox did not give when the games were joined.</summary>
+        private static async Task NameRecentGames()
         {
-            int Max = Math.Max(1, General.Get<int>("MaxRecentGames"));
+            RecentGame[] Unnamed;
 
-            while (RecentGames.Count > Max)
-                RecentGames.RemoveAt(0);
+            lock (LatestGames) Unnamed = LatestGames.Where(Each => Each.HasUnknownName).ToArray();
+
+            int Named = 0;
+
+            foreach (RecentGame Each in Unnamed)
+                try { if (await Each.RefreshDetails()) Named++; }
+                catch (Exception x) { Program.Logger.Error($"Failed to look up place {Each.Place?.PlaceId}: {x.Message}"); }
+
+            if (Named == 0) return;
+
+            RecentGamesChanged?.Invoke();
+            SaveRecentGames();
         }
 
-        private static void SaveRecentGames()
-        {
-            try
-            {
-                string Json;
-
-                lock (RecentGames) Json = JsonConvert.SerializeObject(RecentGames);
-
-                lock (rgSaveLock)
-                    File.WriteAllText(RecentGamesFilePath, Json);
-
-                SaveProblems.Saved("the recent games");
-            }
-            catch (Exception x)
-            {
-                Program.Logger.Error($"Failed to save recent games: {x.Message}");
-                SaveProblems.Failed("the recent games", x.Message, SaveRecentGames);
-            }
-        }
-
-        private static async Task AddRecentGame(Game RG)
+        /// <summary>Makes a game the newest of the recent ones, once its details are there. Never throws.</summary>
+        public static async Task AddRecentGame(RecentGame Joined)
         {
             try
             {
-                await RG.WaitForDetails();
+                await Joined.UntilKnown();
 
-                if (RG.Details == null || RG.Details.placeId <= 0) return;
+                if (Joined.Place.PlaceId <= 0) return;
 
-                try { await RecentGamesLoad; } catch { } // so saving cannot overwrite the file before it was read
+                await RecentGamesLoad; // saving before that would replace a file nobody has read yet
 
-                lock (RecentGames)
+                lock (LatestGames)
                 {
-                    Game Previous = RecentGames.LastOrDefault(g => g?.Details?.placeId == RG.Details.placeId);
+                    long Place = Joined.Place.PlaceId;
 
-                    // A failed lookup must not throw away the name an earlier visit found.
-                    if (RG.HasUnknownName && Previous != null && !Previous.HasUnknownName)
-                        RG.Details = Previous.Details;
+                    if (Joined.HasUnknownName && LatestGames.FindLast(Each => Each?.Place?.PlaceId == Place && !Each.HasUnknownName) is RecentGame Named) Joined.Place = Named.Place;
 
-                    RecentGames.RemoveAll(g => g?.Details?.placeId == RG.Details.placeId);
-                    RecentGames.Add(RG);
+                    LatestGames.RemoveAll(Each => Each?.Place == null || Each.Place.PlaceId == Place);
+                    LatestGames.Add(Joined);
 
                     TrimRecentGames();
                 }
 
                 RecentGamesChanged?.Invoke();
-
                 SaveRecentGames();
             }
-            catch (Exception x) { Program.Logger.Error($"Failed to add a recent game: {x.Message}"); }
+            catch (Exception x) { Program.Logger.Error($"A game could not be added to the recent ones: {x.Message}"); }
+        }
+
+        private static void SaveRecentGames()
+        {
+            const string What = "the recent games";
+
+            try
+            {
+                lock (RecentGamesFile)
+                {
+                    string Json;
+
+                    lock (LatestGames) Json = JsonConvert.SerializeObject(LatestGames);
+
+                    string Temporary = RecentGamesPath + ".tmp";
+
+                    WriteToDisk(Temporary, Encoding.UTF8.GetBytes(Json), false);
+                    AllowReplacing(RecentGamesPath);
+                    File.Move(Temporary, RecentGamesPath, true); // in one step: a crash can't leave half a file
+                }
+
+                SaveProblems.Saved(What);
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Failed to save the recent games: {x.Message}");
+                SaveProblems.Failed(What, x.Message, SaveRecentGames);
+            }
         }
 
         #endregion
@@ -1080,7 +1139,7 @@ namespace RBX_Alt_Manager
         /// </summary>
         public bool SameServer
         {
-            get => AccountManager.General == null || !AccountManager.General.Exists("LaunchSameServer") || AccountManager.General.Get<bool>("LaunchSameServer");
+            get => AccountManager.General == null || !AccountManager.General.Has("LaunchSameServer") || AccountManager.General.Get<bool>("LaunchSameServer");
             set
             {
                 if (SameServer == value) return;
@@ -1093,17 +1152,19 @@ namespace RBX_Alt_Manager
         }
 
         /// <summary>The place in <see cref="PlaceId"/> as a number, whether it was typed as an id, a game link or the name of a recent game.</summary>
-        public bool TryGetPlace(out long Place)
+        public bool TryGetPlace(out long Place) => TryGetPlace(_PlaceId, out Place);
+
+        internal static bool TryGetPlace(string Text, out long Place)
         {
-            string Text = (_PlaceId ?? string.Empty).Trim();
+            Text = (Text ?? string.Empty).Trim();
 
             if (long.TryParse(Text, out Place)) return true;
 
             if (long.TryParse(LaunchLink.FindGamesPlaceText(Text), out Place)) return true;
 
-            Game Recent = AccountManager.FindRecentGame(Text);
+            Place = AccountManager.FindRecentGame(Text)?.Place?.PlaceId ?? 0;
 
-            Place = Recent?.Details?.placeId ?? 0;
+            if (Place <= 0) Place = LaunchLink.Parse(Text)?.PlaceId ?? 0;
 
             return Place > 0;
         }
@@ -1125,8 +1186,10 @@ namespace RBX_Alt_Manager
 
         internal void Load()
         {
-            PlaceId = AccountManager.General.Exists("SavedPlaceId") ? AccountManager.General.Get("SavedPlaceId") : string.Empty; // a new install starts with no game chosen
-            FollowUser = AccountManager.General.Exists("SavedFollowUser") ? AccountManager.General.Get("SavedFollowUser") : string.Empty;
+            static string Kept(string Name) => AccountManager.General.Has(Name) ? AccountManager.General.Get(Name) : string.Empty; // a new install starts with no game chosen
+
+            PlaceId = Kept("SavedPlaceId");
+            FollowUser = Kept("SavedFollowUser");
         }
 
         // Looks the place's name up a moment after typing stops, so a burst of keystrokes makes one request.

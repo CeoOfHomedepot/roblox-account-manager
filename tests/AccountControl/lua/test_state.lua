@@ -1,10 +1,10 @@
 -- seed: team
 -- phases: 2
--- Nexus:SaveState and GetState through the real Nexus.lua, also over a restart of the app
+-- Hive:SaveState and GetState through the real Hive.lua, also over a restart of the app
 Ids = { alpha = 101, gamma = 103 }
 
 local C = Client('gamma')
-local gamma, alpha = C.Nexus, Client('alpha').Nexus
+local gamma, alpha = C.Hive, Client('alpha').Hive
 local first = gamma:GetState('phase') == nil
 
 if first then

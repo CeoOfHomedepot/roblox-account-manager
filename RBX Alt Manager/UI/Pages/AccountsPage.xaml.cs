@@ -1,10 +1,11 @@
 ﻿using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -48,10 +49,10 @@ namespace RBX_Alt_Manager.UI
         {
             InitializeComponent();
 
-            IniSection General = AccountManager.General;
+            SettingsGroup General = AccountManager.General;
 
-            ShowGroups = !General.Exists("ShowGroups") || General.Get<bool>("ShowGroups");
-            ShowCards = !General.Exists(LayoutSetting) || General.Get(LayoutSetting) != "Table";
+            ShowGroups = !General.Has("ShowGroups") || General.Get<bool>("ShowGroups");
+            ShowCards = !General.Has(LayoutSetting) || General.Get(LayoutSetting) != "Table";
 
             HideUsernamesBox.IsChecked = AccountManager.State.HideUsernames;
             ApplyHideUsernames();
@@ -59,11 +60,11 @@ namespace RBX_Alt_Manager.UI
             DeveloperMenu.Visibility = AccountManager.Developer.Get<bool>("DevMode") ? Visibility.Visible : Visibility.Collapsed;
 
             PresenceTimer = new DispatcherTimer(DispatcherPriority.Background);
-            PresenceTimer.Tick += async (s, e) => { ApplyPresenceUpdateRate(); await UpdatePresence(); };
+            PresenceTimer.Tick += async (s, e) => { ApplyPresenceUpdateRate(); await AskPresence(); };
 
             // Presence is only fetched for the rows on screen, a moment after scrolling stops.
             PresenceSettle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3.5) };
-            PresenceSettle.Tick += async (s, e) => { PresenceSettle.Stop(); await UpdatePresence(); };
+            PresenceSettle.Tick += async (s, e) => { PresenceSettle.Stop(); await AskPresence(); };
 
             AutoScrollTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(30) };
             AutoScrollTimer.Tick += AutoScroll_Tick;
@@ -90,7 +91,7 @@ namespace RBX_Alt_Manager.UI
             AccountManager.RecentGamesChanged += QueueRecentGames;
             AccountGroups.Changed += GroupCollapseChanged;
 
-            RefreshView();
+            CatchUp();
             ShowRecentGames();
             LaunchCardLoaded();
 
@@ -136,13 +137,13 @@ namespace RBX_Alt_Manager.UI
             {
                 Interlocked.Exchange(ref RefreshPending, 0);
 
-                RefreshView();
+                CatchUp();
             });
         }
 
-        private void RefreshView()
+        private void CatchUp()
         {
-            if (!ReferenceEquals(AccountManager.AccountsList, ViewSource))
+            if (!ReferenceEquals(AccountManager.ListedAccounts, ViewSource))
                 RebuildView();
             else
                 try
@@ -154,7 +155,7 @@ namespace RBX_Alt_Manager.UI
                 catch (Exception x) when (x is InvalidOperationException || x is ArgumentException) { QueueRefresh(); } // the list changed on another thread mid-read; go again
 
             DeselectUnseen(); // an account may have been moved into a collapsed group, or to the other tab
-            if (AccountsView.SelectedItems.Count != AccountManager.SelectedAccounts.Count) AccountsView_SelectionChanged(AccountsView, null); // removed and put back while this page was not looking: still selected here
+            if (AccountsView.SelectedItems.Count != AccountManager.PickedAccounts.Count) AccountsView_SelectionChanged(AccountsView, null); // removed and put back while this page was not looking: still selected here
             UpdateGroupFilter();
             UpdateSummary();
             Undo.Refresh(); // the group of a removed account may have been hidden since
@@ -162,7 +163,7 @@ namespace RBX_Alt_Manager.UI
 
         private void RebuildView()
         {
-            ViewSource = AccountManager.AccountsList;
+            ViewSource = AccountManager.ListedAccounts;
 
             Order.Rebuild(ViewSource);
 
@@ -181,9 +182,6 @@ namespace RBX_Alt_Manager.UI
                 if (!ShowMatching()) View.Refresh();
             }
             catch (Exception x) when (x is InvalidOperationException || x is ArgumentException) { QueueRefresh(); }
-
-            UpdateGroupFilter();
-            UpdateSummary();
         }
 
         // The accounts this tab, group and search show, which the view sorts and groups. Typing in the search, picking a
@@ -337,8 +335,7 @@ namespace RBX_Alt_Manager.UI
                 AccountsView.ItemsSource = View;
 
                 if (View != null)
-                    foreach (Account Row in Kept)
-                        if (View.Contains(Row)) AccountsView.SelectedItems.Add(Row);
+                    SetSelectedItems(AccountsView, View.Cast<Account>().Where(new HashSet<Account>(Kept).Contains));
             }
             finally { DeselectingUnseen = false; }
 
@@ -361,7 +358,7 @@ namespace RBX_Alt_Manager.UI
             }
 
             if (Target.NeedsLogin) ReloginDialog.Open(new List<Account> { Target });
-            else if (ReferenceEquals(AccountManager.SelectedAccount, Target)) AccountManager.Instance.JoinServer();
+            else if (ReferenceEquals(AccountManager.PickedAccount, Target)) AccountManager.Instance.JoinServer();
         }
 
         // A click on a card's button is the button's alone: it must not start a drag, hold back the selection or count as a double-click on the card.
@@ -440,11 +437,7 @@ namespace RBX_Alt_Manager.UI
         #region Group filter
 
         /// <summary>An entry in the group filter. Name is the group as stored on the accounts; null stands for "All groups".</summary>
-        private sealed class GroupChoice
-        {
-            public string Name { get; set; }
-            public string Title { get; set; }
-        }
+        private sealed record GroupChoice(string Name, string Title);
 
         private static string GroupOf(Account Row) => Row.Group ?? string.Empty;
 
@@ -472,10 +465,10 @@ namespace RBX_Alt_Manager.UI
                 if (!Same)
                 {
                     GroupFilter.Items.Clear();
-                    GroupFilter.Items.Add(new GroupChoice { Name = null, Title = "All groups" });
+                    GroupFilter.Items.Add(new GroupChoice(null, "All groups"));
 
                     foreach (string Name in Names)
-                        GroupFilter.Items.Add(new GroupChoice { Name = Name, Title = GroupTitleConverter.Title(Name) });
+                        GroupFilter.Items.Add(new GroupChoice(Name, GroupTitleConverter.Title(Name)));
                 }
 
                 int Wanted = GroupShown == null ? 0 : Names.IndexOf(GroupShown) + 1;
@@ -517,17 +510,13 @@ namespace RBX_Alt_Manager.UI
         {
             if (DeselectingUnseen || AccountsView.SelectedItems.Count == 0) return;
 
-            List<Account> Unseen = AccountsView.SelectedItems.OfType<Account>().Where(Row => !OnThisTab(Row) || (ShowGroups && AccountGroups.For(Row.Group).IsCollapsed)).ToList();
+            List<Account> Seen = AccountsView.SelectedItems.OfType<Account>().Where(Row => OnThisTab(Row) && !(ShowGroups && AccountGroups.For(Row.Group).IsCollapsed)).ToList();
 
-            if (Unseen.Count == 0) return;
+            if (Seen.Count == AccountsView.SelectedItems.Count) return;
 
             DeselectingUnseen = true; // one selection update for all of them instead of one each
 
-            try
-            {
-                foreach (Account Row in Unseen)
-                    AccountsView.SelectedItems.Remove(Row);
-            }
+            try { SetSelectedItems(AccountsView, Seen); }
             finally { DeselectingUnseen = false; }
 
             AccountsView_SelectionChanged(AccountsView, null);
@@ -575,7 +564,7 @@ namespace RBX_Alt_Manager.UI
             catch (InvalidOperationException) { } // edited on another thread mid-count; the next refresh corrects it
 
             CountText.Text = (Shown == Total ? $"{Total} account{(Total == 1 ? "" : "s")}" : $"{Shown} of {Total} accounts") + (Selected > 1 ? $"  ·  {Selected} selected" : "");
-            ExportButton.IsEnabled = AccountManager.AccountsList.Count > 0; // Export saves every account, hidden ones too
+            ExportButton.IsEnabled = AccountManager.ListedAccounts.Count > 0; // Export saves every account, hidden ones too
 
             SignInBanner.Visibility = Waiting > 0 ? Visibility.Visible : Visibility.Collapsed;
             SignInBannerText.Text = Waiting == 1 ? "1 account is not signed in yet." : $"{Waiting} accounts are not signed in yet.";
@@ -683,7 +672,7 @@ namespace RBX_Alt_Manager.UI
 
         #region Selection
 
-        private List<Account> Selected => AccountManager.SelectedAccounts;
+        private List<Account> Selected => AccountManager.PickedAccounts;
 
         private void AccountsView_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
@@ -699,25 +688,24 @@ namespace RBX_Alt_Manager.UI
 
             Chosen.Sort(Order.ByPosition); // keep list order no matter what order the rows were clicked in
 
-            AccountManager.SelectedAccounts = Chosen;
-            AccountManager.SelectedAccount = Chosen.Count == 1 ? Chosen[0] : null;
+            AccountManager.PickedAccounts = Chosen;
+            AccountManager.PickedAccount = Chosen.Count == 1 ? Chosen[0] : null;
 
             ShowSelection();
             UpdateSummary();
 
-            Account Single = AccountManager.SelectedAccount;
+            if (Chosen.Count == 0) AliasBox.Text = DescriptionBox.Text = string.Empty; // nothing of an account that was just hidden stays on screen
+            else if (AccountManager.PickedAccount is Account Only)
+            {
+                AliasBox.Text = Only.Alias;
+                DescriptionBox.Text = Only.Description;
 
-            // With nothing selected the boxes are emptied, so an account that was just hidden, or was left behind on the Hidden tab,
-            // does not leave its alias and description on screen.
-            if (Chosen.Count == 0) AliasBox.Text = DescriptionBox.Text = string.Empty;
+                string Place = Only.GetField("SavedPlaceId"), Job = Only.GetField("SavedJobId");
+                bool Elsewhere = Place.Length > 0 && Place != AccountManager.State.PlaceId; // the server in the box belongs to the place that was there
 
-            if (Single == null) return;
-
-            AliasBox.Text = Single.Alias;
-            DescriptionBox.Text = Single.Description;
-
-            if (!string.IsNullOrEmpty(Single.GetField("SavedPlaceId"))) AccountManager.State.PlaceId = Single.GetField("SavedPlaceId");
-            if (!string.IsNullOrEmpty(Single.GetField("SavedJobId"))) AccountManager.State.JobId = Single.GetField("SavedJobId");
+                if (Place.Length > 0) AccountManager.State.PlaceId = Place;
+                if (Job.Length > 0 || Elsewhere) AccountManager.State.JobId = Job;
+            }
         }
 
         private void ShowSelection()
@@ -787,15 +775,15 @@ namespace RBX_Alt_Manager.UI
             PresenceSettle.Start();
         }
 
-        private async Task UpdatePresence()
+        private async Task AskPresence()
         {
             if (!AccountManager.General.Get<bool>("ShowPresence")) return;
 
-            long[] Visible = Ui.Descendants<ListViewItem>(AccountsView).Where(Row => Row.IsVisible).Select(Row => Row.DataContext).OfType<Account>().Select(Row => Row.UserID).Distinct().Take(100).ToArray();
+            long[] Visible = Ui.Descendants<ListViewItem>(AccountsView).Where(Row => Row.IsVisible).Select(Row => Row.DataContext).OfType<Account>().Select(Row => Row.RobloxId).Where(Id => Id > 0).Distinct().Take(100).ToArray();
 
             if (Visible.Length == 0) return;
 
-            try { await Presence.UpdatePresence(Visible); }
+            try { await Whereabouts.Refresh(Visible); }
             catch (Exception x) { Program.Logger.Error($"Failed to update presence: {x.Message}"); }
         }
 
@@ -1099,7 +1087,7 @@ namespace RBX_Alt_Manager.UI
 
         // Holding a drag near the top or bottom of the list scrolls it, faster the closer to (or further past) the edge.
 
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [DllImport("user32.dll", ExactSpelling = true)]
         private static extern bool GetCursorPos(out NativePoint Point);
 
         private struct NativePoint { public int X, Y; }
@@ -1164,7 +1152,7 @@ namespace RBX_Alt_Manager.UI
 
         #endregion
 
-        private void AccountsView_DragOver(object sender, DragEventArgs e)
+        private void Accounts_DraggedOver(object sender, DragEventArgs e)
         {
             if (e.Data.GetDataPresent(DragFormat) || e.Data.GetDataPresent(GroupDragFormat))
             {
@@ -1179,13 +1167,13 @@ namespace RBX_Alt_Manager.UI
             e.Handled = true;
         }
 
-        private void AccountsView_DragLeave(object sender, DragEventArgs e)
+        private void Accounts_DraggedAway(object sender, DragEventArgs e)
         {
             // Raised too when the pointer only passes from one row to the next; the marker goes only once it has left the list.
             if (!new Rect(AccountsView.RenderSize).Contains(e.GetPosition(AccountsView))) ShowDropMarker(null);
         }
 
-        private void AccountsView_Drop(object sender, DragEventArgs e)
+        private void Accounts_Dropped(object sender, DragEventArgs e)
         {
             e.Handled = true;
 
@@ -1226,10 +1214,12 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            string Text = (e.Data.GetData(DataFormats.UnicodeText) ?? e.Data.GetData(DataFormats.Text)) as string;
-
-            if (!string.IsNullOrEmpty(Text))
-                Task.Run(() => AccountManager.ImportCookies(Text)); // text dropped from elsewhere: import any cookies in it
+            if ((e.Data.GetData(DataFormats.UnicodeText) ?? e.Data.GetData(DataFormats.Text)) is string Dropped)
+                _ = Task.Run(() =>
+                {
+                    try { AccountManager.ImportCookies(Dropped); }
+                    catch (Exception x) { Program.Logger.Error($"The dropped text could not be imported: {x.GetType().Name}"); } // it may be full of cookies
+                });
         }
 
         #endregion
@@ -1238,20 +1228,19 @@ namespace RBX_Alt_Manager.UI
 
         private async void Add_Click(object sender, RoutedEventArgs e)
         {
-            AddButton.IsEnabled = false;
+            AddButton.IsEnabled = false; // AddAccount (the shortcut) looks at this too
 
-            try { await new AccountBrowser().Login(); }
+            try { await new BrowserWindow().Login(); }
             catch (Exception x)
             {
-                Program.Logger.Error($"[Add_Click] An error was encountered attempting to login: {x}");
-
+                Program.Logger.Error($"The login browser could not be opened: {x.Message}");
                 MessageBox.Show($"The login browser could not be opened.\n\n{x.Message}", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally { AddButton.IsEnabled = true; }
         }
 
         // Every account on this tab that is waiting for it. The other tab's are left alone: a sign-in window shows the account's name.
-        private void SignInAll_Click(object sender, RoutedEventArgs e) => ReloginDialog.Open(AccountManager.AccountsList.Where(Account => OnThisTab(Account) && Account.NeedsLogin).ToList());
+        private void SignInAll_Click(object sender, RoutedEventArgs e) => ReloginDialog.Open(AccountManager.ListedAccounts.Where(Account => OnThisTab(Account) && Account.NeedsLogin).ToList());
 
         private void AddMenu_Click(object sender, RoutedEventArgs e)
         {
@@ -1264,38 +1253,38 @@ namespace RBX_Alt_Manager.UI
 
         private async void AddUserPass_Click(object sender, RoutedEventArgs e)
         {
-            string Combos = InputDialog.Ask("Separate the accounts with new lines.\nEach line must be in user:pass form.", "Import by User:Pass", Kind: InputKind.Block, AcceptLabel: "Log in");
+            string Pasted = InputDialog.Ask("Paste one account per line, as username:password. Each is signed in to in a browser window of its own.", "Import by User:Pass", Kind: InputKind.Block, AcceptLabel: "Log in");
+            List<(string Username, string Password)> Combos = string.IsNullOrWhiteSpace(Pasted) ? null : LoginCombo.ParseList(Pasted);
 
-            if (string.IsNullOrWhiteSpace(Combos)) return;
+            if (Combos == null || Combos.Count == 0) return;
 
-            List<(string Username, string Password)> ComboList = LoginCombo.ParseList(Combos);
-
-            var Size = new System.Numerics.Vector2(455, 485);
-
-            if (ComboList.Count == 0) return;
-
-            if (!AccountBrowser.IsRuntimeAvailable(out _)) { await new AccountBrowser().LaunchBrowser(); return; } // says what is missing, once rather than per line
-
-            AccountBrowser.CreateGrid(Size);
-
-            // Two browsers at a time: the next one opens only once one of them has signed in (it then closes itself) or was closed.
-            // Login alone returns as soon as the form is submitted, which let every window open at once.
-            async Task SignIn(int Index, string Username, string Password)
+            try
             {
-                try { await new AccountBrowser() { Index = Index, Size = Size }.LoginAndWait(Username, Password); }
-                catch (Exception x) { Program.Logger.Error($"[AddUserPass_Click] A login browser failed: {x.Message}"); } // never the combo: it holds the password
+                if (!BrowserWindow.IsRuntimeAvailable(out _))
+                {
+                    await new BrowserWindow().Open(); // says what is missing, once instead of for every account
+                    return;
+                }
+
+                System.Numerics.Vector2 Size = new System.Numerics.Vector2(455, 485);
+                int Next = 0;
+
+                BrowserWindow.Arrange(Size);
+
+                async Task SignIn()
+                {
+                    while (Next < Combos.Count)
+                    {
+                        int Index = Next++;
+
+                        try { await new BrowserWindow { Tile = (Index, Size) }.LoginAndWait(Combos[Index].Username, Combos[Index].Password); }
+                        catch (Exception x) { Program.Logger.Error($"Account {Index + 1} of {Combos.Count} could not be signed in to: {x.GetType().Name}"); } // neither its name nor a message that may hold the password
+                    }
+                }
+
+                await Task.WhenAll(SignIn(), SignIn()); // two windows at a time: a challenge can only be answered in one
             }
-
-            List<Task> Open = new List<Task>();
-
-            for (int i = 0; i < ComboList.Count; i++)
-            {
-                if (Open.Count >= 2) Open.Remove(await Task.WhenAny(Open));
-
-                Open.Add(SignIn(i, ComboList[i].Username, ComboList[i].Password));
-            }
-
-            await Task.WhenAll(Open);
+            catch (Exception x) { Program.Logger.Error($"The accounts could not be signed in to: {x.GetType().Name}"); }
         }
 
         private async void AddCookies_Click(object sender, RoutedEventArgs e)
@@ -1305,9 +1294,9 @@ namespace RBX_Alt_Manager.UI
             if (string.IsNullOrWhiteSpace(Pasted)) return;
 
             string[] Cookies = Pasted.Split('\n').Select(Line => Line.Trim()).Where(Line => Line.Length > 0).ToArray();
-            int Added = await Task.Run(() => Cookies.Count(Cookie => AccountManager.AddAccount(Cookie) != null)); // each one is a web request
+            int Added = await Task.Run(() => Cookies.Count(Cookie => AccountManager.AddByCookie(Cookie) != null)); // each one is a web request
 
-            MessageBox.Show(Added == Cookies.Length ? $"Added {Added} account{(Added == 1 ? "" : "s")}." : $"Added {Added} of {Cookies.Length}. The rest were rejected by Roblox: expired or incomplete cookies.",
+            MessageBox.Show(Added == Cookies.Length ? $"Added {Added} account{(Added == 1 ? "" : "s")}." : $"Added {Added} of {Cookies.Length}. Roblox did not accept the rest (expired or incomplete cookies), or could not be reached. Keep them if you are not sure.",
                 "Import Cookies", MessageBoxButtons.OK, Added == Cookies.Length ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
 
@@ -1326,13 +1315,14 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                int Added = AccountManager.ImportExportedAccounts(Dialog.FileName, out int Updated, out List<string> Shortened);
+                int Added = AccountManager.ImportExportedAccounts(Dialog.FileName, out int Updated, out List<string> Shortened, out int Skipped);
                 string Note = Account.ShortenedNote(Shortened);
 
-                MessageBox.Show(Added == 0 && Updated == 0
+                MessageBox.Show((Added == 0 && Updated == 0 && Skipped == 0
                         ? "Every account in the file is already here, with nothing missing."
-                        : $"Added {Added} account{(Added == 1 ? "" : "s")} and updated {Updated}." + (Note.Length > 0 ? $"\n\n{Note}" : ""),
-                    Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        : $"Added {Added} account{(Added == 1 ? "" : "s")} and updated {Updated}." + (Note.Length > 0 ? $"\n\n{Note}" : ""))
+                        + (Skipped > 0 ? $"\n\n{Skipped} {(Skipped == 1 ? "entry" : "entries")} in the file could not be read, because {(Skipped == 1 ? "it does" : "they do")} not say which account it is. Keep the file." : ""),
+                    Caption, MessageBoxButtons.OK, Skipped > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
             }
             catch (Exception x) when (x is System.IO.InvalidDataException || x is System.IO.IOException || x is UnauthorizedAccessException)
             {
@@ -1342,38 +1332,64 @@ namespace RBX_Alt_Manager.UI
             }
         }
 
+        /// <summary>Opens browser windows that belong to no account yet; whoever signs in there is added. With Shift held it asks for several, an address and a script.</summary>
         private void AddCustom_Click(object sender, RoutedEventArgs e)
         {
-            int Count = 1;
+            const string Caption = "Launch Browser";
 
-            if (Keyboard.Modifiers == ModifierKeys.Shift && !int.TryParse(InputDialog.Ask("Amount (limited to 15)", "Launch Browser", "1"), out Count))
-                return;
+            int Amount = 1;
+            string Address = "https://roblox.com/", Script = null;
 
-            if (!Uri.TryCreate(InputDialog.Ask("URL", "Launch Browser", "https://roblox.com/"), UriKind.Absolute, out Uri Link)) return;
-
-            string Script = InputDialog.Ask("JavaScript to run once the page has loaded (optional)", "Launch Browser", Kind: InputKind.Block) ?? string.Empty;
-
-            var Size = new System.Numerics.Vector2(550, 440);
-
-            AccountBrowser.CreateGrid(Size);
-
-            for (int i = 0; i < Math.Min(Math.Max(Count, 1), 15); i++)
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
             {
-                var Browser = new AccountBrowser() { Size = Size, Index = i };
+                if (!int.TryParse(InputDialog.Ask("Amount (limited to 15)", Caption, "1"), out Amount)) return;
 
-                _ = Browser.LaunchBrowser(Url: Link.ToString(), Script: Script, PostNavigation: b => b.LoginTask());
+                Amount = Math.Clamp(Amount, 1, 15);
+                Address = AskAddress("Address to open", Caption, Address);
+
+                if (Address == null) return;
+
+                Script = InputDialog.Ask("Script to run on the page (optional)", Caption, Kind: InputKind.Block);
+            }
+
+            if (!BrowserWindow.IsRuntimeAvailable(out _)) Amount = 1; // it says so and offers the download: once is enough
+
+            System.Numerics.Vector2 Size = new System.Numerics.Vector2(550, 440);
+
+            BrowserWindow.Arrange(Size);
+
+            for (int Index = 0; Index < Amount; Index++) _ = Open(Index);
+
+            async Task Open(int Index)
+            {
+                try { await new BrowserWindow { Tile = (Index, Size) }.Open(Address, Script: string.IsNullOrWhiteSpace(Script) ? null : Script, Then: Browser => Browser.SignIn()); }
+                catch (Exception x) { Program.Logger.Error($"A browser window could not be opened: {x.Message}"); }
             }
         }
 
-        private void Remove_Click(object sender, RoutedEventArgs e)
+        /// <summary>Asks for a web address. Null when it was cancelled or is none.</summary>
+        private static string AskAddress(string Prompt, string Caption, string Initial = "")
         {
-            List<Account> Removing = Selected.ToList();
+            string Typed = InputDialog.Ask(Prompt, Caption, Initial)?.Trim();
+
+            if (string.IsNullOrEmpty(Typed)) return null;
+            if (!Typed.Contains("://")) Typed = "https://" + Typed;
+            if (Uri.TryCreate(Typed, UriKind.Absolute, out Uri Address) && (Address.Scheme == Uri.UriSchemeHttps || Address.Scheme == Uri.UriSchemeHttp)) return Typed;
+
+            MessageBox.Show("This is not a web address.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            return null;
+        }
+
+        private void Remove_Click(object sender, RoutedEventArgs e) // e is null from the Delete key
+        {
+            List<Account> Removing = Selected.ToList(); // what is selected may change while the question is open
 
             if (Removing.Count == 0) return;
 
-            string Question = Removing.Count > 1 ? $"Are you sure you want to remove {Removing.Count} accounts?" : $"Are you sure you want to remove {DisplayName(Removing[0])}?";
+            string What = Removing.Count == 1 ? DisplayName(Removing[0]) : $"{Removing.Count} accounts";
 
-            if (MessageBox.Show(Question, Removing.Count > 1 ? "Remove Accounts" : "Remove Account", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+            if (MessageBox.Show($"Are you sure you want to remove {What}?", Removing.Count == 1 ? "Remove Account" : "Remove Accounts", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 AccountManager.RemoveAccounts(Removing);
         }
 
@@ -1382,7 +1398,7 @@ namespace RBX_Alt_Manager.UI
         {
             const string Caption = "Export Accounts";
 
-            if (AccountManager.AccountsList.Count == 0)
+            if (AccountManager.ListedAccounts.Count == 0)
             {
                 MessageBox.Show("There are no accounts to export yet.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -1428,7 +1444,7 @@ namespace RBX_Alt_Manager.UI
 
         private void SortAlphabetically_Click(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show("Are you sure you want to sort every account alphabetically?\nThis replaces the order you arranged them in.", MessageBox.DefaultCaption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+            if (MessageBox.Show("Sort every account by name? This replaces the order you arranged them in.", MessageBox.DefaultCaption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 AccountManager.SortAccountsAlphabetically();
         }
 
@@ -1458,10 +1474,10 @@ namespace RBX_Alt_Manager.UI
             });
         }
 
+        // Later: the click that gave the box the focus is still being handled, and would put the caret where it was
         private void SelectAllOnFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
-            // Lets a click followed by Ctrl+V replace the whole value. Deferred, because the click itself places the caret afterwards.
-            if (sender is TextBox Box) Dispatcher.BeginInvoke(new Action(Box.SelectAll), DispatcherPriority.Input);
+            if (sender is TextBox Box) Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(Box.SelectAll));
         }
 
         private void Join_Click(object sender, RoutedEventArgs e)
@@ -1474,7 +1490,7 @@ namespace RBX_Alt_Manager.UI
         /// <summary>Asks first. Also used by the tray icon's menu.</summary>
         internal static void CloseAllRoblox()
         {
-            if (!Utilities.YesNoPrompt("Close all Roblox", "Close every Roblox window?", "Every Roblox client is closed, including ones still loading, and accounts waiting to launch are not started.", true, false)) return;
+            if (!Questions.Ask("Close all Roblox", "Close every Roblox window?", "Every Roblox client is closed, including ones still loading, and accounts waiting to launch are not started.", true, false)) return;
 
             AccountManager.Instance.CloseAllRoblox();
         }
@@ -1489,44 +1505,47 @@ namespace RBX_Alt_Manager.UI
             finally { FollowButton.IsEnabled = true; }
         }
 
+        /// <summary>Remembers what the launch panel holds as the selected accounts' own place. With Shift held it forgets every account's.</summary>
         private void SaveToAccount_Click(object sender, RoutedEventArgs e)
         {
-            if (Keyboard.Modifiers == ModifierKeys.Shift)
-            {
-                List<Account> HasSaved = AccountManager.AccountsList.Where(account => account.Fields.ContainsKey("SavedPlaceId") || account.Fields.ContainsKey("SavedJobId")).ToList();
+            const string PlaceField = "SavedPlaceId", JobField = "SavedJobId", Caption = "Save to Account";
 
-                if (HasSaved.Count > 0 && MessageBox.Show($"Are you sure you want to remove the saved place from {HasSaved.Count} account{(HasSaved.Count == 1 ? "" : "s")}?", MessageBox.DefaultCaption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
-                    foreach (Account account in HasSaved)
-                    {
-                        account.RemoveField("SavedPlaceId");
-                        account.RemoveField("SavedJobId");
-                    }
+            static void Forget(Account Each)
+            {
+                Each.RemoveField(PlaceField);
+                Each.RemoveField(JobField);
+            }
+
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+            {
+                List<Account> Saved = AccountManager.AccountsSnapshot().Where(Each => Each.SavedValues.ContainsKey(PlaceField) || Each.SavedValues.ContainsKey(JobField)).ToList();
+
+                if (MessageBox.Show($"Forget the saved game and server of every account? {Saved.Count} account{(Saved.Count == 1 ? " has" : "s have")} one.", Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                    Saved.ForEach(Forget);
 
                 return;
             }
 
             if (!NeedSelection()) return;
 
-            string PlaceId = AccountManager.CurrentPlaceId, JobId = AccountManager.CurrentJobId;
+            string Place = AccountManager.State.PlaceId, Job = AccountManager.State.JobId;
 
-            foreach (Account account in Selected)
+            if (Job.Contains("privateServerLinkCode")) Place = LaunchLink.FindGamesPlaceText(Job, SlashAfter: true) ?? Place; // the link only works with its own game
+            else if (AccountManager.State.TryGetPlace(out long Id) && Id > 0)
             {
-                if (string.IsNullOrEmpty(PlaceId) && string.IsNullOrEmpty(JobId))
-                {
-                    account.RemoveField("SavedPlaceId");
-                    account.RemoveField("SavedJobId");
+                // The box can hold a link or a game's name, which only means something as long as the game is in the list
+                if (Job.Length == 0) Job = Place.Contains("privateServerLinkCode") ? Place : LaunchLink.LooksLikeLink(Place) ? LaunchLink.Parse(Place)?.JobText ?? Job : Job;
 
-                    continue;
-                }
-
-                string SavedPlace = PlaceId;
-
-                if (JobId.Contains("privateServerLinkCode"))
-                    SavedPlace = LaunchLink.FindGamesPlaceText(JobId, SlashAfter: true) ?? SavedPlace;
-
-                account.SetField("SavedPlaceId", SavedPlace);
-                account.SetField("SavedJobId", JobId);
+                Place = Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
+
+            foreach (Account Each in Selected)
+                if (string.IsNullOrEmpty(Place) && string.IsNullOrEmpty(Job)) Forget(Each);
+                else
+                {
+                    Each.SetField(PlaceField, Place);
+                    Each.SetField(JobField, Job);
+                }
         }
 
         #endregion
@@ -1535,16 +1554,27 @@ namespace RBX_Alt_Manager.UI
 
         private void SetAlias_Click(object sender, RoutedEventArgs e)
         {
-            foreach (Account account in Selected)
-                account.Alias = AliasBox.Text;
+            if (!Fits(AliasBox, "alias", Account.MaxAliasLength)) return;
 
-            ShowSelection();
+            foreach (Account Each in Selected) Each.Alias = AliasBox.Text;
+
+            ShowSelection(); // the title can show it
         }
 
         private void SetDescription_Click(object sender, RoutedEventArgs e)
         {
-            foreach (Account account in Selected)
-                account.Description = DescriptionBox.Text;
+            if (!Fits(DescriptionBox, "description", Account.MaxDescriptionLength)) return;
+
+            foreach (Account Each in Selected) Each.Description = DescriptionBox.Text;
+        }
+
+        private static bool Fits(TextBox Box, string What, int Longest)
+        {
+            if (Box.Text.Length <= Longest) return true;
+
+            MessageBox.Show($"The {What} was not saved: it has {Box.Text.Length} characters, and at most {Longest} fit.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+            return false;
         }
 
         private void CopyLines(Func<Account, string> Line, bool Secret = false)
@@ -1556,30 +1586,32 @@ namespace RBX_Alt_Manager.UI
             if (Secret) Ui.CopySecret(Text); else Ui.Copy(Text);
         }
 
-        private void CopyUsername_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.Username);
-        private void CopyPassword_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.Password, Secret: true);
-        private void CopyCombo_Click(object sender, RoutedEventArgs e) => CopyLines(account => $"{account.Username}:{account.Password}", Secret: true);
-        private void CopyProfile_Click(object sender, RoutedEventArgs e) => CopyLines(account => $"https://www.roblox.com/users/{account.UserID}/profile");
-        private void CopyUserId_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.UserID.ToString());
-        private void CopySecurityToken_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.SecurityToken, Secret: true);
-        private void CopyGroup_Click(object sender, RoutedEventArgs e) => CopyLines(account => account.Group);
+        private void CopyUsername_Click(object sender, RoutedEventArgs e) => CopyLines(Each => Each.Username);
+        private void CopyUserId_Click(object sender, RoutedEventArgs e) => CopyLines(Each => Each.RobloxId.ToString());
+        private void CopyProfile_Click(object sender, RoutedEventArgs e) => CopyLines(Each => $"https://www.roblox.com/users/{Each.RobloxId}/profile");
+        private void CopyGroup_Click(object sender, RoutedEventArgs e) => CopyLines(Each => Each.Group);
+
+        // Secret: these can sign in to the account, so Windows must not keep them in its clipboard history
+        private void CopyPassword_Click(object sender, RoutedEventArgs e) => CopyLines(Each => Each.Password, Secret: true);
+        private void CopyCombo_Click(object sender, RoutedEventArgs e) => CopyLines(Each => $"{Each.Username}:{Each.Password}", Secret: true);
+        private void CopySecurityToken_Click(object sender, RoutedEventArgs e) => CopyLines(Each => Each.SignInCookie, Secret: true);
 
         private void MoveToGroup_Click(object sender, RoutedEventArgs e)
         {
-            if (Selected.Count == 0) return;
+            if (!NeedSelection()) return;
 
-            string GroupName = InputDialog.Ask("Group name", "Move Account to Group", Selected[0].Group);
+            List<Account> Moving = Selected.ToList();
+            string Name = InputDialog.Ask("Group name (empty for the default group)", "Move Account to Group", Moving[0].Group)?.Trim();
 
-            if (GroupName == null) return; // cancelled
-            if (string.IsNullOrWhiteSpace(GroupName)) GroupName = "Default";
+            if (Name == null) return;
+            if (Name.Length == 0) Name = "Default";
 
-            foreach (Account account in Selected)
-                account.Group = GroupName.Trim();
+            foreach (Account Each in Moving) Each.Group = Name;
 
-            if (ShowingHidden) HiddenAccounts.KeepHidden(Selected); // leaving a hidden group for one that is not must not put them on the main list
+            if (ShowingHidden) HiddenAccounts.KeepHidden(Moving); // they may have been hidden with the group they just left
 
             AccountManager.RaiseAccountsChanged();
-            AccountManager.SaveAccounts();
+            AccountManager.RequestSave();
         }
 
         private void ToggleGroups_Click(object sender, RoutedEventArgs e)
@@ -1591,11 +1623,15 @@ namespace RBX_Alt_Manager.UI
 
             ApplyGrouping();
             ApplyViewSettings();
-            DeselectUnseen(); // groups that were collapsed before are collapsed again
+            DeselectUnseen();
         }
 
-        private void GroupsHelp_Click(object sender, RoutedEventArgs e) =>
-            MessageBox.Show("Groups can be sorted by naming them a number then whatever you want.\nFor example: You can put Group Apple on top by naming it '001 Apple' or '1Apple'.\nThe numbers will be hidden from the name but will be correctly sorted depending on the number.\nAccounts can also be dragged into groups.\n\nClick a group's name in the list to collapse it to just its name. It stays collapsed, also after a restart, until you click it again.\n\nRight-click a group's name and choose Hide Group to move the whole group to the Hidden tab, for when you share your screen. Unhide it from there the same way.", "Groups", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        private void GroupsHelp_Click(object sender, RoutedEventArgs e) => MessageBox.Show(
+            "Order: groups are sorted by name. Put a number in front to choose the order yourself, such as \"001 Apple\" or \"1Apple\". The number is not shown.\n\n" +
+            "Moving: drag accounts onto a group, or onto an account that is in it.\n\n" +
+            "Collapsing: click a group's name to fold it up or open it. It stays that way after a restart.\n\n" +
+            "Hiding: right-click a group and choose Hide Group to move all of it to the Hidden tab, for example before you share your screen. Unhide on that tab brings it back.",
+            "Groups", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void About_Click(object sender, RoutedEventArgs e) =>
             MessageBox.Show("Flam's Account Manager, based on Roblox Account Manager by ic3w0lf, under the GNU GPLv3 license.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1617,7 +1653,7 @@ namespace RBX_Alt_Manager.UI
 
             foreach (Account Owner in Showing)
             {
-                IntPtr Window = await Task.Run(() => WindowNames.FindWindow(Owner, Candidate => PerformanceManager.IsWindowOfOtherAccount(Candidate, Owner.UserID)));
+                IntPtr Window = await Task.Run(() => WindowNames.FindWindow(Owner, Candidate => PerformanceManager.IsWindowOfOtherAccount(Candidate, Owner.RobloxId)));
 
                 if (!WindowNames.BringToFront(Window)) NotRunning.Add(PerformanceActions.DisplayName(Owner));
             }
@@ -1633,111 +1669,110 @@ namespace RBX_Alt_Manager.UI
         {
             if (!NeedSelection()) return;
 
-            foreach (Account account in Selected)
-                new AccountBrowser(account);
+            foreach (Account Each in Selected.ToList()) _ = BrowserWindow.OpenAs(Each);
         }
 
         private void OpenBrowserUrl_Click(object sender, RoutedEventArgs e)
         {
             if (!NeedSelection()) return;
 
-            if (Uri.TryCreate(InputDialog.Ask("URL", "Open Browser"), UriKind.Absolute, out Uri Link))
-                foreach (Account account in Selected)
-                    new AccountBrowser(account, Link.ToString(), string.Empty);
+            List<Account> Opening = Selected.ToList();
+
+            if (AskAddress("Address to open", "Open Browser") is string Address)
+                foreach (Account Each in Opening) _ = BrowserWindow.OpenAs(Each, Address, string.Empty);
         }
 
         private void OpenBrowserUrlScript_Click(object sender, RoutedEventArgs e)
         {
             if (!NeedSelection()) return;
 
-            if (!Utilities.YesNoPrompt("Warning", "Your accounts may be at risk using this feature", "Do not paste in javascript unless you know what it does, your account's cookies can easily be logged through javascript.\n\nPress Yes to continue", true)) return;
+            // A saved "don't ask again" is filed under these texts
+            if (!Questions.Ask("Warning", "Your accounts may be at risk using this feature", "Do not paste in javascript unless you know what it does, your account's cookies can easily be logged through javascript.\n\nPress Yes to continue", true)) return;
 
-            if (!Uri.TryCreate(InputDialog.Ask("URL", "Open Browser"), UriKind.Absolute, out Uri Link)) return;
-
-            string Script = InputDialog.Ask("JavaScript", "Open Browser", Kind: InputKind.Block);
+            List<Account> Opening = Selected.ToList();
+            string Address = AskAddress("Address to open", "Open Browser");
+            string Script = Address == null ? null : InputDialog.Ask("Script to run on the page", "Open Browser", Kind: InputKind.Block);
 
             if (Script == null) return;
 
-            foreach (Account account in Selected)
-                new AccountBrowser(account, Link.ToString(), Script);
+            foreach (Account Each in Opening) _ = BrowserWindow.OpenAs(Each, Address, Script);
         }
 
         private void OpenBrowserJoinGroup_Click(object sender, RoutedEventArgs e)
         {
             if (!NeedSelection()) return;
 
-            if (Uri.TryCreate(InputDialog.Ask("Group link", "Join Group"), UriKind.Absolute, out Uri Link))
-                foreach (Account account in Selected)
-                    new AccountBrowser(account, Link.ToString(), PostNavigation: Browser => Browser.WaitAndClick("#group-join-button", 12000));
+            List<Account> Joining = Selected.ToList();
+
+            if (AskAddress("Link of the group", "Join Group") is string Address)
+                foreach (Account Each in Joining) _ = BrowserWindow.OpenAs(Each, Address, Then: Browser => Browser.WaitAndClick("#group-join-button", 12000));
         }
 
-        private void Utilities_Click(object sender, RoutedEventArgs e)
-        {
-            if (AccountManager.SelectedAccount == null)
-            {
-                MessageBox.Show("Select a single account first.", "Account Utilities", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            AccountUtilitiesDialog.ShowFor(Window.GetWindow(this));
-        }
+        private void Utilities_Click(object sender, RoutedEventArgs e) => AccountUtilitiesDialog.ShowFor(Window.GetWindow(this)); // asks for an account when there is none
 
         private async void QuickLogIn_Click(object sender, RoutedEventArgs e)
         {
-            // A code signs one device in to one account, so it is never guessed which of several selected accounts was meant.
+            const string Caption = "Quick Log In";
+
             if (Selected.Count != 1)
             {
-                MessageBox.Show(Selected.Count == 0 ? "Select the account to log in with first." : "Quick Log In works with one account at a time. Select only the account the code is for.",
-                    "Quick Log In", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Select the one account the other device should be signed in to.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            Account Target = Selected[0];
+            Account Lending = Selected[0];
 
-            if (!Utilities.YesNoPrompt("Quick Log In", "Only enter codes that you requested\nNever enter another user's code", "Do you understand?", SaveIfNo: false))
-                return;
+            if (!Questions.Ask(Caption, "Only enter codes that you requested\nNever enter another user's code", "Do you understand?", RememberNo: false)) return;
 
-            // The code is asked for once: a 6-character code on the clipboard is filled in, to check and accept.
             string Copied = Ui.ClipboardText()?.Trim();
-            string Code = InputDialog.Ask($"The Quick Log In code for {DisplayName(Target)}", "Quick Log In", Copied != null && Copied.Length == 6 ? Copied : "")?.Trim();
+            string Code = InputDialog.Ask("The code the other device shows", Caption, Copied?.Length == 6 ? Copied : string.Empty)?.Trim();
 
             if (string.IsNullOrEmpty(Code)) return;
 
-            if (Code.Length != 6) { MessageBox.Show("Quick Log In codes are 6 characters long.", "Quick Log In", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-
             string Problem;
 
-            try { Problem = await Target.QuickLogIn(Code); }
+            try { Problem = await Lending.ApproveDevice(Code); }
             catch (Exception x)
             {
                 Program.Logger.Error($"Quick Log In failed: {x.Message}");
-
-                Problem = $"Quick Log In failed.\n\n{x.Message}";
+                Problem = x.Message;
             }
 
-            if (Problem == null)
-                MessageBox.Show($"The device is now logged in as {DisplayName(Target)}.", "Quick Log In", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            else if (Problem.Length > 0) // empty: the device was declined, which needs no message
-                MessageBox.Show(Problem, "Quick Log In", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (Problem == null) MessageBox.Show($"The other device is logged in as {DisplayName(Lending)}.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else if (Problem.Length > 0) MessageBox.Show(Problem, Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         private void DumpDetails_Click(object sender, RoutedEventArgs e) => AccountManager.DumpDetails(Selected);
 
         private void ViewFields_Click(object sender, RoutedEventArgs e)
         {
-            if (AccountManager.SelectedAccount != null) AccountFieldsDialog.ShowFor(AccountManager.SelectedAccount, Window.GetWindow(this));
+            if (AccountManager.PickedAccount != null) AccountFieldsDialog.ShowFor(AccountManager.PickedAccount, Window.GetWindow(this));
         }
 
         private async void CopyAuthTicket_Click(object sender, RoutedEventArgs e)
         {
-            List<Account> Targets = Selected.ToList();
+            List<Account> Asking = Selected.ToList();
 
-            if (Targets.Count == 0) return;
+            if (Asking.Count == 0) return;
 
-            // Fetching a ticket is a web request per account.
-            List<string> Tickets = await Task.Run(() => Targets.Select(account => account.GetAuthTicket(out string Ticket) ? (Targets.Count == 1 ? Ticket : $"{account.Username}:{Ticket}") : null).Where(Line => Line != null).ToList());
+            string TicketOf(Account Each)
+            {
+                string Ticket = string.Empty; // stays empty when there is none
 
-            if (Tickets.Count > 0) Ui.CopySecret(string.Join("\n", Tickets));
+                try { Each.TryGetTicket(out Ticket, out _); }
+                catch (Exception x) { Program.Logger.Error($"No launch ticket for {Each.Username}: {x.Message}"); }
+
+                return Ticket;
+            }
+
+            string[] Given = await Task.Run(() => Asking.Select(Each => (Each.Username, Ticket: TicketOf(Each))).Where(Each => Each.Ticket.Length > 0)
+                .Select(Each => Asking.Count == 1 ? Each.Ticket : $"{Each.Username}:{Each.Ticket}").ToArray());
+
+            if (Given.Length > 0) Ui.CopySecret(string.Join("\n", Given)); // each signs in to its account
+
+            if (Given.Length < Asking.Count)
+                MessageBox.Show(Given.Length == 0 ? "Roblox gave no launch ticket, so nothing was copied. Check that the account is still signed in." : $"Copied {Given.Length} of {Asking.Count} launch tickets. Roblox gave none for the others: check that they are still signed in.",
+                    MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void PerformanceOpen_Click(object sender, RoutedEventArgs e) => MainWindow.Instance.Navigate(AppPage.Performance);
@@ -1746,7 +1781,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (!NeedSelection()) return;
 
-            if (NexusServer.AddAndStart(Selected.ToList()) < 0) return;
+            if (HiveServer.AddAndStart(Selected.ToList()) < 0) return;
 
             MainWindow.Instance.Navigate(AppPage.Control);
         }

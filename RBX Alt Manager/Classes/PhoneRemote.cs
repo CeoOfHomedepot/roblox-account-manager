@@ -1,4 +1,4 @@
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Buffers;
 using System.Buffers.Text;
@@ -15,7 +15,7 @@ namespace RBX_Alt_Manager.Classes
     //   POST /api/control  {"on":true}               switch Account Control on or off
     //   POST /api/run      {"a":["account",...],"x":"code"}   run code in the clients of those accounts
     //   POST /api/script   {"s":"script","on":true}  start or stop a script of the Scripts tab
-    //   POST /api/setting  {"s":"script","g":"for whom","n":"setting","v":value}   set what a script listed with Nexus:Settings; null: back to what counted before
+    //   POST /api/setting  {"s":"script","g":"for whom","n":"setting","v":value}   set what a script listed with Hive:Settings; null: back to what counted before
     //
     // Running code is more than the rest of the remote can do, so /api/run, /api/script and /api/setting, and the scripts' names, settings and output,
     // are only there while the user has allowed it at the PC (Settings, Phone control). That is off until it is switched on.
@@ -38,9 +38,9 @@ namespace RBX_Alt_Manager.Classes
         {
             if (On && AccountManager.Halted) return;
 
-            if (On) NexusServer.Start(true);
+            if (On) HiveServer.Start(true);
 
-            if (!On || AccountManager.Halted) NexusServer.Stop(); // also a panic stop that came while it was starting, and did not find it running yet
+            if (!On || AccountManager.Halted) HiveServer.Stop(); // also a panic stop that came while it was starting, and did not find it running yet
         }
 
         /// <summary>Sends code to those of these accounts that are connected, and returns how many that were.</summary>
@@ -49,8 +49,8 @@ namespace RBX_Alt_Manager.Classes
             int Sent = 0;
             byte[] Message = Encoding.UTF8.GetBytes("execute " + Code); // one for all of them: it may wait for each
 
-            foreach (ControlledAccount Each in NexusServer.Everyone())
-                if (Each.IsOnline && Accounts.Contains(Each.LinkedAccount))
+            foreach (ControlledAccount Each in HiveServer.Everyone())
+                if (Each.IsOnline && Accounts.Contains(Each.Listing))
                     try { Each.Context?.Send(Message); Sent++; }
                     catch (Exception x) { Program.Logger.Error($"Phone control: could not send code to {Each.Username}: {x.Message}"); }
 
@@ -152,20 +152,20 @@ namespace RBX_Alt_Manager.Classes
 
             using (Utf8JsonWriter Json = new Utf8JsonWriter(Into))
             {
-                Dictionary<ControlledAccount, List<string>> Shown = NexusServer.FirstStats(MostNotes);
+                Dictionary<ControlledAccount, List<string>> Shown = HiveServer.FirstStats(MostNotes);
 
                 Json.WriteStartObject();
-                Json.WriteBoolean("on"u8, NexusServer.Running);
+                Json.WriteBoolean("on"u8, HiveServer.Running);
 
-                string Why = !NexusServer.Running ? NexusServer.StartProblem : NexusServer.HasPassword ? null : "No client can connect until a web server password of at least 6 characters is set on the PC: Settings, Web server.";
+                string Why = !HiveServer.Running ? HiveServer.StartProblem : HiveServer.HasPassword ? null : "No client can connect until a web server password of at least 6 characters is set on the PC: Settings, Developer, Local web server.";
 
                 if (Why != null) Json.WriteString("w"u8, Short(Why, 300));
 
                 Json.WriteStartArray("i"u8);
 
-                foreach (ControlledAccount Each in NexusServer.Everyone())
+                foreach (ControlledAccount Each in HiveServer.Everyone())
                 {
-                    if (Each.LinkedAccount == null) continue;
+                    if (Each.Listing == null) continue;
 
                     List<string> Notes = new List<string>();
 
@@ -176,8 +176,8 @@ namespace RBX_Alt_Manager.Classes
                         foreach (string Figure in Figures.Take(MostNotes - Notes.Count)) Notes.Add(Short(HiddenNames.Hide(Figure), 40));
 
                     Json.WriteStartArray();
-                    WriteId(Json, AccountId(Each.LinkedAccount));
-                    Json.WriteStringValue(Short(AccountManager.DisplayName(Each.LinkedAccount)));
+                    WriteId(Json, AccountId(Each.Listing));
+                    Json.WriteStringValue(Short(AccountManager.DisplayName(Each.Listing)));
                     Json.WriteBooleanValue(Each.IsOnline);
                     Json.WriteStringValue(string.Join("  ·  ", Notes));
                     Json.WriteEndArray();
@@ -405,7 +405,7 @@ namespace RBX_Alt_Manager.Classes
                 if (Code.Length > MostCode) return Message(409, "e", $"That is too long. A phone can send {MostCode} characters.");
                 if (AccountManager.Halted) return Message(409, "e", PanicOn);
 
-                List<Account> Accounts = NexusServer.Everyone().Select(Each => Each.LinkedAccount).Where(Each => Each != null && Wanted.Contains(AccountId(Each))).ToList(); // those the phone was shown: one may be removed from the app and still be connected
+                List<Account> Accounts = HiveServer.Everyone().Select(Each => Each.Listing).Where(Each => Each != null && Wanted.Contains(AccountId(Each))).ToList(); // those the phone was shown: one may be removed from the app and still be connected
 
                 if (Accounts.Count != Wanted.Count) return Message(409, "e", "The account list has changed. Try again.");
 
@@ -414,7 +414,7 @@ namespace RBX_Alt_Manager.Classes
                 if (Sent == 0) return Message(409, "e", "None of those accounts is connected.");
 
                 Program.Logger.Info($"Phone control: \"{Phone.Name}\" ran a script of {Code.Length} characters on {Sent} account(s)");
-                NexusServer.LogMessage($"The phone \"{Phone.Name}\" ran a script on {Sent} account{(Sent == 1 ? "" : "s")}.");
+                HiveServer.AddOutput($"The phone \"{Phone.Name}\" ran a script on {Sent} account{(Sent == 1 ? "" : "s")}.");
 
                 return Told(Sent == 1 ? "Sent to 1 account" : $"Sent to {Sent} accounts");
             }

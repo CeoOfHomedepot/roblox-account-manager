@@ -10,15 +10,13 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Web;
 using System.ComponentModel;
 
 namespace RBX_Alt_Manager
 {
-    public class Account : INotifyPropertyChanged
+    public partial class Account : INotifyPropertyChanged
     {
         /// <summary>Raised when something the interface shows about this account changes. May come from any thread.</summary>
         public event PropertyChangedEventHandler PropertyChanged;
@@ -26,30 +24,39 @@ namespace RBX_Alt_Manager
         /// <summary>Tells the interface to redraw this account. Leave the name out to refresh everything shown about it.</summary>
         public void NotifyChanged(string Property = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(Property));
 
-        private DateTime _LastUse;
-        private UserPresence _Presence;
+        // What is saved, under the names in quotes (or its own) and in this order: the fields first, then the properties. Older versions
+        // read the same file, so no name or type there may change, nothing may move, and a field may not become a property.
 
-        public bool Valid;
-        public string SecurityToken;
+        /// <summary>Roblox has accepted its sign-in once.</summary>
+        [JsonProperty("Valid")] public bool SignInWorked;
+        /// <summary>The .ROBLOSECURITY cookie, or null for an account that is not signed in. Changed under a lock on the account.</summary>
+        [JsonProperty("SecurityToken")] public string SignInCookie;
+        /// <summary>The account's user id on Roblox; 0 while it is not known.</summary>
+        [JsonProperty("UserID")] public long RobloxId;
+        /// <summary>Values that scripts and features keep with the account. Never edited in place, see <see cref="ChangeField"/>.</summary>
+        [JsonProperty("Fields", NullValueHandling = NullValueHandling.Ignore)] public Dictionary<string, string> SavedValues = new(); // a null in the file leaves the empty list
+        /// <summary>When its cookie was last taken to Roblox to be renewed (Classes.CookieRotation).</summary>
+        [JsonProperty("LastAttemptedRefresh")] public DateTime CookieCheckedAt;
+        /// <summary>Goes into every launch link, and so into the command line of the account's Roblox: that is how its windows are told from those of others.</summary>
+        [JsonProperty("BrowserTrackerID")] public string TrackerId;
+
         public string Username { get; set; }
+
+        private DateTime _LastUse;
         public DateTime LastUse { get => _LastUse; set { _LastUse = value; NotifyChanged(nameof(LastUse)); } }
+
         private string _DisplayName;
         /// <summary>The name Roblox shows for the account, which its owner can change. Looked up for the account cards; empty until then.</summary>
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-        public string DisplayName { get => _DisplayName; set { if (_DisplayName == value) return; _DisplayName = value; NotifyChanged(nameof(DisplayName)); } }
-        private string _Alias = "";
-        private string _Description = "";
-        private string _Password = "";
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string DisplayName { get => _DisplayName; set { if (_DisplayName == value) return; _DisplayName = value; NotifyChanged(nameof(DisplayName)); } }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Group { get; set; } = "Default";
         /// <summary>Kept off the main account list and shown on its Hidden tab instead. Change it through UI.HiddenAccounts, which also covers whole groups.</summary>
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Hidden { get; set; }
         /// <summary>"Rejoin if Roblox Crashes" (Classes.AutoRejoin). Call ClientMonitor.LoadSetting after changing it.</summary>
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool AutoRejoin { get; set; }
-        public long UserID;
-        public Dictionary<string, string> Fields = new Dictionary<string, string>();
-        public DateTime LastAttemptedRefresh;
-        [JsonIgnore] public DateTime PinUnlocked;
-        [JsonIgnore] public DateTime TokenSet;
+
+        private UserWhereabouts _Presence;
+        /// <summary>Where Roblox last said the account is; null until it was asked.</summary>
+        [JsonIgnore] public UserWhereabouts Presence { get => _Presence; set { _Presence = value; NotifyChanged(nameof(Presence)); } }
         /// <summary>When the user last launched this account themself (UTC): a schedule does not close that game.</summary>
         [JsonIgnore] public DateTime LaunchedByUserAt;
         /// <summary>When a schedule last launched it (UTC): an earlier schedule does not close that game.</summary>
@@ -58,8 +65,13 @@ namespace RBX_Alt_Manager
         [JsonIgnore] public bool ClosedBySchedule;
         /// <summary>When the app last started or closed its Roblox itself (UTC): an ending around then, or before it, is not one to rejoin after.</summary>
         [JsonIgnore] public DateTime StartedOrClosedAt;
-        [JsonIgnore] public string CSRFToken;
-        /// <summary>The cookie <see cref="CSRFToken"/> was fetched with: a token from before a cookie renewal is not reused.</summary>
+        /// <summary>Until when the account's settings stay unlocked after its PIN was entered.</summary>
+        [JsonIgnore] public DateTime SettingsOpenUntil;
+        /// <summary>Roblox wants this token with every request that changes something, and replaces it now and then.</summary>
+        [JsonIgnore] public string RequestToken;
+        /// <summary>When <see cref="RequestToken"/> was fetched.</summary>
+        [JsonIgnore] public DateTime RequestTokenAt;
+        /// <summary>The cookie <see cref="RequestToken"/> was fetched with: a token from before a cookie renewal is not reused.</summary>
         [JsonIgnore] private string TokenCookie;
 
         /// <summary>When Roblox last said this account lets anyone invite it to private servers; launches in the next few minutes skip asking again.</summary>
@@ -72,15 +84,9 @@ namespace RBX_Alt_Manager
 
         /// <summary>How long a fetched security token is reused for launches before a new one is asked for.</summary>
         private static readonly TimeSpan TokenReuse = TimeSpan.FromMinutes(5);
-        [JsonIgnore] public UserPresence Presence { get => _Presence; set { _Presence = value; NotifyChanged(nameof(Presence)); } }
-
-        [DllImport("user32.dll", SetLastError = true)]
-        static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
-
-        public string BrowserTrackerID;
 
         /// <summary>True while the account has no cookie: it was imported by name only and its owner has not signed in to it here yet.</summary>
-        [JsonIgnore] public bool NeedsLogin => string.IsNullOrEmpty(SecurityToken);
+        [JsonIgnore] public bool NeedsLogin => string.IsNullOrEmpty(SignInCookie);
 
         public const string NeedsLoginMessage = "This account is not signed in yet. Sign in to it first (right-click it and choose Sign In).";
 
@@ -111,87 +117,121 @@ namespace RBX_Alt_Manager
             : $"Too long, so the end was cut off: {string.Join(", ", Shortened.Take(5))}{(Shortened.Count > 5 ? $" and {Shortened.Count - 5} more" : "")}. " +
               $"An alias can have {MaxAliasLength} characters and a description {MaxDescriptionLength:N0}. The full text is still in the place you imported from.";
 
-        public string Alias
-        {
-            get => _Alias;
-            set
-            {
-                if (value == null || value.Length > MaxAliasLength)
-                    return;
+        // These are also set while the account file is read, so they never throw. The saves they ask for then come to one, later.
+        private string _Alias = string.Empty, _Description = string.Empty, _Password = string.Empty;
+        private const int MaxPasswordLength = 5000;
 
-                _Alias = value;
-                NotifyChanged(nameof(Alias));
-                AccountManager.SaveAccounts();
-            }
-        }
-        public string Description
-        {
-            get => _Description;
-            set
-            {
-                if (value == null || value.Length > MaxDescriptionLength)
-                    return;
+        /// <summary>What the user calls the account.</summary>
+        public string Alias { get => _Alias; set => Take(ref _Alias, value, MaxAliasLength, nameof(Alias)); }
 
-                _Description = value;
-                NotifyChanged(nameof(Description));
-                AccountManager.SaveAccounts();
-            }
-        }
-        public string Password
-        {
-            get => _Password;
-            set
-            {
-                if (value == null || value.Length > 5000)
-                    return;
+        /// <summary>The user's own notes about it; scripts keep things here too.</summary>
+        public string Description { get => _Description; set => Take(ref _Description, value, MaxDescriptionLength, nameof(Description)); }
 
-                _Password = value;
-                AccountManager.SaveAccounts();
-            }
+        public string Password { get => _Password; set => Take(ref _Password, value, MaxPasswordLength); }
+
+        /// <param name="Shown">The property to tell the interface about, or null for one that is not on screen.</param>
+        private void Take(ref string Text, string New, int Longest, string Shown = null)
+        {
+            if (New == null || New.Length > Longest) return;
+
+            Text = New;
+            AccountManager.RequestSave();
+
+            if (Shown != null) NotifyChanged(Shown);
         }
 
-        public Account() { }
+        /// <summary>An account of another PC in the team (Hive/TeamLink.cs): what it is called, and nothing to sign in with. It is in no list and never saved.</summary>
+        internal static Account OnAnotherPc(string Username, long Id, string Group, string Alias, string Description) =>
+            new Account { Username = Username, RobloxId = Id, Group = Group, _Alias = Alias, _Description = Description };
 
-        /// <summary>An account of another PC in the team (Nexus/TeamLink.cs): what it is called, and nothing to sign in with. It is in no list and never saved.</summary>
-        internal static Account OnAnotherPc(string Username, long UserID, string Group, string Alias, string Description) =>
-            new Account { Username = Username, UserID = UserID, Group = Group, _Alias = Alias, _Description = Description };
-
-        public Account(string Cookie, string AccountJSON = null)
+        /// <summary>
+        /// The account a cookie signs in to; <see cref="SignInWorked"/> says whether Roblox knows it. Blocking: it asks Roblox, unless
+        /// Details already holds what www.roblox.com/my/account/json gave (a browser window that goes through a proxy asks there itself).
+        /// </summary>
+        public static Account FromCookie(string Cookie, string Details = null)
         {
-            SecurityToken = Cookie;
+            Account Found = new Account { SignInCookie = Cookie };
 
-            if (AccountJSON == null)
+            if (Details == null)
             {
-                RestRequest Me = MakeRequest("my/account/json", Method.Get);
+                RestRequest Request = Found.MakeRequest("my/account/json");
 
-                AccountJSON = AccountManager.MainClient.Execute(Me).Content;
+                Details = AccountManager.MainClient.Execute(Request).Content;
 
-                SecurityToken = CookieRotation.Newest(Me, Cookie); // Roblox may have renewed it in that very reply; no listed account has it yet
+                // Roblox may renew the cookie in this very reply, and no account in the list has it yet that would be given the new one
+                Found.SignInCookie = CookieRotation.Newest(Request, Cookie);
             }
 
-            if (!string.IsNullOrEmpty(AccountJSON) && Utilities.TryParseJson(AccountJSON, out AccountJson Data))
+            JObject Me = ReadObject(Details); // whatever else Roblox puts in it does not matter
+
+            Found.Username = Words(Me?["Name"]);
+            Found.RobloxId = Whole(Me?["UserId"]);
+            Found.SignInWorked = Found.RobloxId > 0 && !string.IsNullOrEmpty(Found.Username); // or it is signed out, or this is an error or a web page
+
+            if (Found.SignInWorked)
             {
-                Username = Data.Name;
-                UserID = Data.UserId;
-                DisplayName = Data.DisplayName;
-
-                Valid = true;
-
-                LastUse = DateTime.Now;
-
-                AccountManager.LastValidAccount = this;
+                Found.DisplayName = Words(Me["DisplayName"]);
+                Found.UsedNow();
+                AccountManager.AnySignedIn = Found;
             }
+
+            return Found;
         }
+
+        private void UsedNow() => LastUse = DateTime.Now;
+
+        #region Reading answers
+
+        // Roblox's answers are read piece by piece: a new or missing name in one must not make everything else in it unreadable
+
+        private static JObject ReadObject(string Json) => Tools.TryParseJson(Json, out JToken Read) ? Read as JObject : null;
+
+        private static string Words(JToken Value) => Value?.Type == JTokenType.String ? Value.Value<string>() : null;
+
+        /// <summary>A whole number, or 0 when it is something else.</summary>
+        private static long Whole(JToken Value) => Value?.Type == JTokenType.Integer && long.TryParse(Value.ToString(), out long Number) ? Number : 0;
+
+        private static string HeaderOf(RestResponse Response, string Name) =>
+            Response.Headers?.FirstOrDefault(Each => string.Equals(Each.Name, Name, StringComparison.OrdinalIgnoreCase))?.Value?.ToString();
+
+        private static string StatusOf(RestResponse Response) => Response.StatusCode == 0 ? "no answer" : $"{(int)Response.StatusCode} {Response.StatusDescription}";
+
+        #endregion
 
         /// <summary>For an account that was removed for good: nothing that still holds it can sign in as it.</summary>
         internal void ForgetSignIn()
         {
-            lock (this) SecurityToken = TokenCookie = CSRFToken = null; // the lock a cookie renewal takes
+            lock (this) SignInCookie = TokenCookie = RequestToken = null; // the lock a cookie renewal takes
 
             _Password = string.Empty; // not through Password: there is nothing to save
         }
 
-        public RestRequest MakeRequest(string url, Method method = Method.Get) => NeedsLogin ? new RestRequest(url, method) : new RestRequest(url, method).AddCookie(".ROBLOSECURITY", SecurityToken, "/", ".roblox.com");
+        private const string Website = "https://www.roblox.com/", SomeGamePage = "https://www.roblox.com/games/4924922222/Brookhaven-RP";
+
+        /// <summary>A request signed in as this account (as nobody while it <see cref="NeedsLogin"/>).</summary>
+        public RestRequest MakeRequest(string url, Method method = Method.Get)
+        {
+            RestRequest Request = new RestRequest(url, method);
+            string Cookie = SignInCookie; // read once: another thread may renew it or take it away
+
+            if (string.IsNullOrEmpty(Cookie)) return Request;
+
+            try { return Request.AddCookie(".ROBLOSECURITY", Cookie, "/", ".roblox.com"); }
+            catch (CookieException)
+            {
+                // An import can bring any text. .NET quotes the whole cookie in this error, and whoever catches it logs it: so not that one, also not inside this one
+                throw new CookieException("The saved sign-in cookie is damaged. Sign in to this account again.");
+            }
+        }
+
+        /// <summary>A request that changes something: signed in, with a security token, from the page a browser would send it from.</summary>
+        private RestRequest MakeChange(string Url, string Token, string Referer = Website, Method Method = Method.Post) =>
+            WithToken(MakeRequest(Url, Method).AddHeader("Referer", Referer), Token);
+
+        private static RestRequest WithToken(RestRequest Request, string Token) => Request.AddHeader("X-CSRF-TOKEN", Token ?? string.Empty);
+
+        /// <summary>The same for the sites that don't look at the page it comes from.</summary>
+        private RestRequest MakePost(string Url, string Token) => WithToken(MakeRequest(Url, Method.Post), Token);
 
         /// <summary>
         /// A request for the parts of apis.roblox.com that also want the browser id every web browser has as a cookie
@@ -201,9 +241,9 @@ namespace RBX_Alt_Manager
         public RestRequest MakeTrackedRequest(string url, Method method = Method.Get)
         {
             if (NeedsLogin) return MakeRequest(url, method);
-            if (string.IsNullOrEmpty(BrowserTrackerID)) EnsureOwnTrackerID(); // a shared one is left to the next launch: its open games are known by it
+            if (!IsTracker(TrackerId)) EnsureOwnTracker(); // a shared one is left to the next launch: its open games are known by it
 
-            return MakeRequest(url, method).AddCookie("RBXEventTrackerV2", $"browserid={BrowserTrackerID}", "/", ".roblox.com");
+            return MakeRequest(url, method).AddCookie("RBXEventTrackerV2", $"browserid={TrackerId}", "/", ".roblox.com");
         }
 
         /// <summary>
@@ -215,6 +255,8 @@ namespace RBX_Alt_Manager
         private RestResponse ExecuteRetrying(RestRequest Request, string What)
         {
             int Tries = Ui.Dispatcher?.CheckAccess() == true ? 1 : 4;
+
+            Soon(Request);
 
             for (int Attempt = 1; ; Attempt++)
             {
@@ -232,7 +274,7 @@ namespace RBX_Alt_Manager
 
                 if (int.TryParse(RetryAfter, out int Seconds) && Seconds > 0) Wait = TimeSpan.FromSeconds(Math.Min(Seconds, 10));
 
-                Wait += TimeSpan.FromMilliseconds(Retries.Next(0, 400)); // accounts that hit the limit together do not all come back together
+                Wait += TimeSpan.FromMilliseconds(Random.Shared.Next(0, 400)); // accounts that hit the limit together do not all come back together
 
                 Program.Logger.Info($"Roblox answered {(Status == 0 ? Response.ErrorException?.Message : Status.ToString())} when {Username} asked for {What}; trying again in {Wait.TotalSeconds:0.#}s ({Attempt} of {Tries - 1})");
 
@@ -240,564 +282,532 @@ namespace RBX_Alt_Manager
             }
         }
 
-        private static readonly Random Retries = new Random();
+        /// <summary>A connection that never answers would hold a launch for minutes.</summary>
+        private static RestRequest Soon(RestRequest Request) { Request.Timeout = TimeSpan.FromSeconds(20); return Request; }
 
-        public bool GetAuthTicket(out string Ticket) => GetAuthTicket(out Ticket, out _);
+        /// <summary>The beginning of an answer, for a message or the log: an error page can be long, and there is one for every account.</summary>
+        private static string Start(string Content) => Content is { Length: > 300 } ? Content.Substring(0, 300) + "…" : Content;
 
-        /// <summary>Asks Roblox for a one-time launch ticket. On failure, Failure holds Roblox's reply so the user sees why.</summary>
-        public bool GetAuthTicket(out string Ticket, out string Failure) => GetAuthTicket(out Ticket, out Failure, null);
-
-        /// <summary>As GetAuthTicket, using a security token the caller has just fetched instead of asking Roblox for another.</summary>
-        public bool GetAuthTicket(out string Ticket, out string Failure, string KnownToken)
+        /// <summary>Asks for a launch ticket: it signs Roblox in as this account, once, and only for a few minutes.</summary>
+        /// <param name="Ticket">Empty when there is none.</param>
+        /// <param name="Failure">Why there is none; empty when there is.</param>
+        /// <param name="Token">A security token the caller already has.</param>
+        public bool TryGetTicket(out string Ticket, out string Failure, string Token = null)
         {
-            Ticket = string.Empty;
+            Ticket = Failure = string.Empty;
 
-            string Token = KnownToken;
-
-            if (string.IsNullOrEmpty(Token) && !GetLaunchToken(out Token))
+            if (string.IsNullOrEmpty(Token) && !TryGetToken(out Token))
             {
                 Failure = Token;
                 return false;
             }
 
-            Failure = string.Empty;
+            RestResponse Response = AskForTicket(Token);
 
-            bool Unauthorized = false;
-
-            for (int Attempt = 0; Attempt < 2; Attempt++)
+            // Roblox replaced the token since it was fetched, and hands over the new one. Once is enough: a second refusal has another reason
+            if (Response.StatusCode == HttpStatusCode.Forbidden && HeaderOf(Response, "x-csrf-token") is { Length: > 0 } Fresh && Fresh != Token)
             {
-                // Sent the way the Roblox website sends it when you press Play
-                RestRequest request = MakeRequest("v1/authentication-ticket/", Method.Post)
-                    .AddHeader("X-CSRF-TOKEN", Token)
-                    .AddHeader("Referer", "https://www.roblox.com/")
-                    .AddHeader("Origin", "https://www.roblox.com")
-                    .AddHeader("RBXAuthenticationNegotiation", "1")
-                    .AddHeader("User-Agent", Http.UserAgent)
-                    .AddStringBody("{}", ContentType.Json);
-
-                RestResponse response = ExecuteRetrying(request, "the launch ticket");
-
-                string Header(string Name) => response.Headers?.FirstOrDefault(x => string.Equals(x.Name, Name, StringComparison.OrdinalIgnoreCase))?.Value as string;
-
-                string Fetched = Header("rbx-authentication-ticket");
-
-                if (!string.IsNullOrEmpty(Fetched))
-                {
-                    Ticket = Fetched;
-                    LastUse = DateTime.Now;
-
-                    AccountManager.Used(this);
-                    AccountManager.SaveAccounts(); // fetching a new token used to save this; with a reused token, the ticket does
-
-                    return true;
-                }
-
-                Failure = response.ErrorException != null
-                    ? response.ErrorException.Message
-                    : $"[{(int)response.StatusCode} {response.StatusCode}] {response.Content}";
-
-                Unauthorized = response.StatusCode == HttpStatusCode.Unauthorized;
-
-                // Roblox rejects a token it has since replaced and hands back the new one with the 403: try once more with it
-                string NewToken = Header("x-csrf-token");
-
-                if (response.StatusCode == HttpStatusCode.Forbidden && !string.IsNullOrEmpty(NewToken) && NewToken != Token)
-                {
-                    Token = CSRFToken = NewToken;
-                    TokenSet = DateTime.Now;
-                    TokenCookie = SecurityToken;
-                    continue;
-                }
-
-                break;
+                RememberToken(Fresh);
+                Response = AskForTicket(Fresh);
             }
 
-            Program.Logger.Error($"Failed to get an authentication ticket for {Username}: {Failure}");
+            string Given = HeaderOf(Response, "rbx-authentication-ticket");
 
-            if (Unauthorized) ClientAlerts.SignedOut(this);
+            if (string.IsNullOrEmpty(Given))
+            {
+                Failure = Response.ErrorException?.Message ?? $"[{StatusOf(Response)}] {Start(Response.Content)}";
+                RequestTokenAt = DateTime.MinValue; // the next launch asks for a fresh token
 
-            TokenSet = DateTime.MinValue; // the next launch asks for a fresh token instead of reusing this one
+                Program.Logger.Error($"Roblox gave {Username} no launch ticket: [{StatusOf(Response)}] {Failure}");
 
-            return false;
+                if (Response.StatusCode == HttpStatusCode.Unauthorized) ClientAlerts.SignedOut(this);
+
+                return false;
+            }
+
+            Ticket = Given;
+
+            WasUsed();
+
+            return true;
+        }
+
+        // As the website asks for it when Play is pressed
+        private RestResponse AskForTicket(string Token) => ExecuteRetrying(MakeChange("https://auth.roblox.com/v1/authentication-ticket/", Token)
+            .AddHeader("Origin", "https://www.roblox.com")
+            .AddHeader("RBXAuthenticationNegotiation", "1")
+            .AddHeader("User-Agent", Http.UserAgent)
+            .AddStringBody("{}", ContentType.Json), "the launch ticket");
+
+        private void RememberToken(string Token)
+        {
+            lock (this)
+            {
+                if (NeedsLogin) return; // removed while Roblox was answering: nothing of its sign-in is kept
+
+                (RequestToken, RequestTokenAt, TokenCookie) = (Token, DateTime.Now, SignInCookie);
+            }
+        }
+
+        private void WasUsed()
+        {
+            UsedNow();
+
+            AccountManager.Used(this);
+            AccountManager.RequestSave();
         }
 
         /// <summary>
         /// The security token for a launch: the one fetched in the last few minutes for this cookie, or a new one. A launch
         /// used to ask Roblox for a new token every time, one round-trip more than needed. Reusing it is safe because
-        /// <see cref="GetAuthTicket(out string, out string, string)"/> takes the new token Roblox hands back with a 403 and
+        /// <see cref="TryGetTicket"/> takes the new token Roblox hands back with a 403 and
         /// tries again, so a token Roblox has since replaced costs the same two requests as before.
         /// </summary>
-        public bool GetLaunchToken(out string Result)
+        public bool TryGetToken(out string Token)
         {
-            string Cached = CSRFToken;
-            DateTime Now = DateTime.Now;
+            Token = RequestToken;
 
-            if (!NeedsLogin && !string.IsNullOrEmpty(Cached) && TokenCookie == SecurityToken && Now >= TokenSet && Now - TokenSet < TokenReuse)
-            {
-                Result = Cached;
-                return true;
-            }
+            TimeSpan Age = DateTime.Now - RequestTokenAt; // below zero after the PC's clock was set back
+            bool Usable = !NeedsLogin && !string.IsNullOrEmpty(Token) && TokenCookie == SignInCookie && Age >= TimeSpan.Zero && Age < TokenReuse;
 
-            return GetCSRFToken(out Result);
+            return Usable || TryFetchToken(out Token);
         }
 
-        public bool GetCSRFToken(out string Result)
+        /// <summary>
+        /// Asks Roblox for a new security token, which also shows whether the account is still signed in. Answer is the token, or why there is none.
+        /// </summary>
+        public bool TryFetchToken(out string Answer)
         {
 #if DEBUG
-            // For tests/AccountControl, whose made-up accounts cannot sign in
-            if (Environment.GetEnvironmentVariable("RAM_TEST_SIGNED_IN") == "1") { Result = "test"; return true; }
+            if (Environment.GetEnvironmentVariable("RAM_TEST_SIGNED_IN") == "1") { Answer = "test"; return true; } // tests/AccountControl: made-up accounts
 #endif
 
             if (NeedsLogin)
             {
-                Result = NeedsLoginMessage;
+                Answer = NeedsLoginMessage;
                 return false;
             }
 
-            RestRequest request = MakeRequest("v1/authentication-ticket/", Method.Post).AddHeader("Referer", "https://www.roblox.com/games/4924922222/Brookhaven-RP");
+            RestResponse Response = ExecuteRetrying(MakeRequest("https://auth.roblox.com/v1/authentication-ticket/", Method.Post).AddHeader("Referer", SomeGamePage), "a security token");
 
-            RestResponse response = ExecuteRetrying(request, "a security token");
-
-            if (response.StatusCode != HttpStatusCode.Forbidden)
+            // Being refused is what this is for: only then does Roblox hand out a token
+            if (Response.StatusCode != HttpStatusCode.Forbidden)
             {
-                if (response.StatusCode == HttpStatusCode.Unauthorized) ClientAlerts.SignedOut(this);
+                Answer = $"[{(int)Response.StatusCode} {Response.StatusDescription}] {(Response.StatusCode == 0 ? Response.ErrorMessage : Start(Response.Content))}";
 
-                Result = $"[{(int)response.StatusCode} {response.StatusCode}] {response.Content}";
-                return false;
-            }
-
-            Parameter result = response.Headers.FirstOrDefault(x => x.Name == "x-csrf-token");
-
-            string Token = string.Empty;
-
-            if (result != null)
-            {
-                Token = (string)result.Value;
-                LastUse = DateTime.Now;
-
-                AccountManager.Used(this);
-                AccountManager.SaveAccounts();
-            }
-
-            CSRFToken = Token;
-            TokenSet = DateTime.Now;
-            TokenCookie = SecurityToken;
-            Result = Token;
-
-            return !string.IsNullOrEmpty(Result);
-        }
-
-        public bool CheckPin(bool Internal = false)
-        {
-            if (!GetCSRFToken(out _))
-            {
-                if (!Internal) MessageBox.Show("Invalid Account Session!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (Response.StatusCode == HttpStatusCode.Unauthorized) ClientAlerts.SignedOut(this);
 
                 return false;
             }
 
-            if (DateTime.Now < PinUnlocked)
-                return true;
+            Answer = HeaderOf(Response, "x-csrf-token") ?? string.Empty;
 
-            RestRequest request = MakeRequest("v1/account/pin/", Method.Get).AddHeader("Referer", "https://www.roblox.com/");
+            RememberToken(Answer);
 
-            RestResponse response = AccountManager.AuthClient.Execute(request);
+            if (Answer.Length == 0) return false;
 
-            // Roblox no longer has account PINs and is removing this address: gone means there is no PIN to unlock
-            if (response.StatusCode == HttpStatusCode.NotFound || response.StatusCode == HttpStatusCode.Gone) return true;
+            WasUsed();
 
-            if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK)
-            {
-                JObject pinInfo = JObject.Parse(response.Content);
-
-                if (!pinInfo["isEnabled"].Value<bool>() || (pinInfo["unlockedUntil"].Type != JTokenType.Null && pinInfo["unlockedUntil"].Value<int>() > 0)) return true;
-            }
-
-            if (!Internal) MessageBox.Show("Pin required!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
-
-            return false;
+            return true;
         }
 
-        public bool UnlockPin(string Pin)
-        {
-            if (Pin == null || Pin.Length != 4)
-            {
-                MessageBox.Show("The PIN is 4 digits.", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        #region Account settings
 
-                return false;
-            }
-
-            if (CheckPin(true))
-            {
-                MessageBox.Show("The account's settings are already unlocked, or it has no PIN.", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                return true;
-            }
-
-            if (!GetCSRFToken(out string Token))
-            {
-                MessageBox.Show("Invalid Account Session!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
-
-                return false;
-            }
-
-            RestRequest request = MakeRequest("v1/account/pin/unlock", Method.Post)
-                .AddHeader("Referer", "https://www.roblox.com/")
-                .AddHeader("X-CSRF-TOKEN", Token)
-                .AddHeader("Content-Type", "application/x-www-form-urlencoded")
-                .AddParameter("pin", Pin);
-
-            RestResponse response = AccountManager.AuthClient.Execute(request);
-
-            if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK)
-            {
-                JObject pinInfo = JObject.Parse(response.Content);
-
-                if (pinInfo["isEnabled"].Value<bool>() && pinInfo["unlockedUntil"].Value<int>() > 0)
-                    PinUnlocked = DateTime.Now.AddSeconds(pinInfo["unlockedUntil"].Value<int>());
-
-                if (PinUnlocked > DateTime.Now)
-                {
-                    MessageBox.Show("Pin unlocked for 5 minutes", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                    return true;
-                }
-            }
-
-            MessageBox.Show(RobloxRefusal(response, "The PIN could not be unlocked. Check it and try again."), "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
-
-            return false;
-        }
-
-        public async Task<string> GetEmailJSON()
-        {
-            RestRequest DataRequest = MakeRequest("v1/email", Method.Get);
-
-            RestResponse response = await AccountManager.AccountClient.ExecuteAsync(DataRequest);
-
-            return response.Content;
-        }
-
-        public async Task<JToken> GetUserInfo()
-        {
-            RestRequest DataRequest = MakeRequest($"v1/users/{UserID}", Method.Get);
-
-            RestResponse response = await AccountManager.UsersClient.ExecuteAsync(DataRequest);
-
-            if (response.StatusCode == HttpStatusCode.OK && Utilities.TryParseJson(response.Content, out JToken Data))
-                return Data;
-
-            return null;
-        }
-
-        // Roblox retired www.roblox.com/mobileapi/userinfo (404); the balance now comes from economy.roblox.com
-        public async Task<long> GetRobux()
-        {
-            RestResponse response = await AccountManager.EconClient.ExecuteAsync(MakeRequest($"v1/users/{UserID}/currency", Method.Get));
-
-            if (response.StatusCode == HttpStatusCode.OK && Utilities.TryParseJson(response.Content, out JToken Data))
-                return Data?["robux"]?.Value<long?>() ?? 0;
-
-            return 0;
-        }
+        private static void Tell(string Text, MessageBoxIcon Icon) => JoinPrivacy.Show(Text, MessageBoxButtons.OK, Icon);
 
         /// <summary>
-        /// Changes who can join this account in games and checks that Roblox applied it. Returns the setting the account has
-        /// afterwards, as a place in <see cref="JoinPrivacy.Choices"/>, or -1 when that is not known.
+        /// Whether the account's settings may be changed: it is signed in, and has no PIN or an unlocked one. Says what is wrong
+        /// unless Quiet.
+        /// </summary>
+        public bool SettingsAreOpen(bool Quiet = false)
+        {
+            string Problem = !TryFetchToken(out _) ? "Invalid Account Session!" : PinIsInTheWay() ? "Pin required!" : null;
+
+            if (Problem != null && !Quiet) Tell(Problem, MessageBoxIcon.Error);
+
+            return Problem == null;
+        }
+
+        private bool PinIsInTheWay()
+        {
+            if (DateTime.Now < SettingsOpenUntil) return false;
+
+            RestResponse Response = AccountManager.AuthClient.Execute(MakeRequest("https://auth.roblox.com/v1/account/pin/").AddHeader("Referer", Website));
+
+            if (Response.StatusCode == HttpStatusCode.NotFound || Response.StatusCode == HttpStatusCode.Gone) return false; // Roblox has no PINs any more, and is taking this address away
+
+            return !(Response.StatusCode == HttpStatusCode.OK && ReadObject(Response.Content) is JObject Pin
+                && ((Pin["isEnabled"]?.Type == JTokenType.Boolean && !Pin.Value<bool>("isEnabled")) || Whole(Pin["unlockedUntil"]) > 0));
+        }
+
+        /// <summary><see cref="SettingsAreOpen"/>, and the token to change something with. Whatever is wrong was said already.</summary>
+        private bool MayChange(out string Token, bool Quiet = false)
+        {
+            Token = null;
+
+            return SettingsAreOpen(Quiet) && TryGetToken(out Token); // the one that was fetched just now
+        }
+
+        /// <summary>Unlocks the account's settings with its PIN, for as long as Roblox allows.</summary>
+        public bool OpenSettings(string Pin)
+        {
+            if (Pin?.Length != 4)
+            {
+                Tell("The PIN is 4 digits.", MessageBoxIcon.Error);
+                return false;
+            }
+
+            if (SettingsAreOpen(Quiet: true))
+            {
+                Tell("This account's settings are already unlocked, or it has no PIN.", MessageBoxIcon.Information);
+                return true;
+            }
+
+            if (!TryFetchToken(out string Token))
+            {
+                Tell("Invalid Account Session!", MessageBoxIcon.Error);
+                return false;
+            }
+
+            RestResponse Response = AccountManager.AuthClient.Execute(MakeChange("https://auth.roblox.com/v1/account/pin/unlock", Token).AddParameter("pin", Pin));
+
+            if (Response.StatusCode == HttpStatusCode.OK && ReadObject(Response.Content) is JObject Answer
+                && Answer["isEnabled"]?.Type == JTokenType.Boolean && Answer.Value<bool>("isEnabled") && Whole(Answer["unlockedUntil"]) is > 0 and long Seconds)
+            {
+                SettingsOpenUntil = DateTime.Now.AddSeconds(Math.Min(Seconds, 86400));
+                Tell("Pin unlocked for 5 minutes", MessageBoxIcon.Information);
+                return true;
+            }
+
+            Tell(RobloxRefusal(Response, "The PIN could not be unlocked. Check it and try again."), MessageBoxIcon.Error);
+
+            return false;
+        }
+
+        /// <summary>Roblox's answer about the account's email address, as it is.</summary>
+        internal async Task<string> GetEmailJSON() => (await AccountManager.AccountClient.ExecuteAsync(MakeRequest("https://accountsettings.roblox.com/v1/email"))).Content;
+
+        /// <summary>The account's public profile, or null when Roblox did not give it.</summary>
+        internal async Task<JToken> GetUserInfo()
+        {
+            RestResponse Response = await AccountManager.UsersClient.ExecuteAsync(MakeRequest($"https://users.roblox.com/v1/users/{RobloxId}"));
+
+            return Response.StatusCode == HttpStatusCode.OK && Tools.TryParseJson(Response.Content, out JToken Info) ? Info : null;
+        }
+
+        /// <summary>How many Robux the account has; 0 when Roblox did not say.</summary>
+        internal async Task<long> GetRobux() =>
+            Whole(ReadObject((await AccountManager.EconClient.ExecuteAsync(MakeRequest($"https://economy.roblox.com/v1/users/{RobloxId}/currency"))).Content)?["robux"]);
+
+        /// <summary>
+        /// Changes who can join the account in games to the choice at this place in <see cref="JoinPrivacy.Choices"/>, and says how
+        /// that went, once. Returns the place of what the account has afterwards, or -1 when that is not known.
+        ///
+        /// Two things about Roblox shape this. Nobody can be allowed to join who can't see that the account is online, so that
+        /// setting may have to be widened first (and put back if it was for nothing). And an OK does not prove that a change was
+        /// applied, so the setting is read again.
         /// </summary>
         public int SetFollowPrivacy(int Privacy)
         {
-            void Tell(string Text, MessageBoxIcon Icon) => JoinPrivacy.Show(Text, MessageBoxButtons.OK, Icon);
-
             if (Privacy < 0 || Privacy >= JoinPrivacy.Choices.Length) return -1;
 
             JoinPrivacy.State Before = JoinPrivacy.Read(this);
             int Unchanged = Before?.Join ?? -1;
 
-            if (!CheckPin()) return Unchanged;
-            if (!GetCSRFToken(out string Token)) return Unchanged;
+            if (!MayChange(out string Token)) return Unchanged;
 
-            var Wanted = JoinPrivacy.Choices[Privacy];
+            (string Join, string Online, string Label) Wanted = JoinPrivacy.Choices[Privacy];
+            bool Widened = false;
 
-            string Note = string.Empty;
-            bool RaisedOnline = false;
-
-            // Roblox never lets more people join than can see that the account is online
             if (Before?.OnlineTooNarrow(Privacy) == true)
             {
-                string Online = JoinPrivacy.Choices[Before.Online].Label;
+                string OnlineNow = JoinPrivacy.Choices[Before.Online].Label;
 
-                if (Before.FirstNeeded(Privacy) is string FirstNeeded)
+                if (Before.FirstNeeded(Privacy) is string First)
                 {
-                    Tell($"Roblox does not let more people join this account than can see that it is online. Its online status is set to \"{Online}\", and this can't be opened up to \"{Wanted.Label}\" yet, so nothing was changed.\n\n{FirstNeeded}", MessageBoxIcon.Error);
-
+                    Tell($"Roblox does not let more people join this account for now.\n\n{First}", MessageBoxIcon.Error);
                     return Unchanged;
                 }
 
-                if (JoinPrivacy.Show($"Roblox does not let more people join this account than can see that it is online, and its online status is set to \"{Online}\".\n\nChange who can see its online status to \"{Wanted.Label}\" as well?", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-                    return Unchanged;
+                if (JoinPrivacy.Show($"Only people who can see that this account is online can join it, and its online status is set to \"{OnlineNow}\".\n\nChange the online status to \"{Wanted.Label}\" as well?",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return Unchanged;
 
-                RestResponse Raised = JoinPrivacy.Send(this, Token, JoinPrivacy.OnlineSetting, Wanted.Online);
+                RestResponse Opened = JoinPrivacy.Send(this, Token, JoinPrivacy.OnlineSetting, Wanted.Online);
 
-                if (!Raised.IsSuccessful)
+                if (!Opened.IsSuccessful)
                 {
-                    Tell(RobloxRefusal(Raised, $"Roblox did not change who can see the online status ({(int)Raised.StatusCode} {Raised.StatusDescription}), so who can join was left as it was."), MessageBoxIcon.Error);
-
+                    Program.Logger.Warn($"Roblox did not change who sees {Username} online: [{StatusOf(Opened)}] {Opened.Content}");
+                    Tell(RobloxRefusal(Opened, $"Roblox did not change this account's online status ({StatusOf(Opened)}), so who can join it was left as it was."), MessageBoxIcon.Error);
                     return Unchanged;
                 }
 
-                RaisedOnline = true;
+                Widened = true;
             }
 
-            RestResponse response = JoinPrivacy.Send(this, Token, JoinPrivacy.JoinSetting, Wanted.Join);
-            JoinPrivacy.State After = response.IsSuccessful ? JoinPrivacy.ReadBack(this, Privacy) : JoinPrivacy.Read(this) ?? Before;
-            bool Applied = response.IsSuccessful && After?.Join == Privacy, Refused = !response.IsSuccessful || After?.Join >= 0 && !Applied;
+            RestResponse Sent = JoinPrivacy.Send(this, Token, JoinPrivacy.JoinSetting, Wanted.Join);
+            bool Accepted = Sent.IsSuccessful;
+            JoinPrivacy.State Seen = Accepted ? JoinPrivacy.ReadBack(this, Privacy) : JoinPrivacy.Read(this);
+            int Now = Seen?.Join ?? (Accepted ? -1 : Unchanged);
+            bool Applied = Accepted && Now == Privacy;
+            string Notes = string.Empty;
 
-            if (Applied) { } // nothing to explain
-            else if (After?.OnlineTooNarrow(Privacy) == true)
-                Note += $"\n\nRoblox does not let more people join than can see that the account is online, and its online status is set to \"{JoinPrivacy.Choices[After.Online].Label}\".";
-            else if ((After ?? Before)?.WhyNot(Privacy) is string Blocked)
-                Note += $"\n\n{Blocked}";
-
-            // The online status was only opened up for this choice: without it, it goes back to what it was
-            if (RaisedOnline && Refused)
-                Note += JoinPrivacy.Send(this, Token, JoinPrivacy.OnlineSetting, JoinPrivacy.Choices[Before.Online].Online).IsSuccessful
-                    ? $"\n\nWho can see its online status was put back to \"{JoinPrivacy.Choices[Before.Online].Label}\"."
-                    : $"\n\nWho can see its online status may still be \"{Wanted.Label}\": it could not be put back to \"{JoinPrivacy.Choices[Before.Online].Label}\".";
-            else if (RaisedOnline)
-                Note += $"\n\nWho can see its online status was changed to \"{Wanted.Label}\".";
-
-            if (!response.IsSuccessful)
-                Program.Logger.Warn($"Roblox refused who can join {Username} = {Wanted.Join}: {(int)response.StatusCode} {response.Content}");
-
-            if (!response.IsSuccessful)
-                Tell(RobloxRefusal(response, $"Roblox did not change who can join this account ({(int)response.StatusCode} {response.StatusDescription}).{Note}"), MessageBoxIcon.Error);
-            else if (After == null || After.Join < 0)
-                Tell("Roblox accepted the change, but the app could not check that it was applied. Look at the privacy settings on the Roblox site to be sure." + Note, MessageBoxIcon.Warning);
-            else if (After.Join != Privacy)
-                Tell($"Roblox accepted the change but did not apply it: this account is still set to \"{JoinPrivacy.Choices[After.Join].Label}\".{Note}", MessageBoxIcon.Error);
-            else
-                Tell($"Saved. Who can join this account in games: {Wanted.Label}.{Note}", MessageBoxIcon.Information);
-
-            return After?.Join ?? -1;
-        }
-
-        public bool ChangePassword(string Current, string New)
-        {
-            if (!CheckPin()) return false;
-            if (!GetCSRFToken(out string Token)) return false;
-
-            RestRequest request = MakeRequest("v2/user/passwords/change", Method.Post)
-                .AddHeader("Referer", "https://www.roblox.com/")
-                .AddHeader("X-CSRF-TOKEN", Token)
-                .AddHeader("Content-Type", "application/x-www-form-urlencoded")
-                .AddParameter("currentPassword", Current)
-                .AddParameter("newPassword", New);
-
-            RestResponse response = AccountManager.AuthClient.Execute(request);
-
-            if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK)
+            if (!Applied)
             {
-                Password = New;
+                // The online status from before says nothing once it was changed, but what Roblox wants for a choice stays true
+                string Reason = Seen?.OnlineTooNarrow(Privacy) == true ? $"Only people who can see that the account is online can join it, and its online status is set to \"{JoinPrivacy.Choices[Seen.Online].Label}\"."
+                    : (Seen ?? Before)?.WhyNot(Privacy);
 
-                var SToken = response.Cookies[".ROBLOSECURITY"];
+                if (Reason != null) Notes = "\n\n" + Reason;
+            }
 
-                if (SToken != null)
-                {
-                    SecurityToken = SToken.Value;
-                    AccountManager.SaveAccounts();
-                }
+            if (Widened)
+            {
+                string Was = JoinPrivacy.Choices[Before.Online].Label;
+
+                if (Applied || (Accepted && Now < 0)) Notes += $"\n\nIts online status was changed to \"{Wanted.Label}\" for this.";
                 else
-                    MessageBox.Show("An error occured while changing passwords, you will need to re-login with your new password!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
-
-                MessageBox.Show("Password changed!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                return true;
+                    Notes += JoinPrivacy.Send(this, Token, JoinPrivacy.OnlineSetting, JoinPrivacy.Choices[Before.Online].Online).IsSuccessful
+                        ? $"\n\nIts online status was put back to \"{Was}\"."
+                        : $"\n\nIts online status could not be put back to \"{Was}\" and may still be \"{Wanted.Label}\". Check it on the Roblox site.";
             }
 
-            MessageBox.Show("Failed to change password!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
-
-            return false;
-        }
-
-        public bool ChangeEmail(string Password, string NewEmail)
-        {
-            if (!CheckPin()) return false;
-            if (!GetCSRFToken(out string Token)) return false;
-
-            RestRequest request = MakeRequest("v1/email", Method.Post)
-                .AddHeader("Referer", "https://www.roblox.com/")
-                .AddHeader("X-CSRF-TOKEN", Token)
-                .AddHeader("Content-Type", "application/x-www-form-urlencoded")
-                .AddParameter("password", Password)
-                .AddParameter("emailAddress", NewEmail);
-
-            RestResponse response = AccountManager.AccountClient.Execute(request);
-
-            if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK)
+            if (!Accepted)
             {
-                MessageBox.Show("Email changed!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                return true;
+                Program.Logger.Warn($"Roblox did not change who can join {Username}: [{StatusOf(Sent)}] {Sent.Content}");
+                Tell(RobloxRefusal(Sent, $"Roblox did not change who can join this account ({StatusOf(Sent)}).{Notes}"), MessageBoxIcon.Error);
             }
+            else if (Now < 0) Tell($"Roblox accepted the change, but the app could not check whether it was applied. Look at the account's privacy settings on the Roblox site.{Notes}", MessageBoxIcon.Warning);
+            else if (!Applied) Tell($"Roblox accepted the change but did not apply it: who can join this account is still \"{JoinPrivacy.Choices[Now].Label}\".{Notes}", MessageBoxIcon.Error);
+            else Tell($"Saved. Who can join this account in games: {Wanted.Label}.{Notes}", MessageBoxIcon.Information);
 
-            MessageBox.Show("Failed to change email, maybe your password is incorrect!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
-
-            return false;
+            return Now;
         }
 
-        public bool LogOutOfOtherSessions(bool Internal = false)
+        /// <summary>Changes the password on Roblox, which ends the sign-in as well, and says how it went.</summary>
+        public bool ReplacePassword(string Current, string New)
         {
-            if (!CheckPin(Internal)) return false;
-            if (!GetCSRFToken(out string Token)) return false;
+            if (!MayChange(out string Token)) return false;
 
-            // Roblox retired www.roblox.com/authentication/signoutfromallsessionsandreauthenticate (404); this is its replacement
-            RestRequest request = MakeRequest("v2/logoutfromallsessionsandreauthenticate", Method.Post)
-                .AddHeader("Referer", "https://www.roblox.com/")
-                .AddHeader("X-CSRF-TOKEN", Token)
-                .AddJsonBody(new { });
+            RestRequest Request = MakeChange("https://auth.roblox.com/v2/user/passwords/change", Token).AddParameter("currentPassword", Current).AddParameter("newPassword", New);
+            string Sent = CookieRotation.CookieIn(Request, null);
+            RestResponse Response = AccountManager.AuthClient.Execute(Request);
 
-            string Sent = SecurityToken;
-            RestResponse response = AccountManager.AuthClient.Execute(request);
-
-            if (response.IsSuccessful)
+            if (Response.StatusCode != HttpStatusCode.OK)
             {
-                // The request's jar always holds the cookie that was sent, so only a different one counts as Roblox's new
-                // cookie. The renewal interceptor (CookieRotation) may already have saved it into SecurityToken.
-                string Renewed = CookieRotation.CookieIn(request, Sent);
-
-                lock (this)
-                    if (Renewed != null && SecurityToken == Sent) SecurityToken = Renewed; // not when it was signed in again, or removed, meanwhile
-
-                if (SecurityToken != Sent) AccountManager.SaveAccounts(true);
-                else
-                {
-                    Program.Logger.Warn($"{Username}: Roblox signed out the other sessions but sent no new cookie, so this one may be signed out too");
-
-                    if (!Internal) MessageBox.Show("Roblox signed out the other sessions but sent no new sign-in cookie, so this account may need to be signed in again.", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-
-                if (!Internal) MessageBox.Show("Signed out of all other sessions!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                return true;
+                Tell(RobloxRefusal(Response, "Failed to change password!"), MessageBoxIcon.Error);
+                return false;
             }
 
-            if (!Internal) MessageBox.Show("Failed to log out of other sessions!", "Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Password = AccountManager.General.Get<bool>("SavePasswords") ? New : string.Empty;
 
-            return false;
-        }
-
-        public bool TogglePlayerBlocked(string Username, ref bool Unblocked)
-        {
-            if (!CheckPin()) throw new Exception("Pin is Locked!");
-            if (!AccountManager.GetUserID(Username, out long BlockeeID, out _)) throw new Exception($"Failed to obtain UserId of {Username}!");
-
-            RestResponse BlockedResponse = GetBlockedList(out List<string> Blocked);
-
-            if (!BlockedResponse.IsSuccessful) throw new Exception(RobloxRefusal(BlockedResponse, $"Roblox did not give the list of blocked users ({(int)BlockedResponse.StatusCode} {BlockedResponse.StatusDescription})."));
-
-            Unblocked = Blocked.Contains($"{BlockeeID}");
-
-            RestResponse Changed = BlockUserId($"{BlockeeID}", Unblock: Unblocked);
-
-            if (!Changed.IsSuccessful) throw new Exception(RobloxRefusal(Changed, $"Roblox refused it ({(int)Changed.StatusCode} {Changed.StatusDescription})."));
+            if (TakeNewCookie(Request, Sent)) Tell("Password changed!", MessageBoxIcon.Information);
+            else Tell("Password changed!\n\nRoblox did not send a new sign-in with it, so this account may have to be signed in again.", MessageBoxIcon.Warning);
 
             return true;
         }
 
-        public RestResponse BlockUserId(string UserID, bool SkipPinCheck = false, HttpListenerContext Context = null, bool Unblock = false)
+        /// <summary>
+        /// After a request that ends the sign-in it was sent with: keeps the new one Roblox gave and saves it. False when there
+        /// is none. <see cref="CookieRotation"/> may have stored it already, and an account that was signed in again or removed
+        /// meanwhile is left as it is.
+        /// </summary>
+        private bool TakeNewCookie(RestRequest Request, string Sent)
         {
-            if (!AccountManager.IsUserId(UserID)) throw new ArgumentException("Invalid UserId"); // goes into the URL path below
-            if (Context != null) Context.Response.StatusCode = 401;
-            if (!SkipPinCheck && !CheckPin(true)) throw new Exception("Pin Locked");
-            if (!GetCSRFToken(out string Token)) throw new Exception("Invalid X-CSRF-Token");
+            string Fresh = CookieRotation.CookieIn(Request, Sent); // not simply the one in the jar: the one that was sent is still there too
+            bool Changed;
 
-            // Roblox moved blocking from accountsettings.roblox.com (404 now) to apis.roblox.com's user-blocking-api
-            RestRequest blockReq = MakeTrackedRequest($"user-blocking-api/v1/users/{UserID}/{(Unblock ? "unblock-user" : "block-user")}", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { });
-
-            RestResponse blockRes = AccountManager.ApisClient.Execute(blockReq);
-
-            Program.Logger.Info($"Block Response for {UserID} | Unblocking: {Unblock}: [{blockRes.StatusCode}] {blockRes.Content}");
-
-            if (Context != null)
-                Context.Response.StatusCode = (int)blockRes.StatusCode;
-
-            return blockRes;
-        }
-
-        public RestResponse UnblockUserId(string UserID, bool SkipPinCheck = false, HttpListenerContext Context = null) => BlockUserId(UserID, SkipPinCheck, Context, true);
-
-        public bool UnblockEveryone(out string Response)
-        {
-            if (!CheckPin(true)) { Response = "Pin is Locked"; return false; }
-
-            RestResponse response = GetBlockedList(out List<string> Everyone);
-
-            if (response.IsSuccessful && response.StatusCode == HttpStatusCode.OK)
+            lock (this)
             {
-                Task.Run(async () =>
+                if (Fresh != null && Fresh != Sent && SignInCookie == Sent)
                 {
-                    foreach (string Blocked in Everyone)
-                    {
-                        if (!UnblockUserId(Blocked, true).IsSuccessful)
-                        {
-                            await Task.Delay(20000);
+                    SignInCookie = Fresh;
+                    RequestToken = null; // it went with the old one
+                }
 
-                            UnblockUserId(Blocked, true);
-
-                            if (!CheckPin(true))
-                                break;
-                        }
-                    }
-                });
-
-                Response = "Unblocking Everyone";
-
-                return true; 
+                Changed = SignInCookie != Sent;
             }
 
-            Response = "Failed to unblock everyone";
+            if (Changed) AccountManager.RequestSave(true);
+            else Program.Logger.Warn($"Roblox ended {Username}'s sign-in but sent no new one");
 
-            return false;
+            return Changed;
+        }
+
+        /// <summary>Changes the email address on Roblox and says how it went.</summary>
+        public bool ReplaceEmail(string Password, string NewEmail)
+        {
+            if (!MayChange(out string Token)) return false;
+
+            RestResponse Response = AccountManager.AccountClient.Execute(MakeChange("https://accountsettings.roblox.com/v1/email", Token).AddParameter("password", Password).AddParameter("emailAddress", NewEmail));
+            bool Changed = Response.StatusCode == HttpStatusCode.OK;
+
+            if (Changed) Tell("Email changed!", MessageBoxIcon.Information);
+            else Tell(RobloxRefusal(Response, "Failed to change email, maybe your password is incorrect!"), MessageBoxIcon.Error);
+
+            return Changed;
+        }
+
+        /// <summary>Signs the account out everywhere else. Roblox gives a new cookie for it and ends the old one. Quiet: nobody is there, so nothing is shown.</summary>
+        public bool EndOtherSessions(bool Quiet = false)
+        {
+            if (!MayChange(out string Token, Quiet)) return false;
+
+            RestRequest Request = MakeChange("https://auth.roblox.com/v2/logoutfromallsessionsandreauthenticate", Token).AddStringBody("{}", ContentType.Json);
+            string Sent = CookieRotation.CookieIn(Request, null);
+            RestResponse Response = AccountManager.AuthClient.Execute(Request);
+
+            bool Ended = Response.IsSuccessful, Kept = Ended && TakeNewCookie(Request, Sent);
+
+            if (!Ended) Program.Logger.Warn($"Roblox did not sign {Username} out of its other sessions: {StatusOf(Response)}");
+
+            if (Quiet) return Ended;
+
+            if (!Ended) Tell("Failed to log out of other sessions!", MessageBoxIcon.Error);
+            else
+            {
+                if (!Kept) Tell("Roblox did not send a new sign-in, so this account may need to be signed in again.", MessageBoxIcon.Warning);
+
+                Tell("Signed out of all other sessions!", MessageBoxIcon.Information);
+            }
+
+            return Ended;
+        }
+
+        #endregion
+
+        #region Blocking
+
+        /// <summary>Blocks a user, or unblocks one who is blocked. Returns whether the user is blocked now. Throws with what to tell the user when it does not work.</summary>
+        public bool SwitchBlock(string Name)
+        {
+            if (!SettingsAreOpen(Quiet: true)) throw new Exception("Pin is Locked!");
+
+            long Id = AccountManager.FindUserId(Name).Id;
+
+            if (Id < 0) throw new Exception($"Failed to obtain UserId of {Name}!");
+
+            RestResponse Listed = ReadBlockedList(out List<string> Ids);
+
+            if (!Listed.IsSuccessful) throw new Exception(RobloxRefusal(Listed, $"Roblox did not give the list of blocked users ({StatusOf(Listed)})."));
+
+            string User = Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            bool Block = !Ids.Contains(User);
+            RestResponse Changed = SetBlocked(User, Block, MayChange: true);
+
+            if (!Changed.IsSuccessful) throw new Exception(RobloxRefusal(Changed, $"Roblox refused it ({StatusOf(Changed)})."));
+
+            return Block;
+        }
+
+        /// <summary>Blocks or unblocks a user and returns Roblox's answer, whatever it is. Throws when the request can't be made.</summary>
+        /// <param name="MayChange">The caller has made sure that the account's settings may be changed.</param>
+        public RestResponse SetBlocked(string User, bool Block, bool MayChange = false)
+        {
+            if (!AccountManager.IsUserId(User)) throw new ArgumentException("Invalid UserId"); // it goes into the address, so it must not be able to change that
+            if (!(MayChange || SettingsAreOpen(Quiet: true))) throw new Exception("Pin Locked");
+            if (!TryGetToken(out string Token)) throw new Exception("Invalid X-CSRF-Token"); // one that is a few minutes old will do, or unblocking everyone asks for one each
+
+            RestResponse Response = AccountManager.ApisClient.Execute(WithToken(MakeTrackedRequest($"https://apis.roblox.com/user-blocking-api/v1/users/{User}/{(Block ? "block-user" : "unblock-user")}", Method.Post), Token)
+                .AddStringBody("{}", ContentType.Json));
+
+            Program.Logger.Info($"{(Block ? "Blocking" : "Unblocking")} user {User} as {Username}: {StatusOf(Response)}");
+
+            if (Response.StatusCode == HttpStatusCode.Forbidden) RequestTokenAt = DateTime.MinValue; // it may be the token: the next one is new
+
+            return Response;
+        }
+
+        /// <summary>Starts unblocking everyone the account has blocked, which goes on in the background. Answer says what happens, in the web API's words.</summary>
+        public (bool Started, string Answer) StartUnblockingAll()
+        {
+            if (!SettingsAreOpen(Quiet: true)) return (false, "Pin is Locked");
+            if (!ReadBlockedList(out List<string> Ids).IsSuccessful) return (false, "Failed to unblock everyone");
+
+            if (Interlocked.Exchange(ref Unblocking, 1) == 0) // or that is still going on: twice at once only meets Roblox's limit sooner
+                _ = Task.Run(async () =>
+                {
+                    try { await UnblockAll(Ids); }
+                    finally { Volatile.Write(ref Unblocking, 0); }
+                });
+
+            return (true, "Unblocking Everyone");
+        }
+
+        private int Unblocking;
+
+        private async Task UnblockAll(List<string> Ids)
+        {
+            bool Unblock(string Id)
+            {
+                try { return SetBlocked(Id, false, MayChange: true).IsSuccessful; }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"{Username} could not unblock user {Id}: {x.Message}");
+                    return false;
+                }
+            }
+
+            int Left = 0;
+
+            foreach (string Id in Ids)
+            {
+                if (Program.Closed) return;
+                if (Unblock(Id)) continue;
+
+                await Task.Delay(20000); // Roblox limits how many can be unblocked in a row
+
+                if (Unblock(Id)) continue;
+
+                bool Locked;
+
+                try { Locked = !SettingsAreOpen(Quiet: true); }
+                catch (Exception x) { Program.Logger.Error($"{Username}'s PIN could not be checked: {x.Message}"); Locked = false; }
+
+                if (Locked)
+                {
+                    Program.Logger.Warn($"Stopped unblocking everyone for {Username}: its settings are locked, or it is signed out");
+                    return;
+                }
+
+                Left++;
+            }
+
+            if (Left > 0) Program.Logger.Warn($"{Left} of {Ids.Count} users could not be unblocked for {Username}");
         }
 
         /// <summary>
-        /// Everyone this account has blocked. Roblox gives them in pages and refuses a request that does not say which one.
-        /// Gives Roblox's last answer; when a page fails that is the failure, and the list is not complete.
+        /// The ids of everyone the account has blocked. Returns Roblox's last answer: when that is a refusal, the ids found so far
+        /// are not all of them.
         /// </summary>
-        public RestResponse GetBlockedList(out List<string> Ids, HttpListenerContext Context = null)
-        {
-            if (Context != null) Context.Response.StatusCode = 401;
+        public RestResponse GetBlockedList(out List<string> Ids) => SettingsAreOpen(Quiet: true) ? ReadBlockedList(out Ids) : throw new Exception("Pin is Locked");
 
-            if (!CheckPin(true)) throw new Exception("Pin is Locked");
+        private RestResponse ReadBlockedList(out List<string> Ids)
+        {
+            HashSet<string> Found = new HashSet<string>(), Asked = new HashSet<string>();
+            string Cursor = string.Empty;
 
             Ids = new List<string>();
 
-            HashSet<string> Seen = new HashSet<string>();
-            string Cursor = string.Empty;
-            RestResponse response;
-
-            do
+            while (true)
             {
-                response = AccountManager.ApisClient.Execute(MakeTrackedRequest("user-blocking-api/v1/users/get-blocked-users").AddQueryParameter("cursor", Cursor).AddQueryParameter("count", "50"));
+                Asked.Add(Cursor);
 
-                if (!response.IsSuccessful)
+                // Both are required, also the empty cursor of the first page
+                RestResponse Page = AccountManager.ApisClient.Execute(MakeTrackedRequest($"https://apis.roblox.com/user-blocking-api/v1/users/get-blocked-users?cursor={Uri.EscapeDataString(Cursor)}&count=50"));
+
+                if (!Page.IsSuccessful)
                 {
-                    Program.Logger.Warn($"{Username}'s blocked users could not be read: {(int)response.StatusCode} {response.Content}");
-                    break;
+                    Program.Logger.Warn($"Roblox did not give all users {Username} has blocked: [{StatusOf(Page)}] {Page.Content}");
+                    return Page;
                 }
 
-                foreach (string Id in BlockedIds(response.Content))
-                    if (!Ids.Contains(Id)) Ids.Add(Id);
+                foreach (string Id in BlockedIds(Page.Content))
+                    if (Found.Add(Id)) Ids.Add(Id);
 
-                Seen.Add(Cursor);
-                Cursor = Utilities.TryParseJson(response.Content ?? string.Empty, out JToken Page) && Page is JObject { } Top && Top["data"] is JObject Data ? Data["cursor"]?.ToString() ?? string.Empty : string.Empty;
+                Cursor = (ReadObject(Page.Content)?["data"] as JObject)?["cursor"]?.ToString() ?? string.Empty;
+
+                if (Cursor.Length == 0 || Asked.Contains(Cursor)) return Page;
             }
-            while (!Seen.Contains(Cursor)); // the first page's is empty, so an empty one ends it, and so does one that comes again
-
-            if (Context != null) Context.Response.StatusCode = (int)response.StatusCode;
-
-            return response;
         }
 
         /// <summary>
@@ -808,7 +818,7 @@ namespace RBX_Alt_Manager
         {
             List<string> Ids = new List<string>();
 
-            if (!Utilities.TryParseJson(Content ?? string.Empty, out JToken Answer) || !(Answer is JObject List)) return Ids;
+            if (!Tools.TryParseJson(Content ?? string.Empty, out JToken Answer) || !(Answer is JObject List)) return Ids;
             if (List["data"] is JObject Inner) List = Inner; // { "data": { "blockedUserIds": [...] } }
 
             foreach (string Name in new[] { "blockedUserIds", "blockedUsers", "data" })
@@ -830,325 +840,44 @@ namespace RBX_Alt_Manager
             return Ids;
         }
 
-        public bool ParseAccessCode(RestResponse response, out string Code)
-        {
-            Code = "";
-
-            Match match = Regex.Match(response.Content, "Roblox.GameLauncher.joinPrivateGame\\(\\d+\\,\\s*'(\\w+\\-\\w+\\-\\w+\\-\\w+\\-\\w+)'");
-
-            if (match.Success && match.Groups.Count == 2)
-            {
-                Code = match.Groups[1]?.Value ?? string.Empty;
-
-                return true;
-            }
-
-            return false;
-        }
-
-        public async Task<string> JoinServer(long PlaceID, string JobID = "", bool FollowUser = false, bool JoinVIP = false, bool Internal = false, bool FromQueue = false, bool Quiet = false, Func<string> Stop = null) // oh god i am not refactoring everything to be async im sorry
-        {
-            if (Stop?.Invoke() is string Never) return Never; // Stop: only for a rejoin after a crash, which anything else that starts or closes the account ends
-            if (!AccountManager.IsListed(this)) return "ERROR: The account was removed"; // while it waited in the launch queue
-            if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}"; // after the check above: a removed account has no cookie either
-
-            // Only a join started by the launch queue may tell the queue its account has started; a direct one (Servers page,
-            // Web API, Account Control, Performance Mode restart) used to cut a running multi-account launch's wait short.
-            // FromQueue is passed by the queue itself, never inferred: a click handled while a queued join's dialog is open must not count as queued.
-            bool Queued = FromQueue;
-            ClosedBySchedule = false;
-            int Turn = Queued ? AccountManager.Instance.CurrentLaunchTurn : -1;
-
-            DateTime Asked = DateTime.UtcNow; // Close all Roblox pressed after this means: do not start the game
-
-            if (Stop == null) StartedOrClosedAt = Asked;
-
-            string WhyStopped() => Stop?.Invoke() ?? AccountManager.WhyStopped(Asked);
-
-            Stopwatch Timing = Stopwatch.StartNew(); // logged once Roblox has a window, to show where a slow launch spent its time
-            List<string> Steps = new List<string>();
-            long Mark = 0;
-
-            void Step(string Name)
-            {
-                long Now = Timing.ElapsedMilliseconds;
-                Steps.Add($"{Name} {Now - Mark} ms");
-                Mark = Now;
-            }
-
-            EnsureOwnTrackerID();
-
-            CookieRotation.LastLaunch = DateTime.UtcNow; // the automatic sign-in refresh waits while accounts are being launched
-
-            try { ClientSettingsPatcher.PatchSettings(); } catch (Exception Ex) { Program.Logger.Error($"Failed to patch ClientAppSettings: {Ex}"); }
-            try { await PerformanceManager.BeforeLaunch(this, PlaceID, JobID, FollowUser, JoinVIP, Stop == null || string.IsNullOrEmpty(JobID)); } catch (Exception Ex) { Program.Logger.Error($"Failed to prepare Performance Mode for launch: {Ex}"); }
-
-            Step("settings");
-
-            if (!GetLaunchToken(out string Token)) return $"ERROR: Account Session Expired, re-add the account or try again. (Invalid X-CSRF-Token)\n{Token}";
-
-            Step("security token");
-
-            string Shuffled = null; // a server the shuffle counted this account into: given back if the launch stops before Roblox starts
-
-            if (AccountManager.ShuffleJobID && !FollowUser && string.IsNullOrEmpty(JobID)) // following: the id is a user's, not a place's
-            {
-                JobID = Shuffled = await Utilities.GetRandomJobId(PlaceID, AccountManager.General.Get<bool>("ShuffleChoosesLowestServer"));
-                Step("shuffle server");
-            }
-
-            if (GetAuthTicket(out string Ticket, out string TicketFailure, Token))
-            {
-                Step("launch ticket");
-
-                if (!string.IsNullOrEmpty(CSRFToken)) Token = CSRFToken; // the ticket request may have been handed a newer token
-
-                if (AccountManager.General.Get<bool>("AutoCloseLastProcess"))
-                {
-                    try
-                    {
-                        foreach (Process proc in RobloxClients.Open()) // each is disposed once the loop ends
-                        {
-                            string TrackerID = RobloxBackground.TrackerOf(proc.Id, proc.GetCommandLine()) ?? string.Empty;
-
-                            if (TrackerID == BrowserTrackerID)
-                            {
-                                if (Stop == null) StartedOrClosedAt = DateTime.UtcNow; // it may crash as it closes, long after this launch began
-
-                                try // ignore ObjectDisposedExceptions
-                                {
-                                    RobloxClients.AskToClose(proc);
-                                    await Task.Delay(250);
-                                    RobloxClients.AskToClose(proc); // Allows Roblox to disconnect from the server so we don't get the "Same account launched" error
-                                    await Task.Delay(250);
-                                    RobloxBackground.CloseClient(proc); // kills it, unless it is Roblox's background process (see there)
-                                }
-                                catch { }
-                            }
-                        }
-                    }
-                    catch (Exception x) { Program.Logger.Error($"An error occured attempting to close {Username}'s last process(es): {x}"); }
-                }
-
-                string LinkCode = LaunchLink.FindLinkCode(JobID);
-                string AccessCode = JobID;
-
-                bool KnownLink = false;
-
-                if (!string.IsNullOrEmpty(LinkCode))
-                    lock (LinkAccessCodes)
-                        if (LinkAccessCodes.TryGetValue((PlaceID, LinkCode), out var Known) && DateTime.UtcNow - Known.Read < LinkAccessCodeAge)
-                        {
-                            JoinVIP = true;
-                            AccessCode = Known.Code;
-                            KnownLink = true;
-                        }
-
-                if (!string.IsNullOrEmpty(LinkCode) && !KnownLink)
-                {
-                    bool Parsed = false;
-
-                    RestRequest request = MakeRequest(string.Format("/games/{0}?privateServerLinkCode={1}", PlaceID, LinkCode), Method.Get).AddHeader("X-CSRF-TOKEN", Token).AddHeader("Referer", "https://www.roblox.com/games/4924922222/Brookhaven-RP");
-
-                    RestResponse response = await AccountManager.MainClient.ExecuteAsync(request);
-
-                    if (response.StatusCode == HttpStatusCode.OK)
-                    {
-                        if (ParseAccessCode(response, out string Code))
-                        {
-                            JoinVIP = true;
-                            AccessCode = Code;
-                            Parsed = true;
-                        }
-                    }
-                    else if (response.StatusCode == HttpStatusCode.Redirect) // thx wally (p.s. i hate wally)
-                    {
-                        request = MakeRequest(string.Format("/games/{0}?privateServerLinkCode={1}", PlaceID, LinkCode), Method.Get).AddHeader("X-CSRF-TOKEN", Token).AddHeader("Referer", "https://www.roblox.com/games/4924922222/Brookhaven-RP");
-
-                        RestResponse result = await AccountManager.Web13Client.ExecuteAsync(request);
-
-                        if (result.StatusCode == HttpStatusCode.OK)
-                        {
-                            if (ParseAccessCode(result, out string Code)) // the followed page, not the redirect
-                            {
-                                JoinVIP = true;
-                                AccessCode = Code;
-                                Parsed = true;
-                            }
-                        }
-                    }
-
-                    // When the page did not spell the access code out, the link code alone is what Roblox's own Play button sends.
-                    // Without this the whole link would be passed on as if it were a public server's job id.
-                    if (!JoinVIP)
-                    {
-                        JoinVIP = true;
-                        AccessCode = string.Empty;
-                    }
-
-                    if (Parsed) lock (LinkAccessCodes) LinkAccessCodes[(PlaceID, LinkCode)] = (AccessCode, DateTime.UtcNow); // only a code the page spelled out is kept
-                }
-
-                if (JoinVIP && !(DateTime.UtcNow - PrivateServerInvitesOpenAt < PrivateServerInvitesAge))
-                {
-                    // Roblox retired www.roblox.com/account/settings/private-server-invite-privacy (404); it is now the
-                    // privateServerPrivacy user setting on apis.roblox.com
-                    var request = MakeTrackedRequest("user-settings-api/v1/user-settings").AddHeader("X-CSRF-TOKEN", Token).AddHeader("Referer", "https://www.roblox.com/my/account");
-
-                    RestResponse result = await AccountManager.ApisClient.ExecuteAsync(request);
-                    string Current = result.IsSuccessful && Utilities.TryParseJson(result.Content ?? string.Empty, out JToken Settings) ? Settings?["privateServerPrivacy"]?.Value<string>() : null;
-
-                    if (Current == "AllUsers") PrivateServerInvitesOpenAt = DateTime.UtcNow;
-
-                    if (Current != null && Current != "AllUsers")
-                    {
-                        if (Quiet) Program.Logger.Warn($"{Username}'s privacy settings may not let it join private servers; nobody is asked during an unattended launch");
-                        else Ui.Invoke(() =>
-                        {
-                            if (Utilities.YesNoPrompt("Flam's Account Manager", "Account Manager has detected your account's privacy settings do not allow you to join private servers.", "Would you like to change this setting to Everyone now?"))
-                            {
-                                if (!CheckPin(true)) return;
-
-                                var setRequest = MakeTrackedRequest("user-settings-api/v1/user-settings", Method.Post)
-                                    .AddHeader("X-CSRF-TOKEN", Token)
-                                    .AddHeader("Referer", "https://www.roblox.com/my/account")
-                                    .AddJsonBody(new Dictionary<string, string> { ["privateServerPrivacy"] = "AllUsers" });
-
-                                AccountManager.ApisClient.Execute(setRequest);
-                            }
-                        });
-                    }
-                }
-
-                await AccountManager.WaitForJoinGap(Queued && Stop == null); // a direct join, or a rejoin, waits a moment if another account's Roblox has just started
-
-                double LaunchTime = Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
-
-                if (WhyStopped() is string Stopped)
-                {
-                    Utilities.ReturnShuffledServer(PlaceID, Shuffled);
-                    return Stopped;
-                }
-
-                Step("close last process / private server");
-
-                // Roblox's background process can take the launch over (see RobloxBackground). First, so an idle one it
-                // closes isn't searched for Multi Roblox's names for nothing.
-                RobloxBackground.Snapshot Background = await Task.Run(RobloxBackground.BeforeLaunch);
-
-                await AccountManager.MultiRobloxReady; // the set-up started when the window opened, so Ensure below does not time out behind it
-
-                if (!await Task.Run(MultiRoblox.Ensure)) // can scan every handle in the system: keep it off the UI thread
-                    Program.Logger.Warn($"{Username}: Multi Roblox is on but could not be set up, so this launch may close the other Roblox clients.");
-
-                // The channel Roblox's installed version came from: launching on another one makes Roblox reinstall.
-                string Channel = await RobloxChannel.ForLaunchAsync();
-
-                if (Channel.Length > 0) Program.Logger.Info($"{Username}: launching on Roblox's \"{Channel}\" channel, the one its installed version came from");
-
-                string StoppedLate = null, QuietProblem = null;
-
-                await Task.Run(() => // prevents roblox launcher hanging our main process
-                {
-                    // Looked at again right before Roblox starts: the steps since the last look can take many seconds
-                    if ((StoppedLate = WhyStopped()) != null) return;
-
-                    StartedOrClosedAt = DateTime.UtcNow;
-
-                    try
-                    {
-                        ProcessStartInfo LaunchInfo = new ProcessStartInfo { UseShellExecute = true }; // roblox-player: is a protocol link, it has to go through the shell
-
-                        if (JoinVIP)
-                            LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestPrivateGame&placeId={PlaceID}&accessCode={AccessCode}&linkCode={LinkCode}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:{Channel}+LaunchExp:InApp";
-                        else if (FollowUser)
-                            LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestFollowUser&userId={PlaceID}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:{Channel}+LaunchExp:InApp";
-                        else
-                            LaunchInfo.FileName = $"roblox-player:1+launchmode:play+gameinfo:{Ticket}+launchtime:{LaunchTime}+placelauncherurl:{HttpUtility.UrlEncode($"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{(string.IsNullOrEmpty(JobID) ? "" : "Job")}&browserTrackerId={BrowserTrackerID}&placeId={PlaceID}{(string.IsNullOrEmpty(JobID) ? "" : ("&gameId=" + JobID))}&isPlayTogetherGame=false{(AccountManager.IsTeleport ? "&isTeleport=true" : "")}")}+browsertrackerid:{BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:{Channel}+LaunchExp:InApp";
-                        ClientMonitor.Launched(); // first, so its playtime is counted from the start
-                        Process Launcher = Process.Start(LaunchInfo);
-
-                        Step("start Roblox");
-
-                        PerformanceManager.Wake(); // its quick pace, so the new client is limited (and named) as soon as it appears
-
-                        // The roblox-player: link is handled by RobloxPlayerBeta.exe itself, so the process started here is
-                        // usually the game, which runs until it is closed. Waiting for it to exit held up every other
-                        // account, whatever the join delay was. The next account (with "wait for Roblox" joining) may go
-                        // once this one's window is up, or after a minute at most.
-                        string Name = Username;
-
-                        _ = Task.Run(() => SignalWhenStarted(Launcher, Turn, Background, this, Window =>
-                        {
-                            Steps.Add($"{(Window ? "Roblox window" : "Roblox, no window seen")} {Timing.ElapsedMilliseconds - Mark} ms");
-                            Program.Logger.Info($"Launch timing for {Name}: {Timing.ElapsedMilliseconds} ms in all ({string.Join(", ", Steps)})");
-                        }));
-                        _ = Task.Run(AdjustWindowPosition);
-                    }
-                    catch (Exception x)
-                    {
-                        // .NET puts the whole link in its message, with the unused launch ticket and the private server's code
-                        string Why = x is System.ComponentModel.Win32Exception Refused ? new System.ComponentModel.Win32Exception(Refused.NativeErrorCode).Message : x.Message;
-
-                        if (Quiet) { QuietProblem = $"ERROR: {Why}"; return; } // nobody may be there to close a message
-
-                        Ui.Invoke(() => MessageBox.Show($"ERROR: Failed to launch Roblox! Try re-installing Roblox.\n\n{Why}\n{x.StackTrace}", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error));
-                        if (Queued) // a direct join that failed leaves a running launch alone
-                        {
-                            AccountManager.Instance.CancelLaunching();
-                            AccountManager.Instance.NextAccount();
-                        }
-                    }
-                });
-
-                if (StoppedLate != null)
-                {
-                    Utilities.ReturnShuffledServer(PlaceID, Shuffled);
-                    return StoppedLate;
-                }
-
-                return QuietProblem ?? "Success";
-            }
-            else
-            {
-                Utilities.ReturnShuffledServer(PlaceID, Shuffled);
-                return $"ERROR: Roblox would not give {Username} a launch ticket, so the game could not start.\n\nRoblox replied: {TicketFailure}";
-            }
-        }
+        #endregion
 
         /// <summary>
         /// Gives the account a browser tracker id no other account has. Its Roblox instances are told apart by this id,
         /// so two accounts sharing one (copied or imported account data) had their windows, settings and
         /// "close last process" mixed up.
         /// </summary>
-        private void EnsureOwnTrackerID()
+        private void EnsureOwnTracker()
         {
-            lock (TrackerIDs) ChooseTrackerID();
+            lock (ChoosingTracker) ChooseTracker();
         }
 
-        private static readonly object TrackerIDs = new object(); // a launch and a settings request at once must not give it two
+        // It goes into the launch link as it is, and account data from elsewhere can hold any text
+        private static bool IsTracker(string Id) => Id is { Length: > 0 and <= 20 } && Id.All(char.IsAsciiDigit);
 
-        private void ChooseTrackerID()
+        private static readonly object ChoosingTracker = new object(); // a launch and a settings request at once must not give it two
+
+        private void ChooseTracker()
         {
-            List<Account> Others;
+            Account[] Listed = AccountManager.AccountsSnapshot();
 
-            try { Others = AccountManager.AccountsList?.Where(Other => !ReferenceEquals(Other, this) && Other.UserID != UserID).ToList() ?? new List<Account>(); }
-            catch (InvalidOperationException) { Others = new List<Account>(); }
+            // The same account listed twice may keep one id: whichever copy its Roblox belongs to, it is this account's
+            bool Taken(string Id) => Array.Exists(Listed, Each => Each != null && Each != this && Each.TrackerId == Id && (RobloxId <= 0 || Each.RobloxId != RobloxId));
 
-            if (!string.IsNullOrEmpty(BrowserTrackerID) && !Others.Any(Other => Other.BrowserTrackerID == BrowserTrackerID)) return;
+            bool Shared = IsTracker(TrackerId);
 
-            HashSet<string> Taken = new HashSet<string>(Others.Select(Other => Other.BrowserTrackerID).Where(Id => !string.IsNullOrEmpty(Id)));
-            Random r = new Random();
-            string Fresh;
+            if (Shared && !Taken(TrackerId)) return;
 
-            do Fresh = r.Next(100000, 175000).ToString() + r.Next(100000, 900000).ToString();
-            while (Taken.Contains(Fresh));
+            string Chosen;
 
-            if (!string.IsNullOrEmpty(BrowserTrackerID)) Program.Logger.Info($"{Username} shared its launch id with another account; it has been given its own");
+            do Chosen = $"{Random.Shared.Next(100000, 175000)}{Random.Shared.Next(100000, 900000)}";
+            while (Taken(Chosen));
 
-            BrowserTrackerID = Fresh;
+            TrackerId = Chosen;
 
-            AccountManager.SaveAccounts();
+            if (Shared) Program.Logger.Info($"{Username} had the same browser tracker id as another account (copied account data has that), so it got its own");
+
+            AccountManager.RequestSave();
         }
 
         /// <summary>
@@ -1162,9 +891,9 @@ namespace RBX_Alt_Manager
 
             try
             {
-                DateTime Ends = DateTime.Now.AddMinutes(1);
+                Stopwatch Waited = Stopwatch.StartNew();
 
-                while (Launcher != null && DateTime.Now < Ends)
+                while (Launcher != null && Waited.Elapsed < TimeSpan.FromMinutes(1))
                 {
                     Launcher.Refresh();
 
@@ -1187,172 +916,133 @@ namespace RBX_Alt_Manager
             }
         }
 
-        public async void AdjustWindowPosition()
+        /// <summary>
+        /// Books the account into a server without starting Roblox: it lands there when it next joins the game. This also works
+        /// for places that can't be launched into directly. Blocking. Answer is what to show or send back.
+        /// </summary>
+        public (bool Booked, string Answer) BookServer(long PlaceID, string JobID)
         {
-            if (WindowArranger.Enabled) // the window layout decides where windows go instead of saved positions
+            if (!TryGetToken(out string Token)) return (false, NoToken(Token));
+
+            RestResponse Response = AccountManager.GameJoinClient.Execute(MakePost("https://gamejoin.roblox.com/v1/join-game-instance", Token).AddJsonBody(new { gameId = JobID, placeId = PlaceID }));
+
+            if (Response.StatusCode == HttpStatusCode.OK) return (true, JoinAnswer(Response));
+
+            // It may be the token that is refused: the next call asks for a new one. A server that is full says nothing about it
+            if (Response.StatusCode == HttpStatusCode.Forbidden || Response.StatusCode == HttpStatusCode.Unauthorized) RequestTokenAt = DateTime.MinValue;
+
+            return (false, $"Failed {Response.StatusCode}: {Response.Content} {Response.ErrorMessage}");
+        }
+
+        private static string JoinAnswer(RestResponse Response)
+        {
+            JObject Answer = ReadObject(Response.Content);
+
+            if (Answer?["joinScriptUrl"] is JToken Script && Script.Type != JTokenType.Null) return "Success";
+
+            // Without the address of a join script, the answer says why there is none. What signs in to the server stays here: this goes out through the web API
+            bool Secret = false;
+
+            foreach (string Name in new[] { "authenticationTicket", "joinScript" })
+                if (Answer?[Name] is JToken Value && Value.Type != JTokenType.Null) Secret |= Answer.Remove(Name);
+
+            return Secret ? Answer.ToString(Formatting.None) : Response.Content;
+        }
+
+        /// <summary>Sends a user a friend request. Whether Roblox took it.</summary>
+        public bool Befriend(string Name)
+        {
+            long Id = AccountManager.FindUserId(Name).Id;
+
+            return Id >= 0 && TryFetchToken(out string Token)
+                && AccountManager.FriendsClient.Execute(MakePost($"https://friends.roblox.com/v1/users/{Id}/request-friendship", Token).AddStringBody("{}", ContentType.Json)).StatusCode == HttpStatusCode.OK;
+        }
+
+        /// <summary>Changes the display name on Roblox. Throws with what to tell the user when Roblox refuses it.</summary>
+        public void ChangeDisplayName(string To)
+        {
+            if (!TryFetchToken(out string Token)) throw new Exception($"Invalid Account Session!\n{Token}");
+
+            RestResponse Response = AccountManager.UsersClient.Execute(WithToken(MakeRequest($"https://users.roblox.com/v1/users/{RobloxId}/display-names", Method.Patch), Token)
+                .AddJsonBody(new { newDisplayName = To }));
+
+            if (Response.StatusCode == HttpStatusCode.OK) return;
+
+            string Reason = ReadObject(Response.Content)?["errors"] is JArray { Count: > 0 } Errors ? Words((Errors[0] as JObject)?["message"]) : null;
+
+            throw new Exception(string.IsNullOrWhiteSpace(Reason) ? $"Something went wrong\n{StatusOf(Response)} {(Response.StatusCode == 0 ? Response.ErrorMessage : Response.Content)}" : Reason);
+        }
+
+        /// <summary>Puts on an avatar, given as avatar.roblox.com describes one. Each part it has is sent on its own; one that is refused does not stop the others. Blocking.</summary>
+        public void WearAvatar(string Described)
+        {
+            if (!(ReadObject(Described) is JObject Avatar) || !TryFetchToken(out string Token)) return;
+
+            RestResponse Send(string Path, JToken Body)
             {
-                WindowArranger.ExpectWindow();
-                return;
+                RestResponse Response = AccountManager.AvatarClient.Execute(MakePost(Path, Token).AddStringBody(Body.ToString(Formatting.None), ContentType.Json));
+
+                if (!Response.IsSuccessful) Program.Logger.Warn($"Roblox refused {Path} for {Username}: [{StatusOf(Response)}] {Response.Content}");
+
+                return Response;
             }
 
-            if (!RobloxWatcher.RememberWindowPositions)
-                return;
+            JToken Part(string Name) => Avatar[Name] is JToken Found && Found.Type != JTokenType.Null ? Found : null;
 
-            if (!(int.TryParse(GetField("Window_Position_X"), out int PosX) && int.TryParse(GetField("Window_Position_Y"), out int PosY) && int.TryParse(GetField("Window_Width"), out int Width) && int.TryParse(GetField("Window_Height"), out int Height)))
-                return;
+            if (Part("playerAvatarType") is JToken Kind) Send("v1/avatar/set-player-avatar-type", new JObject { ["playerAvatarType"] = Kind });
+            if ((Part("scales") ?? Part("scale")) is JToken Scales) Send("v1/avatar/set-scales", Scales);
+            if (Part("bodyColors") is JToken Colors) Send("v1/avatar/set-body-colors", Colors);
 
-            bool Found = false;
-            DateTime Ends = DateTime.Now.AddSeconds(45);
+            if (!(Part("assets") is JToken Assets)) return;
 
-            while (true)
-            {
-                await Task.Delay(350);
+            RestResponse Worn = Send("v2/avatar/set-wearing-assets", new JObject { ["assets"] = Assets });
 
-                Process[] Running = Process.GetProcessesByName(RobloxClients.ProcessName);
+            if (!Worn.IsSuccessful || !(ReadObject(Worn.Content)?["invalidAssetIds"] is JArray Invalid)) return;
 
-                try
+            long[] Missing = Invalid.Select(Whole).Where(Id => Id > 0).ToArray();
+
+            if (Missing.Length > 0)
+                Ui.Post(() =>
                 {
-                    foreach (var process in Running.Reverse())
-                    {
-                        if (process.MainWindowHandle == IntPtr.Zero) continue;
-
-                        string TrackerID = RobloxBackground.TrackerOf(process.Id, process.GetCommandLine()) ?? string.Empty;
-
-                        if (TrackerID != BrowserTrackerID) continue;
-
-                        Found = true;
-
-                        MoveWindow(process.MainWindowHandle, PosX, PosY, Width, Height, true);
-
-                        break;
-                    }
-                }
-                finally { foreach (Process Each in Running) Each.Dispose(); }
-
-                if (Found) break;
-
-                if (DateTime.Now > Ends) break;
-            }
+                    MissingShown?.Close(); // one for each account: a script may put on avatars all day
+                    MissingShown = new MissingAssetsDialog(this, Missing) { Owner = Ui.ActiveWindow };
+                    MissingShown.Closed += (sender, e) => { if (MissingShown == sender) MissingShown = null; };
+                    MissingShown.Show();
+                });
         }
 
-        public string SetServer(long PlaceID, string JobID, out bool Successful)
-        {
-            Successful = false;
-
-            if (!GetCSRFToken(out string Token)) return $"ERROR: Account Session Expired, re-add the account or try again. (Invalid X-CSRF-Token)\n{Token}";
-
-            if (string.IsNullOrEmpty(Token))
-                return "ERROR: Account Session Expired, re-add the account or try again. (Invalid X-CSRF-Token)";
-
-            RestRequest request = MakeRequest("v1/join-game-instance", Method.Post).AddHeader("Content-Type", "application/json").AddJsonBody(new { gameId = JobID, placeId = PlaceID });
-
-            RestResponse response = AccountManager.GameJoinClient.Execute(request);
-
-            if (response.StatusCode == HttpStatusCode.OK)
-            {
-                Successful = true;
-                return Regex.IsMatch(response.Content, "\"joinScriptUrl\":[%s+]?null") ? response.Content : "Success";
-            }
-            else
-                return $"Failed {response.StatusCode}: {response.Content} {response.ErrorMessage}";
-        }
-
-        public bool SendFriendRequest(string Username)
-        {
-            if (!AccountManager.GetUserID(Username, out long UserId, out _)) return false;
-            if (!GetCSRFToken(out string Token)) return false;
-
-            RestRequest friendRequest = MakeRequest($"/v1/users/{UserId}/request-friendship", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddHeader("Content-Type", "application/json");
-
-            RestResponse friendResponse = AccountManager.FriendsClient.Execute(friendRequest);
-
-            return friendResponse.IsSuccessful && friendResponse.StatusCode == HttpStatusCode.OK;
-        }
-
-        public void SetDisplayName(string DisplayName)
-        {
-            if (!GetCSRFToken(out string Token)) return;
-
-            RestRequest dpRequest = MakeRequest($"/v1/users/{UserID}/display-names", Method.Patch).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { newDisplayName = DisplayName });
-
-            RestResponse dpResponse = AccountManager.UsersClient.Execute(dpRequest);
-
-            if (dpResponse.StatusCode != HttpStatusCode.OK)
-                throw new Exception(JObject.Parse(dpResponse.Content)?["errors"]?[0]?["message"].Value<string>() ?? $"Something went wrong\n{dpResponse.StatusCode}: {dpResponse.Content}");
-        }
-
-        public void SetAvatar(string AvatarJSONData)
-        {
-            if (string.IsNullOrEmpty(AvatarJSONData)) return;
-            if (!AvatarJSONData.TryParseJson(out JObject Avatar)) return;
-            if (Avatar == null) return;
-            if (!GetCSRFToken(out string Token)) return;
-
-            RestRequest request;
-
-            if (Avatar.ContainsKey("playerAvatarType"))
-            {
-                request = MakeRequest("v1/avatar/set-player-avatar-type", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { playerAvatarType = Avatar["playerAvatarType"].Value<string>() });
-
-                AccountManager.AvatarClient.Execute(request);
-            }
-
-            JToken ScaleObject = Avatar.ContainsKey("scales") ? Avatar["scales"] : (Avatar.ContainsKey("scale") ? Avatar["scale"] : null);
-
-            if (ScaleObject != null)
-            {
-                request = MakeRequest("v1/avatar/set-scales", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(ScaleObject.ToString());
-
-                AccountManager.AvatarClient.Execute(request);
-            }
-
-            if (Avatar.ContainsKey("bodyColors"))
-            {
-                request = MakeRequest("v1/avatar/set-body-colors", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(Avatar["bodyColors"].ToString());
-
-                AccountManager.AvatarClient.Execute(request);
-            }
-
-            if (Avatar.ContainsKey("assets"))
-            {
-                request = MakeRequest("v2/avatar/set-wearing-assets", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody($"{{\"assets\":{Avatar["assets"]}}}");
-
-                RestResponse Response = AccountManager.AvatarClient.Execute(request);
-
-                if (Response.IsSuccessful)
-                {
-                    var ResponseJson = JObject.Parse(Response.Content);
-
-                    if (ResponseJson.ContainsKey("invalidAssetIds"))
-                        Ui.Invoke(() => new MissingAssetsDialog(this, ResponseJson["invalidAssetIds"].Select(asset => asset.Value<long>()).ToArray()) { Owner = Ui.ActiveWindow }.Show());
-                }
-            }
-        }
+        private MissingAssetsDialog MissingShown; // interface thread
 
         /// <summary>
-        /// Signs another device in with a Quick Log In code, after the user confirms that device.
-        /// Returns null when the device was signed in, an empty string when the user declined it, or what went wrong.
+        /// Signs another device in to this account with the code it shows. Null: done. Empty: the user said no. Otherwise: what went wrong.
         /// </summary>
-        public async Task<string> QuickLogIn(string Code)
+        public async Task<string> ApproveDevice(string Code)
         {
-            Code = Code?.Trim();
+            Code = (Code ?? string.Empty).Trim();
 
-            if (string.IsNullOrEmpty(Code) || Code.Length != 6) return "Quick Log In codes are 6 characters long.";
-            if (!GetCSRFToken(out string Token)) return "This account's session has expired. Sign in to it again, then try the code.";
+            if (Code.Length != 6) return "Quick Log In codes are 6 characters long.";
 
-            RestClient API = AccountManager.ApisClient;
+            string Token = null;
 
-            // ExecuteAsync, not PostAsync: PostAsync throws on a refusal, and Roblox's own reason is what the user needs to see.
-            RestResponse Response = await API.ExecuteAsync(MakeRequest("auth-token-service/v1/login/enterCode", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { code = Code }));
+            if (!await Task.Run(() => TryFetchToken(out Token))) return "This account's session has expired. Sign in to it again.";
 
-            if (!Response.IsSuccessful || !Response.Content.TryParseJson(out dynamic Info)) return RobloxRefusal(Response, "Roblox did not accept the code. It may have expired: get a new one and try again.");
+            Task<RestResponse> Send(string Step) => AccountManager.ApisClient.ExecuteAsync(MakePost("https://apis.roblox.com/auth-token-service/v1/login/" + Step, Token)
+                .AddJsonBody(new { code = Code }));
 
-            if (!Utilities.YesNoPrompt("Quick Log In", "Please confirm you are logging in with this device", $"Device: {Info?.deviceInfo ?? "Unknown"}\nLocation: {Info?.location ?? "Unknown"}"))
-                return string.Empty;
+            RestResponse Entered = await Send("enterCode");
 
-            RestResponse Validated = await API.ExecuteAsync(MakeRequest("auth-token-service/v1/login/validateCode", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new { code = Code }));
+            if (!Entered.IsSuccessful || !(ReadObject(Entered.Content) is JObject Device)) return RobloxRefusal(Entered, "Roblox did not accept the code. It may have expired: get a new one on the other device.");
 
-            return Validated.IsSuccessful ? null : RobloxRefusal(Validated, "Roblox did not sign the device in.");
+            // Without line breaks, or a device's name could add a line of its own to the question
+            string Shown(string Name) => Words(Device[Name]) is string Text && !string.IsNullOrWhiteSpace(Text)
+                ? new string(Text.Take(100).Select(Each => char.IsControl(Each) || Each is '\u2028' or '\u2029' ? ' ' : Each).ToArray()) : "Unknown";
+
+            // The user's only protection against a code that somebody else sent them, so it is asked every time and a "yes" is never remembered
+            if (!Questions.Ask("Quick Log In", "Please confirm you are logging in with this device", $"Device: {Shown("deviceInfo")}\nLocation: {Shown("location")}", MayRemember: false)) return string.Empty;
+
+            RestResponse Confirmed = await Send("validateCode");
+
+            return Confirmed.IsSuccessful ? null : RobloxRefusal(Confirmed, "Roblox did not sign the other device in.");
         }
 
         /// <summary>The message Roblox gave with a refused request, or Fallback when it gave none.</summary>
@@ -1374,25 +1064,39 @@ namespace RBX_Alt_Manager
             catch (Exception) { } // not the usual error shape; the fallback says enough
 
             // Some addresses answer with just a sentence in quotes
-            if (Utilities.TryParseJson(Response?.Content ?? string.Empty, out JToken Plain) && Plain?.Type == JTokenType.String && Plain.ToString().Trim() is { Length: > 0 and <= 300 } Said)
+            if (Tools.TryParseJson(Response?.Content ?? string.Empty, out JToken Plain) && Plain?.Type == JTokenType.String && Plain.ToString().Trim() is { Length: > 0 and <= 300 } Said)
                 return $"{Fallback}\n\nRoblox said: {Said}";
 
             return Response?.ErrorException != null && Response.StatusCode == 0 ? $"{Fallback}\n\n{Response.ErrorException.Message}" : Fallback;
         }
 
-        public string GetField(string Name) => Fields.ContainsKey(Name) ? Fields[Name] : string.Empty;
-        public void SetField(string Name, string Value) { Fields[Name] = Value; AccountManager.SaveAccounts(); }
-        public void RemoveField(string Name) { Fields.Remove(Name); AccountManager.SaveAccounts(); }
-    }
+        public string GetField(string Name) => SavedValues.TryGetValue(Name, out string Value) && Value != null ? Value : string.Empty;
+        public void RemoveField(string Name) => SetField(Name, null);
 
-    public class AccountJson
-    {
-        public long UserId { get; set; }
-        public string Name { get; set; }
-        public string DisplayName { get; set; }
-        public string UserEmail { get; set; }
-        public bool IsEmailVerified { get; set; }
-        public int AgeBracket { get; set; }
-        public bool UserAbove13 { get; set; }
+        /// <summary><see cref="ChangeField"/>, and saves it.</summary>
+        public void SetField(string Name, string Value)
+        {
+            ChangeField(Name, Value);
+            AccountManager.RequestSave();
+        }
+
+        private static readonly object ChangingFields = new object();
+
+        /// <summary>
+        /// Changes a field without saving; null removes it. The web server, the Watcher and the window change fields on their own
+        /// threads while a save may be reading them, so a changed copy takes the place of the old list, which stays as it is.
+        /// </summary>
+        internal void ChangeField(string Name, string Value)
+        {
+            lock (ChangingFields)
+            {
+                Dictionary<string, string> Changed = new(SavedValues);
+
+                if (Value == null) Changed.Remove(Name);
+                else Changed[Name] = Value;
+
+                SavedValues = Changed;
+            }
+        }
     }
 }

@@ -13,7 +13,7 @@ async def second(name, user_id):
 
 
 async def back(client):
-    """Connects again when the app ended the connection, as Nexus.lua does."""
+    """Connects again when the app ended the connection, as Hive.lua does."""
     if client.ws.close_code is not None:
         client.inbox.clear()
         await client.open()

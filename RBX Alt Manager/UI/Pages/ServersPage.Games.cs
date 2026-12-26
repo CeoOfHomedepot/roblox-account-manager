@@ -64,7 +64,7 @@ namespace RBX_Alt_Manager.UI
         {
             ForgetPictures.Stop();
 
-            static bool Missing(ObservableCollection<ThumbTile> List) => List.Any(Tile => Tile.Image == null && Tile.ImageId > 0);
+            static bool Missing(ObservableCollection<ThumbTile> List) => List.Any(Tile => Tile.Image == null && Tile.PictureId > 0);
 
             if (Missing(Games)) _ = TileImages.Load(Games.ToList(), TileImages.GameIcons, ThumbPixels, Restart(ref GamesWork).Token);
             if (Missing(Favorites)) _ = TileImages.Load(Favorites.ToList(), TileImages.PlaceIcons, ThumbPixels, Restart(ref FavoritesWork).Token);
@@ -119,7 +119,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Tile == null) return;
 
-            List<Account> Joiners = AccountManager.SelectedAccounts.ToList();
+            List<Account> Joiners = AccountManager.PickedAccounts.ToList();
 
             if (Joiners.Count == 0)
             {
@@ -127,7 +127,7 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            long PlaceId = Tile.Id;
+            long PlaceId = Tile.TargetId;
             string Name = Tile.Name;
 
             // A place of a universe other than its start place cannot be launched into directly in most games:
@@ -145,19 +145,19 @@ namespace RBX_Alt_Manager.UI
 
             if (Tile.Favorite != null) ServerList.UseFavorite(Tile.Favorite); // the launch panel shows where they went, as it does for the Accounts page's favorites
 
-            AccountManager.Instance.Launch(Joiners, PlaceId, Tile.Favorite?.PrivateServer, Name);
+            AccountManager.Instance.Launch(Joiners, PlaceId, Tile.Favorite?.PrivateLink, Name);
 
             if (Joiners.Count > 1) MainWindow.Instance.Navigate(AppPage.Accounts);
         }
 
         private async void AddGameToFavorites_Click(object sender, RoutedEventArgs e)
         {
-            if (TileOf(sender) is ThumbTile Tile) await AddFavorite(Tile.Id, string.Empty, Tile.Name);
+            if (TileOf(sender) is ThumbTile Tile) await AddFavorite(Tile.TargetId, string.Empty, Tile.Name);
         }
 
         private void CopyPlaceId_Click(object sender, RoutedEventArgs e)
         {
-            if (TileOf(sender) is ThumbTile Tile) Ui.Copy(Tile.Id.ToString());
+            if (TileOf(sender) is ThumbTile Tile) Ui.Copy(Tile.TargetId.ToString());
         }
 
         private void CopyName_Click(object sender, RoutedEventArgs e)
@@ -167,7 +167,7 @@ namespace RBX_Alt_Manager.UI
 
         private void CopyLink_Click(object sender, RoutedEventArgs e)
         {
-            if (TileOf(sender) is ThumbTile Tile) Ui.Copy(Tile.Favorite != null ? ServerList.FavoriteLink(Tile.Favorite) : $"https://www.roblox.com/games/{Tile.Id}/-");
+            if (TileOf(sender) is ThumbTile Tile) Ui.Copy(Tile.Favorite != null ? ServerList.FavoriteLink(Tile.Favorite) : $"https://www.roblox.com/games/{Tile.TargetId}/-");
         }
 
         // Clicking a game, a place or a favourite puts it in the launch panel.
@@ -176,18 +176,13 @@ namespace RBX_Alt_Manager.UI
             if (!(ItemAt<ThumbTile>(e.OriginalSource) is ThumbTile Tile)) return;
 
             // A server or private server picked for the last place would otherwise go with the new one.
-            AccountManager.State.PlaceId = Tile.Id.ToString();
+            AccountManager.State.PlaceId = Tile.TargetId.ToString();
             AccountManager.State.JobId = string.Empty;
         }
 
         #endregion
 
         #region Games tab
-
-        private void GameSearchBox_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter) GameSearch_Click(sender, e);
-        }
 
         private async void GameSearch_Click(object sender, RoutedEventArgs e) => await SearchGames(false);
 
@@ -279,11 +274,11 @@ namespace RBX_Alt_Manager.UI
 
                 Found.Add(new ThumbTile
                 {
-                    Id = PlaceId,
-                    ImageId = Entry["universeId"]?.Value<long?>() ?? 0,
+                    TargetId = PlaceId,
+                    PictureId = Entry["universeId"]?.Value<long?>() ?? 0,
                     Name = Entry["name"]?.Value<string>() ?? PlaceId.ToString(),
                     Playing = Playing,
-                    LikeRatio = Likes,
+                    LikePercent = Likes,
                     Detail = $"{Playing:N0} playing" + (Likes > 0 ? $" · {Likes}%" : "")
                 });
             }
@@ -318,10 +313,10 @@ namespace RBX_Alt_Manager.UI
             foreach (FavoriteGame Favorite in ServerList.FavoritesSnapshot())
             {
                 if (!Existing.TryGetValue(Favorite, out ThumbTile Tile))
-                    Tile = new ThumbTile { Id = Favorite.PlaceID, ImageId = Favorite.PlaceID, Favorite = Favorite };
+                    Tile = new ThumbTile { TargetId = Favorite.PlaceId, PictureId = Favorite.PlaceId, Favorite = Favorite };
 
-                Tile.Name = Favorite.Name;
-                Tile.Detail = string.IsNullOrEmpty(Favorite.PrivateServer) ? string.Empty : "Private server";
+                Tile.Name = Favorite.Title;
+                Tile.Detail = string.IsNullOrEmpty(Favorite.PrivateLink) ? string.Empty : "Private server";
 
                 Favorites.Add(Tile);
             }
@@ -350,7 +345,7 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            GamesStatus.Text = UniverseStatus.Text = $"Added {Added.Name} to the favorites";
+            GamesStatus.Text = UniverseStatus.Text = $"Added {Added.Title} to the favorites";
         }
 
         private async void FavoriteCurrent_Click(object sender, RoutedEventArgs e)
@@ -379,7 +374,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Tile?.Favorite == null) return;
 
-            if (ServerList.RenameFavorite(Tile.Favorite, InputDialog.Ask("Name", "Rename favorite", Tile.Name))) Tile.Name = Tile.Favorite.Name;
+            if (ServerList.RenameFavorite(Tile.Favorite, InputDialog.Ask("Name", "Rename favorite", Tile.Name))) Tile.Name = Tile.Favorite.Title;
         }
 
         private void RemoveFavorite_Click(object sender, RoutedEventArgs e)
@@ -395,16 +390,6 @@ namespace RBX_Alt_Manager.UI
         #endregion
 
         #region Universe tab
-
-        private void UniversePlaceBox_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter) GetUniverse_Click(sender, e);
-        }
-
-        private void UniverseBox_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter) ViewUniverse_Click(sender, e);
-        }
 
         private async void GetUniverse_Click(object sender, RoutedEventArgs e)
         {
@@ -472,7 +457,7 @@ namespace RBX_Alt_Manager.UI
 
                             if (PlaceId == Root) UniverseRootName = Name;
 
-                            Found.Add(new ThumbTile { Id = PlaceId, ImageId = PlaceId, Name = Name, Detail = PlaceId == Root ? $"{PlaceId} · start place" : PlaceId.ToString() });
+                            Found.Add(new ThumbTile { TargetId = PlaceId, PictureId = PlaceId, Name = Name, Detail = PlaceId == Root ? $"{PlaceId} · start place" : PlaceId.ToString() });
                         }
 
                     foreach (ThumbTile Tile in Found) Places.Add(Tile);
@@ -502,16 +487,11 @@ namespace RBX_Alt_Manager.UI
 
         #region Outfits tab
 
-        private void OutfitUserBox_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter) ViewOutfits_Click(sender, e);
-        }
-
         private async void ViewOutfits_Click(object sender, RoutedEventArgs e)
         {
             string Username = OutfitUserBox.Text.Trim();
 
-            if (Username.Length == 0) return;
+            if (Username == string.Empty) return;
 
             CancellationTokenSource Work = Restart(ref OutfitsWork);
 
@@ -521,11 +501,11 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                long UserId = await Task.Run(() => AccountManager.GetUserID(Username, out long Id, out _) ? Id : 0);
+                long UserId = await Task.Run(() => AccountManager.FindUserId(Username).Id);
 
                 if (Work.IsCancellationRequested) return;
 
-                if (UserId == 0) { OutfitsStatus.Text = $"There is no user called {Username}"; return; }
+                if (UserId <= 0) { OutfitsStatus.Text = $"There is no user called {Username}"; return; }
 
                 // 50 is the most outfits an account can save, so one page holds them all.
                 RestResponse Response = await AccountManager.AvatarClient.ExecuteAsync(new RestRequest($"v1/users/{UserId}/outfits?page=1&itemsPerPage=50"), Work.Token);
@@ -539,7 +519,7 @@ namespace RBX_Alt_Manager.UI
                     {
                         long OutfitId = Outfit["id"]?.Value<long?>() ?? 0;
 
-                        if (OutfitId != 0) Outfits.Add(new ThumbTile { Id = OutfitId, ImageId = OutfitId, Name = Outfit["name"]?.Value<string>() ?? OutfitId.ToString() });
+                        if (OutfitId != 0) Outfits.Add(new ThumbTile { TargetId = OutfitId, PictureId = OutfitId, Name = Outfit["name"]?.Value<string>() ?? OutfitId.ToString() });
                     }
 
                 OutfitsStatus.Text = Outfits.Count == 0 ? $"{Username} has no saved outfits" : $"{Plural(Outfits.Count, "outfit")} saved by {Username}  ·  right-click one to wear or copy it";
@@ -586,11 +566,11 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                string Json = await GetOutfitJson(Tile.Id);
+                string Json = await GetOutfitJson(Tile.TargetId);
 
                 if (Json == null) { OutfitsStatus.Text = $"Could not load the outfit {Tile.Name}"; return; }
 
-                await Task.Run(() => Wearer.SetAvatar(Json));
+                await Task.Run(() => Wearer.WearAvatar(Json));
 
                 OutfitsStatus.Text = $"{AccountManager.DisplayName(Wearer)} is now wearing {Tile.Name}";
             }
@@ -601,7 +581,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (!(TileOf(sender) is ThumbTile Tile)) return;
 
-            string Json = await GetOutfitJson(Tile.Id);
+            string Json = await GetOutfitJson(Tile.TargetId);
 
             if (Json == null) { OutfitsStatus.Text = $"Could not load the outfit {Tile.Name}"; return; }
 
@@ -624,7 +604,7 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                await Task.Run(() => Wearer.SetAvatar(Json));
+                await Task.Run(() => Wearer.WearAvatar(Json));
 
                 OutfitsStatus.Text = $"The avatar was sent to {AccountManager.DisplayName(Wearer)}";
             }

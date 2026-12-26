@@ -1,5 +1,5 @@
 <#
-Tests for the controls scripts make in Account Control (Nexus\Panel.cs), as the page shows them: what counts as the user's own
+Tests for the controls scripts make in Account Control (Hive\Panel.cs), as the page shows them: what counts as the user's own
 change, what happens to the others when one is taken away, and number boxes on a PC that writes 2,5. What goes over the
 connection is tested in tests\AccountControl (test_panel.lua, test_24_panel_edges.py).
 

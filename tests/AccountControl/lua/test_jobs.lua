@@ -1,9 +1,9 @@
 -- seed: crowd
--- Nexus.Jobs through the real Nexus.lua
+-- Hive.Jobs through the real Hive.lua
 Ids = { w1 = 201, w2 = 202, w3 = 203 }
 
-local w1, C2, w3 = Client('w1').Nexus, Client('w2'), Client('w3').Nexus
-local w2 = C2.Nexus
+local w1, C2, w3 = Client('w1').Hive, Client('w2'), Client('w3').Hive
+local w2 = C2.Hive
 
 local over = {}
 w1.Jobs.Finished:Connect(function(info) over[#over + 1] = info end)
@@ -100,6 +100,6 @@ check('also when it is in a list', bad == nil and type(reason) == 'string', reas
 w1.Jobs:Add('Far', 'y')
 w2.Jobs:Take('Far')
 w2:Stop()
-local new = Client('w2').Nexus
+local new = Client('w2').Hive
 local mine = new.Jobs:Mine()
 check('a new script finds the job it had', #mine == 1 and mine[1].Data == 'y' and mine[1]:Done(), #mine)
