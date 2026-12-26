@@ -17,7 +17,7 @@ A Windows app for people who play several Roblox accounts. Your accounts sit in 
 - [What you can do](#what-you-can-do)
 - [Questions and answers](#questions-and-answers)
 - [Download, update and remove](#download-update-and-remove)
-- [Building it](#building-it)
+- [For maintainers](#for-maintainers)
 - [License and credits](#license-and-credits)
 
 ## Start in three steps
@@ -35,7 +35,7 @@ You are trusting this app with your Roblox accounts, so here is what it does wit
 - **Your accounts stay on your PC.** They are in `AccountData.json`, in the app's own folder. Windows encrypts the file (with a feature called DPAPI) so that only your Windows user on this PC can open it.
 - **Nobody collects them.** The app sends your cookies and passwords to Roblox and to nobody else. The one exception is yours to make: the [local web server](#for-people-who-write-scripts) can give cookies to your own programs, if you turn on that permission. There are no ads and no tracking.
 - **You can keep passwords out of it.** Turn off **Save passwords** under **Settings > General**. The accounts stay signed in.
-- **The code is public.** Anyone can read what the app does, and you can [build it yourself](#building-it).
+- **The code is public.** Anyone can read what the app does. You may read it, but not copy it or build your own version: see [License and credits](#license-and-credits).
 - **Updates are checked.** The app only installs an update that carries this project's signature.
 
 **What it connects to**
@@ -254,9 +254,9 @@ The **Logs** page often shows the reason. Read what you copy from it first, and 
 
 **Remove.** Close the app, then use **Settings > Apps > Installed apps** in Windows. Your accounts and settings stay in the app's folder in case you come back. To erase them too, delete that folder.
 
-## Building it
+## For maintainers
 
-You need Windows and the .NET SDK version named in [`global.json`](global.json). Then run:
+The [license](LICENSE) does not allow others to build the app. To build it, you need Windows and the .NET SDK version named in [`global.json`](global.json). Then run:
 
 ```powershell
 dotnet publish "RBX Alt Manager/RBX Alt Manager.csproj" -c Release -o publish
@@ -264,7 +264,7 @@ dotnet publish "RBX Alt Manager/RBX Alt Manager.csproj" -c Release -o publish
 
 The exe is in the `publish` folder. A build you make yourself can check for updates but never replaces itself.
 
-### Notes for maintainers
+### Releases
 
 - A push to `master` runs [`release.yml`](.github/workflows/release.yml), which builds, signs, attests and publishes a release. A push that only changes documentation does not. Put `[skip ci]` in the commit message to skip one on purpose.
 - The version's first two numbers are `<VersionPrefix>` in the project file. The third counts up by itself.
@@ -273,7 +273,7 @@ The exe is in the `publish` folder. A build you make yourself can check for upda
 
 ## License and credits
 
-The app is free to download and use, but it is not open source. The code is public to read, all rights reserved: see [LICENSE](LICENSE).
+The app is free to download and use, but it is not open source. The code is public to read, but you may not copy it, change it or build your own version. All rights reserved: see [LICENSE](LICENSE).
 
 Versions up to 4.3.18 were released under the GNU General Public License v3.0, and those versions stay under it.
 
