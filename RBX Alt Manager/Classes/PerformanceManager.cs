@@ -109,8 +109,9 @@ namespace RBX_Alt_Manager.Classes
             public int TrimEverySeconds;                         // the trim interval in use at the last trim
 
             public bool Muted;
-            public bool UnmuteDone;
-            public int UnmuteAttempts;
+            public bool WantMute;
+            public DateTime LastInFront;    // UTC; when it was last seen being used
+            public readonly HashSet<string> Unmuted = new HashSet<string>(); // the audio sessions that were made sure to have sound, see UnmuteNew
             public DateTime NextMuteAttempt;
 
             public TimeSpan LastCpuTime;
@@ -160,7 +161,7 @@ namespace RBX_Alt_Manager.Classes
         private static Timer TickTimer;
         private static int Busy;
         private static volatile bool Stopped;
-        private static DateTime NextCrashHandlerSweep;
+        private static DateTime NextCrashHandlerSweep, NextUnmute;
 
         /// <summary>True while a client pinned to the background cores is running, which is when the main account stays off them.</summary>
         public static bool BackgroundRunning { get; private set; }
@@ -175,8 +176,10 @@ namespace RBX_Alt_Manager.Classes
             Store = PerformanceStore.Load();
 
             FrameThrottle.RecoverLeftovers();
+            LimitGuard.Enable();
 
             AppDomain.CurrentDomain.ProcessExit += (s, e) => Shutdown(); // covers exits that skip the main window closing
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => Task.WaitAny(new[] { Task.Run(Shutdown) }, 5000); // the limits come off at once, LimitGuard is only for when this can't run. Not waited for longer: the crash may hold a lock this needs
 
             void Rematch(int Pid)
             {
@@ -273,6 +276,8 @@ namespace RBX_Alt_Manager.Classes
 
                 Instances.Clear();
             }
+
+            LimitGuard.Stop();
         }
 
         /// <summary>The settings Roblox only reads while starting, as one comparable string.</summary>
@@ -437,6 +442,8 @@ namespace RBX_Alt_Manager.Classes
 
             bool Scanned = false;
 
+            LimitGuard.Rest();
+
             try
             {
                 bool Wanted = UiOpen || Store.AnyEnabled || Store.AnyLiveFps || Store.MuteUsed || WindowNames.Enabled || WindowNames.AnyApplied; // AnyApplied: titles are put back after the setting is turned off
@@ -548,6 +555,8 @@ namespace RBX_Alt_Manager.Classes
 
             WindowNames.PassDone();
 
+            UnmuteNew(Current, Now);
+
             if (Store.CloseLeftoverCrashHandlers && Now >= NextCrashHandlerSweep)
             {
                 NextCrashHandlerSweep = Now.AddSeconds(30);
@@ -584,8 +593,14 @@ namespace RBX_Alt_Manager.Classes
         private static void Forget(Instance Gone)
         {
             FrameThrottle.Remove(Gone.Pid);
+
+            // It may still be running (Windows would not say for a moment). Once the limiter is let go, nothing can take its CPU cap off any more:
+            // the game would run in bursts until it is closed. On a process that has closed this does nothing.
+            if (Gone.AppliedSignature != null) Gone.Limiter?.Revert();
+
             Gone.Limiter?.Dispose();
             Gone.Process?.Dispose();
+            LimitGuard.SetMuted(Gone.Pid, false);
 
             WindowNames.Forget(Gone.Window);
 
@@ -703,12 +718,24 @@ namespace RBX_Alt_Manager.Classes
             Running.Window = Running.Process.MainWindowHandle;
         }
 
+        /// <summary>
+        /// True while the instance is the one being used. Any window of its own in front counts: compared with its main window alone, a client
+        /// with a second window could be taken for a background one while it was played, and be slowed down and muted.
+        /// </summary>
+        private static bool InFront(Instance Running, IntPtr Focused) => Focused != IntPtr.Zero && (Running.Window == Focused || Win32.IsOf(Focused, Running.Pid));
+
         /// <summary>True while the window is being used and the account's settings lift their limits for that.</summary>
         private static bool PausedForFocus(Instance Running, PerformanceSettings Wanted, IntPtr Focused) =>
-            Wanted != null && Wanted.PauseWhileFocused && Running.Window != IntPtr.Zero && Running.Window == Focused && !PerformanceLimiter.IsMinimized(Running.Window);
+            Wanted != null && Wanted.PauseWhileFocused && Running.Window != IntPtr.Zero && InFront(Running, Focused) && !PerformanceLimiter.IsMinimized(Running.Window);
+
+        /// <summary>How long an instance still counts as used after something else came in front: a notification, an overlay or a key press by anti-AFK must not slow it down for a moment.</summary>
+        private const int StillInUseSeconds = 3;
 
         private static void Evaluate(Instance Running, DateTime Now, IntPtr Focused)
         {
+            if (InFront(Running, Focused)) Running.LastInFront = Now;
+            else if ((Now - Running.LastInFront).TotalSeconds < StillInUseSeconds) Focused = Running.Window;
+
             PerformanceSettings Wanted = Running.Account == null ? null : Store.GetEffective(Running.Account.RobloxId, BackgroundRunning);
 
             // The mute is lifted with the other limits while the window is in use, and comes back once it is not.
@@ -761,7 +788,7 @@ namespace RBX_Alt_Manager.Classes
             if (IsHungAppWindow(Running.Window)) FrameThrottle.LetRun(Running.Pid, 10);
 
             int Own = OwnFps(Running);
-            bool InUse = !WhileFocused && Running.Window == Focused && !PerformanceLimiter.IsMinimized(Running.Window);
+            bool InUse = !WhileFocused && InFront(Running, Focused) && !PerformanceLimiter.IsMinimized(Running.Window);
             string Refused;
 
             lock (Sync) // Restart takes the limit off on another thread: not put back on after that
@@ -827,6 +854,8 @@ namespace RBX_Alt_Manager.Classes
                 }
             }
 
+            Running.Limiter.SetInUse(InFront(Running, Focused) && !PerformanceLimiter.IsMinimized(Running.Window));
+
             if (IsLifted(Running.Pid, Now))
             {
                 PerformanceSettings Free = Wanted.WhilePaused();
@@ -843,13 +872,13 @@ namespace RBX_Alt_Manager.Classes
             }
 
             // Not the window the player is in, whatever its preset: with "pause while in use" off it would stay slow in their hands
-            bool Tuned = TuneStep > 0 && CanTune(Running, Wanted, Now) && (Running.Window == IntPtr.Zero || Running.Window != Focused);
+            bool Tuned = TuneStep > 0 && CanTune(Running, Wanted, Now) && !InFront(Running, Focused);
 
             if (Tuned) { Wanted = AutoTune.Tighten(Wanted, TuneStep, Environment.ProcessorCount); Running.ForNow = true; }
 
             bool WindowJustSet = ApplyWindowMode(Running, Wanted);
 
-            if (!WindowJustSet && Running.Window != IntPtr.Zero && Running.Window != Focused) Running.UnfocusedSinceSized = true;
+            if (!WindowJustSet && Running.Window != IntPtr.Zero && !InFront(Running, Focused)) Running.UnfocusedSinceSized = true;
 
             if (PausedForFocus(Running, Wanted, Focused))
             {
@@ -1033,6 +1062,7 @@ namespace RBX_Alt_Manager.Classes
 
             Running.Failed = Running.Limiter.Apply(Settings);
             Running.AppliedSignature = Signature;
+            LimitGuard.Hold(Running.Limiter);
             Running.LastTrim = Now;
             Running.NextGpuRetry = Now.AddSeconds(GpuRetryEverySeconds);
 
@@ -1063,6 +1093,7 @@ namespace RBX_Alt_Manager.Classes
             if (Running.AppliedSignature == null) return;
 
             Running.Limiter?.Revert();
+            LimitGuard.Drop(Running.Pid);
             Running.AppliedSignature = null;
             Running.HeldBack = false;
             Running.Failed.Clear();
@@ -1096,6 +1127,8 @@ namespace RBX_Alt_Manager.Classes
 
         private static void UpdateMute(Instance Running, bool WantMute, DateTime Now)
         {
+            Running.WantMute = WantMute;
+
             if (WantMute)
             {
                 if (Now < Running.NextMuteAttempt) return;
@@ -1105,8 +1138,8 @@ namespace RBX_Alt_Manager.Classes
                 bool Done = ProcessAudio.SetMute(Running.Pid, true); // false until Roblox has played its first sound
 
                 Running.Muted |= Done;
-                Running.UnmuteDone = false;
-                Running.UnmuteAttempts = 0;
+                if (Done) LimitGuard.SetMuted(Running.Pid, true);
+                Running.Unmuted.Clear();
                 Running.NextMuteAttempt = Now.AddSeconds(Done ? 30 : 5);
 
                 return;
@@ -1117,22 +1150,26 @@ namespace RBX_Alt_Manager.Classes
                 ProcessAudio.SetMute(Running.Pid, false);
 
                 Running.Muted = false;
-                Running.UnmuteDone = true;
+                LimitGuard.SetMuted(Running.Pid, false);
                 Running.NextMuteAttempt = Now; // unmuted while its window is in use: mute again as soon as it is not
-
-                return;
             }
+        }
 
+        private const int UnmuteEverySeconds = 5;
+
+        /// <summary>
+        /// Gives sound to every instance that should have it, for as long as it runs: Roblox can open its sound minutes after it started
+        /// and more than once (another output device, voice chat, a background process that gets a game), each time muted.
+        /// </summary>
+        private static void UnmuteNew(List<Instance> Current, DateTime Now)
+        {
             // Windows remembers the mixer's mute per program, so an instance started after a muted one can begin muted.
             // Once the mute option has ever been used, make sure instances that should have sound actually do.
-            if (Store.MuteUsed && !Running.UnmuteDone && Now >= Running.NextMuteAttempt)
-            {
-                Running.UnmuteAttempts++;
-                Running.NextMuteAttempt = Now.AddSeconds(5);
+            if (Stopped || !Store.MuteUsed || Now < NextUnmute) return;
 
-                if (ProcessAudio.SetMute(Running.Pid, false) || Running.UnmuteAttempts >= 24)
-                    Running.UnmuteDone = true;
-            }
+            NextUnmute = Now.AddSeconds(UnmuteEverySeconds);
+
+            ProcessAudio.UnmuteNew(Current.Where(Running => !Running.WantMute).ToDictionary(Running => Running.Pid, Running => Running.Unmuted));
         }
 
         private static void TryRestart(Instance Running, DateTime Now)

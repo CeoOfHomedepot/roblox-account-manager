@@ -120,16 +120,17 @@ namespace RBX_Alt_Manager.Classes
         {
             IntPtr Window = Client.MainWindowHandle;
 
-            if (Window != IntPtr.Zero && Window == Front) return false; // the user is in it. With the PC locked nothing is in front
-
             int Pid = Client.Id;
+
+            if (InFront(Window, Pid, Front)) return false; // the user is in it, in whichever of its windows. With the PC locked nothing is in front
+
             string CommandLine = CommandLineOf(Pid);
 
             // Roblox runs a helper process next to the game, and closing that one gets the player kicked (error 268)
             if (!RobloxBackground.IsGameClient(Pid, CommandLine)) return false;
 
             if ((CloseIfMemoryLow || CloseIfWindowTitle) && PlayingFor(Client, Pid) > StartingFor
-                && BrokenRule(Client, Pid, Window) is string Reason && (Window == IntPtr.Zero || Win32.WindowInFront() != Window) && Close(Client, Pid, Reason)) return false;
+                && BrokenRule(Client, Pid, Window) is string Reason && !InFront(Window, Pid, Win32.WindowInFront()) && Close(Client, Pid, Reason)) return false;
 
             if (RememberWindowPositions && DateTime.Now - Client.StartTime > StartingFor)
                 try
@@ -143,6 +144,8 @@ namespace RBX_Alt_Manager.Classes
 
             return StartWatching(Client, Pid);
         }
+
+        private static bool InFront(IntPtr Window, int Pid, IntPtr Front) => Front != IntPtr.Zero && (Window == Front || Win32.IsOf(Front, Pid));
 
         /// <summary>How long it has had its game. A background process can have been running for hours before a launch was handed to it.</summary>
         private static TimeSpan PlayingFor(Process Client, int Pid) => DateTime.Now - (RobloxBackground.AdoptedAt(Pid) ?? Client.StartTime);

@@ -206,6 +206,10 @@ The app does things that harmful programs also do. It keeps sign-ins, starts and
 
 A warning can be a false alarm, but do not simply ignore it. Make sure your copy is real: see [Check that your download is real](#check-that-your-download-is-real).
 
+### Why is the app in Task Manager twice?
+
+While Performance Mode limits a game, a small second copy of the app runs without a window. If the app is force-closed, it takes the limits off your games and then ends. It connects to nothing.
+
 ### Can I really play several accounts at once? Will I get banned?
 
 The app can keep several Roblox windows open, and this is on from the start. If only one opens, close every Roblox, including one next to the clock, and launch again.

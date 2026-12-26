@@ -663,6 +663,11 @@ internal static class Runner
         Put("LaunchSignature", null);
         Instances[One.Pid] = Of;
         Store.SetLiveFps(5, 1, false);
+        string At(double Age, IntPtr Focused) { Decide.Invoke(null, new object[] { Of, One.StartTime.AddSeconds(Age), Focused }); return (string)I.GetField("Status", Any).GetValue(Of); }
+        const string InUse = "lifted while the window is in use";
+        Check("in use, then something else in front for a moment: still lifted", At(60, One.Window).EndsWith(InUse) && At(61.5, IntPtr.Zero).EndsWith(InUse) && !IsPaused(One.Pid));
+        Check("for longer: limited again", At(63.5, IntPtr.Zero).EndsWith("about 1 FPS") && Soon(() => IsPaused(One.Pid)));
+        Put("LastInFront", default(DateTime));
         bool Stays = true;
         foreach (Action Change in new Action[] { () => Store.SetPreset(5, PerformancePreset.Balanced), () => Store.SetPreset(5, PerformancePreset.Background), () => Store.SetMain(5, true), () => Store.SetMain(6, true), () => Store.SetMain(6, false), () => Store.SetPreset(5, PerformancePreset.Off) })
         {

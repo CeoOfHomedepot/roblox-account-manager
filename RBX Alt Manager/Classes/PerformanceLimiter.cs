@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Microsoft.Win32.SafeHandles;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -45,6 +46,38 @@ namespace RBX_Alt_Manager.Classes
 
             return new PerformanceLimiter(Pid, Handle);
         }
+
+        /// <summary>For <see cref="LimitGuard"/>: the same limits, by handles another copy of the app gave this one.</summary>
+        public static PerformanceLimiter FromHandles(int Pid, IntPtr Process, IntPtr Job) => new PerformanceLimiter(Pid, Process) { Job = Job, InJob = Job != IntPtr.Zero };
+
+        /// <summary>Gives another process its own copies of the handles. The job is zero while there is none, the process when Windows refuses.</summary>
+        public (IntPtr Process, IntPtr Job) CopyHandlesTo(SafeProcessHandle Other)
+        {
+            if (Handle == IntPtr.Zero || !DuplicateHandle(GetCurrentProcess(), Handle, Other, out IntPtr Process, 0, false, DUPLICATE_SAME_ACCESS)) return default;
+
+            IntPtr Shared = IntPtr.Zero;
+
+            if (InJob && !DuplicateHandle(GetCurrentProcess(), Job, Other, out Shared, 0, false, DUPLICATE_SAME_ACCESS)) Shared = IntPtr.Zero;
+
+            return (Process, Shared);
+        }
+
+        /// <summary>
+        /// Efficiency mode has Windows ignore the timer the process asks for. A game waits for its next frame with it: in front, every other frame
+        /// then comes up to 15 ms late, so 240 FPS keeps falling to about 65. So while the window is in use the timer is left alone; the rest of
+        /// efficiency mode stays.
+        /// </summary>
+        public void SetInUse(bool Now)
+        {
+            if (InUse == Now) return;
+
+            InUse = Now;
+
+            if (Power == PowerMode.Efficiency) SetPowerMode(PowerMode.Efficiency);
+        }
+
+        private bool InUse;
+        private PowerMode Power = PowerMode.Automatic;
 
         /// <summary>Applies every limit in <paramref name="Settings"/>. Returns the names of the ones Windows refused.</summary>
         public List<string> Apply(PerformanceSettings Settings)
@@ -136,7 +169,9 @@ namespace RBX_Alt_Manager.Classes
             // A bit set in ControlMask takes that decision away from Windows; the same bit in StateMask turns the
             // throttling on, and leaving it clear turns it off. ControlMask 0 hands everything back to Windows.
             uint Control = Mode == PowerMode.Automatic ? 0 : PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
-            uint State = Mode == PowerMode.Efficiency ? Control : 0;
+            uint State = Mode != PowerMode.Efficiency ? 0 : InUse ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED : Control;
+
+            Power = Mode;
 
             if (SetPowerThrottling(Control, State)) return true;
 
@@ -214,6 +249,8 @@ namespace RBX_Alt_Manager.Classes
 
         public void Dispose()
         {
+            LimitGuard.Drop(Pid);
+
             if (Handle != IntPtr.Zero) { Win32.Release(Handle); Handle = IntPtr.Zero; }
             if (Job != IntPtr.Zero) { Win32.Release(Job); Job = IntPtr.Zero; }
         }
@@ -360,6 +397,14 @@ namespace RBX_Alt_Manager.Classes
             public UIntPtr PeakProcessMemoryUsed;
             public UIntPtr PeakJobMemoryUsed;
         }
+
+        private const uint DUPLICATE_SAME_ACCESS = 2;
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DuplicateHandle(IntPtr From, IntPtr Source, SafeProcessHandle To, out IntPtr Copy, uint Access, bool Inherit, uint Options);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr OpenProcess(uint Access, bool Inherit, int Pid);

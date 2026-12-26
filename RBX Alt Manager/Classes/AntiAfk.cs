@@ -73,7 +73,7 @@ namespace RBX_Alt_Manager.Classes
         private static volatile IntPtr[] Borrowing = Array.Empty<IntPtr>();
 
         /// <summary>True for a Roblox window that is only in front because anti-AFK borrowed it: Performance Mode does not count it as "in use".</summary>
-        public static bool IsBorrowed(IntPtr Window) => Window != IntPtr.Zero && Array.IndexOf(Borrowing, Window) >= 0;
+        public static bool IsBorrowed(IntPtr Window) => Window != IntPtr.Zero && Borrowing.Any(Each => Each == Window || Win32.SameProcess(Each, Window)); // also another window of the same client
 
         private sealed class Tracked
         {

@@ -57,6 +57,8 @@ namespace RBX_Alt_Manager
         [STAThread]
         private static void Main(string[] Arguments)
         {
+            if (LimitGuard.RunAsGuard(Arguments)) return; // not the app, only what takes the limits off if it is force-closed
+
             // Installing an update comes before everything else: either this copy was started to do it, or one is waiting and goes in now.
             if (Updater.RunInstaller(Arguments) || Updater.StartMainExeInstead(Arguments) || Updater.InstallDownloadedUpdate(Arguments)) return;
 

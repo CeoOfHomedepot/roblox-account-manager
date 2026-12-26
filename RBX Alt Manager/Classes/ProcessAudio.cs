@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace RBX_Alt_Manager.Classes
@@ -12,9 +13,24 @@ namespace RBX_Alt_Manager.Classes
         /// Sets the mute state of every audio session owned by <paramref name="Pid"/>.
         /// Returns false when the process has no audio session yet (it has not played a sound) or audio is unavailable.
         /// </summary>
-        public static bool SetMute(int Pid, bool Mute)
+        public static bool SetMute(int Pid, bool Mute) => Change(Mute, new Dictionary<int, HashSet<string>> { [Pid] = null }, $"process {Pid}") > 0;
+
+        /// <summary>
+        /// Unmutes the audio sessions of these processes that are not in their set yet, and adds them to it. So a session that began muted
+        /// gets its sound back however late it appears, and one the player mutes in the volume mixer afterwards stays muted.
+        /// The sessions are only listed once, however many processes there are.
+        /// </summary>
+        public static void UnmuteNew(IReadOnlyDictionary<int, HashSet<string>> Known)
+        {
+            if (Known.Count > 0) Change(false, Known, $"{Known.Count} processes");
+        }
+
+        /// <param name="Known">By process id: the sessions to leave alone, and where the changed ones are added. Null changes every one.</param>
+        /// <returns>How many sessions were set.</returns>
+        private static int Change(bool Mute, IReadOnlyDictionary<int, HashSet<string>> Known, string Whose)
         {
             int Set = 0; // sessions
+            HashSet<string> Open = new HashSet<string>(); // their ids have the process id in them, so one set does for every process
             IMMDeviceEnumerator Enumerator = null;
             IMMDeviceCollection Devices = null;
 
@@ -23,8 +39,8 @@ namespace RBX_Alt_Manager.Classes
                 // Created by class id rather than through a ComImport class, so the wrapper is never tied to one managed type.
                 Enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(MMDeviceEnumeratorId, true));
 
-                if (Enumerator.EnumAudioEndpoints(DATAFLOW_RENDER, DEVICE_STATE_ACTIVE, out Devices) != 0 || Devices == null) return false;
-                if (Devices.GetCount(out int DeviceCount) != 0) return false;
+                if (Enumerator.EnumAudioEndpoints(DATAFLOW_RENDER, DEVICE_STATE_ACTIVE, out Devices) != 0 || Devices == null) return 0;
+                if (Devices.GetCount(out int DeviceCount) != 0) return 0;
 
                 for (int d = 0; d < DeviceCount; d++)
                 {
@@ -50,12 +66,22 @@ namespace RBX_Alt_Manager.Classes
                             {
                                 if (Sessions.GetSession(s, out Control) != 0 || Control == null) continue;
                                 if (!(Control is IAudioSessionControl2 Control2)) continue;
-                                if (Control2.GetProcessId(out uint SessionPid) < 0 || SessionPid != (uint)Pid) continue;
+                                if (Control2.GetProcessId(out uint SessionPid) < 0 || !Known.TryGetValue((int)SessionPid, out HashSet<string> Done)) continue;
+
+                                string Id = Done == null ? null : InstanceIdOf(Control2);
+
+                                if (Id != null && Control2.GetState(out int State) >= 0 && State == SESSION_EXPIRED) continue; // ended, only still listed
+                                if (Id != null) Open.Add(Id);
+                                if (Id != null && Done.Contains(Id)) continue;
                                 if (!(Control is ISimpleAudioVolume Volume)) continue;
 
                                 Guid Context = Guid.Empty;
 
-                                if (Volume.SetMute(Mute, ref Context) == 0) Set++;
+                                if (Volume.SetMute(Mute, ref Context) != 0) continue;
+
+                                Set++;
+
+                                if (Id != null) Done.Add(Id);
                             }
                             finally { Release(Control); }
                         }
@@ -67,10 +93,13 @@ namespace RBX_Alt_Manager.Classes
                         Release(Device);
                     }
                 }
+
+                // Sound that is opened again gets the id of the session before it, so one that has ended is forgotten
+                foreach (HashSet<string> Done in Known.Values) Done?.IntersectWith(Open);
             }
             catch (Exception x) when (x is COMException || x is InvalidCastException || x is NotSupportedException || x is UnauthorizedAccessException)
             {
-                Program.Logger.Error($"Could not change the mute state of process {Pid}: {x.Message}");
+                Program.Logger.Error($"Could not change the mute state of {Whose}: {x.Message}");
             }
             finally
             {
@@ -78,7 +107,16 @@ namespace RBX_Alt_Manager.Classes
                 Release(Enumerator);
             }
 
-            return Set > 0;
+            return Set;
+        }
+
+        /// <summary>Tells this session apart from every other open one. An earlier one of the same process can have had the same.</summary>
+        private static string InstanceIdOf(IAudioSessionControl2 Control)
+        {
+            if (Control.GetSessionInstanceIdentifier(out IntPtr Text) < 0 || Text == IntPtr.Zero) return null;
+
+            try { return Marshal.PtrToStringUni(Text); }
+            finally { Marshal.FreeCoTaskMem(Text); }
         }
 
         private static void Release(object ComObject)
@@ -89,6 +127,7 @@ namespace RBX_Alt_Manager.Classes
 
         private const int DATAFLOW_RENDER = 0;
         private const int DEVICE_STATE_ACTIVE = 1;
+        private const int SESSION_EXPIRED = 2;
         private const int CLSCTX_ALL = 23;
 
         private static readonly Guid MMDeviceEnumeratorId = new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E");

@@ -105,6 +105,7 @@ namespace RBX_Alt_Manager.Classes
 
         private sealed class Client
         {
+            public int Pid;
             public SafeProcessHandle Handle;
             public SafeWaitHandle Pause; // Windows 11: the pause ends with this handle. Null on older Windows
             public long Created;         // FILETIME, UTC
@@ -362,9 +363,16 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Of.Cycle.Paused) { Resume(Of); Of.Cycle.Resuming(Now); }
             else if (Of.RunUntil > Now) Of.Cycle.Next = Of.RunUntil;
-            else if (!Of.WhileFocused && GetForegroundWindow() == Of.Window && !PerformanceLimiter.IsMinimized(Of.Window)) Of.Cycle.Next = Now + LookAgain; // clicked just now: Performance Mode's next pass lifts it
+            else if (!Of.WhileFocused && IsInFront(Of) && !PerformanceLimiter.IsMinimized(Of.Window)) Of.Cycle.Next = Now + LookAgain; // clicked just now: Performance Mode's next pass lifts it
             else if (Suspend(Of)) Of.Cycle.Pausing(Now);
             else { Of.Cycle.Next = Cycle.Never; Of.Error = Refusal; } // or it has just closed
+        }
+
+        private static bool IsInFront(Client Of)
+        {
+            IntPtr Front = GetForegroundWindow();
+
+            return Front == Of.Window || Win32.IsOf(Front, Of.Pid);
         }
 
         #region One process
@@ -374,7 +382,7 @@ namespace RBX_Alt_Manager.Classes
         // Nothing more than is needed: suspend and resume, the start time, and "set information", without which Windows 11 won't tie the pause to a handle
         private static Client Open(int Pid, DateTime StartTime)
         {
-            Client Opened = new Client { Handle = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, false, Pid) };
+            Client Opened = new Client { Pid = Pid, Handle = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, false, Pid) };
 
             if (Opened.Handle.IsInvalid) Opened.Error = new Win32Exception(Marshal.GetLastWin32Error()).Message;
             else if (!GetProcessTimes(Opened.Handle, out Opened.Created, out _, out _, out _) || DateTime.FromFileTimeUtc(Opened.Created) != StartTime) Opened.Error = "it has closed";
