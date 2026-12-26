@@ -218,7 +218,7 @@ CountMeAsUser=true
         Check("a new folder: [Developer]", Section("Developer") == "[Developer]\r\nDevMode=false\r\nEnableWebServer=false\r\n\r\n");
         Check("a new folder: [WebServer], all off: " + Section("WebServer"), Section("WebServer") == "[WebServer]\r\nWebServerPort=7963\r\nAllowGetCookie=false\r\nAllowGetAccounts=false\r\nAllowLaunchAccount=false\r\nAllowAccountEditing=false\r\nAllowExternalConnections=false\r\n\r\n");
         Check("a new folder: [AccountControl]", Section("AccountControl") == "[AccountControl]\r\nAllowExternalConnections=false\r\nRelaunchDelay=60\r\nLauncherDelayNumber=9\r\nHivePort=5242\r\n\r\n");
-        Check("a new folder: [Alerts]", AccountManager.Alerts.All.Length == 4 && AccountManager.Alerts.All.All(Each => Each.Value == "true"));
+        Check("a new folder: [Alerts]", string.Join(",", AccountManager.Alerts.All.Select(Each => Each.Name + "=" + Each.Value)) == "OnCrash=true,OnDisconnect=true,OnClosed=true,OnSignedOut=true,OnPcOffline=false,PcOfflineMinutes=3");
 
         File.WriteAllText("AccountControlData.json", "[]");
         AccountManager.LoadSettings();
@@ -236,7 +236,7 @@ CountMeAsUser=true
         Changed.Group("Mine").Set("a", "b"); Changed.Group("General").Set("Own", "c");
         Changed.SaveAs(Path_);
         AccountManager.LoadSettings();
-        Check($"an existing file keeps every value ({Names.Length}): " + string.Join(",", Names.Where(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) != "mine")), Names.Length == 61 && Names.All(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) == "mine") && AccountManager.AppSettings.Group("Mine").Get("a") == "b" && AccountManager.General.Get("Own") == "c");
+        Check($"an existing file keeps every value ({Names.Length}): " + string.Join(",", Names.Where(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) != "mine")), Names.Length == 63 && Names.All(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) == "mine") && AccountManager.AppSettings.Group("Mine").Get("a") == "b" && AccountManager.General.Get("Own") == "c");
 
         File.WriteAllText(Path_, "[General]\r\n# Visit http://ip-api.com/ to see available format options\r\nServerRegionFormat=<x>\r\nIPApiLink=http://ip-api.com/json/<ip>\r\n");
         AccountManager.LoadSettings();

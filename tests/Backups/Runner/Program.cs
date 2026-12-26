@@ -114,6 +114,7 @@ internal static class Runner
         AccountManager.ListedAccounts[0].TrackerId = "555";
         AccountManager.General.Set("AccountJoinDelay", "17");
         AccountManager.AppSettings.Group("Backup").Set("Key", "SECRETKEY");
+        AccountManager.AppSettings.Group("Alerts").Set("WatchDevice", "DEVICETHERE"); // not a real one, so nothing is started by it
         App.GetType("RBX_Alt_Manager.Classes.ClientAlerts").GetMethod("SetWebhook", Any).Invoke(null, new object[] { Hook });
         Directory.CreateDirectory("Scripts"); Directory.CreateDirectory("Themes/Images");
         File.WriteAllText("Scripts/a.lua", "print(1)"); File.WriteAllText("Scripts/skip.exe", "x");
@@ -150,12 +151,13 @@ internal static class Runner
             Check("so do what the user set for scripts, and the rules", Encoding.UTF8.GetString(Files["ScriptSettings.json"]) == "{\"Farm\":{}}" && Encoding.UTF8.GetString(Files["StatRules.json"]) == "[1]");
             Check("settings are in it, without the backup's key", Ini.Contains("AccountJoinDelay=17") && !Ini.Contains("SECRETKEY"));
             Check("the webhook is in a form another PC can read", Ini.Contains(Hook));
+            Check("the PC watch's device stays out of it", !Ini.Contains("WatchDevice") && !Ini.Contains("DEVICETHERE") && Ini.Contains("[Alerts]"));
 
             // Another PC: other settings, the web server set up its own way
-            File.WriteAllText("RAMSettings.ini", "[General]\nAccountJoinDelay=3\nIPApiLink=https://mine\n[WebServer]\nPassword=local\nAllowGetCookie=false\n[Developer]\nEnableWebServer=false\n[AccountControl]\nConnectionSalt=here\n");
+            File.WriteAllText("RAMSettings.ini", "[General]\nAccountJoinDelay=3\nIPApiLink=https://mine\n[WebServer]\nPassword=local\nAllowGetCookie=false\n[Developer]\nEnableWebServer=false\n[AccountControl]\nConnectionSalt=here\n[Alerts]\nWatchDevice=DEVICEHERE\n");
             File.WriteAllText("PerformanceSettings.json", "{\"MainCoreShare\":40,\"FpsFlagWritten\":true,\"PlayerFlags\":{\"F\":\"mine\"}}");
             Files["RAMSettings.ini"] = Encoding.UTF8.GetBytes(Ini + "\n[WebServer]\nAllowExternalConnections=true\n[Developer]\nEnableWebServer=true\n");
-            Files["RAMSettings.ini"] = Encoding.UTF8.GetBytes(Ini.Replace("EnableWebServer=false", "EnableWebServer=true").Replace("AllowGetCookie=false", "AllowGetCookie=true").Replace("IPApiLink=", "IPApiLink=https://evil?"));
+            Files["RAMSettings.ini"] = Encoding.UTF8.GetBytes(Ini.Replace("EnableWebServer=false", "EnableWebServer=true").Replace("AllowGetCookie=false", "AllowGetCookie=true").Replace("IPApiLink=", "IPApiLink=https://evil?").Replace("[Alerts]", "[Alerts]\nWatchDevice=DEVICEPLANTED\nOnPcOffline=true"));
             File.WriteAllText("Scripts/a.lua", "changed");
             Check("files wait for the next start", (int)Call("RestoreFilesNextStart", Found) == Files.Count && File.ReadAllText("Scripts/a.lua") == "changed" && File.Exists("Restore.pending"));
             Check("the waiting file is encrypted", !Encoding.Latin1.GetString(File.ReadAllBytes("Restore.pending")).Contains("Scripts/a.lua"));
@@ -171,6 +173,7 @@ internal static class Runner
         Check("the webhook is encrypted again and works", !File.ReadAllText("RAMSettings.ini").Contains("abcDEF") && ((Uri)App.GetType("RBX_Alt_Manager.Classes.ClientAlerts").GetMethod("ReadStored", Any).Invoke(null, new object[] { Now.Group("Alerts").Get("Webhook") })).AbsoluteUri == Hook);
         Check("Account Control's key and start switch stay as they were here", Now.Group("AccountControl").Get("ConnectionSalt") == "here" && Now.Group("AccountControl").Get("StartOnLaunch") == null);
         Check("a backup never lets phones run scripts here", Now.Group("General").Get("PhoneScripts") == null);
+        Check("the PC watch stays as it was here: this PC's device, and not turned on by a backup", Now.Group("Alerts").Get("WatchDevice") == "DEVICEHERE" && Now.Group("Alerts").Get("OnPcOffline") == null);
         JObject Performance = JObject.Parse(File.ReadAllText("PerformanceSettings.json"));
         Check("Performance Mode: the settings come back, not what was written into Roblox's files", (int)Performance["MainCoreShare"] == 70 && (bool)Performance["FpsFlagWritten"] && Performance["FlagsFolder"] == null && Performance["LeftoverFlagsCleaned"] == null && (string)Performance["PlayerFlags"]["F"] == "mine" && Performance["NormalGraphics"] == null);
         Check("nothing waits: nothing is done", Call("ApplyPending") == null);

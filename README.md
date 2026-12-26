@@ -46,7 +46,7 @@ You are trusting this app with your Roblox accounts, so here is what it does wit
 | GitHub | Looking for updates and downloading them |
 | ipwho.is | Finding a game server's region, when you look one up. It gets the server's address, not your account |
 | Discord | Only if you set up alerts, and only to your own webhook |
-| Our server (flams-cloud.workers.dev) | Counting how many people use the app. Every 10 to 14 minutes it gets a random number and the app's version, nothing about you or your accounts. Like any website, it sees the internet address the request comes from. Turn it off with **Settings > General > Count me in the number of people using the app** |
+| Our server (flams-cloud.workers.dev) | Counting how many people use the app. Every 10 to 14 minutes it gets a random number and the app's version, nothing about you or your accounts. Like any website, it sees the internet address the request comes from. Turn it off with **Settings > General > Count me in the number of people using the app**. And, only if you turn on the **This PC stops responding** alert, telling you when this PC is gone: for that it keeps your webhook's address and this PC's name, and turning the alert off erases both |
 
 Sign-in windows use Microsoft Edge WebView2, which may contact Microsoft by itself. Phone control, the web server and Account Control accept connections from other devices or programs, but only once you turn them on.
 

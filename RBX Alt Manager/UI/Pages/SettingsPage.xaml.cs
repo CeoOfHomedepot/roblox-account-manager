@@ -1098,9 +1098,39 @@ namespace RBX_Alt_Manager.UI
                 Toggle(Rows, "An account is signed out", "Roblox no longer accepts its cookie, so it needs to sign in again.", AccountManager.Alerts, ClientAlerts.SignedOutKey, On => ClientAlerts.LoadSetting())
             };
 
+            // The one alert this PC can not send itself: our server sends it when the PC stops answering (see PcWatch)
+            Action Refresh = null; // Show, once everything it touches exists
+            CheckBox Watch = Toggle(Rows, "This PC stops responding", "Turned off, frozen, crashed or without internet. A PC that is gone can't say so, so our server does: while this is on, the server keeps your webhook's address and this PC's name, and nothing else. Turning it off erases them there. Closing the app yourself is not reported; a PC that goes to sleep is.", AccountManager.Alerts, PcWatch.SettingKey, On => { PcWatch.Apply(); Refresh?.Invoke(); });
+            NumberBox WatchAfter = Number(Rows, "Minutes without contact", "How long the server waits before it tells you.", AccountManager.Alerts, PcWatch.MinutesKey, PcWatch.LeastMinutes, PcWatch.MostMinutes, PcWatch.DefaultMinutes, Minutes => PcWatch.Apply());
+            Button WatchTest = new Button { Content = "Send test" };
+            TextBlock WatchState = Row(Rows, "PC watch", PcWatch.Status, WatchTest);
+            bool WatchTesting = false;
+
+            WatchTest.Click += async (s, e) =>
+            {
+                WatchTesting = true;
+                Refresh?.Invoke();
+
+                string Failed = "The test could not be sent.";
+
+                try { Failed = await PcWatch.Test(); }
+                catch (Exception x) { Program.Logger.Error($"The PC watch test failed: {x.GetType().Name}"); }
+
+                WatchTesting = false;
+                Refresh?.Invoke();
+                WatchState.Text = Failed ?? "Sent through the server. Check your Discord channel.";
+            };
+            PcWatch.StatusChanged += () => Ui.Post(() => Refresh?.Invoke());
+
             void Show()
             {
                 bool Has = ClientAlerts.HasWebhook;
+
+                Watch.IsEnabled = Has;
+                WatchAfter.IsEnabled = Has && Watch.IsChecked == true;
+                WatchTest.IsEnabled = Has && Watch.IsChecked == true && !WatchTesting;
+                WatchState.Text = WatchTesting ? "Sending..." : PcWatch.Status;
+                WatchState.Visibility = Visibility.Visible;
 
                 State.Text = Testing ? "Sending..." : ClientAlerts.Status;
                 State.Visibility = Visibility.Visible;
@@ -1110,6 +1140,8 @@ namespace RBX_Alt_Manager.UI
 
                 foreach (CheckBox Kind in Kinds) Kind.IsEnabled = Has;
             }
+
+            Refresh = Show;
 
             Set.Click += (s, e) =>
             {

@@ -143,6 +143,8 @@ namespace RBX_Alt_Manager
             AddGeneralSettings(UsedBefore, UsedAccountControl);
 
             foreach (string Kind in new[] { ClientAlerts.CrashKey, ClientAlerts.DisconnectKey, ClientAlerts.ClosedKey, ClientAlerts.SignedOutKey }) AddSetting(Alerts, Kind, true);
+            AddSetting(Alerts, PcWatch.SettingKey, false); // off until asked for: it gives the webhook to our server
+            AddSetting(Alerts, PcWatch.MinutesKey, PcWatch.DefaultMinutes);
 
             AddSetting(Developer, "DevMode", false);
             AddSetting(Developer, "EnableWebServer", false);
@@ -248,7 +250,7 @@ namespace RBX_Alt_Manager
         {
             Instance = new AccountManager();
 
-            AppDomain.CurrentDomain.ProcessExit += (s, e) => { FlushAccounts(); Playtime.Save(); Hive.HiveServer.SaveStores(); }; // covers Environment.Exit paths that skip the normal shutdown
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => { FlushAccounts(); Playtime.Save(); Hive.HiveServer.SaveStores(); PcWatch.Stop(); }; // covers Environment.Exit paths that skip the normal shutdown
 
             PerformanceManager.Start();
             AntiAfk.Start();
@@ -456,6 +458,7 @@ namespace RBX_Alt_Manager
             PhoneControl.Stop();
             Backups.Stop();
             ClientAlerts.Stop();
+            PcWatch.Stop(); // says goodbye to the server, so closing the app is not reported as the PC going away
             Hive.HiveServer.SaveStores();
             AntiAfk.Stop(); // first, so a window in the middle of a key press is put back
             WindowCapture.Stop(); // and one that was opened for a screenshot

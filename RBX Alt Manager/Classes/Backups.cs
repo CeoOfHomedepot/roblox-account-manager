@@ -217,6 +217,7 @@ namespace RBX_Alt_Manager.Classes
             Copy.Group("General").Remove(UserCount.IdKey); // this copy's alone: on another PC it would count two as one and tie them together
             Alerts.Set(PlainWebhookKey, ClientAlerts.ReadStored(Alerts.Get(ClientAlerts.WebhookKey))?.AbsoluteUri);
             Alerts.Remove(ClientAlerts.WebhookKey);
+            Alerts.Remove(PcWatch.DeviceKey); // this PC's own place on our server: no use anywhere else
 
             return Copy.FileText();
         }
@@ -505,6 +506,10 @@ namespace RBX_Alt_Manager.Classes
 
             Alerts.Set(ClientAlerts.WebhookKey, ClientAlerts.ParseWebhook(Alerts.Get(PlainWebhookKey)) is Uri Webhook ? ClientAlerts.Protect(Webhook) : null);
             Alerts.Remove(PlainWebhookKey);
+
+            // The PC watch stays as it is here. A device from a backup would take the place of the one the server knows, which
+            // could then never be erased there; and a backup must not make this PC give its webhook and name to our server.
+            foreach (string Key in new[] { PcWatch.DeviceKey, PcWatch.SettingKey }) Alerts.Set(Key, Now.Group("Alerts").Get(Key));
 
             return Merged.FileText();
         }
