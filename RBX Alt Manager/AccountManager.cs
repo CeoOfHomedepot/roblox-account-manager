@@ -228,8 +228,6 @@ namespace RBX_Alt_Manager
             Add(AntiAfk.KeyKey, nameof(AntiAfk.NudgeKey.Camera), "Camera (turn the camera a little and back) or Jump");
             Switch(AntiAfk.UseScriptKey, true, "Accounts connected to Account Control keep themselves awake from inside the game");
             Number("PresenceUpdateRate", 5);
-            Switch("UnlockFPS", false);
-            Number("MaxFPSValue", 120);
             Switch("TrimMemoryWhenIdle", true, "Release memory back to Windows while the account manager is in the background");
             Switch("BrowserLowMemory", true, "Run browser windows without GPU acceleration, which uses roughly 20% less memory");
             Switch("HardwareRendering", false, "Draw the interface with the graphics card: smoother, but uses roughly 25 MB more memory");

@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.UI.Theming;
 using System;
@@ -654,9 +654,6 @@ namespace RBX_Alt_Manager.UI
 
             StackPanel Client = Section(Body, "Roblox client");
 
-            CheckBox Unlock = Toggle(Client, "Unlock FPS", "Sets the frame rate limit below for every launch. Accounts whose Performance Mode limits the frame rate get their own cap instead.", General, "UnlockFPS");
-            Number(Client, "Max FPS", null, General, "MaxFPSValue", 5, 9999, 120);
-
             StackPanel Buttons = new StackPanel { Orientation = Orientation.Horizontal };
             Button Choose = new Button { Content = "Choose file..." };
             Button Clear = new Button { Content = "Clear", Margin = new Thickness(8, 0, 0, 0) };
@@ -669,9 +666,8 @@ namespace RBX_Alt_Manager.UI
             {
                 bool Active = General.Has("CustomClientSettings") && File.Exists(General.Get("CustomClientSettings"));
 
-                State.Text = Active ? "In use: " + Path.GetFileName(General.Get("CustomClientSettings")) + ". This replaces the Unlock FPS setting." : "Use your own ClientAppSettings.json instead of the Unlock FPS setting.";
+                State.Text = Active ? "In use: " + Path.GetFileName(General.Get("CustomClientSettings")) + "." : "Use your own ClientAppSettings.json for every launch.";
                 State.Visibility = Visibility.Visible;
-                Unlock.IsEnabled = !Active;
                 Clear.IsEnabled = Active;
             }
 

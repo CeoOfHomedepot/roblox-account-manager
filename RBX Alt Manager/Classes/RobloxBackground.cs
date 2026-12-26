@@ -84,9 +84,6 @@ namespace RBX_Alt_Manager.Classes
 
         private static int Following; // hand-offs being waited for; the next launch waits for them, so it can't be mistaken for one
 
-        /// <summary>When a background process was last found to be playing as an account (local time). MinValue when never.</summary>
-        public static DateTime LastAdoption { get; private set; } = DateTime.MinValue;
-
         /// <summary>True for the command line of Roblox's background process.</summary>
         public static bool IsBackgroundCommandLine(string CommandLine) =>
             CommandLine != null && CommandLine.IndexOf(TrayArgument, StringComparison.OrdinalIgnoreCase) >= 0;
@@ -432,7 +429,6 @@ namespace RBX_Alt_Manager.Classes
                 Sweep();
 
                 Adoptions[Pid] = new Adoption { Process = Kept, Hold = Hold, Tracker = For.TrackerId, AccountId = For.RobloxId, At = DateTime.Now, NoWindowSince = DateTime.MaxValue };
-                LastAdoption = DateTime.Now;
             }
 
             Program.Logger.Info($"{For.Username}'s launch was handed to Roblox's background process {Pid}; it is now known as {For.Username}'s Roblox");

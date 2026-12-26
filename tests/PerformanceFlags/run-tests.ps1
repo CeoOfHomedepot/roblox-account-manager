@@ -1,10 +1,11 @@
 <#
-Tests for the FastFlags Performance Mode writes for a launch (RBX Alt Manager\Classes\ClientFlags.cs).
+Tests for the FastFlags Performance Mode writes for a launch (RBX Alt Manager\Classes\ClientFlags.cs), and for the FPS cap and
+graphics quality it writes into Roblox's own settings (RobloxGraphicsSettings.cs).
 
   .\run-tests.ps1            build and run
   .\run-tests.ps1 -NoBuild   skip the builds
 
-Works on made-up Roblox version folders under %TEMP%, deleted afterwards. Never touches Roblox or the user's data.
+Works on made-up Roblox version folders and settings under %TEMP%, deleted afterwards. Never touches Roblox or the user's data.
 #>
 param([switch]$NoBuild)
 

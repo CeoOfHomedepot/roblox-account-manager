@@ -149,7 +149,7 @@ The **Performance** page shows each account's processor and memory use. It also 
 - **PC check** estimates how many accounts your PC can run. It also looks for Windows settings that slow it down. It can fix some of them, with an **Undo**, and explains the others.
 - **Tuning and savings** can hold background accounts back when the PC is full, and measures what Performance Mode saves you.
 
-FPS caps and graphics changes need Roblox to restart. The **Live FPS limit** does not, but it works by pausing Roblox from outside many times a second. That is not an official Roblox feature. A game may disconnect or crash, and action against the account can't be ruled out.
+FPS caps and graphics changes need Roblox to restart, because Roblox only reads them while it starts. They stay on while you use the window too, unlike the other limits. If you close the app while such accounts are still open, Roblox can keep their cap and graphics for its next start, until you open the app again. The **Live FPS limit** works on a running game, but it works by pausing Roblox from outside many times a second. That is not an official Roblox feature. A game may disconnect or crash, and action against the account can't be ruled out.
 
 ### Use your phone and get alerts
 

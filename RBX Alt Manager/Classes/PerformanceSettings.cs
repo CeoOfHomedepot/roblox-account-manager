@@ -198,6 +198,8 @@ namespace RBX_Alt_Manager.Classes
         public int? FramerateCap;
         public int? GraphicsQualityLevel;
         public int? SavedQualityLevel;
+        /// <summary>When launches were given these values (UTC), for as long as their Roblox may be open. Null in the player's own, and in what versions up to 4.4.3 wrote.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public List<DateTime> At;
 
         public bool SameAs(SavedGraphics Other) => Other != null && FramerateCap == Other.FramerateCap && GraphicsQualityLevel == Other.GraphicsQualityLevel && SavedQualityLevel == Other.SavedQualityLevel;
     }
@@ -224,7 +226,7 @@ namespace RBX_Alt_Manager.Classes
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public Savings LastSavings;
         /// <summary>Set once the mute option has been used, see PerformanceManager.UpdateMute.</summary>
         public bool MuteUsed;
-        /// <summary>Set while ClientAppSettings.json holds an FPS target the manager wrote (Performance Mode or Unlock FPS), so the next launch without one puts the player's own value (kept in PlayerFlags) back.</summary>
+        /// <summary>Set while ClientAppSettings.json holds an FPS target an older version wrote, until ClientFlags.TakeOutFps puts the player's own value (kept in PlayerFlags) back.</summary>
         public bool FpsFlagWritten;
         /// <summary>Set once saved limits still on the old 20 second start delay have been moved to the new 1 second default.</summary>
         public bool StartDelayUpdated;
@@ -246,12 +248,9 @@ namespace RBX_Alt_Manager.Classes
         public Dictionary<string, JToken> PlayerFlags = new Dictionary<string, JToken>();
 
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public SavedGraphics NormalGraphics;
-        /// <summary>Values we wrote for Performance Mode launches, so they are never mistaken for the player's own.</summary>
+        /// <summary>What was written for launches whose Roblox may still write it back (see RobloxGraphicsSettings), so it is never mistaken for the player's own. Null: that value was the player's.</summary>
         public List<SavedGraphics> WrittenGraphics = new List<SavedGraphics>();
-        /// <summary>
-        /// Set once the FramerateCap in Roblox's own settings file is left to the player. Older versions wrote it for
-        /// Performance Mode launches too; the FPS cap is now only set by the FastFlag (see ClientFlags.ApplyFps).
-        /// </summary>
+        /// <summary>Set by versions 4.1 to 4.4.3, which left the FramerateCap in Roblox's own settings file to the player: the caps in <see cref="WrittenGraphics"/> are not the app's then.</summary>
         public bool FpsCapLeftToFlag;
 
         private static readonly string FilePath = Path.Combine(Program.DataFolder, "PerformanceSettings.json");

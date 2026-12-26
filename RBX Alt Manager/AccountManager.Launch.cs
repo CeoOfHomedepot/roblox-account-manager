@@ -701,7 +701,7 @@ namespace RBX_Alt_Manager
                 await Task.Delay(MinimumJoinGap); // the updated Roblox is starting the game it was asked for; let it get going first
         }
 
-        private static bool RobloxIsUpdating()
+        internal static bool RobloxIsUpdating()
         {
             System.Diagnostics.Process[] Installers = System.Diagnostics.Process.GetProcessesByName("RobloxPlayerInstaller");
 

@@ -29,7 +29,7 @@ internal static partial class Runner
         Work = Directory.CreateTempSubdirectory("ram-flags-").FullName;
         Environment.CurrentDirectory = Work; // the store saves here
 
-        try { Run(); FpsFlag(); }
+        try { Run(); FpsFlag(); FpsCap(); }
         finally { Environment.CurrentDirectory = Path.GetTempPath(); Directory.Delete(Work, true); }
 
         Console.WriteLine($"{Passed} passed, {Failed} failed");

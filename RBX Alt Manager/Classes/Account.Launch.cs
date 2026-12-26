@@ -61,6 +61,9 @@ namespace RBX_Alt_Manager
             /// <summary>The server a shuffle counted this account into.</summary>
             public string Shuffled;
 
+            /// <summary>What was written into Roblox's files for it.</summary>
+            public PerformanceManager.StartingLaunch Files;
+
             /// <summary>When the user had last launched this account as it began.</summary>
             public DateTime LaunchedBefore;
 
@@ -174,7 +177,7 @@ namespace RBX_Alt_Manager
             try { ClientFlags.Prepare(); }
             catch (Exception x) { Program.Logger.Error($"Roblox's settings could not be changed before launching {Username}: {x.Message}"); }
 
-            try { await PerformanceManager.BeforeLaunch(this, This.Destination, This.OwnTarget.JobID, This.FollowUser, This.OwnTarget.Private, This.Stop == null || This.OwnTarget.JobID.Length == 0); }
+            try { This.Files = await PerformanceManager.BeforeLaunch(this, This.Destination, This.OwnTarget.JobID, This.FollowUser, This.OwnTarget.Private, This.Stop == null || This.OwnTarget.JobID.Length == 0); }
             catch (Exception x) { Program.Logger.Error($"The performance settings could not be applied before launching {Username}: {x.Message}"); }
         }
 
@@ -369,7 +372,11 @@ namespace RBX_Alt_Manager
             }
             finally { StartTurn.Release(); } // before the link is opened: Windows can hang on that, and nobody else has to wait for it
 
-            return await Task.Run(() => Open(This, Background, Channel)); // Windows can hang on opening a link
+            string Problem = await Task.Run(() => Open(This, Background, Channel)); // Windows can hang on opening a link
+
+            if (Problem != null) PerformanceManager.HasStarted(This.Files); // it never will
+
+            return Problem;
         }
 
         private string Open(Join This, RobloxBackground.Snapshot Background, string Channel)
@@ -405,9 +412,12 @@ namespace RBX_Alt_Manager
             PerformanceManager.Wake();
             This.Took("start");
 
+            bool Followed = Started != null;
+
             // Not waited for: this is usually the game itself, which runs until it is closed
             _ = SignalWhenStarted(Started, This.Turn, Background, this, Window =>
             {
+                PerformanceManager.HasStarted(This.Files, !Window && (!Followed || AccountManager.RobloxIsUpdating()));
                 This.Took("window");
                 Program.Logger.Info($"{Username}'s Roblox {(Window ? "has a window" : "was started but showed no window")} after {This.Times}");
             });

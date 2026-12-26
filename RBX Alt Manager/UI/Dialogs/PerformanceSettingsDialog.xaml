@@ -272,7 +272,7 @@
 
                             <DockPanel Style="{StaticResource Row}">
                                 <CheckBox x:Name="LowGraphicsBox" Content="Lowest graphics quality"
-                                          ToolTip="Roblox reads its graphics settings once, while starting.&#x0a;The manager writes the lowest quality just before launching this account,&#x0a;and puts your own setting back before launching an account without this option." />
+                                          ToolTip="Roblox reads its graphics settings once, while starting.&#x0a;The manager writes the lowest quality just before launching this account,&#x0a;and puts your own setting back once it has started." />
                             </DockPanel>
 
                             <DockPanel Style="{StaticResource Row}">
@@ -280,7 +280,7 @@
                                 <ui:NumberBox x:Name="FpsNumber" DockPanel.Dock="Right" Width="76" Minimum="1" Maximum="1000"
                                               IsEnabled="{Binding IsChecked, ElementName=FpsBox}" />
                                 <CheckBox x:Name="FpsBox" Content="Limit frame rate to"
-                                          ToolTip="Sets Roblox's own frame rate cap just before launching this account.&#x0a;If the account also has a live FPS limit (Performance card), the lower number counts." />
+                                          ToolTip="Sets Roblox's own frame rate cap just before launching this account, and puts yours back once it has started.&#x0a;The cap stays on while you use the window, until the account is launched again.&#x0a;If the account also has a live FPS limit (Performance card), the lower number counts." />
                             </DockPanel>
 
                             <TextBlock Text="Takes effect the next time the account launches." Style="{StaticResource Hint}" Margin="0,4,0,0" />

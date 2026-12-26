@@ -19,5 +19,14 @@ if (-not $NoBuild) {
     }
 }
 
-& (Join-Path $Here "Runner\bin\Debug\net10.0-windows\Runner.exe") (Join-Path $Repo "RBX Alt Manager\bin\Debug\net10.0-windows\win-x64")
-exit $LASTEXITCODE
+$Runner = Join-Path $Here "Runner\bin\Debug\net10.0-windows\Runner.exe"
+$App = Join-Path $Repo "RBX Alt Manager\bin\Debug\net10.0-windows\win-x64"
+
+# The launches wait as real ones do, for nearly two minutes: they run next to everything else
+$Launching = Start-Process $Runner -ArgumentList "`"$App`"", "Launching" -NoNewWindow -PassThru
+$null = $Launching.Handle # or there is no exit code later
+& $Runner $App "-Launching"
+$Failed = $LASTEXITCODE -ne 0
+$Launching.WaitForExit()
+
+if ($Failed -or $Launching.ExitCode -ne 0) { exit 1 }

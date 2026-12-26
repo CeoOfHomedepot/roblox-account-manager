@@ -151,11 +151,18 @@ namespace RBX_Alt_Manager.Classes
         private static readonly ConcurrentDictionary<string, LaunchRecord> Launches = new ConcurrentDictionary<string, LaunchRecord>();
 
         // Roblox reads its shared settings files once, while starting. A launch that needs other values waits until the
-        // last instance we wrote them for has started, so it can never pick up the next account's FPS cap or graphics.
+        // instances we wrote them for have started, so they can never pick up the next account's FPS cap or graphics.
         private static readonly SemaphoreSlim LaunchFiles = new SemaphoreSlim(1, 1);
         private static DateTime LastFilesWrite = DateTime.MinValue;
         private static string LastFilesSignature;
         private const int MaxWaitForStartSeconds = 25;
+
+        private static readonly object HoldSync = new object();
+        private static readonly List<StartingLaunch> Starting = new List<StartingLaunch>(); // each launch whose Roblox may still have to read the files. Under HoldSync, like the next two
+        private static PerformanceSettings HeldFor;
+        private static bool Holding; // HoldSettings is running
+        private const int MaxHoldSeconds = RobloxGraphicsSettings.MaxStartSeconds; // Roblox can update itself before it starts; one that never starts must not keep the player's settings away for long
+
         private static readonly object Sync = new object();
 
         private static Timer TickTimer;
@@ -277,6 +284,9 @@ namespace RBX_Alt_Manager.Classes
                 Instances.Clear();
             }
 
+            // Nobody is left to do it later. A Roblox that closes after this writes its own values over them: that is put right when the app starts again
+            lock (HoldSync) if (Store != null) RobloxGraphicsSettings.PrepareForLaunch(null, Store);
+
             LimitGuard.Stop();
         }
 
@@ -284,19 +294,21 @@ namespace RBX_Alt_Manager.Classes
         public static string LaunchSignatureOf(PerformanceSettings Settings) =>
             Settings == null ? "-" : $"{(Settings.FpsCapOnLaunch ? Settings.FpsCap : 0)}|{(Settings.LowGraphicsOnLaunch ? 1 : 0)}|{ClientFlags.FlagsSignature(Settings)}";
 
-        /// <summary>Called by an account right before it launches Roblox. Remember: false for the server a rejoin found, which is only good for now and must not replace the one that was chosen.</summary>
-        public static async Task BeforeLaunch(Account Launching, long PlaceID, string JobID, bool FollowUser, bool JoinVIP, bool Remember)
+        /// <summary>A launch between the moment the files were written for it and the moment its Roblox has read them.</summary>
+        public sealed class StartingLaunch
         {
-            if (Launching == null) return;
+            internal readonly DateTime At = DateTime.Now;
+            internal bool Unfollowed; // nobody will say when its Roblox has started
+        }
 
-            if (Store == null)
-            {
-                // Performance Mode is not running yet, but Settings › Unlock FPS still has to reach the launch.
-                try { ClientFlags.ApplyFps(null, null); }
-                catch (Exception x) { Program.Logger.Error($"Could not set the FPS cap for {Launching.Username}'s launch: {x.Message}"); }
+        /// <summary>
+        /// Called by an account right before it launches Roblox. What it returns goes to <see cref="HasStarted"/> (null: nothing to tell). Remember: false for the server a rejoin found, which is only good for now and must not replace the one that was chosen.
+        /// </summary>
+        public static async Task<StartingLaunch> BeforeLaunch(Account Launching, long PlaceID, string JobID, bool FollowUser, bool JoinVIP, bool Remember)
+        {
+            if (Launching == null || Store == null) return null; // Performance Mode is not running yet
 
-                return;
-            }
+            StartingLaunch This = null;
 
             if (Remember) LastJoins[Launching.RobloxId] = new JoinInfo { Place = PlaceID, JobID = JobID, FollowUser = FollowUser, JoinVIP = JoinVIP };
 
@@ -312,10 +324,25 @@ namespace RBX_Alt_Manager.Classes
                 if (LastFilesSignature != null && LastFilesSignature != Signature)
                     await WaitForLastLaunchToStart();
 
-                RobloxGraphicsSettings.PrepareForLaunch(Settings, Store);
+                lock (HoldSync)
+                {
+                    if (Stopped) return null; // the player's own values are back for good
 
-                try { ClientFlags.ApplyFps(Settings != null && Settings.FpsCapOnLaunch ? Settings.FpsCap : (int?)null, Store); }
-                catch (Exception x) { Program.Logger.Error($"Could not set the FPS cap for {Launching.Username}'s launch: {x.Message}"); }
+                    Starting.RemoveAll(Each => (DateTime.Now - Each.At).TotalSeconds > MaxHoldSeconds);
+                    Starting.Add(This = new StartingLaunch());
+                    HeldFor = Settings;
+
+                    RobloxGraphicsSettings.PrepareForLaunch(Settings, Store);
+
+                    if (!Holding && Store.WrittenGraphics.Count > 0)
+                    {
+                        Holding = true;
+                        _ = Task.Run(HoldSettings);
+                    }
+                }
+
+                try { ClientFlags.TakeOutFps(Store); }
+                catch (Exception x) { Program.Logger.Error($"Could not take an older version's FPS cap out of Roblox's FastFlags: {x.Message}"); }
 
                 try { ClientFlags.ApplyPerformanceFlags(Settings, Store); }
                 catch (Exception x) { Program.Logger.Error($"Could not set the FastFlags for {Launching.Username}'s launch: {x.Message}"); }
@@ -327,22 +354,77 @@ namespace RBX_Alt_Manager.Classes
 
             if (!string.IsNullOrEmpty(Launching.TrackerId))
                 Launches[Launching.TrackerId] = new LaunchRecord { AccountId = Launching.RobloxId, Account = Launching, At = DateTime.UtcNow, LaunchSignature = Signature };
+
+            return This;
         }
 
-        /// <summary>Waits until a Roblox instance started after the last settings write has a window (it has read its settings by then).</summary>
+        /// <summary>
+        /// The launch's Roblox has a window, so it has read the files; or it will never read them: it was not started after all, or closed again.
+        /// Unknown: neither can be told, as when Roblox updates itself first and is then started by its installer.
+        /// </summary>
+        public static void HasStarted(StartingLaunch Launch, bool Unknown = false)
+        {
+            if (Launch == null) return;
+
+            lock (HoldSync)
+                if (Unknown) Launch.Unfollowed = true;
+                else Starting.Remove(Launch);
+        }
+
+        /// <summary>Waits until the launches the settings were last written for have read them.</summary>
         private static async Task WaitForLastLaunchToStart()
         {
-            DateTime Since = LastFilesWrite, Ends = DateTime.Now.AddSeconds(MaxWaitForStartSeconds);
+            for (DateTime Ends = LastFilesWrite.AddSeconds(MaxWaitForStartSeconds); DateTime.Now < Ends && !AllStarted(MaxWaitForStartSeconds);) await Task.Delay(400);
+        }
 
-            if ((DateTime.Now - Since).TotalSeconds > MaxWaitForStartSeconds) return;
+        /// <summary>True when no launch of the last seconds is still to read the files.</summary>
+        private static bool AllStarted(int WithinSeconds)
+        {
+            List<StartingLaunch> Waiting;
 
-            while (DateTime.Now < Ends)
+            lock (HoldSync) Waiting = Starting.Where(Each => (DateTime.Now - Each.At).TotalSeconds < WithinSeconds).ToList();
+
+            if (Waiting.Count == 0) return true;
+            if (Waiting.Any(Each => !Each.Unfollowed)) return false;
+
+            List<RobloxClients.Windowed> Windows = RobloxClients.Windows();
+
+            return Waiting.All(Each => Windows.Any(Found => Found.StartTime >= Each.At));
+        }
+
+        /// <summary>
+        /// Keeps what was written into Roblox's settings file for a launch there until its Roblox has read it: one that closes or starts
+        /// meanwhile writes its own values over them. Then the player's own are put back.
+        /// </summary>
+        private static async Task HoldSettings()
+        {
+            try
             {
-                bool Started = RobloxClients.Windows().Any(Found => Found.StartTime >= Since); // a start time that can't be read doesn't count
+                for (int Round = 1; ; Round++)
+                {
+                    await Task.Delay(100);
 
-                if (Started || RobloxBackground.LastAdoption >= Since) return; // or the launch was handed to Roblox's background process, which started long before
+                    lock (HoldSync)
+                    {
+                        if (Stopped) return; // under the lock: once the app is closing, nothing may be written after what Shutdown put back
 
-                await Task.Delay(400);
+                        if (Round % 5 == 0 && AllStarted(MaxHoldSeconds))
+                        {
+                            Starting.Clear();
+                            Holding = false;
+                        }
+
+                        RobloxGraphicsSettings.Keep(Holding ? HeldFor : null, Store);
+
+                        if (!Holding) return;
+                    }
+                }
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Could not hold Roblox's settings for a launch: {x.Message}");
+
+                lock (HoldSync) Holding = false; // the next pass puts the player's own back
             }
         }
 
@@ -446,6 +528,8 @@ namespace RBX_Alt_Manager.Classes
 
             try
             {
+                lock (HoldSync) if (!Holding) RobloxGraphicsSettings.Keep(null, Store); // a Roblox that closes writes the FPS cap and graphics it had back into its settings
+
                 bool Wanted = UiOpen || Store.AnyEnabled || Store.AnyLiveFps || Store.MuteUsed || WindowNames.Enabled || WindowNames.AnyApplied; // AnyApplied: titles are put back after the setting is turned off
 
                 lock (Sync)
@@ -807,12 +891,10 @@ namespace RBX_Alt_Manager.Classes
                 : $" · live limit about {Fps} FPS";
         }
 
-        /// <summary>What the instance runs at by itself: the FPS cap it was launched with, else Unlock FPS's, the player's own from Roblox's settings, or Roblox's usual 60.</summary>
+        /// <summary>What the instance runs at by itself: the FPS cap it was launched with, else the player's own from Roblox's settings, or Roblox's usual 60.</summary>
         private static int OwnFps(Instance Running)
         {
             if (int.TryParse(Running.LaunchSignature?.Split('|')[0], out int Launched) && Launched > 0) return Launched;
-
-            if (string.Equals(AccountManager.General.Get("UnlockFPS"), "true", StringComparison.OrdinalIgnoreCase) && int.TryParse(AccountManager.General.Get("MaxFPSValue"), out int Unlocked) && Unlocked > 0) return Unlocked;
 
             return Store.NormalGraphics?.FramerateCap is int Chosen && Chosen > 0 ? Chosen : 60;
         }

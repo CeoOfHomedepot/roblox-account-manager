@@ -44,7 +44,7 @@ internal static partial class Runner
             return System.IO.File.Exists(File) ? Assembly.LoadFrom(File) : null;
         };
 
-        return Run();
+        return Run(Args.Length > 1 ? Args[1] : null);
     }
 
     /// <summary>Stands in for Roblox: keeps a file open until its input is closed.</summary>
@@ -59,7 +59,7 @@ internal static partial class Runner
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static int Run()
+    private static int Run(string Which) // "Launching" for only that part, "-Launching" for every other one
     {
         string Work = Path.Combine(Path.GetTempPath(), "RAMOwnCodeTest-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Work);
@@ -72,7 +72,9 @@ internal static partial class Runner
 
         try
         {
-            foreach (Action Part in new Action[] { Values, FileText, Saving, Threads, Pictures, Servers, Games, Gathering, Places, WhoIsWhere, Helpers, Prompts, Logs, Following, SavedForm, FirstSettings, RecentOnes, SigningIn, AccountSettings, LaunchLinks, Launching, WebListener, WebAnswers, LuaModule, WaitingLaunches, ProjectFiles, Browser, Starting, Uninstalling, FavoritesFile, Regions, Prices, SettingsBoxes })
+            if (Which == "Launching") AccountManager.LoadSettings(); // otherwise an earlier part has
+
+            foreach (Action Part in new Action[] { Values, FileText, Saving, Threads, Pictures, Servers, Games, Gathering, Places, WhoIsWhere, Helpers, Prompts, Logs, Following, SavedForm, FirstSettings, RecentOnes, SigningIn, AccountSettings, LaunchLinks, Launching, WebListener, WebAnswers, LuaModule, WaitingLaunches, ProjectFiles, Browser, Starting, Uninstalling, FavoritesFile, Regions, Prices, SettingsBoxes }.Where(Part => Which == null || (Which.StartsWith('-') ? Part.Method.Name != Which.Substring(1) : Part.Method.Name == Which)))
                 try { Stopwatch Took = Stopwatch.StartNew(); Part(); if (Took.ElapsedMilliseconds > 10000) Console.WriteLine($"{Part.Method.Name} took {Took.ElapsedMilliseconds / 1000} s"); }
                 catch (Exception x) { Check($"{Part.Method.Name} ended early: {x}", false); }
 

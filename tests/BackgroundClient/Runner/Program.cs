@@ -581,7 +581,6 @@ internal static class Runner
         Check("5d AdoptedUser == UserID", RobloxBackground.AdoptedUser(Tray.Id) == 101, $"{RobloxBackground.AdoptedUser(Tray.Id)}");
         Thread.Sleep(200);
         Check("5e Adopted raised once with that pid", AdoptedCount(Tray.Id) == 1 && AdoptedEvents.Count(Each => Each.At >= Before) == 1, $"events for pid: {AdoptedCount(Tray.Id)}");
-        Check("5e+ LastAdoption set", RobloxBackground.LastAdoption >= Before, $"{RobloxBackground.LastAdoption:HH:mm:ss.fff}");
         Check("5e+ IsIdleBackground false for it", !IsIdle(Tray.Id), "");
         Check("5e+ other client unaffected", RobloxBackground.AdoptedUser(Other.Id) == 0 && RobloxBackground.TrackerOf(Other.Id, Other.Process.GetCommandLine()) == "770000000099", "");
 
