@@ -9,6 +9,6 @@ check('it was given', type(file) == 'string')
 local f, why = C.loadstring(file, '=selftest')
 check('it is Lua', f ~= nil, why)
 if f then f({ Notify = false }) end
-local result = C._NEXUS_SELFTEST_RESULT
+local result = C._HIVE_SELFTEST_RESULT
 check('it came to its end', result ~= nil)
 for _, line in ipairs(result and result.Lines or {}) do print('        ' .. line) end

@@ -3,8 +3,6 @@
 The web server lets scripts and programs control Flam's Account Manager over HTTP: list accounts, launch them, change
 their details and share them between scripts.
 
-Written from the code on `master` at `93e2695` (2026-12-23).
-
 - [Set it up](#set-it-up)
 - [Make a request](#make-a-request)
 - [Endpoints at a glance](#endpoints-at-a-glance)
@@ -21,7 +19,7 @@ Written from the code on `master` at `93e2695` (2026-12-23).
 
 1. Turn on **Settings > General > Advanced > Show advanced settings**.
 2. Open the **Developer** tab in Settings. Under **Local web server**, turn on **Enable the web server**.
-3. Set a **Password** of at least 6 characters (letters, numbers and spaces only). Do not reuse a real password.
+3. Set a **Password** of at least 6 characters (letters, numbers and spaces only, no space at the start or end). Do not reuse a real password.
 4. Turn on only the switches you need (see below).
 5. Restart the app. Turning the server on, its port and external connections need a restart. The password and the other switches apply at once.
 
@@ -34,7 +32,10 @@ Written from the code on `master` at `93e2695` (2026-12-23).
 | Allow account modification methods | Off | Importing cookies; changing aliases, descriptions, fields and avatars |
 | Allow external connections | Off | Requests from other devices on your network |
 
-The password is also used to make the Account Control (Nexus) key. After changing it, click **Get Nexus.lua** again.
+The password is saved encrypted for your Windows account. On another PC or Windows account it can't be read: set it again there.
+A program can no longer read it from `RAMSettings.ini`. A `Password=` line you write there yourself is encrypted at the next start.
+
+The password is also used to make the Account Control (Hive) key. After changing it, click **Get Hive.lua** again.
 
 > Some endpoints have no switch of their own and work with only the password: `GetCSRFToken`, `GetAlias`,
 > `GetDescription`, `GetField`, `BlockUser`, `UnblockUser`, `GetBlockedList`, `UnblockEveryone`, `SetServer` and
@@ -69,13 +70,20 @@ print(reply.status_code, reply.text)
 **Rules that apply to every request**
 
 - `Account` is a username (exact capitals) or a user id.
+- After 30 different wrong passwords in a minute from another device (3000 from this PC), that sender gets 401 for the rest
+  of the minute, also with the right password. Sending the same wrong one again does not count.
+- `true` for `FollowUser`, `JoinVIP` and `IncludeCookies` has to be in small letters. Python sends `True` with a capital, which
+  counts as not given: write `"true"` there.
 - URL-encode values that hold spaces or symbols.
 - Values go in the address. Where an endpoint takes a **body**, send it with POST, as plain text. The limit is 64 KB.
+- A body has to arrive within 30 seconds, and an answer has to be read within a minute. Otherwise the connection is closed.
 - Requests sent by web pages are refused, so `fetch()` from a website does not work.
 - From another device, use the PC's IP address, such as `http://192.168.1.20:7963/`. A computer name is refused. This is
-  plain HTTP, so the password is not encrypted on the network. Never open the port to the internet.
+  plain HTTP, so the password is not encrypted on the network. Never open the port to the internet, and do not
+  put a tunnel or proxy on this PC in front of it: everyone who comes through it would count as this PC.
 - Endpoints that take `Account` contact Roblox first to check its sign-in, even for something small like `GetAlias`
-  (the ones under [Accounts working together](#accounts-working-together) do not).
+  (the ones under [Accounts working together](#accounts-working-together) do not). When Roblox cannot be reached they also
+  answer 400 `Invalid Account`, after several seconds. Try again later before you treat an account as signed out.
 
 ### Plain replies and `/v2/` replies
 
@@ -186,7 +194,8 @@ Returns `true` or `false`.
 | `FollowUser` | `true` to join the game that user is in |
 | `JoinVIP` | `true` when `JobId` is a private server's access code |
 
-Returns `Launched MyAlt to 4924922222`. The reply comes once Roblox has been started, not once the account is in the game, so allow a long timeout.
+Returns `Launched MyAlt to 4924922222`. The reply comes once Roblox has been started, not once the account is in the game, so allow a long timeout. A
+request you stop waiting for is still carried out: do not send it again straight away.
 
 ### FollowUser
 
@@ -215,6 +224,9 @@ Without `PlaceId`, it uses the place on the app's Servers page.
 | `POST /AppendDescription?Account=MyAlt` | Text to add at the end | 5000 characters in total |
 
 Text over the limit answers 400 and the old text stays. An empty body answers 404, so these cannot clear a value.
+
+Send text as UTF-8. Windows PowerShell 5.1 does not do so by itself: add `-ContentType 'text/plain; charset=utf-8'` to
+`Invoke-RestMethod`, or letters such as ë are lost.
 
 Fields are your own named values, saved with the account:
 
@@ -279,7 +291,7 @@ Before you use them:
 | `HeldSeconds` | How long it has been held |
 | `SecondsLeft` | Time left on the lock; `-1` means no time limit |
 | `Free` | Whether it can be locked now |
-| `Mine`, `Self` | Always `false` here; they are for Nexus scripts |
+| `Mine`, `Self` | Always `false` here; they are for Hive scripts |
 
 ### GetQueue
 
@@ -316,7 +328,7 @@ Filters ignore capitals. With no filter, any free shared account is used.
 
 `GET /UnlockAccount?Account=Farmer1&Owner=MainAccount` frees an account and returns its username. **This closes that account's Roblox.**
 
-Without `Owner`, it is freed whoever holds it.
+Without `Owner`, or with an empty one, it is freed whoever holds it.
 
 ## Errors
 
@@ -326,14 +338,19 @@ Without `Owner`, it is freed whoever holds it.
 | 400 | A missing or wrong value, an alias or description over its limit, a signed-out account, a failed launch, or a refused lock. The reply says which |
 | 401 | Wrong password, password under 6 characters, a switch that is off, or an outside connection that is not allowed |
 | 403 | The request came from a web page |
-| 404 | No such endpoint, or a value or body it needs is missing |
+| 404 | No such endpoint (400 `Empty Account` when the request has no `Account`), or a value or body it needs is missing |
 | 413 | The body is over 64 KB |
 | 429 | Too many `LaunchAndLock` launches in a minute |
-| 500 | Blocking failed before Roblox answered |
+| 500 | Blocking failed before Roblox answered, or something went wrong inside the app (its log says what) |
+| 503 | The app is already busy with 450 requests that wait for something, or, for `LaunchAccount` and `FollowUser`, with 250 of those two. Nothing was done: try again later |
 
 `BlockUser`, `UnblockUser` and `GetBlockedList` can also return any code Roblox gives.
 
-Any error reply also carries its message in the `ws-error` header (up to 1024 characters). `/v2/` often gives a fuller message than the plain reply.
+Any error reply from the app also carries its message in the `ws-error` header (up to 1024 characters). `/v2/` often
+gives a fuller message than the plain reply.
+
+Windows itself refuses some damaged requests before the app sees them, such as a POST without a length (411), a far too long
+address (414) or a wrong host name (400). Those replies are HTML and have no `ws-error`.
 
 ## Using it from Lua
 
@@ -359,3 +376,6 @@ end
 ```
 
 Functions return `false` when the web server refuses the request.
+
+Every other script in the same Roblox client, and every program you run on this PC, can read this password. Turn on only the switches you need, and leave
+Allow GetCookie off.

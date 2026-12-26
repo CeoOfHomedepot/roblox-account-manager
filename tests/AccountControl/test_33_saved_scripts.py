@@ -57,7 +57,7 @@ async def main():
 
     await page("pick", "Adds")
     check("a script that is picked is in the box", (await page("box")).split() == adds.split(), await page("box"))
-    check("and the page says how accounts run it", await page("says") == 'Any account can run it with Nexus:Load("Adds").', await page("says"))
+    check("and the page says how accounts run it", await page("says") == 'Any account can run it with Hive:Load("Adds").', await page("says"))
 
     # changed outside
     write("Adds", "return 'changed outside'")
@@ -84,7 +84,7 @@ async def main():
     # emptied: what is typed next is another script
     for button in "Clear", "New":
         await page("press", button)
-        check(f"after {button} no saved script is open", (await page("box"), await page("picked")) == ("", "") and "Nexus:Load" not in await page("says"), (await page("picked"), await page("says")))
+        check(f"after {button} no saved script is open", (await page("box"), await page("picked")) == ("", "") and "Hive:Load" not in await page("says"), (await page("picked"), await page("says")))
         await page("type", "return 'something new'")
         await page("press", "Save")
         asked = await page("asked")

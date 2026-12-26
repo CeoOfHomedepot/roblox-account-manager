@@ -103,7 +103,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (CheckingCache || CacheNotice.Visibility == Visibility.Visible) return;
 
-            IniSection General = AccountManager.General;
+            SettingsGroup General = AccountManager.General;
 
             if (!General.Get<bool>("CacheWarning")) return;
             if (DateTime.TryParse(General.Get(CacheSnoozeKey), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime Until) && DateTime.UtcNow < Until) return;
@@ -263,12 +263,9 @@ namespace RBX_Alt_Manager.UI
         // Otherwise the app opens on the account list, or on the Dashboard if that is chosen in Settings.
         private static AppPage StartPage()
         {
-            string[] Arguments = Environment.GetCommandLineArgs();
-            int Flag = Array.FindIndex(Arguments, Argument => string.Equals(Argument, "-page", StringComparison.OrdinalIgnoreCase));
+            string Asked = Environment.GetCommandLineArgs().SkipWhile(Each => !Each.Equals("-page", StringComparison.OrdinalIgnoreCase)).ElementAtOrDefault(1);
 
-            if (Flag >= 0 && Flag + 1 < Arguments.Length && Enum.TryParse(Arguments[Flag + 1], true, out AppPage Wanted)) return Wanted;
-
-            return AccountManager.General.Get<bool>("StartOnDashboard") ? AppPage.Dashboard : AppPage.Accounts;
+            return Enum.TryParse(Asked, true, out AppPage Wanted) ? Wanted : AccountManager.General.Get<bool>("StartOnDashboard") ? AppPage.Dashboard : AppPage.Accounts;
         }
 
         /// <summary>Opens a page, as if its sidebar entry had been clicked.</summary>
@@ -292,9 +289,9 @@ namespace RBX_Alt_Manager.UI
             bool Was = NavControl.Visibility == Visibility.Visible;
 
             // Its Start and Stop button is on the page: hidden while running, it would carry on with no way to see or stop it.
-            if (!Shown && Was && Nexus.NexusServer.Running
+            if (!Shown && Was && Hive.HiveServer.Running
                 && MessageBox.Ask("Account Control is running. Hiding its page doesn't stop it: scripts in your games stay connected.", "Account Control", "Stop Account Control too?", "Stop it", "Keep it running"))
-                Nexus.NexusServer.Stop();
+                Hive.HiveServer.Stop();
 
             if (AccountManager.General.Get<bool>(AccountManager.ShowAccountControlKey) != Shown)
             {
@@ -485,9 +482,9 @@ namespace RBX_Alt_Manager.UI
 
         private void RestoreSize()
         {
-            IniSection General = AccountManager.General;
+            SettingsGroup General = AccountManager.General;
 
-            if (!General.Exists("WindowWidth") || !General.Exists("WindowHeight")) return;
+            if (!General.Has("WindowWidth") || !General.Has("WindowHeight")) return;
 
             if (double.TryParse(General.Get("WindowWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out double SavedWidth) &&
                 double.TryParse(General.Get("WindowHeight"), NumberStyles.Float, CultureInfo.InvariantCulture, out double SavedHeight))
@@ -527,7 +524,7 @@ namespace RBX_Alt_Manager.UI
 
             System.Windows.Input.Keyboard.ClearFocus(); // what is still being typed in a box counts, as when it is left
 
-            IniSection General = AccountManager.General;
+            SettingsGroup General = AccountManager.General;
 
             if (WasShown) // or it never had a size of its own
             {

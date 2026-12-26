@@ -21,7 +21,7 @@ namespace RBX_Alt_Manager.UI
 
         private readonly ObservableCollection<Row> Rows; // more can be added while the dialog is open, see Open
 
-        private AccountBrowser Browser;
+        private BrowserWindow Browser;
         private bool Running, SkipRequested, StopRequested;
 
         private ReloginDialog(List<Account> Accounts)
@@ -114,7 +114,7 @@ namespace RBX_Alt_Manager.UI
                     BringIntoView(Row);
 
                     SkipRequested = false;
-                    Browser = new AccountBrowser();
+                    Browser = new BrowserWindow();
 
                     Account Added = null;
 

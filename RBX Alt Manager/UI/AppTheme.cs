@@ -16,7 +16,7 @@ namespace RBX_Alt_Manager.UI
         public static string Current => Normalize(ThemeStore.Current?.Base);
 
         /// <summary>The mode the default theme uses: the "Theme" setting that predates custom themes.</summary>
-        public static string SavedMode => AccountManager.General != null && AccountManager.General.Exists("Theme") ? Normalize(AccountManager.General.Get("Theme")) : "Dark";
+        public static string SavedMode => AccountManager.General != null && AccountManager.General.Has("Theme") ? Normalize(AccountManager.General.Get("Theme")) : "Dark";
 
         private static string Normalize(string Mode) => Array.Find(Modes, Known => string.Equals(Known, Mode?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? "Dark";
 
@@ -24,7 +24,7 @@ namespace RBX_Alt_Manager.UI
 
         public static void Apply(Application App)
         {
-            string Saved = AccountManager.General != null && AccountManager.General.Exists("CustomTheme") ? AccountManager.General.Get("CustomTheme") : ThemeStore.DefaultName;
+            string Saved = AccountManager.General != null && AccountManager.General.Has("CustomTheme") ? AccountManager.General.Get("CustomTheme") : ThemeStore.DefaultName;
 
             App.ThemeMode = ToThemeMode(Normalize((ThemeStore.Find(Saved) ?? ThemeStore.Find(ThemeStore.DefaultName)).Base)); // must come first: the app's styles build on the theme's
 

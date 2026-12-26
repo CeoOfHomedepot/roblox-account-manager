@@ -154,7 +154,7 @@ namespace RBX_Alt_Manager.Classes
             if (AccountManager.Progress.Active) return; // starting another launch would cut the running one short
 
             // Nothing to launch: the window is brought up, where the accounts and the game are chosen
-            if (AccountManager.SelectedAccounts.Count == 0 || string.IsNullOrWhiteSpace(AccountManager.State.PlaceId)) MainWindow.Instance?.BringUp();
+            if (AccountManager.PickedAccounts.Count == 0 || string.IsNullOrWhiteSpace(AccountManager.State.PlaceId)) MainWindow.Instance?.BringUp();
             else AccountManager.Instance.JoinServer();
         }
 
@@ -243,7 +243,6 @@ namespace RBX_Alt_Manager.Classes
 
         private const uint MOD_NOREPEAT = 0x4000, WM_HOTKEY = 0x0312, WM_QUIT = 0x0012;
 
-        [StructLayout(LayoutKind.Sequential)]
         private struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int x, y; }
 
         [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr Window, int Id, uint Modifiers, uint Key);

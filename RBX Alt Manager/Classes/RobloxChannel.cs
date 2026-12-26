@@ -29,31 +29,21 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public static string Installed()
         {
-            string Channel;
+            string Channel = null;
 
             try
             {
                 using RegistryKey Key = Registry.CurrentUser.OpenSubKey(KeyPath);
                 Channel = (Key?.GetValue(ValueName) as string)?.Trim();
             }
-            catch (Exception x)
-            {
-                Program.Logger.Warn($"Could not read which Roblox channel is installed: {x.Message}");
-                return string.Empty;
-            }
+            catch (Exception x) { Program.Logger.Warn($"Could not read which Roblox channel is installed: {x.Message}"); }
 
-            if (string.IsNullOrEmpty(Channel)
-                || Channel.Equals("production", StringComparison.OrdinalIgnoreCase)
-                || Channel.Equals("live", StringComparison.OrdinalIgnoreCase))
-                return string.Empty;
+            bool Normal = string.IsNullOrEmpty(Channel) || Channel.Equals("production", StringComparison.OrdinalIgnoreCase) || Channel.Equals("live", StringComparison.OrdinalIgnoreCase);
+            bool Usable = !Normal && Channel.Length <= 64 && Channel.All(Each => char.IsAsciiLetterOrDigit(Each) || Each is '-' or '_');
 
-            if (Channel.Length > 64 || !Channel.All(c => (c < 128 && char.IsLetterOrDigit(c)) || c == '-' || c == '_'))
-            {
-                Program.Logger.Warn("Roblox's recorded channel has unexpected characters; launching on the normal channel");
-                return string.Empty;
-            }
+            if (!Normal && !Usable) Program.Logger.Warn("Roblox's recorded channel has unexpected characters; launching on the normal channel");
 
-            return Channel;
+            return Usable ? Channel : string.Empty;
         }
 
         /// <summary><see cref="Installed"/>, or an empty string when Roblox doesn't serve a version for it.</summary>
@@ -61,11 +51,13 @@ namespace RBX_Alt_Manager.Classes
         {
             string Channel = Installed();
 
-            if (Channel.Length == 0 || await IsServedAsync(Channel)) return Channel;
+            if (Channel.Length > 0 && !await IsServedAsync(Channel))
+            {
+                Program.Logger.Warn($"Roblox has no version for its recorded \"{Channel}\" channel any more; launching on the normal channel");
+                Channel = string.Empty;
+            }
 
-            Program.Logger.Warn($"Roblox has no version for its recorded \"{Channel}\" channel any more; launching on the normal channel");
-
-            return string.Empty;
+            return Channel;
         }
 
         /// <summary>The newest Roblox for this PC's channel, or null when Roblox can't be asked.</summary>

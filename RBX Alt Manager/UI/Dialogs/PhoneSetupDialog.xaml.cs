@@ -67,7 +67,6 @@ namespace RBX_Alt_Manager.UI
             if (Gone) return;
 
             Now = To;
-            Working = false;
 
             if (To == Page.Where && Anywhere) CheckTailscale();
 
@@ -264,10 +263,22 @@ namespace RBX_Alt_Manager.UI
             {
                 Program.Logger.Error($"Phone control: the setup step failed: {x}");
 
-                Working = false;
-
                 if (!Gone) { Draw(); Say("That did not work: " + x.Message); }
             }
+        }
+
+        /// <summary>Shows that something is being done until it is; the buttons wait meanwhile.</summary>
+        private async Task<bool> WhileWorking(Func<Task<bool>> Step)
+        {
+            Working = true;
+
+            try
+            {
+                Draw();
+
+                return await Step();
+            }
+            finally { Working = false; }
         }
 
         private async Task Forward()
@@ -281,12 +292,7 @@ namespace RBX_Alt_Manager.UI
 
                     if (Same)
                     {
-                        Working = true;
-                        Draw();
-
-                        bool There = await Task.Run(() => PhoneFirewall.Exists(Port, Far));
-
-                        Working = false;
+                        bool There = await WhileWorking(() => Task.Run(() => PhoneFirewall.Exists(Port, Far)));
 
                         if (Gone) return;
 
@@ -337,33 +343,7 @@ namespace RBX_Alt_Manager.UI
 
         private async Task TurnOn()
         {
-            bool Far = Anywhere;
-            int Port = PhoneControl.Port;
-
-            Working = true;
-            Draw();
-
-            bool Wall = false;
-
-            try
-            {
-                // The rule first, so Windows has no reason to ask in its own, wider way once the app listens
-                if (PhoneControl.Supported) Wall = await Task.Run(() => PhoneFirewall.Exists(Port, Far) || PhoneFirewall.Add(Port, Far));
-
-                PhoneControl.SetAnywhere(Far);
-                PhoneControl.SetOn(true);
-
-                // It may have had to take another port than the rule was made for
-                if (PhoneControl.Running && PhoneControl.Port != Port)
-                {
-                    int Moved = PhoneControl.Port;
-
-                    Wall = await Task.Run(() => PhoneFirewall.Exists(Moved, Far) || PhoneFirewall.Add(Moved, Far));
-                }
-            }
-            catch (Exception x) { Program.Logger.Error($"Phone control: turning it on failed: {x}"); }
-
-            Working = false;
+            bool Far = Anywhere, Wall = await WhileWorking(() => SwitchOn(Far));
 
             if (Gone) return;
 
@@ -371,6 +351,30 @@ namespace RBX_Alt_Manager.UI
 
             if (PhoneControl.Running && !WallMissing) Go(Far ? Page.Trusted : Page.Phone);
             else Draw();
+        }
+
+        /// <summary>Turns it on. True when Windows' firewall lets phones through.</summary>
+        private static async Task<bool> SwitchOn(bool Far)
+        {
+            static Task<bool> Open(int Port, bool Far) => Task.Run(() => PhoneFirewall.Exists(Port, Far) || PhoneFirewall.Add(Port, Far));
+
+            int Port = PhoneControl.Port;
+            bool Wall = false;
+
+            try
+            {
+                // The rule first, so Windows has no reason to ask in its own, wider way once the app listens
+                if (PhoneControl.Supported) Wall = await Open(Port, Far);
+
+                PhoneControl.SetAnywhere(Far);
+                PhoneControl.SetOn(true);
+
+                // It may have had to take another port than the rule was made for
+                if (PhoneControl.Running && PhoneControl.Port != Port) Wall = await Open(PhoneControl.Port, Far);
+            }
+            catch (Exception x) { Program.Logger.Error($"Phone control: turning it on failed: {x}"); }
+
+            return Wall;
         }
 
         private void Other_Click(object sender, RoutedEventArgs e)

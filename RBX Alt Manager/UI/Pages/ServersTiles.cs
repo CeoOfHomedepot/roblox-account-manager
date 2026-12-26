@@ -21,24 +21,24 @@ namespace RBX_Alt_Manager.UI
         public event PropertyChangedEventHandler PropertyChanged;
 
         /// <summary>The place id (games, favourites, places) or the outfit id.</summary>
-        public long Id { get; set; }
+        public long TargetId { get; set; }
 
         /// <summary>What the thumbnail is requested for: a universe, place or outfit id, depending on the list.</summary>
-        public long ImageId { get; set; }
+        public long PictureId { get; set; }
 
         public string Name { get => _Name; set { _Name = value; Changed(nameof(Name)); } }
 
         /// <summary>The small grey line under the name.</summary>
         public string Detail { get => _Detail; set { _Detail = value; Changed(nameof(Detail)); } }
 
-        public long Playing { get; set; }
-        public int LikeRatio { get; set; }
+        public long Playing { get; init; }
+        public int LikePercent { get; init; }
 
         public string PlayingText => Playing > 0 ? Playing.ToString("N0") : string.Empty;
-        public string LikesText => LikeRatio > 0 ? $"{LikeRatio}%" : string.Empty;
+        public string LikesText => LikePercent > 0 ? $"{LikePercent}%" : string.Empty;
 
         /// <summary>The tooltip of the row's button, where the row has one.</summary>
-        public string Tip { get; set; }
+        public string ButtonHint { get; init; }
 
         /// <summary>Set for favourites only.</summary>
         public FavoriteGame Favorite { get; set; }
@@ -71,21 +71,17 @@ namespace RBX_Alt_Manager.UI
 
         public static async Task Load(IReadOnlyList<ThumbTile> Tiles, string Endpoint, int Pixels, CancellationToken Token)
         {
-            if (Tiles.Count == 0 || AccountManager.General.Get<bool>("DisableImages")) return;
+            if (AccountManager.General.Get<bool>("DisableImages")) return;
 
             try
             {
-                for (int Start = 0; Start < Tiles.Count; Start += 50)
+                foreach (ThumbTile[] Chunk in Tiles.Where(Tile => Tile.Image == null && Tile.PictureId > 0).Chunk(50))
                 {
-                    List<ThumbTile> Chunk = Tiles.Skip(Start).Take(50).Where(Tile => Tile.Image == null && Tile.ImageId > 0).ToList();
-
-                    if (Chunk.Count == 0) continue;
-
-                    Dictionary<long, string> Urls = (await Thumbnails.GetUrls(Endpoint, Chunk.Select(Tile => Tile.ImageId), Token: Token).ConfigureAwait(false)).Urls;
+                    Dictionary<long, string> Urls = (await Thumbnails.GetUrls(Endpoint, Chunk.Select(Tile => Tile.PictureId), Token: Token).ConfigureAwait(false)).Urls;
 
                     if (Urls == null) continue;
 
-                    await Task.WhenAll(Chunk.Select(Tile => Urls.TryGetValue(Tile.ImageId, out string Url) ? Fetch(Tile, Url, Pixels, Token) : Task.CompletedTask)).ConfigureAwait(false);
+                    await Task.WhenAll(Chunk.Select(Tile => Urls.TryGetValue(Tile.PictureId, out string Url) ? Fetch(Tile, Url, Pixels, Token) : Task.CompletedTask)).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) { }

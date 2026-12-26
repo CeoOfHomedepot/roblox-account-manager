@@ -16,6 +16,9 @@
 # "….exe.sig". The signing key is the RELEASE_SIGNING_KEY secret of the "release" environment, which only master may use
 # (Settings > Environments > release > Deployment branches). Without it the run fails and nothing is published.
 #
+# Every release also gets a build attestation: GitHub's signed record of which commit and workflow made this exact exe.
+# Anybody can check a download against it (README, "Is it safe?"). It is made before publishing, so no release is without one.
+#
 # Hardening: actions are pinned to commits, the checkout keeps no token, the GitHub token and the signing key are only
 # given to the steps that need them, and packages must match the committed lock files.
 name: Release
@@ -47,6 +50,8 @@ jobs:
     environment: release
     permissions:
       contents: write
+      id-token: write # for the attestation: proves to the signing service which workflow this is
+      attestations: write
     defaults:
       run:
         shell: bash
@@ -120,6 +125,11 @@ jobs:
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: dotnet run --project tools/ReleaseSigner -c Release -p:RestoreLockedMode=true -- sign "publish/Roblox Account Manager.exe" "${{ steps.version.outputs.version }}"
+
+      - name: Attest where the exe was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: publish/Roblox Account Manager.exe
 
       - name: Publish the release
         id: publish

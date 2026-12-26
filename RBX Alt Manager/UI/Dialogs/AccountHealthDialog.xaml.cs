@@ -26,8 +26,8 @@ namespace RBX_Alt_Manager.UI
         private CancellationTokenSource Work;
         private CancellationTokenSource RowWork; // the account being checked; cancelled if its row is removed
         private HealthReport Checking;
-        private bool Busy;
-        private long PlaceId;
+        private bool Pumping; // the queue is being gone through
+        private long JoinPlace; // the game joining is tested with, or 0
         private readonly WeakReference<Account> RemovedHere = new WeakReference<Account>(null); // the last one: only that is offered back here
         private List<Account> Waiting; // a new selection made while a check was running: replaces the list when it ends
 
@@ -84,7 +84,7 @@ namespace RBX_Alt_Manager.UI
                 }
                 else Current.Activate();
 
-                if (!Current.Busy) Current.Start(Accounts);
+                if (!Current.Pumping) Current.Start(Accounts);
                 else
                 {
                     Current.Waiting = Accounts;
@@ -101,8 +101,8 @@ namespace RBX_Alt_Manager.UI
         private void Start(List<Account> Accounts)
         {
             // The launch panel's game, read once per run so every account is tested against the same one
-            PlaceId = AccountManager.State.TryGetPlace(out long Place) ? Place : 0;
-            string Game = PlaceId <= 0 ? null : string.IsNullOrEmpty(AccountManager.State.PlaceName) ? $"place {PlaceId}" : $"{AccountManager.State.PlaceName} ({PlaceId})";
+            JoinPlace = AccountManager.State.TryGetPlace(out long Place) ? Place : 0;
+            string Game = JoinPlace <= 0 ? null : string.IsNullOrEmpty(AccountManager.State.PlaceName) ? $"place {JoinPlace}" : $"{AccountManager.State.PlaceName} ({JoinPlace})";
 
             Explanation.Text = "Checks each account's sign-in and launch without opening Roblox. "
                 + (Game == null ? "Choose a game on the Launch panel to also test joining one." : $"Joining is tested with {Game}; nothing connects, so no one sees the account join.")
@@ -127,9 +127,9 @@ namespace RBX_Alt_Manager.UI
         /// <summary>Checks the queued accounts one after another. Only one pump runs at a time.</summary>
         private async void Pump()
         {
-            if (Busy || ToRun.Count == 0) return;
+            if (Pumping || ToRun.Count == 0) return;
 
-            Busy = true;
+            Pumping = true;
             AgainButton.IsEnabled = false;
             UpdateSignInButton();
             Note = null;
@@ -159,7 +159,7 @@ namespace RBX_Alt_Manager.UI
                     Checking = Next;
                     RowWork = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
-                    try { await AccountHealth.Run(Next, PlaceId, RowWork.Token); }
+                    try { await AccountHealth.Run(Next, JoinPlace, RowWork.Token); }
                     catch (OperationCanceledException) when (!Token.IsCancellationRequested) { } // only this row was stopped
                     finally
                     {
@@ -178,7 +178,7 @@ namespace RBX_Alt_Manager.UI
 
             if (!IsLoaded) return; // closed while checking
 
-            Busy = false;
+            Pumping = false;
             AgainButton.IsEnabled = true;
             Progress.Maximum = Math.Max(Done, 1);
             Progress.Value = Done;
@@ -245,7 +245,7 @@ namespace RBX_Alt_Manager.UI
             return false;
         }
 
-        private void ShowTotalsIfIdle() { if (!Busy) ShowTotals(); }
+        private void ShowTotalsIfIdle() { if (!Pumping) ShowTotals(); }
 
         private void Fix_Click(object sender, RoutedEventArgs e)
         {
@@ -258,11 +258,11 @@ namespace RBX_Alt_Manager.UI
                     break;
 
                 case HealthFix.OpenOnRoblox: // Roblox's own page for bans and warnings, signed in as the account; a warning is accepted there
-                    _ = new AccountBrowser(Report.Account, "https://www.roblox.com/not-approved");
+                    _ = BrowserWindow.OpenAs(Report.Account, "https://www.roblox.com/not-approved");
                     break;
 
                 case HealthFix.InstallRoblox:
-                    Utilities.OpenUrl("https://www.roblox.com/download");
+                    Tools.OpenUrl("https://www.roblox.com/download");
                     break;
 
                 case HealthFix.CheckAgain:
@@ -297,7 +297,7 @@ namespace RBX_Alt_Manager.UI
 
         private void Again_Click(object sender, RoutedEventArgs e)
         {
-            if (Busy) return;
+            if (Pumping) return;
 
             // Accounts removed from the list since are left out
             List<Account> Again = Reports.Select(Report => Report.Account).Where(AccountManager.IsListed).ToList();
@@ -314,7 +314,7 @@ namespace RBX_Alt_Manager.UI
             int Count = SignedOut().Count;
 
             SignInButton.Content = Count > 0 ? $"Sign in {Count} signed out..." : "Sign in again...";
-            SignInButton.IsEnabled = Count > 0 || !Busy; // while checking, only the ones already found signed out: the rest aren't known yet
+            SignInButton.IsEnabled = Count > 0 || !Pumping; // while checking, only the ones already found signed out: the rest aren't known yet
             SignInButton.ToolTip = Count > 0
                 ? "Signs in the accounts the check found signed out, one after another, with each username filled in"
                 : "Signs in every account in this list again, one after another, with each username filled in";
@@ -324,7 +324,7 @@ namespace RBX_Alt_Manager.UI
         {
             List<Account> Signing = SignedOut();
 
-            if (Signing.Count == 0 && Busy) return;
+            if (Signing.Count == 0 && Pumping) return;
             if (Signing.Count == 0) Signing = Reports.Select(Report => Report.Account).Where(AccountManager.IsListed).ToList();
             if (Signing.Count > 0) ReloginDialog.Open(Signing);
         }

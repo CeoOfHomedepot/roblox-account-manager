@@ -12,8 +12,9 @@ namespace RBX_Alt_Manager.UI
     {
         private sealed class FieldRow
         {
-            public string Name { get; set; }
-            public string Value { get; set; }
+            /// <summary>What is in its two boxes.</summary>
+            public string TypedName { get; set; }
+            public string TypedValue { get; set; }
 
             /// <summary>What is stored on the account for this row; null for a row that has not been saved yet.</summary>
             public string SavedName, SavedValue;
@@ -32,8 +33,8 @@ namespace RBX_Alt_Manager.UI
 
             Heading.Text = "Fields of " + AccountManager.DisplayName(Viewing); // masked while usernames are hidden
 
-            foreach (KeyValuePair<string, string> Field in Viewing.Fields)
-                Rows.Add(new FieldRow { Name = Field.Key, Value = Field.Value, SavedName = Field.Key, SavedValue = Field.Value });
+            foreach (KeyValuePair<string, string> Field in Viewing.SavedValues)
+                Rows.Add(new FieldRow { TypedName = Field.Key, TypedValue = Field.Value, SavedName = Field.Key, SavedValue = Field.Value });
 
             FieldList.ItemsSource = Rows;
 
@@ -49,11 +50,11 @@ namespace RBX_Alt_Manager.UI
 
         private void Save(FieldRow Row)
         {
-            string Name = Row?.Name?.Trim();
+            string Name = Row?.TypedName?.Trim();
 
             if (string.IsNullOrEmpty(Name)) return;
 
-            string Value = Row.Value ?? string.Empty;
+            string Value = Row.TypedValue ?? string.Empty;
 
             if (Row.SavedName == Name && Row.SavedValue == Value) return;
 
@@ -91,7 +92,7 @@ namespace RBX_Alt_Manager.UI
 
         private void Add_Click(object sender, RoutedEventArgs e)
         {
-            Rows.Add(new FieldRow { Name = string.Empty, Value = string.Empty, IsNew = true });
+            Rows.Add(new FieldRow { TypedName = string.Empty, TypedValue = string.Empty, IsNew = true });
 
             ShowEmptyHint();
         }

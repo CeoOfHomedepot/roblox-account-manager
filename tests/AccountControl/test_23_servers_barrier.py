@@ -1,5 +1,5 @@
 # seed: team
-"""Nexus:GetServers (one look for everybody; the servers come from a file here) and Nexus:Barrier over the wire."""
+"""Hive:GetServers (one look for everybody; the servers come from a file here) and Hive:Barrier over the wire."""
 import asyncio
 import json
 import os

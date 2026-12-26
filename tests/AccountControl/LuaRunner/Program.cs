@@ -11,11 +11,11 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-// LuaRunner.exe <Nexus.lua> <roblox.lua> <test.lua> <port> <key>
+// LuaRunner.exe <Hive.lua> <roblox.lua> <test.lua> <port> <key>
 //
 // Plain Lua 5.2 (MoonSharp, the interpreter the app has too) with just enough of Roblox made up in roblox.lua to run the
-// real Nexus.lua. What Lua cannot do itself is here: websockets, JSON the way Roblox does it, and the clock.
-// It checks what Nexus.lua does, not that Luau would accept it: so Nexus.lua should keep to what both languages know.
+// real Hive.lua. What Lua cannot do itself is here: websockets, JSON the way Roblox does it, and the clock.
+// It checks what Hive.lua does, not that Luau would accept it: so Hive.lua should keep to what both languages know.
 internal static class Program
 {
     private static readonly ConcurrentQueue<(int Id, string Kind, string Text)> Events = new();
@@ -32,10 +32,10 @@ internal static class Program
         Lua.Globals["_now"] = (Func<double>)(() => Clock.Elapsed.TotalSeconds);
         Lua.Globals["_port"] = Arguments[3];
         Lua.Globals["_key"] = Arguments[4];
-        Lua.Globals["_source"] = File.ReadAllText(Arguments[0]).Replace("if not Success then task.wait(12) continue end", "while not Success do task.wait(1) Success, Socket = pcall(WSConnect, Url) end"); // the one "continue", which Lua 5.2 does not have
-        Lua.Globals["_loader"] = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Arguments[0]), "NexusLoader.lua"));
+        Lua.Globals["_source"] = File.ReadAllText(Arguments[0]);
+        Lua.Globals["_loader"] = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Arguments[0]), "HiveLoader.lua"));
         Lua.Globals["_test"] = File.ReadAllText(Arguments[2]);
-        Lua.Globals["_selftest"] = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Arguments[1]), "..", "..", "..", "SelfTest", "Nexus self-test.lua"));
+        Lua.Globals["_selftest"] = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Arguments[1]), "..", "..", "..", "SelfTest", "Hive self-test.lua"));
         Lua.Globals["_encode"] = (Func<DynValue, string>)(Value => { StringBuilder Text = new(); Encode(Value, Text); return Text.ToString(); });
         Lua.Globals["_decode"] = (Func<string, DynValue>)(Text => { using JsonDocument Read = JsonDocument.Parse(Text); return Decode(Lua, Read.RootElement); });
         Lua.Globals["_connect"] = (Func<string, int>)Connect;

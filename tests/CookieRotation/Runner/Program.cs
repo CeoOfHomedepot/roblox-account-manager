@@ -22,7 +22,7 @@ using System.Threading.Tasks;
 /// Scenarios for CookieRotation (Roblox's renewed .ROBLOSECURITY cookies), run fully offline: every RestClient the code
 /// uses is replaced by one made with CookieRotation.Options (the real interceptor) and a fake HttpMessageHandler, and a
 /// dead proxy catches any request that would still go out. Cookies are made-up strings. Never touches the user's data
-/// or Roblox. The runner's current folder is a throw-away folder under %TEMP% (AddAccount saves there), deleted after.
+/// or Roblox. The runner's current folder is a throw-away folder under %TEMP% (AddByCookie saves there), deleted after.
 ///   Runner.exe <app build folder> [scenario numbers...]
 /// </summary>
 internal static class Runner
@@ -84,7 +84,7 @@ internal static class Runner
         (string Id, Action Body)[] Scenarios =
         {
             ("1", S1_Pipeline), ("2", S2_Redirects), ("3", S3_NotAccepted), ("4", S4_Race), ("5", S5_Parsing),
-            ("6", S6_AddAccount), ("7", S7_Import), ("8", S8_Refresh), ("9", S9_Backoff), ("10", S10_RefreshPass),
+            ("6", S6_AddByCookie), ("7", S7_Import), ("8", S8_Refresh), ("9", S9_Backoff), ("10", S10_RefreshPass),
             ("10c", S10_MaxPerPass), ("10d", S10_FailedAndStopped), ("10f", S10_NotOffered),
             ("11", S11_Browser), ("12", S12_Health), ("13", S13_JoinPrivacy),
         };
@@ -110,7 +110,7 @@ internal static class Runner
         }
         finally
         {
-            try { AccountManager.FlushAccounts(); } catch { } // a pending save from AddAccount goes to the work folder now, not after it is deleted
+            try { AccountManager.FlushAccounts(); } catch { } // a pending save from AddByCookie goes to the work folder now, not after it is deleted
             Environment.CurrentDirectory = Path.GetTempPath();
             string[] Left = Directory.GetFileSystemEntries(Work);
             if (Left.Length > 0) Console.WriteLine("Note: the work folder held: " + string.Join(", ", Left.Select(Path.GetFileName)));
@@ -192,7 +192,7 @@ internal static class Runner
         SetHook("LastLaunch", DateTime.MinValue);
         SetHook("RefreshOn", (Func<bool>)(() => true));
         Backoffs.Clear();
-        AccountManager.LastValidAccount = null;
+        AccountManager.AnySignedIn = null;
     }
 
     private static string NewCookie(string Tag = "")
@@ -216,10 +216,10 @@ internal static class Runner
 
     private static Account NewAccount(string Name, string Cookie, long Id = 0)
     {
-        Account A = new Account { SecurityToken = Cookie, UserID = Id == 0 ? (Math.Abs(Name.GetHashCode()) % 1000000) + 1000 : Id, CSRFToken = "OLD-CSRF" };
+        Account A = new Account { SignInCookie = Cookie, RobloxId = Id == 0 ? (Math.Abs(Name.GetHashCode()) % 1000000) + 1000 : Id, RequestToken = "OLD-CSRF" };
         A.Username = Name;
         A.LastUse = DateTime.Now;
-        A.LastAttemptedRefresh = DateTime.Now;
+        A.CookieCheckedAt = DateTime.Now;
         return A;
     }
 
@@ -403,10 +403,10 @@ internal static class Runner
         Case("13q marked but Roblox applies it anyway: saved", "Friends", "AllUsers", 0, 0, "Information: Saved", "\"All\"");
         Check("13q no warning", !Said.Last().Contains("age check"), Said.Last());
         Need = "SelfUpdateSetting";
-        Check("13r every request carried the account's own launch id", !string.IsNullOrEmpty(A.BrowserTrackerID) && Trackers.Count > 0 && Trackers.All(Each => Each == A.BrowserTrackerID), $"{Trackers.Count} requests, id {A.BrowserTrackerID}, others: {string.Join(",", Trackers.Where(Each => Each != A.BrowserTrackerID))}");
-        A.BrowserTrackerID = "123456654321";
+        Check("13r every request carried the account's own launch id", !string.IsNullOrEmpty(A.TrackerId) && Trackers.Count > 0 && Trackers.All(Each => Each == A.TrackerId), $"{Trackers.Count} requests, id {A.TrackerId}, others: {string.Join(",", Trackers.Where(Each => Each != A.TrackerId))}");
+        A.TrackerId = "123456654321";
         Case("13r an id it already has is kept", "Friends", "AllUsers", 0, 0, "Information: Saved", "\"All\"");
-        Check("13r kept and sent", A.BrowserTrackerID == "123456654321" && Trackers.Last() == "123456654321", Trackers.Last());
+        Check("13r kept and sent", A.TrackerId == "123456654321" && Trackers.Last() == "123456654321", Trackers.Last());
         WantsTracker = false;
         Case("13s an answer that is only a sentence is shown", "Friends", "AllUsers", 0, -1, "Roblox said: Request Context BrowserTrackerID is missing");
         WantsTracker = true;
@@ -414,16 +414,15 @@ internal static class Runner
         // Block / unblock
         string Toggle()
         {
-            bool Un = false;
-            try { return $"{A.TogglePlayerBlocked("Someone", ref Un)}, unblocked={Un}"; } catch (Exception x) { return x.Message.Replace("\n", " "); }
+            try { return $"blocked={A.SwitchBlock("Someone")}"; } catch (Exception x) { return x.Message.Replace("\n", " "); }
         }
         string Did = Toggle();
-        Check("13t blocks someone who isn't blocked", Did == "True, unblocked=False" && BlockedNow.SequenceEqual(new[] { 7000000L }), Did);
+        Check("13t blocks someone who isn't blocked", Did == "blocked=True" && BlockedNow.SequenceEqual(new[] { 7000000L }), Did);
         Did = Toggle();
-        Check("13t and unblocks them the second time", Did == "True, unblocked=True" && BlockedNow.Count == 0, Did);
+        Check("13t and unblocks them the second time", Did == "blocked=False" && BlockedNow.Count == 0, Did);
         BlockedNow.AddRange(Enumerable.Range(1, 120).Select(Each => (long)Each)); BlockedNow.Add(7000000);
         Pages.Clear(); Did = Toggle();
-        Check("13u someone on the third page is found", Did == "True, unblocked=True" && !BlockedNow.Contains(7000000) && string.Join(",", Pages) == ",50,100", $"{Did}; pages asked: {string.Join(",", Pages)}");
+        Check("13u someone on the third page is found", Did == "blocked=False" && !BlockedNow.Contains(7000000) && string.Join(",", Pages) == ",50,100", $"{Did}; pages asked: {string.Join(",", Pages)}");
         LaterPagesFail = true; BlockedNow.Add(7000000); Did = Toggle();
         Check("13u a page that fails: nothing is changed, and Roblox's reason is shown", Did.Contains("did not give the list") && Did.Contains("Roblox said: Later") && BlockedNow.Contains(7000000), Did);
         LaterPagesFail = false; CursorRepeats = true;
@@ -452,26 +451,26 @@ internal static class Runner
         FakeHandler.Seen Sent = Fake.Last;
 
         Check("1a the request carried the account's cookie", Sent?.Roblosec.SequenceEqual(new[] { Old }) == true, $".ROBLOSECURITY values sent: {Sent?.Roblosec.Count}, the account's={Sent?.Roblosec.FirstOrDefault() == Old}");
-        Check("1a sync Execute: reply passed through, SecurityToken renewed, CSRF cleared, one save", (int)R.StatusCode == 200 && A.SecurityToken == New1 && A.CSRFToken == null && Saves == 1,
-            $"status {(int)R.StatusCode}, token={Which(A.SecurityToken, ("old", Old), ("new", New1))}, csrf={A.CSRFToken ?? "null"}, saves={Saves}");
+        Check("1a sync Execute: reply passed through, SecurityToken renewed, CSRF cleared, one save", (int)R.StatusCode == 200 && A.SignInCookie == New1 && A.RequestToken == null && Saves == 1,
+            $"status {(int)R.StatusCode}, token={Which(A.SignInCookie, ("old", Old), ("new", New1))}, csrf={A.RequestToken ?? "null"}, saves={Saves}");
         string L = Logs();
         Check("1a log line names the account and host, no value", L.Contains("Roblox renewed UserA's sign-in cookie (in a reply from www.roblox.com)"), L);
 
-        A.CSRFToken = "OLD-CSRF";
+        A.RequestToken = "OLD-CSRF";
         Fake.Respond = Request => Reply(200, "{}", RenewHeader(New2));
         RestResponse R2 = AccountManager.MainClient.ExecuteAsync(A.MakeRequest("v1/other", Method.Post)).GetAwaiter().GetResult();
-        Check("1b ExecuteAsync: sent the first renewal, renewed again", Fake.Last?.SentCookie == New1 && A.SecurityToken == New2 && A.CSRFToken == null && Saves == 2,
-            $"sent={Which(Fake.Last?.SentCookie, ("new1", New1), ("old", Old))}, token={Which(A.SecurityToken, ("new2", New2), ("new1", New1))}, saves={Saves}");
-        Check("1c RestSharp's response.Cookies still has the cookie (LogOutOfOtherSessions relies on it)", R2.Cookies?[".ROBLOSECURITY"]?.Value == New2, $"found={R2.Cookies?[".ROBLOSECURITY"] != null}");
+        Check("1b ExecuteAsync: sent the first renewal, renewed again", Fake.Last?.SentCookie == New1 && A.SignInCookie == New2 && A.RequestToken == null && Saves == 2,
+            $"sent={Which(Fake.Last?.SentCookie, ("new1", New1), ("old", Old))}, token={Which(A.SignInCookie, ("new2", New2), ("new1", New1))}, saves={Saves}");
+        Check("1c RestSharp's response.Cookies still has the cookie (EndOtherSessions relies on it)", R2.Cookies?[".ROBLOSECURITY"]?.Value == New2, $"found={R2.Cookies?[".ROBLOSECURITY"] != null}");
         Logs();
 
         void Unchanged(string Step, Func<HttpRequestMessage, HttpResponseMessage> Respond, Func<RestRequest> Make, Func<string> Extra = null)
         {
-            A.SecurityToken = Old; A.CSRFToken = "OLD-CSRF"; Saves = 0; Fake.Clear();
+            A.SignInCookie = Old; A.RequestToken = "OLD-CSRF"; Saves = 0; Fake.Clear();
             Fake.Respond = Respond;
             AccountManager.MainClient.Execute(Make());
             string More = Extra?.Invoke() ?? "";
-            Check(Step, A.SecurityToken == Old && A.CSRFToken == "OLD-CSRF" && Saves == 0, $"token unchanged={A.SecurityToken == Old}, csrf kept={A.CSRFToken == "OLD-CSRF"}, saves={Saves} {More}; log: {Logs()}");
+            Check(Step, A.SignInCookie == Old && A.RequestToken == "OLD-CSRF" && Saves == 0, $"token unchanged={A.SignInCookie == Old}, csrf kept={A.RequestToken == "OLD-CSRF"}, saves={Saves} {More}; log: {Logs()}");
         }
 
         Unchanged("1d no Set-Cookie -> nothing", Request => Reply(200, "{}"), () => A.MakeRequest("v1/x"));
@@ -483,11 +482,11 @@ internal static class Runner
         // Two accounts: only the one whose cookie was sent changes
         string OldB = NewCookie("B"), NewB = NewCookie("NB");
         Account B = NewAccount("UserB", OldB);
-        A.SecurityToken = Old; A.CSRFToken = "OLD-CSRF"; Saves = 0;
+        A.SignInCookie = Old; A.RequestToken = "OLD-CSRF"; Saves = 0;
         SetAccounts(A, B);
         Fake.Respond = Request => Reply(200, "{}", RenewHeader(NewB));
         AccountManager.MainClient.Execute(B.MakeRequest("v1/x"));
-        Check("1h two accounts: only the one that sent it changes", A.SecurityToken == Old && A.CSRFToken == "OLD-CSRF" && B.SecurityToken == NewB && B.CSRFToken == null && Saves == 1, $"A unchanged={A.SecurityToken == Old}, B renewed={B.SecurityToken == NewB}, saves={Saves}; log: {Logs()}");
+        Check("1h two accounts: only the one that sent it changes", A.SignInCookie == Old && A.RequestToken == "OLD-CSRF" && B.SignInCookie == NewB && B.RequestToken == null && Saves == 1, $"A unchanged={A.SignInCookie == Old}, B renewed={B.SignInCookie == NewB}, saves={Saves}; log: {Logs()}");
 
         // Copies of one account (same cookie): all renewed, one save, one log line naming both
         string Shared = NewCookie("SH"), SharedNew = NewCookie("SN");
@@ -497,14 +496,14 @@ internal static class Runner
         Fake.Respond = Request => Reply(200, "{}", RenewHeader(SharedNew));
         AccountManager.MainClient.Execute(C1.MakeRequest("v1/x"));
         L = Logs();
-        Check("1i two copies of one account -> both renewed, one save", C1.SecurityToken == SharedNew && C2.SecurityToken == SharedNew && A.SecurityToken == Old && Saves == 1 && L.Contains("Copy1, Copy2"), $"copy1={C1.SecurityToken == SharedNew}, copy2={C2.SecurityToken == SharedNew}, saves={Saves}; log: {L}");
+        Check("1i two copies of one account -> both renewed, one save", C1.SignInCookie == SharedNew && C2.SignInCookie == SharedNew && A.SignInCookie == Old && Saves == 1 && L.Contains("Copy1, Copy2"), $"copy1={C1.SignInCookie == SharedNew}, copy2={C2.SignInCookie == SharedNew}, saves={Saves}; log: {L}");
 
         // Several Set-Cookie headers: other cookies, two .ROBLOSECURITY for the same domain and path -> the jar keeps the last
         string V1 = NewCookie("V1"), V2 = NewCookie("V2");
-        A.SecurityToken = Old; SetAccounts(A); Saves = 0;
+        A.SignInCookie = Old; SetAccounts(A); Saves = 0;
         Fake.Respond = Request => Reply(200, "{}", "RBXEventTrackerV2=CreateDate=1&rbxid=2&browserid=3; domain=roblox.com; path=/", RenewHeader(V1), "GuestData=UserID=-1; domain=.roblox.com; path=/", RenewHeader(V2));
         AccountManager.MainClient.Execute(A.MakeRequest("v1/x"));
-        Check("1j other cookies + two .ROBLOSECURITY in one reply -> the last one wins, one save", A.SecurityToken == V2 && Saves == 1, $"token={Which(A.SecurityToken, ("V2", V2), ("V1", V1), ("old", Old))}, saves={Saves}");
+        Check("1j other cookies + two .ROBLOSECURITY in one reply -> the last one wins, one save", A.SignInCookie == V2 && Saves == 1, $"token={Which(A.SignInCookie, ("V2", V2), ("V1", V1), ("old", Old))}, saves={Saves}");
         Logs();
 
         // Save throws: the renewal stays, the error is logged by type only
@@ -515,7 +514,7 @@ internal static class Runner
             Fake.Respond = Request => Reply(200, "{}", RenewHeader(New3));
             AccountManager.MainClient.Execute(A.MakeRequest("v1/x"));
             L = Logs();
-            Check("1k Save throws: token still renewed, error logged with the exception type only", A.SecurityToken == New3 && L.Contains("Could not save UserA's renewed sign-in cookie: IOException") && !L.Contains("disk full"), L);
+            Check("1k Save throws: token still renewed, error logged with the exception type only", A.SignInCookie == New3 && L.Contains("Could not save UserA's renewed sign-in cookie: IOException") && !L.Contains("disk full"), L);
         }
         finally { SetHook("Save", (Action)(() => Interlocked.Increment(ref Saves))); }
 
@@ -548,7 +547,7 @@ internal static class Runner
 
         RestResponse Go(Func<HttpRequestMessage, HttpResponseMessage> Respond, RestClient Client = null, string Path = "v1/start", string Csrf = null)
         {
-            A.SecurityToken = Old; A.CSRFToken = "OLD-CSRF"; Saves = 0; Fake.Clear();
+            A.SignInCookie = Old; A.RequestToken = "OLD-CSRF"; Saves = 0; Fake.Clear();
             Fake.Respond = Respond;
             RestRequest Request = A.MakeRequest(Path);
             if (Csrf != null) Request.AddHeader("X-CSRF-TOKEN", Csrf);
@@ -561,21 +560,21 @@ internal static class Runner
         string NewA = NewCookie("RA");
         RestResponse R = Go(Request => Request.RequestUri.Host == "www.roblox.com" ? Redirect("https://web.roblox.com/next", RenewHeader(NewA)) : Reply(200, "{}"));
         string L = Logs();
-        Check("2a renewal on hop 1 (302), hop 2 on web.roblox.com 200 -> account gets it", Fake.All.Count == 2 && A.SecurityToken == NewA && Saves == 1 && R.ResponseUri?.Host == "web.roblox.com",
-            $"hops={Fake.All.Count}, token={Which(A.SecurityToken, ("new", NewA), ("old", Old))}, saves={Saves}; log: {L}");
+        Check("2a renewal on hop 1 (302), hop 2 on web.roblox.com 200 -> account gets it", Fake.All.Count == 2 && A.SignInCookie == NewA && Saves == 1 && R.ResponseUri?.Host == "web.roblox.com",
+            $"hops={Fake.All.Count}, token={Which(A.SignInCookie, ("new", NewA), ("old", Old))}, saves={Saves}; log: {L}");
         Check("2a hop 2 was sent the renewed cookie (RestSharp forwards the jar)", Fake.All.Count == 2 && Fake.All[1].Roblosec.Contains(NewA), $"hop 2 .ROBLOSECURITY values: [{string.Join(", ", Fake.All.ElementAtOrDefault(1)?.Roblosec.Select(V => Which(V, ("new", NewA), ("old", Old))) ?? new string[0])}]");
 
         // b) renewal on hop 2 only
         string NewB = NewCookie("RB");
         Go(Request => Request.RequestUri.Host == "www.roblox.com" ? Redirect("https://web.roblox.com/next") : Reply(200, "{}", RenewHeader(NewB)));
-        Check("2b renewal on hop 2 only -> accepted", Fake.All.Count == 2 && A.SecurityToken == NewB && Saves == 1, $"token={Which(A.SecurityToken, ("new", NewB), ("old", Old))}, saves={Saves}; log: {Logs()}");
+        Check("2b renewal on hop 2 only -> accepted", Fake.All.Count == 2 && A.SignInCookie == NewB && Saves == 1, $"token={Which(A.SignInCookie, ("new", NewB), ("old", Old))}, saves={Saves}; log: {Logs()}");
 
         // c) renewal on hop 1, then a redirect to a non-Roblox host
         string NewC = NewCookie("RC");
         R = Go(Request => Request.RequestUri.Host == "www.roblox.com" ? Redirect("https://evil.test/landing", RenewHeader(NewC)) : Reply(200, "{}"), Csrf: "CSRF-TEST-EVIL");
         FakeHandler.Seen Evil = Fake.All.FirstOrDefault(Each => Each.Url.StartsWith("https://evil.test/"));
         Check("2c the .ROBLOSECURITY cookie was NOT sent to evil.test", Evil != null && Evil.Roblosec.Count == 0, Evil == null ? "evil.test was not requested" : $"cookie header at evil.test: {(Evil.Cookie == null ? "none" : "present, " + Evil.Roblosec.Count + " .ROBLOSECURITY")}");
-        Note("2c renewal on hop 1 then a redirect to https://evil.test/", $"ResponseUri={R.ResponseUri?.Host}; account token={Which(A.SecurityToken, ("RENEWED", NewC), ("old (the renewal is LOST)", Old))}; saves={Saves}; X-CSRF-TOKEN forwarded to evil.test={(Evil?.Csrf != null ? "YES (RestSharp ForwardHeaders default)" : "no")}");
+        Note("2c renewal on hop 1 then a redirect to https://evil.test/", $"ResponseUri={R.ResponseUri?.Host}; account token={Which(A.SignInCookie, ("RENEWED", NewC), ("old (the renewal is LOST)", Old))}; saves={Saves}; X-CSRF-TOKEN forwarded to evil.test={(Evil?.Csrf != null ? "YES (RestSharp ForwardHeaders default)" : "no")}");
         Logs();
 
         // c2) Roblox -> evil.test (sets its own .ROBLOSECURITY and one claiming .roblox.com) -> back to Roblox 200
@@ -584,32 +583,32 @@ internal static class Runner
             : Request.RequestUri.Host == "evil.test" ? Redirect("https://www.roblox.com/v1/back", RenewHeader(EvilOwn, null), RenewHeader(EvilClaim))
             : Reply(200, "{}"));
         FakeHandler.Seen Back = Fake.All.LastOrDefault();
-        Check("2c2 cookies set by evil.test (its own, or claiming .roblox.com) are not taken, nor sent back to Roblox", A.SecurityToken == Old && Saves == 0 && Back != null && !Back.Roblosec.Contains(EvilClaim) && !Back.Roblosec.Contains(EvilOwn),
-            $"hops={Fake.All.Count}, token={Which(A.SecurityToken, ("old", Old), ("evil own", EvilOwn), ("evil claim", EvilClaim))}, last hop sent [{string.Join(", ", Back?.Roblosec.Select(V => Which(V, ("old", Old), ("evil", EvilClaim), ("evilown", EvilOwn))) ?? new string[0])}]; log: {Logs()}");
+        Check("2c2 cookies set by evil.test (its own, or claiming .roblox.com) are not taken, nor sent back to Roblox", A.SignInCookie == Old && Saves == 0 && Back != null && !Back.Roblosec.Contains(EvilClaim) && !Back.Roblosec.Contains(EvilOwn),
+            $"hops={Fake.All.Count}, token={Which(A.SignInCookie, ("old", Old), ("evil own", EvilOwn), ("evil claim", EvilClaim))}, last hop sent [{string.Join(", ", Back?.Roblosec.Select(V => Which(V, ("old", Old), ("evil", EvilClaim), ("evilown", EvilOwn))) ?? new string[0])}]; log: {Logs()}");
 
         // d) https -> http redirect after a renewal
         string NewD = NewCookie("RD");
         R = Go(Request => Request.RequestUri.Scheme == "https" ? Redirect("http://www.roblox.com/plain", RenewHeader(NewD)) : Reply(200, "{}"));
         Check("2d https -> http redirect is not followed", Fake.All.Count == 1 && (int)R.StatusCode == 302, $"hops={Fake.All.Count}, status={(int)R.StatusCode}");
-        Note("2d the https hop's renewal before an unfollowed https -> http redirect", $"ResponseUri={R.ResponseUri} (RestSharp reports the Location it did not follow); token={Which(A.SecurityToken, ("renewed (kept)", NewD), ("old (the renewal is LOST)", Old))}; log: {Logs()}");
+        Note("2d the https hop's renewal before an unfollowed https -> http redirect", $"ResponseUri={R.ResponseUri} (RestSharp reports the Location it did not follow); token={Which(A.SignInCookie, ("renewed (kept)", NewD), ("old (the renewal is LOST)", Old))}; log: {Logs()}");
 
         // d2) an http base URL that redirects to https Roblox, the http hop sets the cookie (a man in the middle could)
         string NewD2 = NewCookie("RD2");
         RestClient Http = MakeClient("http://www.roblox.com/");
         R = Go(Request => Request.RequestUri.Scheme == "http" ? Redirect("https://www.roblox.com/secure", RenewHeader(NewD2)) : Reply(200, "{}"), Http);
-        Note("2d2 http hop sets the cookie, then redirects to https Roblox (no app client uses http)", $"hops={Fake.All.Count}, final={R.ResponseUri}, token={Which(A.SecurityToken, ("TAKEN from the http hop", NewD2), ("old", Old))}");
+        Note("2d2 http hop sets the cookie, then redirects to https Roblox (no app client uses http)", $"hops={Fake.All.Count}, final={R.ResponseUri}, token={Which(A.SignInCookie, ("TAKEN from the http hop", NewD2), ("old", Old))}");
         Logs();
 
         // e) host-only Set-Cookie (no Domain attribute) from auth.roblox.com
         string NewE = NewCookie("RE");
         Go(Request => Reply(200, "{}", RenewHeader(NewE, null)), AccountManager.AuthClient, "v1/host-only");
-        Check("2e host-only Set-Cookie from auth.roblox.com -> accepted", A.SecurityToken == NewE && Saves == 1, $"token={Which(A.SecurityToken, ("new", NewE), ("old", Old))}, saves={Saves}; log: {Logs()}");
+        Check("2e host-only Set-Cookie from auth.roblox.com -> accepted", A.SignInCookie == NewE && Saves == 1, $"token={Which(A.SignInCookie, ("new", NewE), ("old", Old))}, saves={Saves}; log: {Logs()}");
 
         // f) a host-only renewal on hop 1 (auth.roblox.com), the jar then holds two .ROBLOSECURITY (domain .roblox.com and auth.roblox.com)
         string NewF = NewCookie("RF");
         Go(Request => Request.RequestUri.AbsolutePath == "/v1/one" ? Redirect("https://auth.roblox.com/v1/two", RenewHeader(NewF, null)) : Reply(200, "{}"), AccountManager.AuthClient, "v1/one");
         FakeHandler.Seen Hop2 = Fake.All.ElementAtOrDefault(1);
-        Check("2f host-only renewal on hop 1, same host hop 2 -> accepted", A.SecurityToken == NewF && Saves == 1, $"token={Which(A.SecurityToken, ("new", NewF), ("old", Old))}, hop 2 sent [{string.Join(", ", Hop2?.Roblosec.Select(V => Which(V, ("new", NewF), ("old", Old))) ?? new string[0])}]; log: {Logs()}");
+        Check("2f host-only renewal on hop 1, same host hop 2 -> accepted", A.SignInCookie == NewF && Saves == 1, $"token={Which(A.SignInCookie, ("new", NewF), ("old", Old))}, hop 2 sent [{string.Join(", ", Hop2?.Roblosec.Select(V => Which(V, ("new", NewF), ("old", Old))) ?? new string[0])}]; log: {Logs()}");
     }
 
     #endregion
@@ -624,11 +623,11 @@ internal static class Runner
 
         void Expect(string Step, Func<HttpRequestMessage, HttpResponseMessage> Respond, Func<RestResponse> Act, Func<string> Extra = null)
         {
-            A.SecurityToken = Old; A.CSRFToken = "OLD-CSRF"; Saves = 0; Fake.Clear();
+            A.SignInCookie = Old; A.RequestToken = "OLD-CSRF"; Saves = 0; Fake.Clear();
             Fake.Respond = Respond;
             Exception Threw = null;
             try { Act(); } catch (Exception x) { Threw = x; }
-            Check(Step, Threw == null && A.SecurityToken == Old && A.CSRFToken == "OLD-CSRF" && Saves == 0, Threw != null ? "threw " + Threw.GetType().Name : $"token unchanged={A.SecurityToken == Old}, csrf kept={A.CSRFToken == "OLD-CSRF"}, saves={Saves}{Extra?.Invoke()}; log: {Logs()}");
+            Check(Step, Threw == null && A.SignInCookie == Old && A.RequestToken == "OLD-CSRF" && Saves == 0, Threw != null ? "threw " + Threw.GetType().Name : $"token unchanged={A.SignInCookie == Old}, csrf kept={A.RequestToken == "OLD-CSRF"}, saves={Saves}{Extra?.Invoke()}; log: {Logs()}");
         }
 
         RestClient Http = MakeClient("http://www.roblox.com/");
@@ -654,20 +653,20 @@ internal static class Runner
             () => AccountManager.MainClient.Execute(A.MakeRequest("v1/x")));
 
         // A valid renewal then a deletion in the same reply: a browser would end with no cookie
-        A.SecurityToken = Old; Saves = 0;
+        A.SignInCookie = Old; Saves = 0;
         Fake.Respond = Request => Reply(200, "{}", RenewHeader(New), ".ROBLOSECURITY=; domain=.roblox.com; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/");
         AccountManager.MainClient.Execute(A.MakeRequest("v1/x"));
-        Note("3e a renewal then a deletion in one reply", $"token={Which(A.SecurityToken, ("old (kept)", Old), ("new", New))}, saves={Saves}");
+        Note("3e a renewal then a deletion in one reply", $"token={Which(A.SignInCookie, ("old (kept)", Old), ("new", New))}, saves={Saves}");
         Logs();
 
         // A cookie the jar refuses for its size (CookieContainer's default limit is 4096 per cookie; the code allows 8192)
         foreach (int Size in new[] { 4000, 5000 })
         {
             string Big = Remember("TESTCOOKIE-BIG" + new string('Q', Size - 14));
-            A.SecurityToken = Old; Saves = 0;
+            A.SignInCookie = Old; Saves = 0;
             Fake.Respond = Request => Reply(200, "{}", RenewHeader(Big));
             AccountManager.MainClient.Execute(A.MakeRequest("v1/x"));
-            Note($"3f a renewed cookie of {Size} characters", A.SecurityToken == Big ? "taken" : "NOT taken (the request's CookieContainer drops it)");
+            Note($"3f a renewed cookie of {Size} characters", A.SignInCookie == Big ? "taken" : "NOT taken (the request's CookieContainer drops it)");
             Logs();
         }
     }
@@ -700,7 +699,7 @@ internal static class Runner
             Task<RestResponse> T2 = AccountManager.MainClient.ExecuteAsync(A.MakeRequest("v1/race/2"));
             Task.WaitAll(T1, T2);
 
-            if (!((A.SecurityToken == N1 || A.SecurityToken == N2) && Saves == 1)) { Bad++; Console.WriteLine($"   round {Round}: token={Which(A.SecurityToken, ("N1", N1), ("N2", N2), ("old", Old))} saves={Saves}"); }
+            if (!((A.SignInCookie == N1 || A.SignInCookie == N2) && Saves == 1)) { Bad++; Console.WriteLine($"   round {Round}: token={Which(A.SignInCookie, ("N1", N1), ("N2", N2), ("old", Old))} saves={Saves}"); }
         }
         Fake.RespondAsync = null;
         string L = Logs();
@@ -720,7 +719,7 @@ internal static class Runner
             Thread X = new Thread(() => { Start.SignalAndWait(); if ((bool)Call("Accept", Old, N1, "www.roblox.com")) Interlocked.Increment(ref Won); });
             Thread Y = new Thread(() => { Start.SignalAndWait(); if ((bool)Call("Accept", Old, N2, "auth.roblox.com")) Interlocked.Increment(ref Won); });
             X.Start(); Y.Start(); X.Join(); Y.Join();
-            if (!((A.SecurityToken == N1 || A.SecurityToken == N2) && Saves == 1 && Won == 1)) Bad++;
+            if (!((A.SignInCookie == N1 || A.SignInCookie == N2) && Saves == 1 && Won == 1)) Bad++;
         }
         Logs();
         Check($"4b concurrent Accept calls ({Rounds} rounds): exactly one accepted, Save once", Bad == 0, $"bad rounds={Bad}");
@@ -730,9 +729,9 @@ internal static class Runner
         Account B = NewAccount("UserB", Before);
         SetAccounts(B);
         Saves = 0;
-        Fake.Respond = Request => { B.SecurityToken = Resigned; return Reply(200, "{}", RenewHeader(Late)); };
+        Fake.Respond = Request => { B.SignInCookie = Resigned; return Reply(200, "{}", RenewHeader(Late)); };
         AccountManager.MainClient.Execute(B.MakeRequest("v1/x"));
-        Check("4c re-signed-in before the reply: reply ignored", B.SecurityToken == Resigned && Saves == 0, $"token={Which(B.SecurityToken, ("re-signed", Resigned), ("LATE", Late))}, saves={Saves}; log: {Logs()}");
+        Check("4c re-signed-in before the reply: reply ignored", B.SignInCookie == Resigned && Saves == 0, $"token={Which(B.SignInCookie, ("re-signed", Resigned), ("LATE", Late))}, saves={Saves}; log: {Logs()}");
 
         // d) ExecuteRetrying-style reuse: one RestRequest sent twice; the first reply (500) renews, the second renews again
         string O = NewCookie("O"), First = NewCookie("F1"), Second = NewCookie("F2");
@@ -742,12 +741,12 @@ internal static class Runner
         RestRequest Same = C.MakeRequest("v1/authentication-ticket/", Method.Post);
         Fake.Respond = Request => Reply(500, "{}", RenewHeader(First));
         AccountManager.AuthClient.Execute(Same);
-        bool AfterFirst = C.SecurityToken == First;
+        bool AfterFirst = C.SignInCookie == First;
         Fake.Respond = Request => Reply(200, "{}", RenewHeader(Second));
         AccountManager.AuthClient.Execute(Same);
         FakeHandler.Seen Again = Fake.Last;
-        Check("4d same request sent twice: the retry carries the first renewal and its renewal is taken too", AfterFirst && Again.Roblosec.SequenceEqual(new[] { First }) && C.SecurityToken == Second && Saves == 2,
-            $"after 1st={AfterFirst}, retry sent [{string.Join(", ", Again.Roblosec.Select(V => Which(V, ("first", First), ("old", O))))}], token={Which(C.SecurityToken, ("second", Second), ("first", First), ("old", O))}, saves={Saves}");
+        Check("4d same request sent twice: the retry carries the first renewal and its renewal is taken too", AfterFirst && Again.Roblosec.SequenceEqual(new[] { First }) && C.SignInCookie == Second && Saves == 2,
+            $"after 1st={AfterFirst}, retry sent [{string.Join(", ", Again.Roblosec.Select(V => Which(V, ("first", First), ("old", O))))}], token={Which(C.SignInCookie, ("second", Second), ("first", First), ("old", O))}, saves={Saves}");
 
         // d3) reuse after a host-only renewal (no Domain): the jar then holds the old .roblox.com cookie next to the new
         // auth.roblox.com one; the retry must not put the account back on the old one
@@ -758,14 +757,14 @@ internal static class Runner
         RestRequest Twice = H.MakeRequest("v1/authentication-ticket/", Method.Post);
         Fake.Respond = Request => Reply(503, "{}", $".ROBLOSECURITY={HN}; expires={DateTime.UtcNow.AddDays(30):R}; path=/; secure; HttpOnly");
         AccountManager.AuthClient.Execute(Twice);
-        bool HostOnlyTaken = H.SecurityToken == HN;
+        bool HostOnlyTaken = H.SignInCookie == HN;
         Fake.Respond = Request => Reply(200, "{}");
         AccountManager.AuthClient.Execute(Twice);
-        Check("4d3 host-only renewal, then the same request again with no new cookie -> the account keeps the renewal", HostOnlyTaken && H.SecurityToken == HN && Saves == 1,
-            $"after 1st={HostOnlyTaken}, token={Which(H.SecurityToken, ("renewed", HN), ("OLD (put back)", HO))}, saves={Saves}");
+        Check("4d3 host-only renewal, then the same request again with no new cookie -> the account keeps the renewal", HostOnlyTaken && H.SignInCookie == HN && Saves == 1,
+            $"after 1st={HostOnlyTaken}, token={Which(H.SignInCookie, ("renewed", HN), ("OLD (put back)", HO))}, saves={Saves}");
         Fake.Respond = Request => Reply(200, "{}", $".ROBLOSECURITY={HN2}; expires={DateTime.UtcNow.AddDays(30):R}; path=/; secure; HttpOnly");
         AccountManager.AuthClient.Execute(Twice);
-        Check("4d3 ... and a third send that renews again (host-only) -> the newest", H.SecurityToken == HN2, $"token={Which(H.SecurityToken, ("newest", HN2), ("renewed", HN), ("OLD", HO))}");
+        Check("4d3 ... and a third send that renews again (host-only) -> the newest", H.SignInCookie == HN2, $"token={Which(H.SignInCookie, ("newest", HN2), ("renewed", HN), ("OLD", HO))}");
 
         // e) a request cancelled as its reply came in: Settle takes the renewal from its jar
         string CO = NewCookie("CO"), CN = NewCookie("CN");
@@ -775,17 +774,17 @@ internal static class Runner
         RestRequest Cut = Cn.MakeRequest("v1/x");
         Fake.Respond = Request => Reply(200, "{}", RenewHeader(CN));
         AccountManager.MainClient.Execute(Cut);
-        Cn.SecurityToken = CO; Saves = 0; // as if AfterRequest had not run: note the request again, then settle
+        Cn.SignInCookie = CO; Saves = 0; // as if AfterRequest had not run: note the request again, then settle
         CR.GetField("SentWith", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null).GetType().GetMethod("AddOrUpdate").Invoke(CR.GetField("SentWith", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null),
             new object[] { Cut, MakeNoted(CO) });
         Call("Settle");
-        Check("4e Settle: a noted request whose jar has a new cookie -> taken", Cn.SecurityToken == CN && Saves == 1, $"token={Which(Cn.SecurityToken, ("renewed", CN), ("old", CO))}, saves={Saves}");
+        Check("4e Settle: a noted request whose jar has a new cookie -> taken", Cn.SignInCookie == CN && Saves == 1, $"token={Which(Cn.SignInCookie, ("renewed", CN), ("old", CO))}, saves={Saves}");
         SetAccounts(C); Saves = 2; // back to (d) for (d2)
 
         // d2) reuse where the second reply has no cookie: the account keeps the first renewal (not put back)
         Fake.Respond = Request => Reply(200, "{}");
         AccountManager.AuthClient.Execute(Same);
-        Check("4d2 a third send without a cookie in the reply -> the account keeps its newest cookie", C.SecurityToken == Second && Saves == 2, $"token={Which(C.SecurityToken, ("second", Second), ("first", First))}");
+        Check("4d2 a third send without a cookie in the reply -> the account keeps its newest cookie", C.SignInCookie == Second && Saves == 2, $"token={Which(C.SignInCookie, ("second", Second), ("first", First))}");
 
         // d3) a request made before another request renewed the cookie, sent afterwards: it carries the old cookie; its reply's renewal is for no account
         string P = NewCookie("P"), PNew = NewCookie("PN"), PStale = NewCookie("PS");
@@ -797,7 +796,7 @@ internal static class Runner
         AccountManager.MainClient.Execute(D.MakeRequest("v1/fresh"));
         Fake.Respond = Request => Reply(200, "{}", RenewHeader(PStale));
         AccountManager.MainClient.Execute(Stale);
-        Check("4d3 a stale request (old cookie) whose reply renews it -> ignored, the newer renewal stays", D.SecurityToken == PNew && Saves == 1, $"token={Which(D.SecurityToken, ("newer", PNew), ("stale's", PStale), ("old", P))}");
+        Check("4d3 a stale request (old cookie) whose reply renews it -> ignored, the newer renewal stays", D.SignInCookie == PNew && Saves == 1, $"token={Which(D.SignInCookie, ("newer", PNew), ("stale's", PStale), ("old", P))}");
         Logs();
     }
 
@@ -852,9 +851,9 @@ internal static class Runner
 
     #endregion
 
-    #region 6. new Account(cookie) and AddAccount
+    #region 6. Account.FromCookie(cookie) and AddByCookie
 
-    private static void S6_AddAccount()
+    private static void S6_AddByCookie()
     {
         Dictionary<string, (long Id, string Name, string Renew)> Known = new Dictionary<string, (long, string, string)>();
         Fake.Respond = Request =>
@@ -872,55 +871,55 @@ internal static class Runner
         // a) the constructor: the my/account/json reply renews the cookie
         string C1 = NewCookie("C1"), C1N = NewCookie("C1N");
         Known[C1] = (6001, "Ctor", C1N);
-        Account A = new Account(C1);
-        Check("6a new Account(cookie): renewal in my/account/json kept", A.Valid && A.UserID == 6001 && A.Username == "Ctor" && A.SecurityToken == C1N && Saves == 0,
-            $"valid={A.Valid}, id={A.UserID}, token={Which(A.SecurityToken, ("renewed", C1N), ("sent", C1))}, saves={Saves} (no listed account had it)");
+        Account A = Account.FromCookie(C1);
+        Check("6a Account.FromCookie(cookie): renewal in my/account/json kept", A.SignInWorked && A.RobloxId == 6001 && A.Username == "Ctor" && A.SignInCookie == C1N && Saves == 0,
+            $"valid={A.SignInWorked}, id={A.RobloxId}, token={Which(A.SignInCookie, ("renewed", C1N), ("sent", C1))}, saves={Saves} (no listed account had it)");
         string C2 = NewCookie("C2");
         Known[C2] = (6002, "Plain", null);
-        A = new Account(C2);
-        Check("6b new Account(cookie) without a renewal keeps the cookie", A.Valid && A.SecurityToken == C2, $"token={Which(A.SecurityToken, ("sent", C2))}");
+        A = Account.FromCookie(C2);
+        Check("6b Account.FromCookie(cookie) without a renewal keeps the cookie", A.SignInWorked && A.SignInCookie == C2, $"token={Which(A.SignInCookie, ("sent", C2))}");
         string C3 = NewCookie("C3");
-        A = new Account(C3);
-        Check("6c new Account(cookie) with a 401 -> not valid", !A.Valid && A.SecurityToken == C3, $"valid={A.Valid}");
-        Check("6c LastValidAccount is set by a valid account only", AccountManager.LastValidAccount?.UserID == 6002, $"LastValidAccount id={AccountManager.LastValidAccount?.UserID}");
+        A = Account.FromCookie(C3);
+        Check("6c Account.FromCookie(cookie) with a 401 -> not valid", !A.SignInWorked && A.SignInCookie == C3, $"valid={A.SignInWorked}");
+        Check("6c LastValidAccount is set by a valid account only", AccountManager.AnySignedIn?.RobloxId == 6002, $"LastValidAccount id={AccountManager.AnySignedIn?.RobloxId}");
         Func<HttpRequestMessage, HttpResponseMessage> Before = Fake.Respond;
         Fake.Respond = Request => Reply(401, "{\"errors\":[{\"code\":0,\"message\":\"Authorization has been denied for this request.\"}]}");
-        A = new Account(NewCookie("C401"));
-        Check("6c a 401 with Roblox's errors JSON -> not valid", !A.Valid, $"Valid={A.Valid}, UserID={A.UserID}");
+        A = Account.FromCookie(NewCookie("C401"));
+        Check("6c a 401 with Roblox's errors JSON -> not valid", !A.SignInWorked, $"Valid={A.SignInWorked}, UserID={A.RobloxId}");
         Fake.Respond = Before;
-        AccountManager.LastValidAccount = null;
+        AccountManager.AnySignedIn = null;
         int Count = Fake.All.Count;
-        A = new Account(NewCookie("JSON"), "{\"UserId\":6009,\"Name\":\"Given\"}");
-        Check("6d new Account(cookie, json): no request", Fake.All.Count == Count && A.UserID == 6009, $"requests={Fake.All.Count - Count}");
+        A = Account.FromCookie(NewCookie("JSON"), "{\"UserId\":6009,\"Name\":\"Given\"}");
+        Check("6d Account.FromCookie(cookie, json): no request", Fake.All.Count == Count && A.RobloxId == 6009, $"requests={Fake.All.Count - Count}");
         Logs();
 
-        // AddAccount: needs General and the account list (both made empty and fresh here)
-        List<Account> SavedList = AccountManager.AccountsList;
-        IniSection SavedGeneral = AccountManager.General;
-        AccountManager.General = new IniSection("General");
+        // AddByCookie: needs General and the account list (both made empty and fresh here)
+        List<Account> SavedList = AccountManager.ListedAccounts;
+        SettingsGroup SavedGeneral = AccountManager.General;
+        AccountManager.General = new SettingsGroup("General");
         try
         {
-            void Listed(params Account[] Accounts) { AccountManager.AccountsList = new List<Account>(Accounts); SetAccounts(Accounts); }
+            void Listed(params Account[] Accounts) { AccountManager.ListedAccounts = new List<Account>(Accounts); SetAccounts(Accounts); }
 
             // e) already listed, signed in again with a new cookie that Roblox renews in the add request
             string OldX = NewCookie("OX"), Again = NewCookie("AG"), AgainN = NewCookie("AGN");
             Account Existing = NewAccount("Existing", OldX, 7001);
             Listed(Existing);
             Known[Again] = (7001, "Existing", AgainN);
-            Account Got = AccountManager.AddAccount(Again);
-            Check("6e AddAccount for a listed account, new cookie renewed in the add request -> the listed account gets the renewed one",
-                ReferenceEquals(Got, Existing) && AccountManager.AccountsList.Count == 1 && Existing.SecurityToken == AgainN,
-                $"returned the listed one={ReferenceEquals(Got, Existing)}, list={AccountManager.AccountsList.Count}, listed token={Which(Existing.SecurityToken, ("renewed", AgainN), ("new sign-in", Again), ("OLD (not updated)", OldX))}");
+            Account Got = AccountManager.AddByCookie(Again);
+            Check("6e AddByCookie for a listed account, new cookie renewed in the add request -> the listed account gets the renewed one",
+                ReferenceEquals(Got, Existing) && AccountManager.ListedAccounts.Count == 1 && Existing.SignInCookie == AgainN,
+                $"returned the listed one={ReferenceEquals(Got, Existing)}, list={AccountManager.ListedAccounts.Count}, listed token={Which(Existing.SignInCookie, ("renewed", AgainN), ("new sign-in", Again), ("OLD (not updated)", OldX))}");
 
             // f) already listed, signed in again with a new cookie, no renewal
             string OldY = NewCookie("OY"), Fresh = NewCookie("FR");
             Account Existing2 = NewAccount("Existing2", OldY, 7002);
             Listed(Existing2);
             Known[Fresh] = (7002, "Existing2", null);
-            Got = AccountManager.AddAccount(Fresh);
-            Check("6f AddAccount for a listed account, new cookie (no renewal) -> the listed account gets the new cookie",
-                ReferenceEquals(Got, Existing2) && Existing2.SecurityToken == Fresh,
-                $"listed token={Which(Existing2.SecurityToken, ("new sign-in", Fresh), ("OLD (not updated)", OldY))}");
+            Got = AccountManager.AddByCookie(Fresh);
+            Check("6f AddByCookie for a listed account, new cookie (no renewal) -> the listed account gets the new cookie",
+                ReferenceEquals(Got, Existing2) && Existing2.SignInCookie == Fresh,
+                $"listed token={Which(Existing2.SignInCookie, ("new sign-in", Fresh), ("OLD (not updated)", OldY))}");
 
             // g) already listed with the same cookie, which Roblox renews in the add request (the interceptor renews the listed one too)
             string Same = NewCookie("SM"), SameN = NewCookie("SMN");
@@ -928,30 +927,30 @@ internal static class Runner
             Listed(Existing3);
             Known[Same] = (7003, "Existing3", SameN);
             Saves = 0;
-            Got = AccountManager.AddAccount(Same);
-            Check("6g AddAccount with the listed account's own cookie, renewed -> renewed", ReferenceEquals(Got, Existing3) && Existing3.SecurityToken == SameN, $"listed token={Which(Existing3.SecurityToken, ("renewed", SameN), ("old", Same))}, hook saves={Saves}");
+            Got = AccountManager.AddByCookie(Same);
+            Check("6g AddByCookie with the listed account's own cookie, renewed -> renewed", ReferenceEquals(Got, Existing3) && Existing3.SignInCookie == SameN, $"listed token={Which(Existing3.SignInCookie, ("renewed", SameN), ("old", Same))}, hook saves={Saves}");
 
             // h) not listed yet: added with the renewed cookie
             string NewOne = NewCookie("NO"), NewOneN = NewCookie("NON");
             Listed();
             Known[NewOne] = (7004, "Brand", NewOneN);
-            Got = AccountManager.AddAccount(NewOne);
-            Check("6h AddAccount for a new account renewed in the add request -> listed with the renewed cookie", Got != null && AccountManager.AccountsList.Count == 1 && AccountManager.AccountsList[0].SecurityToken == NewOneN,
-                $"list={AccountManager.AccountsList.Count}, token={Which(AccountManager.AccountsList.FirstOrDefault()?.SecurityToken, ("renewed", NewOneN), ("sent", NewOne))}");
+            Got = AccountManager.AddByCookie(NewOne);
+            Check("6h AddByCookie for a new account renewed in the add request -> listed with the renewed cookie", Got != null && AccountManager.ListedAccounts.Count == 1 && AccountManager.ListedAccounts[0].SignInCookie == NewOneN,
+                $"list={AccountManager.ListedAccounts.Count}, token={Which(AccountManager.ListedAccounts.FirstOrDefault()?.SignInCookie, ("renewed", NewOneN), ("sent", NewOne))}");
 
             // i) an imported placeholder (no user id, no cookie) matched by name
             string Imp = NewCookie("IM");
-            Account Placeholder = new Account { Username = "Imported", UserID = 0 };
+            Account Placeholder = new Account { Username = "Imported", RobloxId = 0 };
             Listed(Placeholder);
             Known[Imp] = (7005, "Imported", null);
-            Got = AccountManager.AddAccount(Imp);
-            Note("6i AddAccount matching an imported placeholder by name", $"returned the placeholder={ReferenceEquals(Got, Placeholder)}, cookie set={Placeholder.SecurityToken == Imp}, UserID={Placeholder.UserID} (7005 expected)");
+            Got = AccountManager.AddByCookie(Imp);
+            Note("6i AddByCookie matching an imported placeholder by name", $"returned the placeholder={ReferenceEquals(Got, Placeholder)}, cookie set={Placeholder.SignInCookie == Imp}, UserID={Placeholder.RobloxId} (7005 expected)");
             Logs();
         }
         finally
         {
             AccountManager.FlushAccounts();
-            AccountManager.AccountsList = SavedList;
+            AccountManager.ListedAccounts = SavedList;
             AccountManager.General = SavedGeneral;
         }
     }
@@ -992,16 +991,16 @@ internal static class Runner
             return Reply(401, "");
         };
 
-        List<Account> SavedList = AccountManager.AccountsList;
-        IniSection SavedGeneral = AccountManager.General;
-        AccountManager.General = new IniSection("General");
-        AccountManager.AccountsList = new List<Account>();
+        List<Account> SavedList = AccountManager.ListedAccounts;
+        SettingsGroup SavedGeneral = AccountManager.General;
+        AccountManager.General = new SettingsGroup("General");
+        AccountManager.ListedAccounts = new List<Account>();
         try
         {
             int Added = AccountManager.ImportCookies(Text);
             List<string> Sent = Fake.All.Select(Each => Each.SentCookie).ToList();
             foreach (var (Name, Cookie, After) in Cases)
-                Check($"7a {Name}: imported whole", Sent.Contains(Cookie) && AccountManager.AccountsList.Any(Each => Each.SecurityToken == Cookie), $"sent exactly={Sent.Contains(Cookie)}");
+                Check($"7a {Name}: imported whole", Sent.Contains(Cookie) && AccountManager.ListedAccounts.Any(Each => Each.SignInCookie == Cookie), $"sent exactly={Sent.Contains(Cookie)}");
             Check("7a every cookie added, nothing else asked about", Added == Cases.Length && Unknown.Count == 0 && Fake.All.Count == Cases.Length, $"added={Added}, requests={Fake.All.Count}, unknown values asked about={Unknown.Count}");
 
             // What the old pattern would have taken (for the report)
@@ -1009,7 +1008,7 @@ internal static class Runner
             Note("7b the old \\w+ pattern on the same text", $"{OldWhole} of {Cases.Length} taken whole");
 
             // A "cookie:username" or "cookie|note" line (some tools export this way): what is taken
-            AccountManager.AccountsList = new List<Account>();
+            AccountManager.ListedAccounts = new List<Account>();
             Fake.Clear(); Unknown.Clear();
             string Colon = Remember(Warning + "Col.on-+/=" + U());
             Ids[Colon] = 8100;
@@ -1020,7 +1019,7 @@ internal static class Runner
         finally
         {
             AccountManager.FlushAccounts();
-            AccountManager.AccountsList = SavedList;
+            AccountManager.ListedAccounts = SavedList;
             AccountManager.General = SavedGeneral;
         }
     }
@@ -1053,27 +1052,27 @@ internal static class Runner
         CookieRotation.RefreshResult Do(string Step, Func<HttpRequestMessage, HttpResponseMessage> Respond, string Csrf = null)
         {
             Fake.Clear(); Saves = 0; Backoffs.Clear();
-            A.SecurityToken = Old; A.CSRFToken = Csrf; A.LastAttemptedRefresh = Then; A.LastUse = Then;
-            AccountManager.LastValidAccount = Sentinel;
+            A.SignInCookie = Old; A.RequestToken = Csrf; A.CookieCheckedAt = Then; A.LastUse = Then;
+            AccountManager.AnySignedIn = Sentinel;
             Fake.Respond = Respond;
             CookieRotation.RefreshResult Result = CookieRotation.Refresh(A);
             Console.WriteLine($"   {Step}: {Result}; requests: {string.Join(", ", Fake.All.Select(Each => $"{Each.Method} {Each.Url} csrf={Each.Csrf ?? "-"} -> {Each.Status}"))}; saves={Saves}");
             return Result;
         }
 
-        bool Untouched() => A.LastUse == Then && ReferenceEquals(AccountManager.LastValidAccount, Sentinel);
-        bool Tried() => (DateTime.Now - A.LastAttemptedRefresh).TotalSeconds < 10;
-        string State() => $"LastUse kept={A.LastUse == Then}, LastValidAccount kept={ReferenceEquals(AccountManager.LastValidAccount, Sentinel)}, LastAttemptedRefresh {(A.LastAttemptedRefresh == Then ? "unchanged" : "set now")}, saves={Saves}, ticket requests={To("authentication-ticket/").Count}";
+        bool Untouched() => A.LastUse == Then && ReferenceEquals(AccountManager.AnySignedIn, Sentinel);
+        bool Tried() => (DateTime.Now - A.CookieCheckedAt).TotalSeconds < 10;
+        string State() => $"LastUse kept={A.LastUse == Then}, LastValidAccount kept={ReferenceEquals(AccountManager.AnySignedIn, Sentinel)}, LastAttemptedRefresh {(A.CookieCheckedAt == Then ? "unchanged" : "set now")}, saves={Saves}, ticket requests={To("authentication-ticket/").Count}";
 
         // a) no token yet: 403 + token, then 200 + new cookie
         CookieRotation.RefreshResult R = Do("renewed", Refreshing(Request => Reply(200, "{}", RenewHeader(New))));
         List<FakeHandler.Seen> Posts = To("/v1/session/refresh");
-        Check("8a 403 + token, then 200 + cookie -> Renewed, token saved", R == CookieRotation.RefreshResult.Renewed && A.SecurityToken == New, $"result={R}, token={Which(A.SecurityToken, ("new", New), ("old", Old))}");
+        Check("8a 403 + token, then 200 + cookie -> Renewed, token saved", R == CookieRotation.RefreshResult.Renewed && A.SignInCookie == New, $"result={R}, token={Which(A.SignInCookie, ("new", New), ("old", Old))}");
         Check("8a exactly 2 POSTs: the first without X-CSRF-TOKEN, the second with it; both with cookie, Referer, Origin", Posts.Count == 2 && Fake.All.Count == 2 && Posts.All(Each => Each.Method == "POST") && Posts[0].Csrf == null && Posts[1].Csrf == "CSRF-T1"
             && Posts.All(Each => Each.SentCookie == Old && Each.Referer == "https://www.roblox.com/" && Each.Origin == "https://www.roblox.com"),
             $"posts={Posts.Count}, csrf=[{string.Join(", ", Posts.Select(Each => Each.Csrf ?? "-"))}], referer={Posts.FirstOrDefault()?.Referer}, origin={Posts.FirstOrDefault()?.Origin}");
-        Check("8a LastUse and LastValidAccount untouched, LastAttemptedRefresh now, saves = 1 (renewal) + 1 (After), no GetCSRFToken", Untouched() && Tried() && Saves == 2 && To("authentication-ticket/").Count == 0, State());
-        Check("8a after the renewal the CSRF token (tied to the old session) is cleared", A.CSRFToken == null, $"CSRFToken={(A.CSRFToken == "CSRF-T1" ? "the 403's" : A.CSRFToken ?? "null")}");
+        Check("8a LastUse and AnySignedIn untouched, CookieCheckedAt now, saves = 1 (renewal) + 1 (After), no GetCSRFToken", Untouched() && Tried() && Saves == 2 && To("authentication-ticket/").Count == 0, State());
+        Check("8a after the renewal the CSRF token (tied to the old session) is cleared", A.RequestToken == null, $"CSRFToken={(A.RequestToken == "CSRF-T1" ? "the 403's" : A.RequestToken ?? "null")}");
         Logs();
 
         // b) a cached valid token: one POST
@@ -1087,12 +1086,12 @@ internal static class Runner
         // d) the 403 itself carries a renewed cookie: the retry is sent with it
         string FromForbidden = NewCookie("FF");
         R = Do("renewed on the 403", Request => FakeHandler.Header(Request, "X-CSRF-TOKEN") == "CSRF-T1" ? Reply(200, "{}") : CsrfReply("CSRF-T1", RenewHeader(FromForbidden)));
-        Check("8d renewal on the 403: retry sends the renewed cookie and the token -> Renewed", R == CookieRotation.RefreshResult.Renewed && A.SecurityToken == FromForbidden && Fake.All.Count == 2 && Fake.All[1].SentCookie == FromForbidden && Fake.All[1].Csrf == "CSRF-T1" && A.CSRFToken == "CSRF-T1",
-            $"result={R}, retry sent={Which(Fake.All.ElementAtOrDefault(1)?.SentCookie, ("renewed", FromForbidden), ("old", Old))}, token kept={A.CSRFToken == "CSRF-T1"}");
+        Check("8d renewal on the 403: retry sends the renewed cookie and the token -> Renewed", R == CookieRotation.RefreshResult.Renewed && A.SignInCookie == FromForbidden && Fake.All.Count == 2 && Fake.All[1].SentCookie == FromForbidden && Fake.All[1].Csrf == "CSRF-T1" && A.RequestToken == "CSRF-T1",
+            $"result={R}, retry sent={Which(Fake.All.ElementAtOrDefault(1)?.SentCookie, ("renewed", FromForbidden), ("old", Old))}, token kept={A.RequestToken == "CSRF-T1"}");
 
         // e) 403 without a token
         R = Do("403 no token", Request => CsrfReply(null));
-        Check("8e 403 without a token -> Failed, 1 POST, nothing saved or set", R == CookieRotation.RefreshResult.Failed && Fake.All.Count == 1 && A.LastAttemptedRefresh == Then && Saves == 0 && Untouched(), $"result={R}; {State()}");
+        Check("8e 403 without a token -> Failed, 1 POST, nothing saved or set", R == CookieRotation.RefreshResult.Failed && Fake.All.Count == 1 && A.CookieCheckedAt == Then && Saves == 0 && Untouched(), $"result={R}; {State()}");
 
         // f) 403 with a new token every time
         int N = 0;
@@ -1101,7 +1100,7 @@ internal static class Runner
 
         // g) 401
         R = Do("401", Refreshing(Request => Reply(401, "{}")), "CSRF-T1");
-        Check("8g 401 -> SignedOut, LastAttemptedRefresh set, saved once", R == CookieRotation.RefreshResult.SignedOut && Tried() && Saves == 1 && Untouched() && A.SecurityToken == Old, $"result={R}; {State()}");
+        Check("8g 401 -> SignedOut, LastAttemptedRefresh set, saved once", R == CookieRotation.RefreshResult.SignedOut && Tried() && Saves == 1 && Untouched() && A.SignInCookie == Old, $"result={R}; {State()}");
         R = Do("401 first", Request => Reply(401, "{}"));
         Check("8g 401 on the first try (no token) -> SignedOut, 1 POST", R == CookieRotation.RefreshResult.SignedOut && Fake.All.Count == 1, $"result={R}");
 
@@ -1109,18 +1108,18 @@ internal static class Runner
         foreach (int Status in new[] { 404, 405, 410 })
         {
             R = Do(Status.ToString(), Request => Reply(Status, "{}"));
-            Check($"8h {Status} -> NotOffered, LastAttemptedRefresh unchanged, no save", R == CookieRotation.RefreshResult.NotOffered && A.LastAttemptedRefresh == Then && Saves == 0 && Untouched(), $"result={R}; {State()}");
+            Check($"8h {Status} -> NotOffered, LastAttemptedRefresh unchanged, no save", R == CookieRotation.RefreshResult.NotOffered && A.CookieCheckedAt == Then && Saves == 0 && Untouched(), $"result={R}; {State()}");
         }
 
         // i) failures
         foreach (int Status in new[] { 500, 503, 429, 400 })
         {
             R = Do(Status.ToString(), Refreshing(Request => Reply(Status, "{}")), "CSRF-T1");
-            Check($"8i {Status} -> Failed, 1 POST (no retry), LastAttemptedRefresh unchanged, no save", R == CookieRotation.RefreshResult.Failed && Fake.All.Count == 1 && A.LastAttemptedRefresh == Then && Saves == 0 && Untouched(), $"result={R}; {State()}");
+            Check($"8i {Status} -> Failed, 1 POST (no retry), LastAttemptedRefresh unchanged, no save", R == CookieRotation.RefreshResult.Failed && Fake.All.Count == 1 && A.CookieCheckedAt == Then && Saves == 0 && Untouched(), $"result={R}; {State()}");
         }
         Stopwatch Took = Stopwatch.StartNew();
         R = Do("network error", Request => throw new HttpRequestException("offline (fake)"));
-        Check("8i network error -> Failed, no throw, no wait", R == CookieRotation.RefreshResult.Failed && A.LastAttemptedRefresh == Then && Saves == 0 && Untouched() && Took.Elapsed.TotalSeconds < 3, $"result={R}, took {Took.Elapsed.TotalSeconds:0.0}s; {State()}");
+        Check("8i network error -> Failed, no throw, no wait", R == CookieRotation.RefreshResult.Failed && A.CookieCheckedAt == Then && Saves == 0 && Untouched() && Took.Elapsed.TotalSeconds < 3, $"result={R}, took {Took.Elapsed.TotalSeconds:0.0}s; {State()}");
 
         R = Do("204", Refreshing(Request => new HttpResponseMessage(HttpStatusCode.NoContent)), "CSRF-T1");
         Check("8j 204 -> Unchanged", R == CookieRotation.RefreshResult.Unchanged && Tried(), $"result={R}");
@@ -1141,13 +1140,13 @@ internal static class Runner
         Account A = NewAccount("UserA", NewCookie("A"));
         SetAccounts(A);
         DateTime Then = DateTime.Now.AddDays(-10);
-        A.CSRFToken = "CSRF-T1";
+        A.RequestToken = "CSRF-T1";
 
         CookieRotation.RefreshResult Do(int Status)
         {
             Saves = 0; Fake.Clear();
             Fake.Respond = Request => Reply(Status, "{}");
-            A.LastAttemptedRefresh = Then;
+            A.CookieCheckedAt = Then;
             return CookieRotation.Refresh(A);
         }
 
@@ -1160,21 +1159,21 @@ internal static class Runner
             var B = BackoffOf(A);
             double Hours = B == null ? -1 : (B.Value.Until - DateTime.Now).TotalHours;
             Seen.Add(B == null ? "none" : $"{Hours:0.00}h/{B.Value.Failures}");
-            if (B == null || Math.Abs(Hours - Expect[i]) > 0.01 || B.Value.Failures != i + 1 || A.LastAttemptedRefresh != Then || Saves != 0) Ok = false;
+            if (B == null || Math.Abs(Hours - Expect[i]) > 0.01 || B.Value.Failures != i + 1 || A.CookieCheckedAt != Then || Saves != 0) Ok = false;
         }
         Check("9a backoff grows 1 h -> 4 h -> 12 h -> 24 h -> 24 h, LastAttemptedRefresh untouched, no save", Ok, $"[{string.Join(", ", Seen)}]");
 
         Do(200);
-        Check("9b a success clears it and sets LastAttemptedRefresh", BackoffOf(A) == null && (DateTime.Now - A.LastAttemptedRefresh).TotalSeconds < 10 && Saves == 1, $"backoff={(BackoffOf(A) == null ? "none" : "still set")}, saves={Saves}");
+        Check("9b a success clears it and sets LastAttemptedRefresh", BackoffOf(A) == null && (DateTime.Now - A.CookieCheckedAt).TotalSeconds < 10 && Saves == 1, $"backoff={(BackoffOf(A) == null ? "none" : "still set")}, saves={Saves}");
 
         Do(500); Do(500);
         Do(404);
         TimeSpan? NotOfferedWait = BackoffOf(A)?.Until - DateTime.Now;
-        Check("9c NotOffered: the account waits an hour (not the growing backoff), LastAttemptedRefresh unchanged, no save", NotOfferedWait > TimeSpan.FromMinutes(59) && NotOfferedWait < TimeSpan.FromMinutes(61) && A.LastAttemptedRefresh == Then && Saves == 0, $"wait={NotOfferedWait?.TotalMinutes:0.0} min, LastAttemptedRefresh unchanged={A.LastAttemptedRefresh == Then}, saves={Saves}");
+        Check("9c NotOffered: the account waits an hour (not the growing backoff), LastAttemptedRefresh unchanged, no save", NotOfferedWait > TimeSpan.FromMinutes(59) && NotOfferedWait < TimeSpan.FromMinutes(61) && A.CookieCheckedAt == Then && Saves == 0, $"wait={NotOfferedWait?.TotalMinutes:0.0} min, LastAttemptedRefresh unchanged={A.CookieCheckedAt == Then}, saves={Saves}");
 
         Do(500);
         Do(401);
-        Check("9d SignedOut clears the backoff and sets LastAttemptedRefresh", BackoffOf(A) == null && (DateTime.Now - A.LastAttemptedRefresh).TotalSeconds < 10, $"backoff={(BackoffOf(A) == null ? "none" : "still set")}");
+        Check("9d SignedOut clears the backoff and sets LastAttemptedRefresh", BackoffOf(A) == null && (DateTime.Now - A.CookieCheckedAt).TotalSeconds < 10, $"backoff={(BackoffOf(A) == null ? "none" : "still set")}");
 
         Do(500);
         Do(500);
@@ -1200,9 +1199,9 @@ internal static class Runner
         return Reply(599, "unexpected");
     };
 
-    private static string Who(FakeHandler.Seen Each, params Account[] Accounts) => Accounts.FirstOrDefault(A => A.SecurityToken == Each.SentCookie || A.Fields.TryGetValue("FirstCookie", out string F) && F == Each.SentCookie)?.Username ?? "?";
+    private static string Who(FakeHandler.Seen Each, params Account[] Accounts) => Accounts.FirstOrDefault(A => A.SignInCookie == Each.SentCookie || A.SavedValues.TryGetValue("FirstCookie", out string F) && F == Each.SentCookie)?.Username ?? "?";
 
-    private static Account Tagged(string Name, string Cookie, long Id = 0) { Account A = NewAccount(Name, Cookie, Id); A.Fields["FirstCookie"] = Cookie; return A; }
+    private static Account Tagged(string Name, string Cookie, long Id = 0) { Account A = NewAccount(Name, Cookie, Id); A.SavedValues["FirstCookie"] = Cookie; return A; }
 
     private static (TimeSpan Took, List<FakeHandler.Seen> Posts) Pass()
     {
@@ -1220,9 +1219,9 @@ internal static class Runner
         SetHook("LastLaunch", DateTime.UtcNow);
         Account S1 = Tagged("Spread1", NewCookie("S1"), 1001), S2 = Tagged("Spread2", NewCookie("S2"), 2002), S3 = Tagged("Spread3", NewCookie("S3"), 3003), Never = Tagged("Never", NewCookie("NV"), 4004);
         Account OldFmt = Tagged("OldFormat", NewOutdated(), 5005), NoLogin = Tagged("NoLogin", null, 6006), Gone = Tagged("Unlisted", NewCookie("UL"), 7007), Recent = Tagged("Recent", NewCookie("RC"), 8008);
-        foreach (Account Each in new[] { S1, S2, S3, OldFmt, NoLogin, Gone }) Each.LastAttemptedRefresh = Now.AddDays(-40);
-        Never.LastAttemptedRefresh = DateTime.MinValue; // never refreshed: a new account
-        Recent.LastAttemptedRefresh = Now.AddDays(-29);
+        foreach (Account Each in new[] { S1, S2, S3, OldFmt, NoLogin, Gone }) Each.CookieCheckedAt = Now.AddDays(-40);
+        Never.CookieCheckedAt = DateTime.MinValue; // never refreshed: a new account
+        Recent.CookieCheckedAt = Now.AddDays(-29);
         SetAccounts(S1, S2, S3, Never, OldFmt, NoLogin, Gone, Recent);
         SetHook("Listed", (Func<Account, bool>)(Each => Each != Gone && Current.Contains(Each)));
         var (Took, Posts) = Pass();
@@ -1231,17 +1230,17 @@ internal static class Runner
         bool InWindow(Account Each) { double H = (DueAt(Each) - After).TotalHours; return H >= -0.01 && H <= 72.01 && Math.Abs(H - 72 * SpreadOf(Each)) < 0.01; }
         Check("10a SpreadOut: >30-day-old and never-refreshed accounts get a first refresh within the next 3 days at 3d x Spread, saved once, nothing sent",
             new[] { S1, S2, S3, Never }.All(InWindow) && Saves == 1 && Fake.All.Count == 0, $"{string.Join("; ", new[] { S1, S2, S3, Never }.Select(Due))}; saves={Saves}, requests={Fake.All.Count}");
-        Check("10a SpreadOut leaves outdated cookies, signed-out, unlisted and 29-day-old accounts alone", OldFmt.LastAttemptedRefresh == Now.AddDays(-40) && NoLogin.LastAttemptedRefresh == Now.AddDays(-40) && Gone.LastAttemptedRefresh == Now.AddDays(-40) && Recent.LastAttemptedRefresh == Now.AddDays(-29), "unchanged");
-        DateTime[] First = new[] { S1, S2, S3, Never }.Select(Each => Each.LastAttemptedRefresh).ToArray();
+        Check("10a SpreadOut leaves outdated cookies, signed-out, unlisted and 29-day-old accounts alone", OldFmt.CookieCheckedAt == Now.AddDays(-40) && NoLogin.CookieCheckedAt == Now.AddDays(-40) && Gone.CookieCheckedAt == Now.AddDays(-40) && Recent.CookieCheckedAt == Now.AddDays(-29), "unchanged");
+        DateTime[] First = new[] { S1, S2, S3, Never }.Select(Each => Each.CookieCheckedAt).ToArray();
         Saves = 0;
         Pass();
-        Check("10a a second pass changes nothing and doesn't save", new[] { S1, S2, S3, Never }.Select(Each => Each.LastAttemptedRefresh).SequenceEqual(First) && Saves == 0, $"saves={Saves}");
+        Check("10a a second pass changes nothing and doesn't save", new[] { S1, S2, S3, Never }.Select(Each => Each.CookieCheckedAt).SequenceEqual(First) && Saves == 0, $"saves={Saves}");
         Account Twin = Tagged("Twin", NewCookie("TW"), 2002);
-        Twin.LastAttemptedRefresh = Now.AddDays(-90);
+        Twin.CookieCheckedAt = Now.AddDays(-90);
         SetAccounts(Twin);
         Pass();
         Check("10a deterministic: another account with the same UserID later gets the same offset", Math.Abs(((DueAt(Twin) - DateTime.Now) - (DueAt(S2) - After)).TotalSeconds) < 2, $"{Due(Twin)} vs {Due(S2)}");
-        Note("10a Spread of user ids 1..8", string.Join(", ", Enumerable.Range(1, 8).Select(Id => $"{Id}:{SpreadOf(new Account { UserID = Id }):0.00}")) + $"; UserID 0 -> {SpreadOf(new Account { UserID = 0 }):0.00}");
+        Note("10a Spread of user ids 1..8", string.Join(", ", Enumerable.Range(1, 8).Select(Id => $"{Id}:{SpreadOf(new Account { RobloxId = Id }):0.00}")) + $"; UserID 0 -> {SpreadOf(new Account { RobloxId = 0 }):0.00}");
         SetHook("Listed", (Func<Account, bool>)(Each => Current.Contains(Each)));
         SetHook("LastLaunch", DateTime.MinValue);
         Logs();
@@ -1251,18 +1250,18 @@ internal static class Runner
         Now = DateTime.Now;
         Account DueA = Tagged("Due", NewCookie("D")), NotDue = Tagged("NotDue", NewCookie("ND")), Opted = Tagged("OptedOut", NewCookie("O")), NoLogin2 = Tagged("NoLogin", null), Unlisted = Tagged("Unlisted", NewCookie("U"));
         Account Old7h = Tagged("Old7h", NewOutdated()), Old1h = Tagged("Old1h", NewOutdated(true));
-        DueA.LastAttemptedRefresh = Now.AddDays(-4); NotDue.LastAttemptedRefresh = Now.AddDays(-2.4); Opted.LastAttemptedRefresh = Now.AddDays(-10); NoLogin2.LastAttemptedRefresh = Now.AddDays(-10); Unlisted.LastAttemptedRefresh = Now.AddDays(-10);
-        Old7h.LastAttemptedRefresh = Now.AddHours(-7); Old1h.LastAttemptedRefresh = Now.AddHours(-1);
-        Opted.Fields["NoCookieRefresh"] = "true";
+        DueA.CookieCheckedAt = Now.AddDays(-4); NotDue.CookieCheckedAt = Now.AddDays(-2.4); Opted.CookieCheckedAt = Now.AddDays(-10); NoLogin2.CookieCheckedAt = Now.AddDays(-10); Unlisted.CookieCheckedAt = Now.AddDays(-10);
+        Old7h.CookieCheckedAt = Now.AddHours(-7); Old1h.CookieCheckedAt = Now.AddHours(-1);
+        Opted.SavedValues["NoCookieRefresh"] = "true";
         Account[] B = { DueA, NotDue, Opted, NoLogin2, Unlisted, Old7h, Old1h };
         SetAccounts(B);
         SetHook("Listed", (Func<Account, bool>)(Each => Each != Unlisted && Current.Contains(Each)));
         string DueNew = NewCookie("DN");
-        Fake.Respond = PassRoute(Refreshing(Request => Request.Headers.ToString().Contains(DueA.SecurityToken) ? Reply(200, "{}", RenewHeader(DueNew)) : Reply(200, "{}")));
+        Fake.Respond = PassRoute(Refreshing(Request => Request.Headers.ToString().Contains(DueA.SignInCookie) ? Reply(200, "{}", RenewHeader(DueNew)) : Reply(200, "{}")));
         (Took, Posts) = Pass();
         string Names = string.Join(", ", Posts.Where(Each => Each.Csrf == "CSRF-T1").Select(Each => Who(Each, B)));
-        Check("10b only the due account and the 7-hour-old outdated cookie are refreshed", Names == "Due, Old7h" && DueA.SecurityToken == DueNew, $"refreshed (POST with token): [{Names}], took {Took.TotalSeconds:0.0}s");
-        Check("10b skipped accounts untouched", NotDue.LastAttemptedRefresh == Now.AddDays(-2.4) && Opted.LastAttemptedRefresh == Now.AddDays(-10) && Unlisted.LastAttemptedRefresh == Now.AddDays(-10) && Old1h.LastAttemptedRefresh == Now.AddHours(-1), "LastAttemptedRefresh unchanged");
+        Check("10b only the due account and the 7-hour-old outdated cookie are refreshed", Names == "Due, Old7h" && DueA.SignInCookie == DueNew, $"refreshed (POST with token): [{Names}], took {Took.TotalSeconds:0.0}s");
+        Check("10b skipped accounts untouched", NotDue.CookieCheckedAt == Now.AddDays(-2.4) && Opted.CookieCheckedAt == Now.AddDays(-10) && Unlisted.CookieCheckedAt == Now.AddDays(-10) && Old1h.CookieCheckedAt == Now.AddHours(-1), "LastAttemptedRefresh unchanged");
         SetHook("Listed", (Func<Account, bool>)(Each => Current.Contains(Each)));
         Logs();
     }
@@ -1276,7 +1275,7 @@ internal static class Runner
         // c) MaxPerPass: 7 due accounts -> 6 refreshed in this pass, the 7th in the next
         Reset();
         Now = DateTime.Now;
-        Account[] Seven = Enumerable.Range(1, 7).Select(i => { Account A = Tagged("Many" + i, NewCookie("M" + i)); A.LastAttemptedRefresh = Now.AddDays(-5); A.CSRFToken = "CSRF-T1"; return A; }).ToArray();
+        Account[] Seven = Enumerable.Range(1, 7).Select(i => { Account A = Tagged("Many" + i, NewCookie("M" + i)); A.CookieCheckedAt = Now.AddDays(-5); A.RequestToken = "CSRF-T1"; return A; }).ToArray();
         SetAccounts(Seven);
         Fake.Respond = PassRoute(Refreshing(Request => Reply(200, "{}")));
         (Took, Posts) = Pass();
@@ -1297,9 +1296,9 @@ internal static class Runner
         Reset();
         Now = DateTime.Now;
         Account F1 = Tagged("Fails", NewCookie("F1")), F2 = Tagged("Second", NewCookie("F2"));
-        foreach (Account Each in new[] { F1, F2 }) { Each.LastAttemptedRefresh = Now.AddDays(-5); Each.CSRFToken = "CSRF-T1"; }
+        foreach (Account Each in new[] { F1, F2 }) { Each.CookieCheckedAt = Now.AddDays(-5); Each.RequestToken = "CSRF-T1"; }
         SetAccounts(F1, F2);
-        Fake.Respond = PassRoute(Refreshing(Request => Request.Headers.ToString().Contains(F1.SecurityToken) ? Reply(503, "{}") : Reply(200, "{}")));
+        Fake.Respond = PassRoute(Refreshing(Request => Request.Headers.ToString().Contains(F1.SignInCookie) ? Reply(503, "{}") : Reply(200, "{}")));
         (Took, Posts) = Pass();
         Check("10d a Failed refresh stops the pass at once", Posts.Count == 1 && Who(Posts[0], F1, F2) == "Fails" && Took.TotalSeconds < 2 && BackoffOf(F1) != null, $"refreshed [{string.Join(", ", Posts.Select(Each => Who(Each, F1, F2)))}], took {Took.TotalSeconds:0.0}s, backoff set={BackoffOf(F1) != null}");
         (Took, Posts) = Pass();
@@ -1312,7 +1311,7 @@ internal static class Runner
         // e) a recent launch, the setting off, the app closing: nothing is sent
         Reset();
         Account L1 = Tagged("Launch1", NewCookie("L1")), L2 = Tagged("Launch2", NewCookie("L2"));
-        foreach (Account Each in new[] { L1, L2 }) { Each.LastAttemptedRefresh = DateTime.Now.AddDays(-5); Each.CSRFToken = "CSRF-T1"; }
+        foreach (Account Each in new[] { L1, L2 }) { Each.CookieCheckedAt = DateTime.Now.AddDays(-5); Each.RequestToken = "CSRF-T1"; }
         SetAccounts(L1, L2);
         Fake.Respond = PassRoute(Refreshing(Request => Reply(200, "{}")));
         SetHook("LastLaunch", DateTime.UtcNow.AddMinutes(-1));
@@ -1348,30 +1347,30 @@ internal static class Runner
         Reset();
         Now = DateTime.Now;
         Account N1 = Tagged("NO1", NewCookie("N1")), N2 = Tagged("NO2", NewCookie("N2")), N3 = Tagged("NO3Idle", NewCookie("N3")), N4 = Tagged("IdleTried2d", NewCookie("N4")), N5 = Tagged("Opted", NewCookie("N5"));
-        foreach (Account Each in new[] { N1, N2, N3 }) { Each.LastAttemptedRefresh = Now.AddDays(-10); Each.CSRFToken = "CSRF-T1"; }
+        foreach (Account Each in new[] { N1, N2, N3 }) { Each.CookieCheckedAt = Now.AddDays(-10); Each.RequestToken = "CSRF-T1"; }
         N3.LastUse = Now.AddDays(-30);
-        N4.LastUse = Now.AddDays(-30); N4.LastAttemptedRefresh = Now.AddDays(-2);
-        N5.LastUse = Now.AddDays(-30); N5.LastAttemptedRefresh = Now.AddDays(-10); N5.Fields["NoCookieRefresh"] = "true";
+        N4.LastUse = Now.AddDays(-30); N4.CookieCheckedAt = Now.AddDays(-2);
+        N5.LastUse = Now.AddDays(-30); N5.CookieCheckedAt = Now.AddDays(-10); N5.SavedValues["NoCookieRefresh"] = "true";
         Account[] NO = { N1, N2, N3, N4, N5 };
         SetAccounts(NO);
         string N3New = NewCookie("N3N");
-        Fake.Respond = PassRoute(Request => Reply(404, "{}"), new Dictionary<string, string> { [N3.SecurityToken] = N3New });
+        Fake.Respond = PassRoute(Request => Reply(404, "{}"), new Dictionary<string, string> { [N3.SignInCookie] = N3New });
         (Took, Posts) = Pass();
         List<FakeHandler.Seen> SignOuts = To("/v2/logoutfromallsessionsandreauthenticate");
         DateTime Until = (DateTime)GetStatic("NotOfferedUntil");
         string L = Logs();
         Check("10f three NotOffered in a row -> the old way for a day", Posts.Count == 3 && Math.Abs((Until - Now.AddDays(1)).TotalMinutes) < 1 && (int)GetStatic("NotOfferedStreak") == 0 && L.Split(" / ").Count(Line => Line.Contains("doesn't offer the sign-in refresh")) == 1,
             $"refresh POSTs from [{string.Join(", ", Posts.Select(Each => Who(Each, NO)))}], NotOfferedUntil in {(Until - DateTime.Now).TotalHours:0.0}h, streak={GetStatic("NotOfferedStreak")}, took {Took.TotalSeconds:0.0}s");
-        Check("10f the fallback signs out only the account unused >20 d and not tried for 7 d; its new cookie is saved", SignOuts.Count == 1 && Who(SignOuts[0], NO) == "NO3Idle" && N3.SecurityToken == N3New && (DateTime.Now - N3.LastAttemptedRefresh).TotalMinutes < 1,
-            $"sign-outs from [{string.Join(", ", SignOuts.Select(Each => Who(Each, NO)))}], renewed={N3.SecurityToken == N3New}");
-        Check("10f NotOffered left LastAttemptedRefresh of NO1/NO2 alone", N1.LastAttemptedRefresh == Now.AddDays(-10) && N2.LastAttemptedRefresh == Now.AddDays(-10), "unchanged");
+        Check("10f the fallback signs out only the account unused >20 d and not tried for 7 d; its new cookie is saved", SignOuts.Count == 1 && Who(SignOuts[0], NO) == "NO3Idle" && N3.SignInCookie == N3New && (DateTime.Now - N3.CookieCheckedAt).TotalMinutes < 1,
+            $"sign-outs from [{string.Join(", ", SignOuts.Select(Each => Who(Each, NO)))}], renewed={N3.SignInCookie == N3New}");
+        Check("10f NotOffered left LastAttemptedRefresh of NO1/NO2 alone", N1.CookieCheckedAt == Now.AddDays(-10) && N2.CookieCheckedAt == Now.AddDays(-10), "unchanged");
         (Took, Posts) = Pass();
         Check("10f the next pass within the day: no refresh POSTs, no sign-outs (none eligible)", Fake.All.Count == 0, $"requests={Fake.All.Count}, took {Took.TotalSeconds:0.0}s");
 
         // the day is over: the refresh is asked about again
         SetHook("NotOfferedUntil", DateTime.Now.AddSeconds(-1));
         Backoffs.Clear(); // and the hour each "not offered" account waits
-        N2.LastAttemptedRefresh = DateTime.Now; // only NO1 due
+        N2.CookieCheckedAt = DateTime.Now; // only NO1 due
         Fake.Respond = PassRoute(Refreshing(Request => Reply(200, "{}")));
         (Took, Posts) = Pass();
         Check("10f after the day: the refresh is used again", Posts.Count == 1 && Who(Posts[0], NO) == "NO1" && To("logoutfromallsessionsandreauthenticate").Count == 0, $"refresh POSTs from [{string.Join(", ", Posts.Select(Each => Who(Each, NO)))}]");
@@ -1379,14 +1378,14 @@ internal static class Runner
 
         // g) the streak: a non-NotOffered answer resets it; two in a row don't switch
         Reset();
-        Account G = Tagged("Streak", NewCookie("G")); G.CSRFToken = "CSRF-T1";
+        Account G = Tagged("Streak", NewCookie("G")); G.RequestToken = "CSRF-T1";
         SetAccounts(G);
-        G.LastAttemptedRefresh = DateTime.Now.AddDays(-5);
+        G.CookieCheckedAt = DateTime.Now.AddDays(-5);
         SetHook("NotOfferedStreak", 2);
         Fake.Respond = PassRoute(Refreshing(Request => Reply(200, "{}")));
         Pass();
         Check("10g streak 2 + an Unchanged answer -> streak 0", (int)GetStatic("NotOfferedStreak") == 0 && (DateTime)GetStatic("NotOfferedUntil") == DateTime.MinValue, $"streak={GetStatic("NotOfferedStreak")}");
-        G.LastAttemptedRefresh = DateTime.Now.AddDays(-5);
+        G.CookieCheckedAt = DateTime.Now.AddDays(-5);
         G.LastUse = DateTime.Now.AddDays(-30);
         SetHook("NotOfferedStreak", 1);
         Fake.Respond = PassRoute(Request => Reply(404, "{}"));
@@ -1417,50 +1416,50 @@ internal static class Runner
 
         bool Try(Func<HttpRequestMessage, HttpResponseMessage> Respond, string Renew = null)
         {
-            A.SecurityToken = Original; A.CSRFToken = "OLD-CSRF"; Saves = 0; Fake.Clear();
+            A.SignInCookie = Original; A.RequestToken = "OLD-CSRF"; Saves = 0; Fake.Clear();
             Fake.Respond = Respond;
             return CookieRotation.AcceptFromBrowser(A, Original, Renew ?? Renewed);
         }
 
         bool Ok = Try(Me(200, 4242));
         string L = Logs();
-        Check("11a matching id -> accepted, one save, CSRF cleared", Ok && A.SecurityToken == Renewed && A.CSRFToken == null && Saves == 1, $"returned {Ok}, renewed={A.SecurityToken == Renewed}, saves={Saves}");
+        Check("11a matching id -> accepted, one save, CSRF cleared", Ok && A.SignInCookie == Renewed && A.RequestToken == null && Saves == 1, $"returned {Ok}, renewed={A.SignInCookie == Renewed}, saves={Saves}");
         Check("11a the check was sent with the browser's cookie, once", Fake.All.Count == 1 && Fake.Last.SentCookie == Renewed, $"requests={Fake.All.Count}");
         Check("11a log", L.Contains("renewed UserA's sign-in cookie (in a reply from a browser window)"), L);
 
         Ok = Try(Me(200, 999));
         L = Logs();
-        Check("11b another id -> not accepted, log says another account", !Ok && A.SecurityToken == Original && Saves == 0 && L.Contains("ended signed in as another account"), $"returned {Ok}; log: {L}");
+        Check("11b another id -> not accepted, log says another account", !Ok && A.SignInCookie == Original && Saves == 0 && L.Contains("ended signed in as another account"), $"returned {Ok}; log: {L}");
 
-        A.UserID = 0;
+        A.RobloxId = 0;
         Ok = Try(Me(200, 0));
-        Check("11c UserID 0 -> false, no request", !Ok && Fake.All.Count == 0 && A.SecurityToken == Original, $"returned {Ok}, requests={Fake.All.Count}");
-        A.UserID = 4242;
+        Check("11c UserID 0 -> false, no request", !Ok && Fake.All.Count == 0 && A.SignInCookie == Original, $"returned {Ok}, requests={Fake.All.Count}");
+        A.RobloxId = 4242;
 
-        Check("11d 401 -> not accepted", !Try(Me(401, 0)) && A.SecurityToken == Original && Saves == 0, "false");
-        Check("11d 200 with garbage -> not accepted", !Try(Request => Reply(200, "not json")) && A.SecurityToken == Original, "false");
+        Check("11d 401 -> not accepted", !Try(Me(401, 0)) && A.SignInCookie == Original && Saves == 0, "false");
+        Check("11d 200 with garbage -> not accepted", !Try(Request => Reply(200, "not json")) && A.SignInCookie == Original, "false");
         Exception Threw = null;
         try { Ok = Try(Request => throw new HttpRequestException("offline (fake)")); } catch (Exception x) { Threw = x; }
-        Check("11d network error -> not accepted, no throw", Threw == null && !Ok && A.SecurityToken == Original, Threw?.GetType().Name ?? $"returned {Ok}");
+        Check("11d network error -> not accepted, no throw", Threw == null && !Ok && A.SignInCookie == Original, Threw?.GetType().Name ?? $"returned {Ok}");
 
         string Moved = NewCookie("M");
         Fake.Clear(); Fake.Respond = Me(200, 4242);
-        A.SecurityToken = Moved;
+        A.SignInCookie = Moved;
         Ok = CookieRotation.AcceptFromBrowser(A, Original, Renewed);
-        Check("11e Original no longer current -> not accepted, nothing sent", !Ok && A.SecurityToken == Moved && Fake.All.Count == 0, $"returned {Ok}, requests={Fake.All.Count}");
+        Check("11e Original no longer current -> not accepted, nothing sent", !Ok && A.SignInCookie == Moved && Fake.All.Count == 0, $"returned {Ok}, requests={Fake.All.Count}");
 
-        A.SecurityToken = Original;
+        A.SignInCookie = Original;
         Check("11f Renewed == Original / null / empty, null account -> false", !CookieRotation.AcceptFromBrowser(A, Original, Original) && !CookieRotation.AcceptFromBrowser(A, Original, null) && !CookieRotation.AcceptFromBrowser(A, Original, "") && !CookieRotation.AcceptFromBrowser(null, Original, Renewed) && !CookieRotation.AcceptFromBrowser(A, "", Renewed) && Fake.All.Count == 0, "all false, nothing sent");
 
         string Newer = NewCookie("NW");
         Ok = Try(Me(200, 4242, Newer));
-        Check("11g the check's own reply renews it again -> the newest is kept, one save", Ok && A.SecurityToken == Newer && Saves == 1, $"returned {Ok}, token={Which(A.SecurityToken, ("newest", Newer), ("browser's", Renewed), ("original", Original))}, saves={Saves}");
+        Check("11g the check's own reply renews it again -> the newest is kept, one save", Ok && A.SignInCookie == Newer && Saves == 1, $"returned {Ok}, token={Which(A.SignInCookie, ("newest", Newer), ("browser's", Renewed), ("original", Original))}, saves={Saves}");
 
         // Copies of the account (same original cookie) get the browser's cookie too
         Account Copy = NewAccount("UserACopy", Original, 4242);
         SetAccounts(A, Copy);
         Ok = Try(Me(200, 4242));
-        Check("11h a copy with the same cookie is renewed with it", Ok && A.SecurityToken == Renewed && Copy.SecurityToken == Renewed && Saves == 1, $"copy renewed={Copy.SecurityToken == Renewed}");
+        Check("11h a copy with the same cookie is renewed with it", Ok && A.SignInCookie == Renewed && Copy.SignInCookie == Renewed && Saves == 1, $"copy renewed={Copy.SignInCookie == Renewed}");
         Logs();
     }
 
@@ -1487,7 +1486,7 @@ internal static class Runner
             Reset();
             string Old = NewOutdated(), New = NewCookie("HN");
             Account A = NewAccount("HealthUser", Old, 777);
-            A.CSRFToken = null;
+            A.RequestToken = null;
             SetAccounts(A);
             using CancellationTokenSource Cancel = new CancellationTokenSource();
 
@@ -1507,7 +1506,7 @@ internal static class Runner
             string Hosts = string.Join(", ", Fake.All.Select(Each => Each.Url.Replace("https://", "")));
             bool Stopped = Fake.All.All(Each => Each.Url.StartsWith("https://users.roblox.com/") || Each.Url.StartsWith("https://auth.roblox.com/")) && Report.Steps[2].State != HealthState.Passed && Report.Steps[2].State != HealthState.Warning;
 
-            Check($"12 {Case}: step 2 [{Expect}] '...{Text}'", Step.State == Expect && Step.Detail.Contains(Text) && Stopped && (Refresh != null || A.SecurityToken == New),
+            Check($"12 {Case}: step 2 [{Expect}] '...{Text}'", Step.State == Expect && Step.Detail.Contains(Text) && Stopped && (Refresh != null || A.SignInCookie == New),
                 $"step 2 = [{Step.State}] {Step.Detail}; step 3 = {Report.Steps[2].State}; requests: {Hosts}");
 
             if (Summary != null)

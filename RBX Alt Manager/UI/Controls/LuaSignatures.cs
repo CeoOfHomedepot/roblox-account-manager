@@ -6,20 +6,12 @@ using System.Text.RegularExpressions;
 namespace RBX_Alt_Manager.UI
 {
     /// <summary>What a function takes and gives back, and what it does: shown while a call to it is being written.</summary>
-    internal sealed class LuaSignature
+    internal sealed class LuaSignature(string Name, string[] Parameters, string Returns, string About)
     {
-        public LuaSignature(string Name, string[] Parameters, string Returns, string About)
-        {
-            this.Name = Name;
-            this.Parameters = Parameters;
-            this.Returns = Returns;
-            this.About = About;
-        }
-
-        public string Name { get; }          // as written: GetAccounts, string.format, Account:Launch
-        public string[] Parameters { get; }  // "Seconds = 120" shows a default, "..." any number of values
-        public string Returns { get; }       // null when it gives nothing back
-        public string About { get; }
+        public string Name { get; } = Name;                   // as written: GetAccounts, string.format, Account:Launch
+        public string[] Parameters { get; } = Parameters;     // "Seconds = 120" shows a default, "..." any number of values
+        public string Returns { get; } = Returns;             // null when it gives nothing back
+        public string About { get; } = About;
 
         /// <summary>One line: Name(A, B)  ->  what it gives back.</summary>
         public string Line => $"{Name}({string.Join(", ", Parameters)})" + (Returns == null ? "" : $"  ->  {Returns}");
@@ -51,18 +43,18 @@ namespace RBX_Alt_Manager.UI
             S("Launch", "Account, PlaceId, JobId", "true, or false and the reason", "Starts Roblox for the account in that game (and server, with a JobId) and waits until it has been started."),
             S("Close", "Accounts", "how many were closed", "Closes the Roblox that was launched for these accounts."),
             S("WaitForConnection", "Accounts, Seconds = 120", "true, or false and who is missing", "Waits until their clients are connected to Account Control."),
-            S("WaitForReady", "Accounts, Seconds = 120", "true, or false and who is missing", "Waits until their own scripts called Nexus:SetReady()."),
+            S("WaitForReady", "Accounts, Seconds = 120", "true, or false and who is missing", "Waits until their own scripts called Hive:SetReady()."),
             S("WaitForDisconnect", "Accounts, Seconds = 120", "true, or false and who is still there", "Waits until their clients have left Account Control."),
             S("IsConnected", "Accounts", "true or false", "Whether every one of them is connected to Account Control right now."),
-            S("IsReady", "Accounts", "true or false", "Whether every one of them has called Nexus:SetReady()."),
+            S("IsReady", "Accounts", "true or false", "Whether every one of them has called Hive:SetReady()."),
             S("AddToAccountControl", "Accounts", "how many were new", "Puts accounts in Account Control's list, so their clients can connect."),
             S("Execute", "Accounts, Code", "how many clients it was sent to", "Runs code in the connected clients of these accounts."),
-            S("Message", "Accounts, Text", "how many clients got it", "Arrives in their scripts as Nexus.AccountMessage."),
+            S("Message", "Accounts, Text", "how many clients got it", "Arrives in their scripts as Hive.AccountMessage."),
             S("SetAlias", "Accounts, Text", "how many accounts it was set on", "Changes their alias and saves it. \"\" clears it."),
-            S("OnMessage", "Function", "a function that ends it", "Calls function(Account, Message) when an account's script uses Nexus:TellManager."),
+            S("OnMessage", "Function", "a function that ends it", "Calls function(Account, Message) when an account's script uses Hive:TellManager."),
             S("OnConnect", "Function", "a function that ends it", "Calls function(Account) when an account's client connects to Account Control."),
             S("OnDisconnect", "Function", "a function that ends it", "Calls function(Account) when an account's client is gone."),
-            S("OnReady", "Function", "a function that ends it", "Calls function(Account) when an account's script calls Nexus:SetReady()."),
+            S("OnReady", "Function", "a function that ends it", "Calls function(Account) when an account's script calls Hive:SetReady()."),
             S("Every", "Seconds, Function", "a function that ends it", "Calls the function again and again, with that long in between."),
             S("Wait", "Seconds", "how long it really was", "Pauses the script. Without a number it is a very short pause."),
             S("wait", "Seconds", "how long it really was", "Pauses the script. Without a number it is a very short pause."),

@@ -1,5 +1,5 @@
 # seed: team
-"""Nexus:GetServers and Nexus:Barrier against a script that does not play fair: floods, endless ids, odd values, dead connections."""
+"""Hive:GetServers and Hive:Barrier against a script that does not play fair: floods, endless ids, odd values, dead connections."""
 import asyncio, json, os, random, time
 
 from lib import *

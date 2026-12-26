@@ -68,7 +68,7 @@ namespace RBX_Alt_Manager.Classes
 
         public static State Parse(string Json)
         {
-            if (!Utilities.TryParseJson(Json ?? string.Empty, out JToken Data) || Data is not JObject Settings) return null;
+            if (!Tools.TryParseJson(Json ?? string.Empty, out JToken Data) || Data is not JObject Settings) return null;
 
             JObject Join = Settings[JoinSetting] as JObject, Online = Settings[OnlineSetting] as JObject;
 
@@ -103,7 +103,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Asks Roblox for the current settings. Null when it could not say.</summary>
         public static State Read(Account Target)
         {
-            RestResponse Response = AccountManager.ApisClient.Execute(Target.MakeTrackedRequest("user-settings-api/v1/user-settings/settings-and-options").AddHeader("Referer", "https://www.roblox.com/my/account"));
+            RestResponse Response = AccountManager.ApisClient.Execute(Request(Target, "/settings-and-options", Method.Get));
 
             return Response.IsSuccessful ? Parse(Response.Content) : null;
         }
@@ -126,9 +126,10 @@ namespace RBX_Alt_Manager.Classes
         }
 
         public static RestResponse Send(Account Target, string Token, string Setting, string Value) =>
-            AccountManager.ApisClient.Execute(Target.MakeTrackedRequest("user-settings-api/v1/user-settings", Method.Post)
-                .AddHeader("Referer", "https://www.roblox.com/my/account")
-                .AddHeader("X-CSRF-TOKEN", Token)
-                .AddJsonBody(new Dictionary<string, string> { [Setting] = Value }));
+            AccountManager.ApisClient.Execute(Request(Target, string.Empty, Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddJsonBody(new Dictionary<string, string> { [Setting] = Value }));
+
+        // Asked for by the page with the account's settings, as in a browser
+        private static RestRequest Request(Account Target, string Path, Method How) =>
+            Target.MakeTrackedRequest("user-settings-api/v1/user-settings" + Path, How).AddHeader("Referer", "https://www.roblox.com/my/account");
     }
 }

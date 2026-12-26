@@ -136,15 +136,15 @@ internal static class Runner
         try
         {
             AccountManager.LoadSettings();
-            AccountManager.AccountsList = new List<Account>
+            AccountManager.ListedAccounts = new List<Account>
             {
-                new Account { Username = "Alpha", UserID = 1, SecurityToken = "COOKIE-SECRET-ONE", BrowserTrackerID = "111", Password = "PASSWORD-SECRET" },
-                new Account { Username = "Bravo", UserID = 2, SecurityToken = "COOKIE-SECRET-TWO", BrowserTrackerID = "222" },
-                new Account { Username = "Charlie", UserID = 3, SecurityToken = "COOKIE-SECRET-THREE", BrowserTrackerID = "333" }
+                new Account { Username = "Alpha", RobloxId = 1, SignInCookie = "COOKIE-SECRET-ONE", TrackerId = "111", Password = "PASSWORD-SECRET" },
+                new Account { Username = "Bravo", RobloxId = 2, SignInCookie = "COOKIE-SECRET-TWO", TrackerId = "222" },
+                new Account { Username = "Charlie", RobloxId = 3, SignInCookie = "COOKIE-SECRET-THREE", TrackerId = "333" }
             };
 
-            LaunchPresets.Add(new LaunchPreset { Name = "Farm", PlaceId = 1234, PlaceName = "Farm Game", JobId = "VIP:PRIVATE-LINK-SECRET", Accounts = { new PresetAccount { UserId = 1, Username = "Alpha" }, new PresetAccount { UserId = 2, Username = "Bravo" } } });
-            LaunchPresets.Add(new LaunchPreset { Name = "Solo", PlaceId = 5678, PlaceName = "Other Game", Accounts = { new PresetAccount { UserId = 3, Username = "Charlie" } } });
+            LaunchPresets.Add(new LaunchPreset { Name = "Farm", Game = 1234, PlaceName = "Farm Game", JobId = "VIP:PRIVATE-LINK-SECRET", Accounts = { new PresetAccount { Id = 1, Username = "Alpha" }, new PresetAccount { Id = 2, Username = "Bravo" } } });
+            LaunchPresets.Add(new LaunchPreset { Name = "Solo", Game = 5678, PlaceName = "Other Game", Accounts = { new PresetAccount { Id = 3, Username = "Charlie" } } });
 
             Hook("StartLaunch", new Func<List<Account>, long, string, string, string>((Accounts, Place, Job, Name) =>
             {
@@ -382,17 +382,17 @@ internal static class Runner
 
     private static void MadeUpControl()
     {
-        Type Of(string Name) => App.GetType("RBX_Alt_Manager.Nexus." + Name, true);
+        Type Of(string Name) => App.GetType("RBX_Alt_Manager.Hive." + Name, true);
         FieldInfo Field(string Type, string Name) => Of(Type).GetField(Name, Any);
-        object Listed = Field("NexusServer", "Accounts").GetValue(null);
+        object Listed = Field("HiveServer", "Accounts").GetValue(null);
 
         void Fill()
         {
-            foreach (Account Each in AccountManager.AccountsList.Take(2))
+            foreach (Account Each in AccountManager.ListedAccounts.Take(2))
             {
                 object Made = Activator.CreateInstance(Of("ControlledAccount"), Any, null, new object[] { Each }, null);
 
-                if (Each.Username == "Alpha") { PropertyInfo Status = Of("ControlledAccount").GetProperty("Status", Any); Status.SetValue(Made, Enum.Parse(Status.PropertyType, "Online")); }
+                if (Each.Username == "Alpha") { PropertyInfo Status = Of("ControlledAccount").GetProperty("IsOnline", Any); Status.SetValue(Made, true); }
 
                 ((IList)Listed).Add(Made);
             }
@@ -852,6 +852,31 @@ internal static class Runner
         return Made;
     }
 
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int RegLoadAppKey(string File, out IntPtr Key, int Access, int Options, int Reserved);
+    [System.Runtime.InteropServices.DllImport("advapi32.dll")] private static extern int RegOverridePredefKey(IntPtr Key, IntPtr With);
+    [System.Runtime.InteropServices.DllImport("advapi32.dll")] private static extern int RegCloseKey(IntPtr Key);
+
+    /// <summary>Does something with a throw-away registry in the place of this user's own. False, with nothing done, when that can't be had.</summary>
+    private static bool WithOwnRegistry(Action Do)
+    {
+        IntPtr User = unchecked((IntPtr)(int)0x80000001);
+
+        if (RegLoadAppKey(Path.GetFullPath($"user-{Guid.NewGuid():N}.hive"), out IntPtr Hive, 0xF003F, 1, 0) != 0) return false;
+
+        try
+        {
+            if (RegOverridePredefKey(User, Hive) != 0) return false;
+
+            using (Microsoft.Win32.RegistryKey Windows = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Software"))
+                if (Windows != null) return false; // still this user's own
+
+            Do();
+
+            return true;
+        }
+        finally { RegOverridePredefKey(User, IntPtr.Zero); RegCloseKey(Hive); }
+    }
+
     private static int Shots(string Into)
     {
         int Result = 1;
@@ -978,11 +1003,11 @@ internal static class Runner
                 TrustedProblem = null; TrustedSwitch = false;
                 Control("SetTrusted", true);
                 WaitFor(() => { Pump(50); return LookTrusted()[1] != null; }, 4000);
-                Section("12-settings-set-up");
+                if (!WithOwnRegistry(() => Section("12-settings-set-up"))) throw new Exception("The throw-away registry could not be used"); // Settings may correct the start-up entry
 
                 Control("SetOn", false);
                 File.Delete(Path.Combine(Work, "PhoneControl.dat"));
-                Section("13-settings-first-time");
+                if (!WithOwnRegistry(() => Section("13-settings-first-time"))) throw new Exception("The throw-away registry could not be used");
 
                 Result = 0;
             }
@@ -1393,11 +1418,11 @@ internal static class Runner
 
         Check("also one in letters that take more room", Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"{Wide}\"}}").Status == 200 && RanCode.Last() == "Alpha>" + Wide);
 
-        Account Gone = AccountManager.AccountsList[0];
+        Account Gone = AccountManager.ListedAccounts[0];
 
-        AccountManager.AccountsList.RemoveAt(0);
+        AccountManager.ListedAccounts.RemoveAt(0);
         Check("an account that was removed from the app but is still shown and connected can be chosen", Say("/api/run", $"{{\"a\":[\"{Alpha}\",\"{Bravo}\"],\"x\":\"a()\"}}").Status == 200);
-        AccountManager.AccountsList.Insert(0, Gone);
+        AccountManager.ListedAccounts.Insert(0, Gone);
 
         int Before = RanCode.Count;
 
@@ -1437,7 +1462,7 @@ internal static class Runner
         Check("taking the permission back works at once", Say("/api/run", $"{{\"a\":[\"{Alpha}\"],\"x\":\"a()\"}}").Status == 403 && Say("/api/script", $"{{\"s\":\"{Farm}\",\"on\":true}}").Status == 403 && RanCode.Count == Before);
         MayRun = true;
 
-        Type Scripts = App.GetType("RBX_Alt_Manager.Nexus.AppScripts", true), Nexus = App.GetType("RBX_Alt_Manager.Nexus.NexusServer", true);
+        Type Scripts = App.GetType("RBX_Alt_Manager.Hive.AppScripts", true), Hive = App.GetType("RBX_Alt_Manager.Hive.HiveServer", true);
         IDictionary Runs = (IDictionary)Scripts.GetField("Runs", Any).GetValue(null);
         JsonElement Now() { Thread.Sleep(1100); return Ask("/api/n", Key: Key).Json; }
 
@@ -1457,7 +1482,7 @@ internal static class Runner
         Check("output cleared at the PC is gone from the phone", Now().GetProperty("o").GetArrayLength() == 0);
 
         // Script settings
-        Type Settings = App.GetType("RBX_Alt_Manager.Nexus.ScriptSettings", true);
+        Type Settings = App.GetType("RBX_Alt_Manager.Hive.ScriptSettings", true);
         string SettingsPath = (string)Settings.GetField("FilePath", Any).GetValue(null);
 
         File.WriteAllText(SettingsPath, "{\"Farm\":{\"List\":[{\"Name\":\"On\",\"Default\":true},{\"Name\":\"At\",\"Default\":5,\"Min\":0,\"Max\":10},{\"Name\":\"Area\",\"Default\":\"Cave\",\"Options\":[\"Cave\",\"Forest\"]},{\"Name\":\"Says\",\"Default\":\"half \\ud83d <b>\"}]}}");
@@ -1480,9 +1505,9 @@ internal static class Runner
         MayRun = true;
 
         // An account that is put in another group gets that group's values with the next sweep, and nobody is told anything for no reason
-        Type Connection = App.GetType("RBX_Alt_Manager.Nexus.NexusConnection", true);
-        Account Mover = new Account { Username = "Mover", UserID = 7001, Group = "Mains" };
-        object Moving = Activator.CreateInstance(App.GetType("RBX_Alt_Manager.Nexus.ControlledAccount", true), Any, null, new object[] { Mover }, null), Line = Activator.CreateInstance(Connection, Any, null, new object[] { new TcpClient() }, null);
+        Type Connection = App.GetType("RBX_Alt_Manager.Hive.HiveConnection", true);
+        Account Mover = new Account { Username = "Mover", RobloxId = 7001, Group = "Mains" };
+        object Moving = Activator.CreateInstance(App.GetType("RBX_Alt_Manager.Hive.ControlledAccount", true), Any, null, new object[] { Mover }, null), Line = Activator.CreateInstance(Connection, Any, null, new object[] { new TcpClient() }, null);
         object Waiting = Connection.GetField("Outgoing", Any).GetValue(Line);
         int Messages() { object Reader = Waiting.GetType().GetProperty("Reader").GetValue(Waiting); return (int)Reader.GetType().GetProperty("Count").GetValue(Reader); }
         bool SetFor(string Scope, int To) => (bool)Settings.GetMethod("Set", Any).Invoke(null, new object[] { "Farm", Scope, "At", Activator.CreateInstance(Settings.GetMethod("Set", Any).GetParameters()[3].ParameterType.Assembly.GetType("Newtonsoft.Json.Linq.JValue"), (long)To) });
@@ -1497,7 +1522,7 @@ internal static class Runner
         Sweep();
         Check("an account that changes its group is told once", Messages() == 1);
         SetFor("a:7001/", 9);
-        App.GetType("RBX_Alt_Manager.Nexus.NexusServer", true).GetMethod("ForgetStates", Any).Invoke(null, new object[] { new[] { Mover } });
+        App.GetType("RBX_Alt_Manager.Hive.HiveServer", true).GetMethod("ForgetStates", Any).Invoke(null, new object[] { new[] { Mover } });
         Thread.Sleep(1500);
         Check("what was set for an account goes with it, and nothing else", !File.ReadAllText(SettingsPath).Contains("a:7001/") && File.ReadAllText(SettingsPath).Contains("g:Farmers"));
         Settings.GetMethod("Forget", Any).Invoke(null, new[] { Line });
@@ -1526,15 +1551,15 @@ internal static class Runner
         TcpListener Other = new TcpListener(IPAddress.Loopback, 0);
 
         Other.Start();
-        AccountManager.AccountControl.Set("NexusPort", ((IPEndPoint)Other.LocalEndpoint).Port.ToString());
+        AccountManager.AccountControl.Set("HivePort", ((IPEndPoint)Other.LocalEndpoint).Port.ToString());
         Check("no reason is given while there is none", !Now().TryGetProperty("w", out _));
-        Nexus.GetMethod("Start", Any).Invoke(null, new object[] { true });
+        Hive.GetMethod("Start", Any).Invoke(null, new object[] { true });
         Check("the phone is told why Account Control could not start", Now() is var Not && !Not.GetProperty("on").GetBoolean() && Not.GetProperty("w").GetString().Contains(((IPEndPoint)Other.LocalEndpoint).Port.ToString()));
         Other.Stop();
         AccountManager.AccountControl.Set("PasswordNoticeShown", "true");
-        Nexus.GetMethod("Start", Any).Invoke(null, new object[] { true });
+        Hive.GetMethod("Start", Any).Invoke(null, new object[] { true });
         Check("and that nobody can connect without a password", Now() is var Open && Open.GetProperty("on").GetBoolean() && Open.GetProperty("w").GetString().Contains("password"));
-        Nexus.GetMethod("Stop", Any).Invoke(null, null);
+        Hive.GetMethod("Stop", Any).Invoke(null, null);
         Check("stopped, there is nothing to explain", Now() is var Off2 && !Off2.GetProperty("on").GetBoolean() && !Off2.TryGetProperty("w", out _));
 
         AccountManager.State.HideUsernames = true;
@@ -1631,9 +1656,9 @@ internal static class Runner
         MayRun = true;
 
         // Hidden usernames, everywhere a name can be; and text that is broken or looks like code
-        FieldInfo Lines = App.GetType("RBX_Alt_Manager.Nexus.AppScripts", true).GetField("LastLines", Any);
-        IList Listed = (IList)App.GetType("RBX_Alt_Manager.Nexus.NexusServer", true).GetField("Accounts", Any).GetValue(null);
-        Type Figures = App.GetType("RBX_Alt_Manager.Nexus.NexusServer", true);
+        FieldInfo Lines = App.GetType("RBX_Alt_Manager.Hive.AppScripts", true).GetField("LastLines", Any);
+        IList Listed = (IList)App.GetType("RBX_Alt_Manager.Hive.HiveServer", true).GetField("Accounts", Any).GetValue(null);
+        Type Figures = App.GetType("RBX_Alt_Manager.Hive.HiveServer", true);
         object Names = Value("PhoneApi", "SavedScripts");
 
         MethodInfo SetStats = Figures.GetMethod("SetStats", Any);
@@ -1661,7 +1686,7 @@ internal static class Runner
 
         // The panic stop, used at the moment a phone's command is being done
         FieldInfo Halted = typeof(AccountManager).GetField("halted", Any);
-        Type Scripts = App.GetType("RBX_Alt_Manager.Nexus.AppScripts", true);
+        Type Scripts = App.GetType("RBX_Alt_Manager.Hive.AppScripts", true);
         bool IsRunning() => (bool)Scripts.GetMethod("IsRunning", Any).Invoke(null, new object[] { "Endless" });
         bool Until(Func<bool> True) => SpinWait.SpinUntil(True, 3000);
 
@@ -1720,21 +1745,21 @@ internal static class Runner
         Rested();
     }
 
-    private static Type Nexus(string Name) => App.GetType("RBX_Alt_Manager.Nexus." + Name, true);
+    private static Type Hive(string Name) => App.GetType("RBX_Alt_Manager.Hive." + Name, true);
 
     /// <summary>Account Control with this many made-up accounts, all connected.</summary>
     private static IList Crowd(int Many)
     {
-        IList Listed = (IList)Nexus("NexusServer").GetField("Accounts", Any).GetValue(null);
-        PropertyInfo Status = Nexus("ControlledAccount").GetProperty("Status", Any);
+        IList Listed = (IList)Hive("HiveServer").GetField("Accounts", Any).GetValue(null);
+        PropertyInfo Status = Hive("ControlledAccount").GetProperty("IsOnline", Any);
 
         Listed.Clear();
 
         for (int i = 1; i <= Many; i++)
         {
-            object Made = Activator.CreateInstance(Nexus("ControlledAccount"), Any, null, new object[] { new Account { Username = "Player" + i, UserID = i } }, null);
+            object Made = Activator.CreateInstance(Hive("ControlledAccount"), Any, null, new object[] { new Account { Username = "Player" + i, RobloxId = i } }, null);
 
-            Status.SetValue(Made, Enum.Parse(Status.PropertyType, "Online"));
+            Status.SetValue(Made, true);
             Listed.Add(Made);
         }
 
@@ -1745,9 +1770,9 @@ internal static class Runner
     private static void OneMessage()
     {
         IList Listed = Crowd(3);
-        FieldInfo Context = Nexus("ControlledAccount").GetField("Context", Any), Linked = Nexus("ControlledAccount").GetField("LinkedAccount", Any), Outgoing = Nexus("NexusConnection").GetField("Outgoing", Any);
+        FieldInfo Context = Hive("ControlledAccount").GetField("Context", Any), Linked = Hive("ControlledAccount").GetField("Listing", Any), Outgoing = Hive("HiveConnection").GetField("Outgoing", Any);
 
-        foreach (object Each in Listed) Context.SetValue(Each, Activator.CreateInstance(Nexus("NexusConnection"), Any, null, new object[] { new TcpClient() }, null));
+        foreach (object Each in Listed) Context.SetValue(Each, Activator.CreateInstance(Hive("HiveConnection"), Any, null, new object[] { new TcpClient() }, null));
 
         int Sent = RealRunCode(Listed.Cast<object>().Take(2).Select(Each => (Account)Linked.GetValue(Each)).ToList(), "print('hé')");
 
@@ -1771,7 +1796,7 @@ internal static class Runner
     private static void ManyFigures()
     {
         IList Listed = Crowd(200);
-        MethodInfo Set = Nexus("NexusServer").GetMethod("SetStats", Any), Make = T("PhoneApi").GetMethod("MakeRemote", Any);
+        MethodInfo Set = Hive("HiveServer").GetMethod("SetStats", Any), Make = T("PhoneApi").GetMethod("MakeRemote", Any);
         MethodInfo Read = Set.GetParameters()[1].ParameterType.GetMethod("Parse", new[] { typeof(string) });
 
         void Figures(int Of, string Json) => Set.Invoke(null, new[] { Listed[Of], Read.Invoke(null, new object[] { Json }) });
@@ -1800,8 +1825,8 @@ internal static class Runner
 
     private static void LastPrinted()
     {
-        MethodInfo Print = Nexus("AppScripts").GetMethod("Print", Any), Flush = Nexus("AppScripts").GetMethod("Flush", Any);
-        string[] Last() => (string[])Nexus("AppScripts").GetField("LastLines", Any).GetValue(null);
+        MethodInfo Print = Hive("AppScripts").GetMethod("Print", Any), Flush = Hive("AppScripts").GetMethod("Flush", Any);
+        string[] Last() => (string[])Hive("AppScripts").GetField("LastLines", Any).GetValue(null);
 
         for (int i = 0; i < 100; i++)
         {
@@ -1812,7 +1837,7 @@ internal static class Runner
 
         Check("of a script that prints without end only the newest lines are kept for a phone", Last().Length == 15 && Last()[14].EndsWith("line 4999") && Last()[0].EndsWith("line 4985"));
 
-        Nexus("AppScripts").GetMethod("ClearOutput", Any)?.Invoke(null, null);
+        Hive("AppScripts").GetMethod("ClearOutput", Any)?.Invoke(null, null);
 
         Check("output that was cleared at the PC is gone from the phone too", Last().Length == 0);
     }
@@ -2045,10 +2070,10 @@ internal static class Runner
         Progress.Dismiss();
 
         // A long list is sent compressed
-        List<Account> Many = Enumerable.Range(10, 300).Select(Index => new Account { Username = "Account" + Index, UserID = Index, SecurityToken = "COOKIE-SECRET", BrowserTrackerID = "9" + Index }).ToList();
-        List<Account> Before = AccountManager.AccountsList;
+        List<Account> Many = Enumerable.Range(10, 300).Select(Index => new Account { Username = "Account" + Index, RobloxId = Index, SignInCookie = "COOKIE-SECRET", TrackerId = "9" + Index }).ToList();
+        List<Account> Before = AccountManager.ListedAccounts;
 
-        AccountManager.AccountsList = Many;
+        AccountManager.ListedAccounts = Many;
 
         Thread.Sleep(5200); // the lists are read every 5 seconds at most
 
@@ -2058,7 +2083,7 @@ internal static class Runner
         Check("and compressed for a browser that can read that", Small.Encoding == "br" && Small.Text == Plain.Text);
         Check("still with nothing private in it", !Plain.Text.Contains("COOKIE-SECRET"));
 
-        AccountManager.AccountsList = Before;
+        AccountManager.ListedAccounts = Before;
 
         Thread.Sleep(5200);
 
@@ -2142,12 +2167,12 @@ internal static class Runner
         // A preset that changed since the phone saw it
         LaunchPreset Farm = LaunchPresets.Snapshot()[0];
 
-        Farm.PlaceId = 4321;
+        Farm.Game = 4321;
         LaunchPresets.Save();
 
         Check("a preset that changed since the phone saw it is not launched", Ask("/api/launch", $"{{\"p\":\"{Preset(0)}\"}}", Key: Key).Status == 409 && Launched.Count == Before);
 
-        Farm.PlaceId = 1234;
+        Farm.Game = 1234;
         LaunchPresets.Save();
 
         // Closing
@@ -2174,11 +2199,11 @@ internal static class Runner
         Pardon();
         Rested();
 
-        List<Account> Few = AccountManager.AccountsList;
-        List<Account> Many = Enumerable.Range(10, 300).Select(Index => new Account { Username = "Account" + Index, UserID = Index, BrowserTrackerID = "9" + Index }).ToList();
+        List<Account> Few = AccountManager.ListedAccounts;
+        List<Account> Many = Enumerable.Range(10, 300).Select(Index => new Account { Username = "Account" + Index, RobloxId = Index, TrackerId = "9" + Index }).ToList();
 
         Many[0].Username = new string('x', 46) + "\U0001F600" + "yy";
-        AccountManager.AccountsList = Many;
+        AccountManager.ListedAccounts = Many;
 
         WaitFor(() => Value("PhoneApi", "Lists") == null, 3000); // no phone is connected, so the lists are made anew for the next one
 
@@ -2199,7 +2224,7 @@ internal static class Runner
         Check("one more than that is refused, and nothing is launched", Done.Status == 400 && Launched.Count == Sent + 1);
         Check("the page knows that number", Ask("/").Text.Contains("if (ids.length > 140)"));
 
-        AccountManager.AccountsList = Few;
+        AccountManager.ListedAccounts = Few;
 
         // Too many commands
         Pardon();

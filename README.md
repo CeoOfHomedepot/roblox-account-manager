@@ -1,258 +1,285 @@
 # Flam's Account Manager
 
-Play several Roblox accounts at once, from one window.
+A Windows app for people who play several Roblox accounts. Your accounts sit in one list, and you can launch one or many of them into a game from there.
 
-## Getting started
+[![Download Flam's Account Manager](https://img.shields.io/badge/Download-Flam's%20Account%20Manager-2ea44f?style=for-the-badge)](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe)
 
-1. **[Download Flam's Account Manager](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe)** and open it. It installs itself and adds shortcuts; nothing else to set up. If Windows asks for the .NET 10 Desktop Runtime, let it install it.
-2. Press **Add account** and sign in to Roblox as usual. Do this for each account.
-3. Select the accounts you want, paste a game link into the **Game** box, and press **Join**.
+[![Latest version](https://img.shields.io/github/v/release/CeoOfHomedepot/roblox-account-manager)](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest)
+[![Downloads of the latest version](https://img.shields.io/github/downloads/CeoOfHomedepot/roblox-account-manager/latest/total)](https://github.com/CeoOfHomedepot/roblox-account-manager/releases)
 
-Extras such as Performance Mode, presets and favorites are in the app when you want them. Scripting features (Account Control, the Roblox Watcher and the local web server) are off the menus until you turn on *Settings > General > Advanced*.
+![Accounts page: the list of accounts, with the launch panel beside it](Images/accounts.png)
 
-> **This is a personal, modernized build** based on [ic3w0lf22/Roblox-Account-Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) 3.7.2 (GPL-3.0). The download button and badges below point at this repository; the original project's docs and FAQ further down still link to it.
->
-> What is different here:
-> - Runs on **.NET 10** (64-bit) instead of .NET Framework 4.7.2 (32-bit).
-> - Browser windows use **WebView2**, the Edge engine built into Windows, so nothing is bundled or downloaded (the original fetched a ~500 MB copy of Chromium).
-> - Ships as **one ~6 MB exe**. It needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0); Windows offers to install it if it is missing.
-> - Accounts are always protected with Windows DPAPI. Password locking was removed; a file locked by the original is unlocked once and converted (the locked original is kept as `AccountData.json.password-locked`).
-> - Saving is debounced, done off the UI thread, and written atomically.
-> - The original auto-updater was replaced with one that follows this repository: every change that reaches `master` is published as a release, and the app downloads it in the background and installs it when it is closed. **Update log** in the sidebar lists what each version added or changed. See [Updates](#updates).
-> - The silent VC++ redistributable install, the captcha-solver integration and the browser stealth plugin were removed.
-> - **Custom themes and widgets**: built-in and user-made themes with background pictures, colours and fonts for every part of the interface, plus a Dashboard of live widgets. See [Themes and widgets](#themes-and-widgets).
->
-> Build: `dotnet publish "RBX Alt Manager/RBX Alt Manager.csproj" -c Release -o publish`
+## Contents
 
-## Updates
+- [Start in three steps](#start-in-three-steps)
+- [Is it safe?](#is-it-safe)
+- [Keep these private](#keep-these-private)
+- [What you can do](#what-you-can-do)
+- [Questions and answers](#questions-and-answers)
+- [Download, update and remove](#download-update-and-remove)
+- [For maintainers](#for-maintainers)
+- [License and credits](#license-and-credits)
 
-**For users.** The app keeps itself up to date. A new version is downloaded in the background, checked against the checksum GitHub lists for it, and installed when the app is closed, or straight away with **Restart now**. Accounts and settings are not touched. **Update log** in the sidebar shows what was added or changed in each version. Automatic updates can be switched off under *Settings > General > Updates*, where there is also a button to check by hand.
+## Start in three steps
 
-**For whoever maintains the repository.**
+1. **[Download the app](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe)** and open it. It installs itself and adds shortcuts. If Windows asks for the .NET 10 Desktop Runtime, let it install that.
+2. Press **Add account** and sign in to Roblox as usual. Do this once for each account.
+3. Select the accounts you want, paste a game link into the **Game** box and press **Join**.
 
-- Every push to `master` (a merged pull request included) runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds the exe and publishes it as a GitHub release. Running copies of the app pick it up within a few hours, or the next time they start.
-- The version is `<major>.<minor>.<build>`. The first two numbers are `<VersionPrefix>` in the project file; the third counts up by itself with every release.
-- **The update log is written from commits** ([`tools/release_notes.py`](tools/release_notes.py)). Start a commit's title with the feature (`PC Check: one-click fixes`) and list what changed in its body: `+ **Name** - description` for added, `~` for changed or fixed, `-` for removed. A commit without such lines is listed by its title, or left out if its body says `Update log: none`. Write them for the people who use the app.
-- A push that only changes documentation does not make a release. Put `[skip ci]` in a commit message to skip one on purpose.
-- The app reads releases without signing in, so they have to be publicly readable: **the repository must be public** for updates and the update log to work.
-- Only builds made by the workflow replace themselves. A build made on a PC with `dotnet publish` can check for updates and show the update log, but is never overwritten.
-- The repository the app follows is `Updater.Repository` in [`Classes/Updater.cs`](RBX%20Alt%20Manager/Classes/Updater.cs); change it there if the repository is renamed or forked.
+That is all you need to play. The rest of this page is for when you want more.
 
-[![Download](https://img.shields.io/github/v/release/CeoOfHomedepot/roblox-account-manager)](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest)
-[![Latest Downloads](https://img.shields.io/github/downloads/CeoOfHomedepot/roblox-account-manager/latest/total)](https://github.com/CeoOfHomedepot/roblox-account-manager/releases)
-[![Discord](https://img.shields.io/discord/871845273800957982?label=Discord)](https://discord.gg/MsEH7smXY8)
-![License](https://img.shields.io/github/license/CeoOfHomedepot/roblox-account-manager)
+## Is it safe?
 
-<!-- BEGIN LATEST DOWNLOAD BUTTON -->
-[![Download latest](https://img.shields.io/badge/Download-latest-blue?style=for-the-badge&logo=github "Download the latest version")](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe)
-<!-- END LATEST DOWNLOAD BUTTON -->
+You are trusting this app with your Roblox accounts, so here is what it does with them, and how to check.
 
-[Click here to view Roblox Account Manager features](https://github.com/ic3w0lf22/Roblox-Account-Manager/blob/master/README.md#features)
+- **Your accounts stay on your PC.** They are in `AccountData.json`, in the app's own folder. Windows encrypts the file (with a feature called DPAPI) so that only your Windows user on this PC can open it.
+- **Nobody collects them.** The app sends your cookies and passwords to Roblox and to nobody else. The one exception is yours to make: the [local web server](#for-people-who-write-scripts) can give cookies to your own programs, if you turn on that permission. There are no ads, and nothing follows what you do. The app does count how many people use it, without knowing who: see [What it connects to](#is-it-safe).
+- **You can keep passwords out of it.** Turn off **Save passwords** under **Settings > General**. The accounts stay signed in.
+- **The code is public.** Anyone can read what the app does. You may read it, but not copy it or build your own version: see [License and credits](#license-and-credits).
+- **Updates are checked.** The app only installs an update that carries this project's signature.
 
-# Roblox Account Manager
-Application that allows you to add multiple accounts into one application allowing you to easily play on alt accounts without having to change accounts
+**What it connects to**
 
-Useful for games that require grinding off other players, or storage accounts that hold in game items or currency, or just to have multiple accounts that you can easily find and use.
-
-You are welcome to edit the code and create pull requests if it'll benefit this project.
-
-Multiple Roblox Instances is built into the account manager but [must be manually enabled](https://github.com/ic3w0lf22/Roblox-Account-Manager/blob/master/README.md#q-how-do-i-enable-multi-roblox).
-
-Report bugs to the issues section or direct message me via discord @ ic3#0001 or join the discord: https://discord.gg/MsEH7smXY8
-
-# WARNING
-If someone asks you to generate an "rbx-player link", **DO NOT** do it, they can use these to join any game using your account, or even launch roblox studio with one of your games. They can do many things in game such as spend your robux or even do things that can get your account terminated. **USE THESE FEATURES AT YOUR OWN RISK**
-
-# Extra Features
-Extra features can be enabled by setting DevMode=false to DevMode=true in RAMSettings.ini
-Beware of the risks that you are taking if you accidentally send something to someone.
-
-If you ever want a friend to join a game using your account, make sure you have the PlaceId and JobId correctly entered, then right click an account, and click "Copy rbx-player link", DO NOT do this if someone asks you for it.
-
-# Themes and widgets
-
-## Themes
-**Settings > Appearance** lists the themes. Nine are built in (Default, Midnight, Crimson, Ocean, Sunset, Neon, Terminal, Sakura and Paper); click one to use it.
-
-Below the list are the adjustments most people want: dark or light mode, the accent colour, the font, the size of the whole interface, how rounded things are, and a colour, gradient or picture behind the window.
-
-**Customize every part...** opens the full editor, which stays open beside the main window so every change shows as you make it. Each of these parts has its own page of settings:
-
-| Part | What can be changed |
+| Where | Why |
 |---|---|
-| Window, Sidebar, Page area, Cards, Widgets, Dialogs | Background as a colour, a gradient, or a picture or animated GIF (with strength, blur and fit), plus borders, roundness and fonts where they apply |
-| Sidebar buttons, Buttons, Highlighted buttons, Text and drop-down boxes, Lists, Tabs, Menus and pop-ups | Fill, text, border and marker colours, fonts |
-| Page titles, Section headings, Body text, Secondary text | Colour, font, size and weight |
-| Scroll bars, Divider lines | Colour |
+| Roblox | Signing in, launching, and everything about your accounts and games |
+| GitHub | Looking for updates and downloading them |
+| ipwho.is | Finding a game server's region, when you look one up. It gets the server's address, not your account |
+| Discord | Only if you set up alerts, and only to your own webhook |
+| Our server (flams-cloud.workers.dev) | Counting how many people use the app. Every 10 to 14 minutes it gets a random number and the app's version, nothing about you or your accounts. Like any website, it sees the internet address the request comes from. Turn it off with **Settings > General > Count me in the number of people using the app** |
 
-Things worth knowing:
-- Built-in themes are never changed. The first change you make to one creates your own copy (for example "Ocean (custom)") and switches to it.
-- Your themes are JSON files in the `Themes` folder next to the exe. Pictures you choose are copied to `Themes\Images`, so a theme keeps working if the original picture is moved or deleted.
-- **Export...** writes a theme and its pictures into a single `.ramtheme` file to share; **Import...** adds one.
-- A picture behind the window shows through the page area only if the page area is see-through. Give Page area or Cards a colour with some transparency (the colour picker's lower strip), or lower the picture's strength, to keep text readable.
-- An animated GIF works anywhere a picture does, including the Picture widget. By default it only moves while the account manager is the window in use, so it takes nothing from your Roblox clients; **Settings > Appearance > Play GIFs** changes that to always or never.
-- Colours are `#RRGGBB`, or `#AARRGGBB` for a see-through colour.
+Sign-in windows use Microsoft Edge WebView2, which may contact Microsoft by itself. Phone control, the web server and Account Control accept connections from other devices or programs, but only once you turn them on.
 
-## Widgets
-The **Dashboard** page is a board of widgets: Clock, Accounts (totals, in a game, online), Roblox clients (how many are open and their memory), System (processor and memory), Quick launch, Recent games, Notes and Picture.
+**What it can't protect you from**
 
-Press **Customize** to change the board:
-- **Add widget** adds one to the board or to the sidebar.
-- Drag a widget onto another to move it there, or use its arrow buttons.
-- Each widget's other buttons set its size (Small, Wide, Tall, Large), its name and settings, send it to the sidebar or back, and remove it.
+- A harmful program running under your Windows user could open your accounts too, so be careful what else you run.
+- An account export is not encrypted. Delete it when you are done with it.
+- Roblox could act against accounts for how they are used. See [Will I get banned?](#can-i-really-play-several-accounts-at-once-will-i-get-banned)
+- No outside company has audited the app.
 
-Widgets in the sidebar show under the page list on every page. Widgets only do work while they are on screen. The layout is saved in `Widgets.json`; **Settings > Appearance > Open on the Dashboard** makes the Dashboard the first page.
+### Check that your download is real
 
-# Download
-Download [Roblox.Account.Manager.exe](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe) (always the latest version) and open it. It installs itself, with no setup steps or questions: it moves into its own folder (`%LOCALAPPDATA%\Programs\Roblox Account Manager`, no administrator rights needed), adds Start Menu and Desktop shortcuts, and opens. After that, open it from either shortcut. To remove it, use **Settings > Apps > Installed apps**; your accounts and settings are kept in that folder. A copy that already has your accounts next to it keeps running from where it is. Older versions are on the [Releases](https://github.com/CeoOfHomedepot/roblox-account-manager/releases) page.
+Only download from this repository's [Releases](https://github.com/CeoOfHomedepot/roblox-account-manager/releases) page. From version 4.4.1 on, GitHub also keeps a signed record of each release, called an attestation. It proves that the exe was built by GitHub from the code here, and was not swapped or changed afterwards.
 
-If the application doesn't start, install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
+To check yours, install the [GitHub CLI](https://cli.github.com), sign in with `gh auth login`, and run this in the folder with your download:
 
-# Developer API
-See the [web server API documentation](WEB-SERVER-API.md) for every endpoint, how to set it up and examples.
-Change the webserver port if you are planning on using any dangerous functions!
-Be careful executing random scripts when having dangerous settings enabled.
+```powershell
+gh attestation verify Roblox.Account.Manager.exe --repo CeoOfHomedepot/roblox-account-manager
+```
 
-# Frequently Asked Questions
-## **Q:** Why is this program detected as a virus?
+It says that verification succeeded if the file is real. If it finds no matching attestation for version 4.4.1 or newer, do not open the file.
 
-**A:** Open source programs such as this program are commonly detected as viruses because actual malware may be using the same libaries as this one. For example, account manager may be detected as a RAT because of the Account Control feature, this feature uses [websockets](https://github.com/ic3w0lf22/Roblox-Account-Manager/blob/master/RBX%20Alt%20Manager/Nexus/WebsocketServer.cs) to connect to clients which is the same way actual malware may use to connect maliciously to someone elses computer. If you'd like, you can download [visual studio](https://visualstudio.microsoft.com/downloads/) yourself (it's free) and compile this program on your own, you may even get the same virus detections as the public release.
+## Keep these private
 
+> [!WARNING]
+> Never send these to anyone, whatever reason they give:
+>
+> - **A cookie** (`.ROBLOSECURITY`). Whoever has it can use the account without the password.
+> - **Your `AccountData.json`**, an account export, or a backup together with its password.
+> - **A launch ticket, or a launch link with a ticket in it.** It signs somebody in as you.
+>
+> Do not paste JavaScript into a signed-in browser window, or enter a Quick Log In code, unless you know exactly where it came from.
 
-## **Q:** How do I enable multi-roblox?
+## What you can do
 
-**A:** Open the settings menu by clicking the gear/cog icon in the top right, in the `General` tab, you will see a checkbox for `Multi Roblox`, make sure you have Roblox closed, then check the checkbox.
+### Look after your accounts
 
+- **Add accounts** by signing in, or in bulk from a list of `user:pass` lines, from cookies, or from an earlier export. The small arrow beside **Add account** has these choices.
+- **Give each one an alias and a description**, and sort accounts into groups. You can drag accounts into a group and click a group's name to collapse it.
+- **See them as cards or as a table**, and search with Ctrl+F. Ctrl+K searches everything: accounts, presets, games, pages and settings.
+- **Hide accounts or whole groups** when you share your screen. Right-click and choose **Hide**; they move to the **Hidden** tab. The Performance page still lists them. **Hide usernames** covers the names in the list.
+- **Check that accounts still work.** Right-click and choose **Check Health / Sign In**. The app tests the sign-in, looks for a ban or warning, and can test joining a game without opening Roblox.
+- **Stay signed in.** The app asks Roblox for a fresh sign-in every few days.
+- **Change account settings on Roblox**: password, email, display name, who can join you, friends and blocks. Right-click and choose **Account Utilities**.
+- **See playtime** for today, the last 7 days and in total. It counts games launched from the app and stays on your PC and in your backups.
 
-## **Q:** Why was multi-roblox disabled by default?
+If you remove an account by mistake, **Undo** is there for about ten seconds.
 
-**A:** A byfron developer has stated that using multiple clients may be considered as malicious behavior, so I have decided to disable mutli-roblox by default and instead have users enable the option manually at their own risk.
-![2023-05-06 23_58_33-Clipboard](https://user-images.githubusercontent.com/11778654/236662271-ce6bc2c8-7690-436a-97d0-1cfea56b541f.png)
+### Join and launch games
 
+- **Several accounts at once.** Select them and press **Launch**. They start one after another. With **Keep accounts in the same server** ticked, the app picks one public server with room for all of them.
+- **Paste almost any Roblox link**: a game, a server, a private server, a share link or a profile. **Paste link** works out what it is.
+- **Join a friend** from a list of who is online, or follow a user into their game.
+- **Favorites** keep games you play often. One click launches the selected accounts into one.
+- **Presets** keep a set of accounts with a game and server. Right-click a preset and choose **Schedule** to launch it at a set time, and close it again later if you like. The app must be open and the PC awake.
+- **Large groups** can start in batches with a pause between them, so your PC can keep up.
+- **Arrange the windows** in a grid, or fit them all on one screen, and show each account's name in its window title.
 
+Batches, launch delays and window options are under **Settings > Launching**.
 
-## **Q:** Why am I getting CefSharp.Core.Runtime.dll/Object reference not set errors, how do I fix it?
+### Find a server or a game
 
-**A:** Download the x86 version from https://docs.microsoft.com/en-US/cpp/windows/latest-supported-vc-redist | On an older OS? Try downloading [older versions of vcredist](https://docs.microsoft.com/en-US/cpp/windows/latest-supported-vc-redist?view=msvc-170#visual-studio-2013-vc-120) by scrolling down on or clicking the link | If that doesn't work, download the latest .NET Framework from https://dotnet.microsoft.com/download/dotnet-framework
+![Servers page: a game's servers with their players, ping and region](Images/servers.png)
 
+The **Servers** page has five tabs:
 
-## **Q:** Why do my accounts have yellow/red dots on them?
+| Tab | What it is for |
+|---|---|
+| Servers | Lists a game's servers with players and ping. Right-click one to join it or to look up its region |
+| Games | Searches Roblox games by name, or shows the most played ones |
+| Favorites | Your saved games and private servers |
+| Universe | Shows every place that belongs to a game |
+| Outfits | Shows a user's saved outfits, and puts one on your account if it owns the items |
 
-**A:** The yellow-red dots that appear on an account means that account hasn't been used in over 20 days, as that day counter goes up, the dot appears more red. You can get rid of this dot by joining a game or enabling developer mode and clicking "Get Authentication Ticket" when you right click an account (works with multiple).
+**Find player** on the Servers tab looks for somebody in a game's public servers by comparing avatar pictures. It can miss people.
 
+### Keep accounts in the game
 
-## **Q:** How do I backup my accounts file?
+- **Rejoin after a crash.** Right-click an account, then **More > Rejoin if Roblox Crashes**. It goes back to the same server, or to another one of that game. It tries at most three times in 15 minutes, and never after you close Roblox yourself. The account must have been launched from the app.
+- **Anti-AFK** stops Roblox from disconnecting accounts that sit idle for 20 minutes. It is off until you turn it on under **Settings > Launching**. To do its work it briefly focuses each Roblox window and presses a key, and it waits until you leave the keyboard and mouse alone for a moment.
+- **The Roblox Watcher** can close clients that lost their connection, fell back to the home screen or look frozen, and can rejoin after a lost connection. Turn on **Show advanced settings** under **Settings > General** to see its tab.
+- **Keep the PC awake** while an account is in a game, also under **Settings > General**.
 
-**A:** Download [RAMDecrypt](https://github.com/ic3w0lf22/RAMDecrypt) and follow the instructions provided, then you can save the fully decrypted file in google drive, on a flash drive, or where ever you'd like. This does **NOT** work on files that didn't originate from your PC.
+### Make it run smoother
 
+![Performance page: each account's preset, status, processor and memory use](Images/performance.png)
 
-## **Q:** How do I prevent Windows Defender from deleting alt manager files?
+**Performance Mode** limits what each Roblox may use, so background accounts leave more of the PC for the one you play. Pick a preset in the **Performance** card on the Accounts page:
 
-**A:** Add an exclusion for the Roblox Account Manager folder, here's a video on how to add an exclusion: https://youtu.be/1r93NtwZt4o
+| Preset | For |
+|---|---|
+| Main | The account you play on. It gets high priority and its own share of the processor. Only one account can have it |
+| Balanced | Normal play, with a 60 FPS cap |
+| Background | Accounts you leave running: 10 FPS, lowest graphics, muted and minimized |
+| Default | The shared limits you set yourself with **Default settings** |
+| Custom | Limits for one account, set by hand |
 
+The **Performance** page shows each account's processor and memory use. It also has two more tabs:
 
-## **Q:** Can I join vip servers using alt manager?
+- **PC check** estimates how many accounts your PC can run. It also looks for Windows settings that slow it down. It can fix some of them, with an **Undo**, and explains the others.
+- **Tuning and savings** can hold background accounts back when the PC is full, and measures what Performance Mode saves you.
 
-**A:** Yes you can, just make sure the place id is the same as the game you're trying to join, then paste the whole vip server link into the Job ID box and press Join Server
+FPS caps and graphics changes need Roblox to restart. The **Live FPS limit** does not, but it works by pausing Roblox from outside many times a second. That is not an official Roblox feature. A game may disconnect or crash, and action against the account can't be ruled out.
 
+### Use your phone and get alerts
 
-## **Q:** Are there docs for the API?
+- **Phone control** turns your phone into a remote. See who is in a game, launch presets or accounts, close games and press the panic stop. You pair a phone by scanning a code, and the phone never gets cookies or passwords.
+  - It works on your home Wi-Fi. To use it from elsewhere you need the free Tailscale app on the PC and the phone.
+  - It needs Windows 11.
+- **Discord alerts** send a message to your own channel when an account crashes, is disconnected, is signed out, or is closed by the app. You supply the webhook. The disconnect alert needs the Watcher to be on.
+- **Hotkeys** work in any program, with keys you choose. One of them is the **panic stop**: it closes every Roblox at once and stops launches and scripts.
+- **Windows notifications** tell you about launches, rejoins and updates while you are not looking at the app.
 
-**A:** Yes, see [WEB-SERVER-API.md](WEB-SERVER-API.md).
+The first three are under **Settings > Hotkeys, alerts & phone**. Notifications are under **Settings > General**.
 
+### Change the look
 
-## **Q:** My anti virus detects this program as a virus. Should I not use it?
+![Dashboard: a board of widgets such as a clock, account totals and quick launch](Images/dashboard.png)
 
-**A:** No. This program is in no way malicious, it's source code is fully available & trusted by a lot of people in the community. Some anti-virus programs may detect Account Manager as malicious because of the auto update function (a similar thing happens with Roblox Studio Mod Manager as well)
+**Themes** are under **Settings > Appearance**. Nine are built in: Default, Midnight, Crimson, Ocean, Sunset, Neon, Terminal, Sakura and Paper.
 
+- **Customize** opens an editor beside the app, so you see each change as you make it. You can set light or dark, colours, fonts, size and roundness, and a colour, gradient, picture or GIF behind most parts.
+- Changing a built-in theme makes your own copy. The original stays as it was.
+- **Export** saves a theme with its pictures as one `.ramtheme` file to share. **Import** adds one.
+- If text is hard to read over a picture, lower the picture's strength or give the page area a colour.
+- GIFs move only while the app is the window in use, unless you change **Play GIFs**.
 
-## **Q:** Can you use this on Mac?
+**Widgets** live on the **Dashboard** page: Clock, Accounts, Roblox clients, System, Quick launch, Recent games, Notes and Picture. Press **Customize** to add, move, resize or remove them, or to send one to the sidebar so it shows on every page.
 
-**A:** No, unfortunately we do not have compatibility with mac osx devices at this moment. This may change in the future.
+### Back up, or move to another PC
 
+`AccountData.json` only opens for the Windows user who made it, so copying it to another PC does not work. Use a backup instead:
 
-## **Q:** You should add ${feature}.
+1. On the old PC, open **Settings > General > Backup** and choose **Back up**. Pick a password of at least 8 characters. Without it nobody can open the file, not even you.
+2. Copy the `.fambackup` file to the new PC.
+3. Install the app there and choose **Restore** in the same place.
 
-**A:** If you have a idea or a request for a feature you can submit such ideas/requests in suggestions
+Restoring adds missing accounts and never replaces one that is signed in. It can bring back your settings, themes and scripts too. Roblox renews sign-ins now and then, so accounts from an old backup may need to sign in again.
 
+**Automatic backups** can run daily or weekly, and the newest seven are kept. Another drive is the safest place for them.
 
-## **Q:** I’ve encountered a bug/issue on this software
+### For people who write scripts
 
-**A:** If you have a bug or issue please explain your issue with screenshots (if possible) and/or a highly descriptive explanation in bugs we will try to get back to you ASAP.
-Make sure you click "Open Details" before screenshotting. Please make sure your output is in English.
+You do not need any of this to play. On a new install it is hidden until you turn it on under **Settings > General > Advanced**.
 
+- **Account Control** connects accounts that run its script, `Hive.lua`, in their games. They can send messages, share work, show figures and controls in the app, and be launched again when they stop answering. Several PCs can work as one team. See the [Account Control scripting guide](RBX%20Alt%20Manager/Hive/HiveDocs.md).
+- **Scripts in the app** use Lua to launch, close and message your accounts. They cannot read your files, cookies or passwords. The same guide covers them.
+- **The local web server** lets other programs on your PC list, launch and change accounts. It is off by default and needs a password. See the [web server API](WEB-SERVER-API.md).
 
-## **Q:** I can’t launch multiple accounts repeatedly.
+The app does not come with a tool to run scripts inside Roblox. Using one can get your accounts banned.
 
-**A:** This is due to Roblox’s rate limiting
+## Questions and answers
 
+### Why does my antivirus or Windows complain?
 
-## **Q:** Adding an account doesn't work
+The app does things that harmful programs also do. It keeps sign-ins, starts and closes other programs, presses keys for Anti-AFK and replaces its own file to update. The file also has no paid publisher certificate, so Windows may call the publisher unknown.
 
-**A:** Restart the program, this issue will be fixed next update
+A warning can be a false alarm, but do not simply ignore it. Make sure your copy is real: see [Check that your download is real](#check-that-your-download-is-real).
 
+### Can I really play several accounts at once? Will I get banned?
 
-## **Q:** Can you get banned for using this?
+The app can keep several Roblox windows open, and this is on from the start. If only one opens, close every Roblox, including one next to the clock, and launch again.
 
-**A:** No, you cannot get banned for using this as this does not break Roblox T.O.S although some games may disallow you from having alt accounts so please do your research if you are unsure.
+Nobody can promise that you will not be banned. This app is not made or approved by Roblox, and Roblox can change its rules or how it works at any time. Many games have rules of their own about alternate accounts. Read them, and do not use accounts you can't afford to lose.
 
-## **Q:** My AccountData file gets corrupted often
-**A:** This is due to ProtectedData failing sometimes. You can disable encryption by creating a file called `NoEncryption.IUnderstandTheRisks.iautamor`. Do this at your own risk, nobody except yourself is responsible for your accounts!
+### How do I join a private server?
 
-# Features
-| Feature | Description | How to |
-| :--- | :---: | ---: |
-| Account Encryption | All your account data is locally encrypted using your computer as the **password/key** meaning if someone else gets a hold of your account data, they will **NOT** be able to decrypt it unless you decrypted it yourself and shared it | **DO NOT SHARE YOUR `AccountData.json` FILE AT ALL |
-| Password Encryption | Use a password to encrypt your data | This is recommended as it allows you store your data safely in google drive/similar and won't get corrupted due to you switching computers |
-| [Multi Roblox](https://github.com/ic3w0lf22/Roblox-Account-Manager/blob/master/README.md#q-how-do-i-enable-multi-roblox) | [DISABLED BY DEFAULT, READ FAQ] RAM comes with a built-in multi Roblox allowing multiple Roblox clients to be open at once | **If this doesn't work for you, make sure no Roblox processes are running in the background by checking in task manager, then restart RAM** |
-| Load Region | See where a server is located and get an accurate ping reading | Right click a server in the `Server List`, then click `Load Region` **(Requires a valid account to be selected in the main window)** |
-| Server List | See a game's servers, including the servers' data such as player count and server ping | Click `Server List` on the right side of the main window |
-| [Join Small Servers](https://youtu.be/Red66cV6vVI) | Easily join small servers in games that use lobby starter places to teleport you to another game | Insert the actual game's PlaceId into the text box next to `Refresh` in the `Server List`, click `Refresh`, then right click a server and click `Join Game`, you will hear a beep if successful, once you hear that beep, you can join the main game |
-| Account Utilities | Easily change your account password, email, follow privacy, etc | Click `Account Utilities` in the main window **(Requires a valid account to be selected in the main window)** |
-| Account Sorting | Sort your accounts easily | Simply drag and drop an account on the list |
-| Account Grouping | Sort your accounts by groups, you can also drag and drop accounts into other groups | Right click an account, hover over `Groups`, then click `Move account to` |
-| Group Sorting | Sort groups from top to bottom by assigning numbers to them | When creating a group, you can put a number from 0-999 (ex. `1Main`, `007 Bank`, `67 Dead`, ...), sorted from smallest to largest, the numbers will be hidden afterwards |
-| Hidden Accounts | Keep accounts or whole groups off the main list, for when you share your screen. They are listed on the `Hidden` tab instead and left out of the Dashboard. The Performance page still lists them, so their Roblox instances can be watched and limited | Right click an account and click `Hide Account`, or right click a group's name and click `Hide Group`. Open the `Hidden` tab above the list and right click there to unhide |
-| Games List | Browse through thousands of games you normally wouldn't see on the front page | Click `Server List`, then `Games` |
-| Favorite Games | Save a game once, then launch the selected accounts into it with one click. Favorites are listed with the game's thumbnail and name instead of a Place ID | On the `Accounts` page, click the star next to the current game, then open the `Favorites` tab of the launch card and press the play button on a game. The list is also on `Server List`, then `Favorites` |
-| Join by Link | Paste any roblox.com game, server, private server, share or profile link and RAM works out what it is and fills in the game and server for you | Click `Paste link` in the launch card, or paste the link straight into the `Place ID` or `Job ID` box |
-| Join Friend | Lists the selected account's online friends, with the game each one is playing, and joins the one you pick | Select an account, click `Join friend` in the launch card, then `Join` next to a friend |
-| Launch Multiple Accounts | Launch several accounts into the same server, one after another, with a progress bar that shows which account is starting and which ones failed | Select several accounts and click `Launch N accounts`. Keep `Keep accounts in the same server` ticked to have RAM pick one server with room for all of them |
-| Launch Presets | Saved setups such as "Account A + B + C into Game X, server Y" that launch with one click | Select the accounts, set the game (and server, if you want one), open the `Presets` tab of the launch card and click `Save selection as a preset`. Press the play button on a preset to launch it; right click it to rename, replace or remove it |
-| Recent Games | Saves your recently played games into the `PlaceId` text box | After joining a game, that game will be added to the recent games list, which you can then quickly load up by hovering over the clock icon above the `PlaceId` text box or by typing the game's name into the `PlaceId` text box in the main window |
-| Open Browser | Open a browser window using the selected account, allowing you to various settings | Click `Open Browser` in the main window while having an account selected |
-| Join VIP Servers |  | Simply place your entire VIP server link into the `PlaceId` text box and RAM will handle the rest |
-| Shuffle JobId | Selects a random JobId for every account everytime you press "Join Server" unless you have a JobId set | Click the shuffle icon to toggle JobId Shuffler |
-| Save PlaceId & JobId | Save specific `PlaceId`s and/or `JobId`s to specific accounts | Once you enter your desired PlaceId and/or VIP links, click the `Save` icon next to the `JobId` text box |
-| Player Finder | Find a player even if their follows are off as long as you know what game they are in | In the `Server List` window, put a player's username into the `Username` text box, then click search. **This may take a while to load and may be patched in the near future** |
-| Universe Viewer | View a game's universe | Open `Utilities`, then click `Universe` |
-| Outfit Viewer | View other player's outfits and even wear their outfits | Open `Utilities`, then click `Outfits` |
-| Sort Account by Usage Date | View the last time you used an account | Make sure to enable headers in the Theme Editor, right click the header and enable `Last Used`, then right click an account, hover `Groups`, and press `Toggle`. You can now click on `Last Used` in the header to sort the accounts. |
-| Close Roblox Beta | Detects if the Roblox Beta Home Menu is open and terminates the process if so | Open `Utilities`, then click `Watcher` to modify settings |
-| Prevent Duplicate Instances | Automatically shuts down old instances when you launch an account | Account Manager automatically assigns a number called `BrowserTrackerID` to each account allowing it to know if there is an active instance of that specific account running, then proceeds to close it preventing instances of the same account opening more than once |
-| Save Passwords | Upon logging into an account, RAM will automatically save that accounts password which can then be copied by right clicking the account, then selecting `Copy Password` | This can be disabled by clicking the settings button (gear cog in top-right corner), the unchecking `Save Passwords` |
-| Themes | Customize RAM to your liking (P.S. I know it's very ugly, not much I can do about it with WinForms) | Click `Edit Theme` in the main window |
-| Developer Mode | Enable hidden features not available to normal users for safety reasons | Click the settings button (gear cog in top-right corner), click `Developer`, then check the `Enable Developer Mode` box |
-| Local Web API | Easily use many RAM features by making a simple http request | [Documentation](WEB-SERVER-API.md) |
-| Account Control | Control your in-game accounts using the `Account Control` window in RAM | Click `Account Control` in the main window - [Documentation](https://github.com/ic3w0lf22/Roblox-Account-Manager/blob/master/RBX%20Alt%20Manager/Nexus/NexusDocs.md) |
-| Import Cookies | Import accounts using their .ROBLOSECURITY cookies | You can drag and drop one or multiple cookies directly into the program, or you can enable developer mode and use the `Import` window |
-| FPS Unlocker | Unlocks the Roblox client's FPS using Roblox's ClientAppSettings.json | Settings can be found by clicking the settings cog, then miscellaneous |
-| Bulk User Importing | Easily import your accounts by their username & password combos, or by cookies | Click the arrow on the right side of the `Add Account` button, then select user:pass/cookies |
-| Automatic Connection Loss Detection | Closes instances that are not connected to a server for a certain amount of time | To enable this, go to `Utilities`->`Watcher`, and make sure `Enable Roblox Watcher` is checked as well as `Exit if No Connection to Server` |
-| Automatic Cookie Refresh | Your accounts never become invalidated sitting in the account manager over long periods of time | As long you actively use account manager, your accounts will regularly get new cookies preventing them from being logged out, this does sign you out of other sessions though |
-| Join Group | Easily join groups with multiple accounts | Click the arrow on the right side of the `Open Browser` button, then click `Join Group` |
-| Auto Relaunch | Automatically relaunch your accounts if they are not in game/have been AFK kicked | Watch a youtube tutorial on how to use this. If you do not have an executor that works with Nexus.lua: click `Account Control`, go to `Settings`, then enable `Use Presence API` |
-| Quick Log In | Easily log in to an account on a different computer using Roblox's Quick Log In feature | Right click an account, then select `Quick Log In` |
-| AI Captcha Assistance | Assists you in the "Pick the image" captchas using the Nopecha API (Requires a subscription key) | You can enable auto solve, but it is not recommended to use, your best option is to add a captcha solving extension to the browser along with a BrowserConfig to automatically set the key per new browser opened |
+Paste its link into the **Game** or **Job ID** box, or press **Paste link**, then press **Join**. The account must be allowed into that server. You can save the game as a favorite, and the private server is saved with it.
 
-# Preview (Version 3.4)
-![github-large](Images/Image4.png)
+### What do the coloured dots mean?
 
-# Preview (Version 3.1)
-![github-large](Images/Image3.png)
+| Dot | Meaning |
+|---|---|
+| Blue | Online |
+| Green | In a game |
+| Purple | In Roblox Studio |
+| Yellow, turning red | Not used for more than 20 days. Its sign-in can expire if you leave it |
 
-# Preview (Version 2.6)
-![github-large](Images/image2.png)
+You can turn off both kinds under **Settings > General**.
 
-# Preview (Old)
-![github-large](Images/Image1.png)
+### The app says my account file could not be loaded. What now?
+
+Do not delete anything. The file may be damaged, or another Windows user may have saved it. The app keeps a copy ending in `.bak` and saves nothing over the original until your accounts load.
+
+1. If the app offers to load its backup file, say yes.
+2. If that does not help, restore a `.fambackup` under **Settings > General > Backup**.
+3. With no backup, add the accounts again by signing in.
+
+### Does it work on a Mac, Linux or a phone?
+
+No. It needs 64-bit Windows 10 or 11. A phone can only be a remote for the app on your PC.
+
+### How do I report a bug?
+
+Open an [issue on GitHub](https://github.com/CeoOfHomedepot/roblox-account-manager/issues). Say what you did, what you expected and what happened. Add your version, which is under **Settings > General > Updates**.
+
+The **Logs** page often shows the reason. Read what you copy from it first, and take out usernames you want to keep private. Never post cookies, passwords or your account file.
+
+## Download, update and remove
+
+**Download.** Get [Roblox.Account.Manager.exe](https://github.com/CeoOfHomedepot/roblox-account-manager/releases/latest/download/Roblox.Account.Manager.exe), which is always the latest version. When you open it, it copies itself to `%LOCALAPPDATA%\Programs\Roblox Account Manager` and adds Start Menu and Desktop shortcuts. It needs no administrator rights. A copy that has your accounts beside it, or that is alone in its own folder, stays where it is. Older versions are on the [Releases](https://github.com/CeoOfHomedepot/roblox-account-manager/releases) page.
+
+**If it does not start**, install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). Sign-in windows use Microsoft Edge WebView2, which most PCs already have. The app offers its download page if it is missing.
+
+**Update.** New versions download in the background and install when you exit the app, or at once with **Restart now**. The app checks each download before it installs it, and leaves your accounts and settings alone. **Update log** in the sidebar shows what changed. You can turn automatic updates off, or check by hand, under **Settings > General > Updates**.
+
+**Remove.** Close the app, then use **Settings > Apps > Installed apps** in Windows. Your accounts and settings stay in the app's folder in case you come back. To erase them too, delete that folder.
+
+## For maintainers
+
+The [license](LICENSE) does not allow others to build the app. To build it, you need Windows and the .NET SDK version named in [`global.json`](global.json). Then run:
+
+```powershell
+dotnet publish "RBX Alt Manager/RBX Alt Manager.csproj" -c Release -o publish
+```
+
+The exe is in the `publish` folder. A build you make yourself can check for updates but never replaces itself.
+
+### Releases
+
+- A push to `master` runs [`release.yml`](.github/workflows/release.yml), which builds, signs, attests and publishes a release. A push that only changes documentation does not. Put `[skip ci]` in the commit message to skip one on purpose.
+- The version's first two numbers are `<VersionPrefix>` in the project file. The third counts up by itself.
+- [`release_notes.py`](tools/release_notes.py) writes the update log from commits. Start the title with the feature (`PC check: one-click fixes`). In the body, use `+` for added, `~` for changed and `-` for removed lines. `Update log: none` leaves a commit out.
+- The app reads releases without signing in, so the repository must stay public. If it is renamed or forked, change `Updater.Repository` in [`Updater.cs`](RBX%20Alt%20Manager/Classes/Updater.cs).
+
+## License and credits
+
+The app is free to download and use, but it is not open source. The code is public to read, but you may not copy it, change it or build your own version. All rights reserved: see [LICENSE](LICENSE).
+
+Versions up to 4.3.18 were released under the GNU General Public License v3.0, and those versions stay under it.
+
+The project began as a fork of [ic3w0lf22/Roblox-Account-Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) 3.7.2. Its code has since been written new.
+
+It uses these libraries: AvalonEdit, log4net, Microsoft WebView2, MoonSharp, Newtonsoft.Json, RestSharp, Sodium.Core and System.Management.
+
+This project is not connected to Roblox Corporation.

@@ -25,11 +25,11 @@ $env:RAM_TEST_DIR = $App
 $SecondApp = "$App-second"
 $env:RAM_TEST_SECOND_PORT = "$(20299 + $Slot)"
 $env:RAM_TEST_SECOND_DIR = $SecondApp
-# The servers Nexus:GetServers finds come from this file (test_23 writes it), not from Roblox
+# The servers Hive:GetServers finds come from this file (test_23 writes it), not from Roblox
 $env:RAM_TEST_SERVERS = Join-Path $App "test_servers.json"
 # Discord messages go to this file instead (removed: there is no webhook, as for a new user)
 $env:RAM_TEST_DISCORD = Join-Path $App "test_discord.txt"
-# Nexus:Screenshot in the test copy takes its windows from this file (test_13 writes it), never a real Roblox
+# Hive:Screenshot in the test copy takes its windows from this file (test_13 writes it), never a real Roblox
 $env:RAM_TEST_WINDOWS = Join-Path $App "test_windows.txt"
 # Anti-AFK in the test copy only looks for this stand-in (test_10 makes one), never a real Roblox that is open on the PC
 $env:RAM_TEST_ROBLOX_PROCESS = (python -c "import os, sys; print(os.path.splitext(os.path.basename(sys.executable))[0])").Trim()
@@ -161,7 +161,7 @@ foreach ($Test in $Tests) {
             $env:RAM_TEST_PHASE = "$Phase"
             if ($Test.Extension -eq ".lua") {
                 $Key = python -c "import sys; sys.path.insert(0, r'$Here'); from lib import KEY; print(KEY)"
-                & $LuaRunner (Join-Path $Repo "RBX Alt Manager\Nexus\Nexus.lua") (Join-Path $Here "lua\roblox.lua") $Test.FullName $Port $Key
+                & $LuaRunner (Join-Path $Repo "RBX Alt Manager\Hive\Hive.lua") (Join-Path $Here "lua\roblox.lua") $Test.FullName $Port $Key
             }
             else { python $Test.FullName }
             if ($LASTEXITCODE -ne 0) { $Ok = $false }

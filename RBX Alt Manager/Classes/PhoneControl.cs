@@ -947,21 +947,15 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Reached == AdapterAsked && Now - AdapterAskedAt < 60000) return AdapterIsTailscale;
 
-                bool Found = false;
+                NetworkInterface Through = null;
 
-                try
-                {
-                    foreach (NetworkInterface Each in NetworkInterface.GetAllNetworkInterfaces())
-                        if (Each.GetIPProperties().UnicastAddresses.Any(Own => ToNumber(Own.Address) == Reached))
-                            Found = Each.Name.Contains("Tailscale", StringComparison.OrdinalIgnoreCase) || Each.Description.Contains("Tailscale", StringComparison.OrdinalIgnoreCase);
-                }
+                try { Through = NetworkInterface.GetAllNetworkInterfaces().LastOrDefault(Each => Each.GetIPProperties().UnicastAddresses.Any(Own => ToNumber(Own.Address) == Reached)); }
                 catch (NetworkInformationException) { }
 
                 AdapterAsked = Reached;
-                AdapterIsTailscale = Found;
                 AdapterAskedAt = Now;
 
-                return Found;
+                return AdapterIsTailscale = Through != null && $"{Through.Name}\n{Through.Description}".Contains("Tailscale", StringComparison.OrdinalIgnoreCase);
             }
         }
 

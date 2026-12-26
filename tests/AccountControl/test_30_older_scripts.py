@@ -36,7 +36,7 @@ async def main():
     check("it may ask, and is told that it waits", r["Ok"] and "Waiting" in r and "Value" not in r, r)
     await gamma.req(S + "Watch", Key="Same", CanWait="true")
     r = await gamma.req(S + "Watch", Key="Old")
-    check("a Nexus.lua from before that is refused as it was", not r["Ok"] and "not allowed" in r["Error"], r)
+    check("a Hive.lua from before that is refused as it was", not r["Ok"] and "not allowed" in r["Error"], r)
     await gamma.req("Hive.Channel.Join", Channel="news")
     await alpha.req(S + "Set", Key="Boss", Value='"secret"')
     r = await alpha.req("Hive.Channel.Send", Channel="news", Content="secret")

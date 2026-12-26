@@ -1,8 +1,8 @@
 -- seed: team
--- Nexus:Notify through the real Nexus.lua. The test copy writes what Discord would get to a file (checked by test_20).
+-- Hive:Notify through the real Hive.lua. The test copy writes what Discord would get to a file (checked by test_20).
 Ids = { gamma = 103, beta = 102 }
 
-local gamma, beta = Client('gamma').Nexus, Client('beta').Nexus
+local gamma, beta = Client('gamma').Hive, Client('beta').Hive
 
 local ok, why, how = gamma:Notify('Found a *rare* item @everyone\nsecond line')
 check('sent, without any tick box', ok == true and how.Discord and not how.Screenshot, { why or '', how })

@@ -63,7 +63,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Reads the settings again. Called at start-up and when one is changed.</summary>
         public static void LoadSetting()
         {
-            IniSection Saved = AccountManager.Alerts;
+            SettingsGroup Saved = AccountManager.Alerts;
 
             if (Saved == null) return;
 
@@ -215,15 +215,15 @@ namespace RBX_Alt_Manager.Classes
 
             DateTime Now = DateTime.UtcNow;
 
-            if (SignedOutTold.TryGetValue(Owner.UserID, out DateTime Told) && Now - Told < TimeSpan.FromDays(1)) return;
+            if (SignedOutTold.TryGetValue(Owner.RobloxId, out DateTime Told) && Now - Told < TimeSpan.FromDays(1)) return;
 
-            SignedOutTold[Owner.UserID] = Now;
+            SignedOutTold[Owner.RobloxId] = Now;
 
             Add($"🔑 **{NameOf(Owner)}** was signed out by Roblox and needs to sign in again");
         }
 
         /// <summary>
-        /// What an account's script wants to tell the user (Nexus:Notify), with a JPEG or without (null). False when there is no
+        /// What an account's script wants to tell the user (Hive:Notify), with a JPEG or without (null). False when there is no
         /// webhook or too much is waiting. The picture becomes null when it is not sent along: too many are waiting already.
         /// </summary>
         public static bool FromScript(Account Owner, string Unlisted, string Text, ref byte[] Picture) =>
@@ -232,7 +232,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>As many pictures as may wait are waiting: another one would not be sent, so it need not be taken.</summary>
         public static bool PicturesFull { get { lock (Sync) return Waiting.Count(Each => Each.Picture != null) >= MaxPictures; } }
 
-        internal static Account OwnerOf(int Pid) => ClientMonitor.OwnerOf(RobloxBackground.TrackerOf(Pid, Utilities.ReadCommandLine(Pid)));
+        internal static Account OwnerOf(int Pid) => ClientMonitor.OwnerOf(RobloxBackground.TrackerOf(Pid, ProcessReader.ReadCommandLine(Pid)));
 
         // As names are shown in the app: masked while usernames are hidden
         private static string NameOf(Account Owner) => Owner == null ? "An account that was not launched from the manager" : Plain(AccountManager.DisplayName(Owner));

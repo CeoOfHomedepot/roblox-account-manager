@@ -1,5 +1,5 @@
 # seed: crowd
-"""Nexus:SaveState when some accounts save as much as they can: there must be room left for the others."""
+"""Hive:SaveState when some accounts save as much as they can: there must be room left for the others."""
 import asyncio
 
 from lib import *

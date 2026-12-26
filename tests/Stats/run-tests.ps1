@@ -1,5 +1,5 @@
 <#
-Tests for the Stats tab of Account Control (Nexus\Stats.cs, UI\Pages\ControlPage.Stats.cs, UI\Controls\StatGraph.cs): odd figures from
+Tests for the Stats tab of Account Control (Hive\Stats.cs, UI\Pages\ControlPage.Stats.cs, UI\Controls\StatGraph.cs): odd figures from
 scripts must not freeze or cover the window, and hidden usernames stay hidden. What goes over the wire is in tests\AccountControl.
 
   .\run-tests.ps1               every check: offline, in a throw-away folder under %TEMP%, with the page in a window off the screen

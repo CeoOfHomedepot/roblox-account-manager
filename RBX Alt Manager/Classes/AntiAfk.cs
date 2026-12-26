@@ -1,4 +1,4 @@
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -15,8 +15,8 @@ namespace RBX_Alt_Manager.Classes
     /// Two ways, chosen per window:
     /// <list type="bullet">
     /// <item>An account connected to Account Control is told to keep itself awake from inside the game ("hive:antiafk on" to
-    /// Nexus.lua), which needs no window at all. Only accounts whose script answered are counted as covered, so an older
-    /// Nexus.lua that does not know the command falls back to the second way.</item>
+    /// Hive.lua), which needs no window at all. Only accounts whose script answered are counted as covered, so an older
+    /// Hive.lua that does not know the command falls back to the second way.</item>
     /// <item>Every other Roblox window gets a small key press now and then. Roblox ignores keys sent to a window that is not in
     /// front, so the window is made fully see-through, given focus for about a fifth of a second, pressed, and put back exactly
     /// as it was (minimized, place in the stack of windows, the window you were using back in front). This only happens once
@@ -48,7 +48,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Windows that were already open when anti-AFK started are pressed this soon, as they may have been idle for a while.</summary>
         private static readonly TimeSpan FirstNudgeOfOpenWindows = TimeSpan.FromSeconds(30);
 
-        /// <summary>How long to wait for an answer from Nexus.lua before asking again.</summary>
+        /// <summary>How long to wait for an answer from Hive.lua before asking again.</summary>
         private static readonly TimeSpan ScriptAskEvery = TimeSpan.FromSeconds(60);
 
         private static readonly TimeSpan CoveredWindowLookupEvery = TimeSpan.FromSeconds(60);
@@ -108,7 +108,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Reads the settings again. Called at start-up and whenever they are changed in Settings.</summary>
         public static void LoadSetting()
         {
-            IniSection General = AccountManager.General;
+            SettingsGroup General = AccountManager.General;
 
             if (General == null) return;
 
@@ -117,7 +117,7 @@ namespace RBX_Alt_Manager.Classes
             if (Now && !Was) FirstScan = true; // set first, so the worker never sees "on" without it: windows already open get their first press soon
 
             enabled = Now;
-            UseScript = !General.Exists(UseScriptKey) || General.Get<bool>(UseScriptKey);
+            UseScript = !General.Has(UseScriptKey) || General.Get<bool>(UseScriptKey);
             Minutes = int.TryParse(General.Get(MinutesKey), out int Saved) ? Math.Clamp(Saved, MinMinutes, MaxMinutes) : DefaultMinutes;
             Key = Enum.TryParse(General.Get(KeyKey), true, out NudgeKey Chosen) && Enum.IsDefined(Chosen) ? Chosen : NudgeKey.Camera;
 #if DEBUG
@@ -173,7 +173,7 @@ namespace RBX_Alt_Manager.Classes
             {
                 // Off, with no script connected to tell: each pass then only checks that, so it looks every 5 seconds instead of
                 // every second. Turning anti-AFK on (or stopping) wakes it at once.
-                WakeUp.WaitOne(!enabled && Nexus.NexusServer.ContextList.IsEmpty ? 5000 : 1000);
+                WakeUp.WaitOne(!enabled && Hive.HiveServer.ContextList.IsEmpty ? 5000 : 1000);
 
                 if (Stopping) break;
 
@@ -230,7 +230,7 @@ namespace RBX_Alt_Manager.Classes
 
             if (Stopping) return;
 
-            IntPtr Front = GetForegroundWindow();
+            IntPtr Front = Win32.WindowInFront();
             uint Idle = IdleMs();
 
             List<IntPtr> Due = new List<IntPtr>();
@@ -319,7 +319,7 @@ namespace RBX_Alt_Manager.Classes
 
                 // A full-screen program other than Roblox is never interrupted (it could be a game played with a controller,
                 // which does not count as keyboard or mouse input). A full-screen Roblox is fine to borrow from.
-                if ((State == QUNS_BUSY || State == QUNS_RUNNING_D3D_FULL_SCREEN) && !IsRobloxWindow(GetForegroundWindow()))
+                if ((State == QUNS_BUSY || State == QUNS_RUNNING_D3D_FULL_SCREEN) && !IsRobloxWindow(Win32.WindowInFront()))
                     return "a full-screen program is in front";
             }
 
@@ -423,9 +423,9 @@ namespace RBX_Alt_Manager.Classes
                 if (!OpenProcessToken(Process, TOKEN_QUERY, out IntPtr Token)) return null;
 
                 try { return GetTokenInformation(Token, TokenElevation, out int Elevation, sizeof(int), out _) ? Elevation != 0 : null; }
-                finally { CloseHandle(Token); }
+                finally { Win32.Release(Token); }
             }
-            finally { CloseHandle(Process); }
+            finally { Win32.Release(Process); }
         }
 
         /// <summary>A Roblox game window: owned by RobloxPlayerBeta, titled "Roblox" (or a title the manager gave it).</summary>
@@ -448,29 +448,29 @@ namespace RBX_Alt_Manager.Classes
 
         #endregion
 
-        #region Account Control (Nexus.lua)
+        #region Account Control (Hive.lua)
 
         /// <summary>Tells connected scripts to switch their own anti-AFK on or off, to match the settings.</summary>
         private static void UpdateScripts(DateTime Now)
         {
             bool Want = enabled && UseScript;
 
-            foreach (ControlledAccount Each in NexusServer.ContextList.Values.Distinct())
+            foreach (ControlledAccount Each in HiveServer.ContextList.Values.Distinct())
             {
-                if (!Each.IsOnline || !Each.ClientCanReceive || Each.Elsewhere != null) continue; // another PC sees to its own
+                if (!Each.IsOnline || !Each.ScriptListens || Each.Elsewhere != null) continue; // another PC sees to its own
 
                 int State = Each.ScriptAntiAfkState; // what the script last said: unknown, off or on
 
                 if (State == (Want ? ControlledAccount.AntiAfkOn : ControlledAccount.AntiAfkOff)) continue;
 
-                // Asked for this already and waiting for an answer (an older Nexus.lua never gives one: asked again now and then).
+                // Asked for this already and waiting for an answer (an older Hive.lua never gives one: asked again now and then).
                 // A script that has not said anything is told "off" only once per connection, since off is what it starts with.
                 if (Each.AntiAfkAskedFor == Want && (Now - Each.AntiAfkAsked < ScriptAskEvery || (!Want && State == ControlledAccount.AntiAfkUnknown))) continue;
 
                 Each.AntiAfkAsked = Now;
                 Each.AntiAfkAskedFor = Want;
 
-                try { Each.SendMessage("hive:antiafk " + (Want ? "on" : "off")); }
+                try { Each.Tell("hive:antiafk " + (Want ? "on" : "off")); }
                 catch (Exception x) { Program.Logger.Error($"Could not tell {Each.Username}'s script about anti-AFK: {x.Message}"); }
             }
         }
@@ -484,20 +484,20 @@ namespace RBX_Alt_Manager.Classes
 
             HashSet<long> Online = new HashSet<long>();
 
-            foreach (ControlledAccount Each in NexusServer.ContextList.Values.Distinct())
+            foreach (ControlledAccount Each in HiveServer.ContextList.Values.Distinct())
             {
-                Account Linked = Each.LinkedAccount;
+                Account Linked = Each.Listing;
 
                 if (Linked == null || Each.Elsewhere != null || !Each.IsOnline || !Each.ScriptAntiAfk) continue;
 
-                Online.Add(Linked.UserID);
+                Online.Add(Linked.RobloxId);
 
-                if (!CoveredWindows.TryGetValue(Linked.UserID, out var Known) || Now - Known.Found > CoveredWindowLookupEvery || (Known.Window != IntPtr.Zero && !IsWindow(Known.Window)))
+                if (!CoveredWindows.TryGetValue(Linked.RobloxId, out var Known) || Now - Known.Found > CoveredWindowLookupEvery || (Known.Window != IntPtr.Zero && !IsWindow(Known.Window)))
                 {
-                    IntPtr Found = WindowNames.FindWindow(Linked, Window => PerformanceManager.IsWindowOfOtherAccount(Window, Linked.UserID));
+                    IntPtr Found = WindowNames.FindWindow(Linked, Window => PerformanceManager.IsWindowOfOtherAccount(Window, Linked.RobloxId));
 
                     Known = (Found, Now);
-                    CoveredWindows[Linked.UserID] = Known;
+                    CoveredWindows[Linked.RobloxId] = Known;
                 }
 
                 if (Known.Window != IntPtr.Zero) Covered.Add(Known.Window);
@@ -516,7 +516,7 @@ namespace RBX_Alt_Manager.Classes
         /// <param name="LastResort">Pressing while you use the PC: your input does not stop the batch.</param>
         private static void Nudge(List<IntPtr> Due, DateTime Now, int CoveredCount, bool LastResort)
         {
-            IntPtr Previous = GetForegroundWindow();
+            IntPtr Previous = Win32.WindowInFront();
             int Done = 0, Failed = 0;
             bool Interrupted = false;
 
@@ -590,7 +590,7 @@ namespace RBX_Alt_Manager.Classes
 
             if (!IsWindow(Window) || IsHungAppWindow(Window) || !IsWindowVisible(Window)) return false;
 
-            bool WasMinimized = IsIconic(Window);
+            bool WasMinimized = Win32.IsMinimized(Window);
             IntPtr Above = WasMinimized ? IntPtr.Zero : GetWindow(Window, GW_HWNDPREV); // its place in the stack of windows
 
             int Style = GetWindowLong(Window, GWL_EXSTYLE);
@@ -653,9 +653,9 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Brings a window to the front from the background. Windows only allows that to the program you are using, unless asked through its input queue.</summary>
         private static bool Activate(IntPtr Window)
         {
-            if (GetForegroundWindow() == Window) return true;
+            if (Win32.WindowInFront() == Window) return true;
 
-            IntPtr Front = GetForegroundWindow();
+            IntPtr Front = Win32.WindowInFront();
             uint FrontThread = Front != IntPtr.Zero ? GetWindowThreadProcessId(Front, out _) : 0;
             uint TargetThread = GetWindowThreadProcessId(Window, out _);
             uint Own = GetCurrentThreadId();
@@ -674,11 +674,11 @@ namespace RBX_Alt_Manager.Classes
                 if (AttachedFront) AttachThreadInput(Own, FrontThread, false);
             }
 
-            if (GetForegroundWindow() != Window) SwitchToThisWindow(Window, true);
+            if (Win32.WindowInFront() != Window) SwitchToThisWindow(Window, true);
 
-            for (int Waited = 0; Waited < 120 && GetForegroundWindow() != Window; Waited += 15) Thread.Sleep(15);
+            for (int Waited = 0; Waited < 120 && Win32.WindowInFront() != Window; Waited += 15) Thread.Sleep(15);
 
-            return GetForegroundWindow() == Window;
+            return Win32.WindowInFront() == Window;
         }
 
         /// <summary>Puts the window you were using back in front.</summary>
@@ -686,7 +686,7 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Previous == IntPtr.Zero || !IsWindow(Previous)) return; // nothing was in front (a window had just closed): nothing to put back
 
-            IntPtr Front = GetForegroundWindow();
+            IntPtr Front = Win32.WindowInFront();
 
             // Only take the front back from a window we borrowed: if you switched to something else meanwhile, that stays.
             if (Front == Previous || !IsBorrowed(Front)) return;
@@ -704,13 +704,13 @@ namespace RBX_Alt_Manager.Classes
                 if (Attached) AttachThreadInput(Own, FrontThread, false);
             }
 
-            if (GetForegroundWindow() != Previous)
+            if (Win32.WindowInFront() != Previous)
             {
                 Thread.Sleep(30);
                 SetForegroundWindow(Previous);
             }
 
-            if (GetForegroundWindow() != Previous) Program.Logger.Warn("Anti-AFK could not put the window you were using back in front");
+            if (Win32.WindowInFront() != Previous) Program.Logger.Warn("Anti-AFK could not put the window you were using back in front");
         }
 
         private static long LastOwnInput = Environment.TickCount64;
@@ -718,7 +718,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Presses and lets go of one key, but only while the window is still the one in front.</summary>
         private static bool Press(IntPtr Window, ushort VirtualKey, bool Extended)
         {
-            if (GetForegroundWindow() != Window) return false;
+            if (Win32.WindowInFront() != Window) return false;
 
             ushort Scan = (ushort)MapVirtualKey(VirtualKey, MAPVK_VK_TO_VSC);
             uint Flags = Extended ? KEYEVENTF_EXTENDEDKEY : 0;
@@ -731,7 +731,7 @@ namespace RBX_Alt_Manager.Classes
 
             LastOwnInput = Environment.TickCount64;
 
-            if (GetForegroundWindow() != Window)
+            if (Win32.WindowInFront() != Window)
             {
                 // Something took the front during the press, so the key-up went there: tell Roblox directly, or it may think the key is still held.
                 long LParam = 1L | ((long)Scan << 16) | (Extended ? 1L << 24 : 0) | (1L << 30) | (1L << 31);
@@ -801,10 +801,8 @@ namespace RBX_Alt_Manager.Classes
         private const int TokenElevation = 20;
         private const int QUNS_NOT_PRESENT = 1, QUNS_BUSY = 2, QUNS_RUNNING_D3D_FULL_SCREEN = 3, QUNS_PRESENTATION_MODE = 4;
 
-        [StructLayout(LayoutKind.Sequential)]
         private struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
 
-        [StructLayout(LayoutKind.Sequential)]
         private struct INPUT { public uint type; public InputUnion U; }
 
         [StructLayout(LayoutKind.Explicit)]
@@ -823,7 +821,6 @@ namespace RBX_Alt_Manager.Classes
         [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LASTINPUTINFO Info);
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int Key);
         [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int State);
-        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr Window);
         [DllImport("user32.dll")] private static extern void SwitchToThisWindow(IntPtr Window, bool AltTab);
@@ -832,7 +829,6 @@ namespace RBX_Alt_Manager.Classes
         [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint Attach, uint To, bool DoAttach);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr Window);
-        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool IsHungAppWindow(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr Window, int Command);
         [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr Window, uint Relation);
@@ -842,7 +838,6 @@ namespace RBX_Alt_Manager.Classes
         [DllImport("user32.dll")] private static extern bool RedrawWindow(IntPtr Window, IntPtr Rect, IntPtr Region, uint Flags);
         [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr Window, uint Message, IntPtr WParam, IntPtr LParam);
         [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint Access, bool Inherit, int Pid);
-        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr Handle);
         [DllImport("advapi32.dll")] private static extern bool OpenProcessToken(IntPtr Process, uint Access, out IntPtr Token);
         [DllImport("advapi32.dll")] private static extern bool GetTokenInformation(IntPtr Token, int Class, out int Value, int Length, out int Returned);
         [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(IntPtr Window, out uint Key, out byte Alpha, out uint Flags);

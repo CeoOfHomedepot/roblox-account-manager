@@ -136,7 +136,7 @@
         <DataTemplate x:Key="LaunchRow">
             <DockPanel Height="48" Background="Transparent">
                 <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE768;" Margin="6,0,0,0" Click="LaunchRow_Click"
-                        AutomationProperties.Name="Launch" ToolTip="{Binding Tip}" />
+                        AutomationProperties.Name="Launch" ToolTip="{Binding ButtonHint}" />
                 <Grid DockPanel.Dock="Left" Width="36" Height="36" Margin="2,0,10,0">
                     <Border CornerRadius="6" Background="{DynamicResource SubtleFillColorSecondaryBrush}" />
                     <Image Source="{Binding Image}" Stretch="UniformToFill">
@@ -253,7 +253,7 @@
                           PreviewMouseLeftButtonUp="AccountsView_PreviewMouseLeftButtonUp"
                           PreviewMouseMove="AccountsView_PreviewMouseMove"
                           MouseDoubleClick="AccountsView_MouseDoubleClick"
-                          DragOver="AccountsView_DragOver" DragLeave="AccountsView_DragLeave" Drop="AccountsView_Drop"
+                          DragOver="Accounts_DraggedOver" DragLeave="Accounts_DraggedAway" Drop="Accounts_Dropped"
                           ContextMenuOpening="AccountsView_ContextMenuOpening" KeyDown="AccountsView_KeyDown">
                     <ListView.View>
                         <GridView x:Name="Columns" AllowsColumnReorder="False">

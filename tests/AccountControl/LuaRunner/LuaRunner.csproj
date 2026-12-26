@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Runs the real Nexus.lua, one copy per made-up Roblox client, against a running Debug copy of the app (see Program.cs). -->
+  <!-- Runs the real Hive.lua, one copy per made-up Roblox client, against a running Debug copy of the app (see Program.cs). -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>

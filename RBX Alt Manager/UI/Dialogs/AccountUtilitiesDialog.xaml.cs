@@ -28,16 +28,18 @@ namespace RBX_Alt_Manager.UI
         /// <summary>Opens the tools for the account that is selected in the list.</summary>
         public static void ShowFor(Window Owner)
         {
-            Account Selected = AccountManager.SelectedAccount;
+            Account Selected = AccountManager.PickedAccount;
 
             if (Selected == null)
             {
-                MessageBox.Show("Select one account first.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Say("Select a single account first.");
                 return;
             }
 
             new AccountUtilitiesDialog(Selected) { Owner = Owner }.ShowDialog();
         }
+
+        private static void Say(string Text, MessageBoxIcon Icon = MessageBoxIcon.Information) => MessageBox.Show(Text, Caption, MessageBoxButtons.OK, Icon);
 
         // Roblox can take a few seconds to answer; the request runs off the interface thread so the window stays responsive.
         private async Task<bool> Run(Func<bool> Work)
@@ -47,7 +49,7 @@ namespace RBX_Alt_Manager.UI
             try { return await Task.Run(Work); }
             catch (Exception x)
             {
-                MessageBox.Show(x.Message, Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Say(x.Message, MessageBoxIcon.Error);
 
                 return false;
             }
@@ -87,15 +89,15 @@ namespace RBX_Alt_Manager.UI
 
         private async void SignOut_Click(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show("Are you sure you want sign out of all other sessions?", Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == RBX_Alt_Manager.DialogResult.Yes)
-                await Run(() => Target.LogOutOfOtherSessions());
+            if (MessageBox.Show("Are you sure you want to sign out of all other sessions?", Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == RBX_Alt_Manager.DialogResult.Yes)
+                await Run(() => Target.EndOtherSessions()); // says itself how it went
         }
 
         private async void Unlock_Click(object sender, RoutedEventArgs e)
         {
             string Entered = Pin.Text;
 
-            await Run(() => Target.UnlockPin(Entered));
+            await Run(() => Target.OpenSettings(Entered));
         }
 
         private void Pin_PreviewTextInput(object sender, TextCompositionEventArgs e)
@@ -113,55 +115,48 @@ namespace RBX_Alt_Manager.UI
         {
             string Current = CurrentPassword.Password, New = NewPassword.Password;
 
-            await Run(() => Target.ChangePassword(Current, New));
+            await Run(() => Target.ReplacePassword(Current, New));
         }
 
         private async void ChangeEmail_Click(object sender, RoutedEventArgs e)
         {
             string Current = CurrentPassword.Password, NewEmail = Email.Text.Trim();
 
-            await Run(() => Target.ChangeEmail(Current, NewEmail));
+            await Run(() => Target.ReplaceEmail(Current, NewEmail));
         }
 
         private async void Block_Click(object sender, RoutedEventArgs e)
         {
-            string Name = OtherUser.Text.Trim();
+            if (!(OtherUser.Text.Trim() is { Length: > 0 } Name)) return;
 
-            if (Name.Length == 0) return;
+            string Done = null, Reason = null;
 
-            bool WasUnblocked = false;
-            string Failure = null;
-
-            bool Done = await Run(() =>
+            await Run(() =>
             {
-                try { return Target.TogglePlayerBlocked(Name, ref WasUnblocked); }
-                catch (Exception x) { Failure = x.Message; return false; }
+                try { Done = Target.SwitchBlock(Name) ? "Blocked" : "Unblocked"; }
+                catch (Exception x) { Reason = x.Message; } // shown below, instead of in a box of its own
+
+                return Done != null;
             });
 
-            string Verb = WasUnblocked ? "Unb" : "B";
-
-            if (Done) MessageBox.Show($"{Verb}locked {Name}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            else MessageBox.Show($"Failed to {Verb}lock {Name}" + (Failure != null ? "\n\n" + Failure : string.Empty), Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (Done != null) Say($"{Done} {Name}");
+            else Say($"Failed to block {Name}\n\n{Reason}", MessageBoxIcon.Error);
         }
 
         private async void AddFriend_Click(object sender, RoutedEventArgs e)
         {
-            string Name = OtherUser.Text.Trim();
+            if (!(OtherUser.Text.Trim() is { Length: > 0 } Name)) return;
 
-            if (Name.Length == 0) return;
-
-            if (await Run(() => Target.SendFriendRequest(Name))) MessageBox.Show($"Friend request sent to {Name}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            else MessageBox.Show($"Could not send a friend request to {Name}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (await Run(() => Target.Befriend(Name))) Say($"Friend request sent to {Name}");
+            else Say($"Could not send a friend request to {Name}", MessageBoxIcon.Error);
         }
 
         private async void SetDisplayName_Click(object sender, RoutedEventArgs e)
         {
-            string Name = DisplayName.Text.Trim();
+            if (!(DisplayName.Text.Trim() is { Length: > 0 } New)) return;
 
-            if (Name.Length == 0) return;
-
-            if (await Run(() => { Target.SetDisplayName(Name); return true; })) // throws with Roblox's reason when it is refused
-                MessageBox.Show($"Successfully set {AccountManager.DisplayName(Target)}'s Display Name to {Name}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (await Run(() => { Target.ChangeDisplayName(New); return true; }))
+                Say($"Successfully set {AccountManager.DisplayName(Target)}'s Display Name to {New}");
         }
     }
 }

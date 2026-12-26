@@ -169,7 +169,7 @@ namespace RBX_Alt_Manager.UI
 
         private void LaunchProgressAction_Click(object sender, RoutedEventArgs e)
         {
-            if (AccountManager.Progress.Active) AccountManager.Instance.CancelLaunching();
+            if (AccountManager.Progress.Active) AccountManager.Instance.StopLaunching();
             else AccountManager.Progress.Dismiss();
         }
 
@@ -207,7 +207,7 @@ namespace RBX_Alt_Manager.UI
                 CurrentPlace = 0;
                 CurrentGameWork?.Cancel();
 
-                CurrentGame.ImageId = 0;
+                CurrentGame.PictureId = 0;
                 CurrentGame.Image = null;
                 CurrentGame.Name = "No game chosen";
                 CurrentGame.Detail = "Paste a game link below";
@@ -229,7 +229,7 @@ namespace RBX_Alt_Manager.UI
                     CurrentPlace = PlaceId;
 
                     CurrentGame.Image = null;
-                    CurrentGame.ImageId = PlaceId;
+                    CurrentGame.PictureId = PlaceId;
 
                     LoadCurrentIcon();
                 }
@@ -241,12 +241,12 @@ namespace RBX_Alt_Manager.UI
         // A name this app already has for a place, while Roblox has not answered (or will not).
         private static string KnownName(long PlaceId)
         {
-            FavoriteGame Favorite = ServerList.FavoritesSnapshot().FirstOrDefault(Each => Each.PlaceID == PlaceId && string.IsNullOrEmpty(Each.PrivateServer));
+            FavoriteGame Favorite = ServerList.FavoritesSnapshot().FirstOrDefault(Each => Each.PlaceId == PlaceId && string.IsNullOrEmpty(Each.PrivateLink));
 
-            if (Favorite != null) return Favorite.Name;
+            if (Favorite != null) return Favorite.Title;
 
-            lock (AccountManager.RecentGames)
-                return AccountManager.RecentGames.FirstOrDefault(Each => Each?.Details?.placeId == PlaceId)?.Details?.name;
+            lock (AccountManager.LatestGames)
+                return AccountManager.LatestGames.FirstOrDefault(Each => Each?.Place?.PlaceId == PlaceId)?.Place?.Name;
         }
 
         // The picture is fetched a moment after the place stops changing, so typing an id does not ask for one per digit.
@@ -333,10 +333,10 @@ namespace RBX_Alt_Manager.UI
             foreach (FavoriteGame Favorite in ServerList.FavoritesSnapshot())
             {
                 if (!Existing.TryGetValue(Favorite, out ThumbTile Row))
-                    Row = new ThumbTile { Id = Favorite.PlaceID, ImageId = Favorite.PlaceID, Favorite = Favorite, Tip = "Launch the selected accounts into this game" };
+                    Row = new ThumbTile { TargetId = Favorite.PlaceId, PictureId = Favorite.PlaceId, Favorite = Favorite, ButtonHint = "Launch the selected accounts into this game" };
 
-                Row.Name = Favorite.Name;
-                Row.Detail = string.IsNullOrEmpty(Favorite.PrivateServer) ? null : "Private server";
+                Row.Name = Favorite.Title;
+                Row.Detail = string.IsNullOrEmpty(Favorite.PrivateLink) ? null : "Private server";
 
                 FavoriteRows.Add(Row);
             }
@@ -365,7 +365,7 @@ namespace RBX_Alt_Manager.UI
 
             Use(Favorite); // the Launch tab shows where they went
 
-            AccountManager.Instance.Launch(Selected.ToList(), Favorite.PlaceID, Favorite.PrivateServer, Favorite.Name);
+            AccountManager.Instance.Launch(Selected.ToList(), Favorite.PlaceId, Favorite.PrivateLink, Favorite.Title);
         }
 
         private FavoriteGame MenuFavorite => (FavoritesList.SelectedItem as ThumbTile)?.Favorite;
@@ -379,14 +379,14 @@ namespace RBX_Alt_Manager.UI
         {
             if (!(MenuFavorite is FavoriteGame Favorite)) return;
 
-            if (ServerList.RenameFavorite(Favorite, InputDialog.Ask("Name", "Rename favorite", Favorite.Name))) ShowFavoriteRows();
+            if (ServerList.RenameFavorite(Favorite, InputDialog.Ask("Name", "Rename favorite", Favorite.Title))) ShowFavoriteRows();
         }
 
         private void FavoriteRemove_Click(object sender, RoutedEventArgs e)
         {
             if (!(MenuFavorite is FavoriteGame Favorite)) return;
 
-            if (MessageBox.Show($"Remove {Favorite.Name} from the favorites?", "Remove Favorite", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+            if (MessageBox.Show($"Remove {Favorite.Title} from the favorites?", "Remove Favorite", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 ServerList.RemoveFavorite(Favorite);
         }
 
@@ -397,7 +397,7 @@ namespace RBX_Alt_Manager.UI
 
         private void FavoriteCopyId_Click(object sender, RoutedEventArgs e)
         {
-            if (MenuFavorite is FavoriteGame Favorite) Ui.Copy(Favorite.PlaceID.ToString());
+            if (MenuFavorite is FavoriteGame Favorite) Ui.Copy(Favorite.PlaceId.ToString());
         }
 
         #endregion
@@ -425,11 +425,11 @@ namespace RBX_Alt_Manager.UI
             foreach (LaunchPreset Preset in LaunchPresets.Snapshot())
             {
                 if (!Existing.TryGetValue(Preset, out ThumbTile Row))
-                    Row = new ThumbTile { Preset = Preset, Tip = "Launch this preset's accounts into its game" };
+                    Row = new ThumbTile { Preset = Preset, ButtonHint = "Launch this preset's accounts into its game" };
 
-                if (Row.ImageId != Preset.PlaceId) // new, or the preset was pointed at another game
+                if (Row.PictureId != Preset.Game) // new, or the preset was pointed at another game
                 {
-                    Row.Id = Row.ImageId = Preset.PlaceId;
+                    Row.TargetId = Row.PictureId = Preset.Game;
                     Row.Image = null;
                 }
 
@@ -452,7 +452,7 @@ namespace RBX_Alt_Manager.UI
             string Server = LaunchPresets.ServerNote(Preset.JobId), When = Schedules.Describe(Preset.Schedule);
 
             return (string.IsNullOrWhiteSpace(Preset.Name) ? "Preset" : Preset.Name,
-                (When.Length == 0 ? "" : When + "  ·  ") + Plural(Preset.Accounts.Count, "account") + "  ·  " + (string.IsNullOrEmpty(Preset.PlaceName) ? $"Place {Preset.PlaceId}" : Preset.PlaceName) + (Server.Length == 0 ? "" : "  ·  " + Server));
+                (When.Length == 0 ? "" : When + "  ·  ") + Plural(Preset.Accounts.Count, "account") + "  ·  " + (string.IsNullOrEmpty(Preset.PlaceName) ? $"Place {Preset.Game}" : Preset.PlaceName) + (Server.Length == 0 ? "" : "  ·  " + Server));
         }
 
         private LaunchPreset MenuPreset => (PresetsList.SelectedItem as ThumbTile)?.Preset;
@@ -473,7 +473,7 @@ namespace RBX_Alt_Manager.UI
             if (Missing > 0 && !MessageBox.Ask($"{Plural(Missing, "account")} of this preset {(Missing == 1 ? "is" : "are")} no longer in the account list.", Caption, $"Launch the other {Found.Count}?", "Launch", "Cancel", MessageBoxIcon.Warning))
                 return;
 
-            AccountManager.Instance.Launch(Found, Preset.PlaceId, Preset.JobId, string.IsNullOrEmpty(Preset.PlaceName) ? null : Preset.PlaceName);
+            AccountManager.Instance.Launch(Found, Preset.Game, Preset.JobId, string.IsNullOrEmpty(Preset.PlaceName) ? null : Preset.PlaceName);
         }
 
         private void PresetLaunch_Click(object sender, RoutedEventArgs e)
@@ -532,7 +532,7 @@ namespace RBX_Alt_Manager.UI
                 if (View.Contains(Each)) AccountsView.SelectedItems.Add(Each); // only the ones this tab and search show
 
             // After the selection: selecting a single account fills in the place that account has saved.
-            AccountManager.State.PlaceId = Preset.PlaceId.ToString();
+            AccountManager.State.PlaceId = Preset.Game.ToString();
             AccountManager.State.JobId = Preset.JobId ?? string.Empty;
 
             LaunchTab.IsChecked = true;
@@ -568,7 +568,7 @@ namespace RBX_Alt_Manager.UI
             LaunchPreset Fresh = LaunchPresets.Create(Preset.Name, Accounts, CurrentPlace, GameName, Job);
 
             Preset.Accounts = Fresh.Accounts;
-            Preset.PlaceId = Fresh.PlaceId;
+            Preset.Game = Fresh.Game;
             Preset.PlaceName = Fresh.PlaceName;
             Preset.JobId = Fresh.JobId;
 
@@ -645,9 +645,9 @@ namespace RBX_Alt_Manager.UI
                     // Roblox answers any signed-in account; a selected one if there is one.
                     Account Viewer = Selected.FirstOrDefault(Each => !Each.NeedsLogin);
 
-                    if (Viewer == null && AccountManager.LastValidAccount != null && !AccountManager.LastValidAccount.NeedsLogin) Viewer = AccountManager.LastValidAccount;
+                    if (Viewer == null && AccountManager.AnySignedIn != null && !AccountManager.AnySignedIn.NeedsLogin) Viewer = AccountManager.AnySignedIn;
 
-                    Viewer ??= AccountManager.AccountsList.ToArray().FirstOrDefault(Each => Each != null && !Each.NeedsLogin);
+                    Viewer ??= AccountManager.ListedAccounts.ToArray().FirstOrDefault(Each => Each != null && !Each.NeedsLogin);
 
                     (LaunchLink Resolved, string Problem) = await Link.ResolveAsync(Viewer, Work.Token);
 

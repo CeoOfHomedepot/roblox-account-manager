@@ -58,9 +58,9 @@ namespace RBX_Alt_Manager.UI
 
             Face.Fill = null;
 
-            if (Shown == null || Shown.UserID <= 0) return;
+            if (Shown == null || Shown.RobloxId <= 0) return;
 
-            long User = Shown.UserID;
+            long User = Shown.RobloxId;
 
             if (NamesAsked.Add(User)) WantedNames.Add(User); // once per run: a display name rarely changes, and the last one is saved with the account
 
@@ -234,7 +234,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Faces != null)
                 foreach (WeakReference<Shape> Reference in Faces)
-                    if (Reference.TryGetTarget(out Shape Face) && GetAccount(Face)?.UserID == User) // the cell may show another account by now
+                    if (Reference.TryGetTarget(out Shape Face) && GetAccount(Face)?.RobloxId == User) // the cell may show another account by now
                         Face.Fill = Picture;
         }
 
@@ -453,14 +453,14 @@ namespace RBX_Alt_Manager.UI
 
             bool Changed = false;
 
-            foreach (Account Named in AccountManager.AccountsList.ToArray())
-                if (Named != null && Names.TryGetValue(Named.UserID, out string Name) && Named.DisplayName != Name)
+            foreach (Account Named in AccountManager.ListedAccounts.ToArray())
+                if (Named != null && Names.TryGetValue(Named.RobloxId, out string Name) && Named.DisplayName != Name)
                 {
                     Named.DisplayName = Name;
                     Changed = true;
                 }
 
-            if (Changed) AccountManager.SaveAccounts();
+            if (Changed) AccountManager.RequestSave();
         }
     }
 
@@ -520,7 +520,7 @@ namespace RBX_Alt_Manager.UI
         public static readonly PresenceVisibilityConverter Instance = new PresenceVisibilityConverter();
 
         public object Convert(object Value, Type TargetType, object Parameter, CultureInfo Culture) =>
-            ReferenceEquals(PresenceBrushConverter.For(Value as UserPresence), Brushes.Transparent) ? Visibility.Collapsed : Visibility.Visible;
+            ReferenceEquals(PresenceBrushConverter.For(Value as UserWhereabouts), Brushes.Transparent) ? Visibility.Collapsed : Visibility.Visible;
 
         public object ConvertBack(object Value, Type TargetType, object Parameter, CultureInfo Culture) => throw new NotSupportedException();
     }

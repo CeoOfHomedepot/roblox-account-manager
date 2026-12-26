@@ -7,7 +7,7 @@ using System.Linq;
 using System.Reflection;
 
 /// <summary>Runner.exe &lt;app build folder&gt;: see run-tests.ps1.</summary>
-internal static class Runner
+internal static partial class Runner
 {
     private const string Pause = "DFFlagDebugPauseVoxelizer", Fps = "DFIntTaskSchedulerTargetFps", Msaa = "FIntDebugForceMSAASamples";
     // What the older version left behind on a player's PC.
@@ -29,7 +29,7 @@ internal static class Runner
         Work = Directory.CreateTempSubdirectory("ram-flags-").FullName;
         Environment.CurrentDirectory = Work; // the store saves here
 
-        try { Run(); }
+        try { Run(); FpsFlag(); }
         finally { Environment.CurrentDirectory = Path.GetTempPath(); Directory.Delete(Work, true); }
 
         Console.WriteLine($"{Passed} passed, {Failed} failed");
@@ -63,12 +63,12 @@ internal static class Runner
 
     private static JObject Read(DirectoryInfo Folder) => JObject.Parse(File.ReadAllText(FlagFile(Folder)));
     private static void Launch(PerformanceStore Store, DirectoryInfo Folder, PerformanceSettings Settings, bool Custom = false) =>
-        ClientSettingsPatcher.ApplyPerformanceFlags(ClientSettingsPatcher.PerformanceFlags(Settings), Store, Folder, Custom);
+        ClientFlags.ApplyPerformanceFlags(ClientFlags.PerformanceFlags(Settings), Store, Folder, Custom);
 
     private static void Run()
     {
         foreach (PerformancePreset Preset in new[] { PerformancePreset.Main, PerformancePreset.Balanced, PerformancePreset.Background })
-            Check(!ClientSettingsPatcher.PerformanceFlags(PerformancePresets.Build(Preset, 50, true)).ContainsKey(Pause), $"{Preset} does not pause lighting");
+            Check(!ClientFlags.PerformanceFlags(PerformancePresets.Build(Preset, 50, true)).ContainsKey(Pause), $"{Preset} does not pause lighting");
         Check(!new PerformanceSettings().PauseLightingUpdates, "new settings do not pause lighting");
 
         File.WriteAllText("PerformanceSettings.json", "{\"FastFlagsAdded\":true,\"StartDelayUpdated\":true,\"Default\":{\"PauseLightingUpdates\":true},\"Accounts\":{\"1\":{\"Custom\":{\"PauseLightingUpdates\":true}}}}");
@@ -126,19 +126,19 @@ internal static class Runner
         A = Version("switched", "a", "{\"FIntDebugForceMSAASamples\":\"4\"}");
         Store = new PerformanceStore();
         Launch(Store, A, new PerformanceSettings());
-        Check(ClientSettingsPatcher.TakeOutOwnFlags(Store, A, false) && Read(A).Count == 1 && (string)Read(A)[Msaa] == "4", "switching versions puts the player's flags back");
-        Check(!ClientSettingsPatcher.TakeOutOwnFlags(Store, A, false), "once");
+        Check(ClientFlags.TakeOutOwnFlags(Store, A, false) && Read(A).Count == 1 && (string)Read(A)[Msaa] == "4", "switching versions puts the player's flags back");
+        Check(!ClientFlags.TakeOutOwnFlags(Store, A, false), "once");
         File.WriteAllText(FlagFile(A), "{\"FIntDebugForceMSAASamples\":\"2\"}"); // changed by the player before switching back
         Launch(Store, A, new PerformanceSettings()); Launch(Store, A, null);
         Check((string)Read(A)[Msaa] == "2", "back in that version, what the player set since is kept");
         Launch(Store, A, new PerformanceSettings());
-        Check(ClientSettingsPatcher.TakeOutOwnFlags(new PerformanceStore(), A, false) && (string)Read(A)[Msaa] == "2", "also with the store lost");
+        Check(ClientFlags.TakeOutOwnFlags(new PerformanceStore(), A, false) && (string)Read(A)[Msaa] == "2", "also with the store lost");
 
         Store = new PerformanceStore { FpsFlagWritten = true };
         Launch(Store, A, new PerformanceSettings());
         Store.PlayerFlags[Fps] = 144;
-        Check(Throws(() => ClientSettingsPatcher.TakeOutOwnFlags(Store, A, false), FlagFile(A)) && Store.FpsFlagWritten && (int)Store.PlayerFlags[Fps] == 144 && Store.FlagsWritten.Contains(Msaa), "a file in use: nothing is forgotten");
-        Check(ClientSettingsPatcher.TakeOutOwnFlags(Store, A, false) && (int)Read(A)[Fps] == 144 && (string)Read(A)[Msaa] == "2", "and the next try puts it all back");
+        Check(Throws(() => ClientFlags.TakeOutOwnFlags(Store, A, false), FlagFile(A)) && Store.FpsFlagWritten && (int)Store.PlayerFlags[Fps] == 144 && Store.FlagsWritten.Contains(Msaa), "a file in use: nothing is forgotten");
+        Check(ClientFlags.TakeOutOwnFlags(Store, A, false) && (int)Read(A)[Fps] == 144 && (string)Read(A)[Msaa] == "2", "and the next try puts it all back");
 
         Store = new PerformanceStore(); // the two used in turn
         A = Version("two", "a", null);
@@ -183,7 +183,7 @@ internal static class Runner
         // Back to an older version for a launch: it ignores the record and drops the new fields
         A = Version("older", "a", null);
         Launch(new PerformanceStore(), A, new PerformanceSettings()); Launch(new PerformanceStore(), A, null);
-        JObject Flags = JObject.FromObject(ClientSettingsPatcher.PerformanceFlags(new PerformanceSettings { PauseLightingUpdates = true }));
+        JObject Flags = JObject.FromObject(ClientFlags.PerformanceFlags(new PerformanceSettings { PauseLightingUpdates = true }));
         File.WriteAllText(FlagFile(A), Flags.ToString());
         Store = new PerformanceStore { FlagsWritten = Flags.Properties().Select(P => P.Name).ToList() };
         Launch(Store, A, null);

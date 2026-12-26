@@ -1,8 +1,8 @@
 -- seed: team
--- Nexus:Barrier and Nexus:GetServers through the real Nexus.lua
+-- Hive:Barrier and Hive:GetServers through the real Hive.lua
 Ids = { alpha = 101, beta = 102 }
 
-local alpha, beta = Client('alpha').Nexus, Client('beta').Nexus
+local alpha, beta = Client('alpha').Hive, Client('beta').Hive
 local went, places = 0, {}
 
 for round = 1, 20 do

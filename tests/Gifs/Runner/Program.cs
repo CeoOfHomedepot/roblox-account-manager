@@ -505,7 +505,7 @@ internal static class Runner
     private static Window Themes(Application Ours)
     {
         Mode(GifPlayer.Always);
-        AccountManager.AccountsList = new List<Account>();
+        AccountManager.ListedAccounts = new List<Account>();
 
         MainWindow Shell = Open(Ours);
 
@@ -656,7 +656,7 @@ internal static class Runner
     private static void Measure(Application Ours)
     {
         Mode(GifPlayer.Never);
-        AccountManager.AccountsList = new List<Account>();
+        AccountManager.ListedAccounts = new List<Account>();
 
         MainWindow Shell = Open(Ours);
         Random Any = new Random(1);

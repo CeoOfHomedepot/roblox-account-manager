@@ -75,7 +75,7 @@ namespace RBX_Alt_Manager.Classes
                 if (!On)
                 {
                     // Forgotten only when the user said no. A build that does not count keeps it, so going back to a release is not someone new.
-                    if (!Wanted) General?.RemoveProperty(IdKey);
+                    if (!Wanted) General?.Remove(IdKey);
                     return;
                 }
 

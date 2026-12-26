@@ -48,10 +48,10 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                if (AccountManager.General?.Exists(GroupingSetting) == true && Enum.TryParse(AccountManager.General.Get<string>(GroupingSetting), out PerformanceGrouping Stored))
+                if (AccountManager.General?.Has(GroupingSetting) == true && Enum.TryParse(AccountManager.General.Get<string>(GroupingSetting), out PerformanceGrouping Stored))
                     Grouping = Stored;
 
-                RunningOnlyBox.IsChecked = AccountManager.General?.Exists(RunningOnlySetting) == true && AccountManager.General.Get<bool>(RunningOnlySetting);
+                RunningOnlyBox.IsChecked = AccountManager.General?.Has(RunningOnlySetting) == true && AccountManager.General.Get<bool>(RunningOnlySetting);
             }
             catch (Exception x) { Program.Logger.Error($"Could not read the Performance page's grouping: {x.Message}"); }
 
@@ -138,8 +138,8 @@ namespace RBX_Alt_Manager.UI
             // and its Roblox instances still need watching and limiting from this page.
             foreach (PerformanceInstanceInfo Instance in PerformanceManager.Snapshot())
             {
-                if (!RunningNow.TryGetValue(Instance.UserID, out List<PerformanceInstanceInfo> Owned))
-                    RunningNow[Instance.UserID] = Owned = new List<PerformanceInstanceInfo>(1);
+                if (!RunningNow.TryGetValue(Instance.AccountId, out List<PerformanceInstanceInfo> Owned))
+                    RunningNow[Instance.AccountId] = Owned = new List<PerformanceInstanceInfo>(1);
 
                 Owned.Add(Instance);
 
@@ -156,7 +156,7 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                List<Account> Accounts = AccountManager.AccountsList;
+                List<Account> Accounts = AccountManager.ListedAccounts;
 
                 GroupOrder.Clear();
 
@@ -167,12 +167,12 @@ namespace RBX_Alt_Manager.UI
                 if (Accounts != null)
                     foreach (Account Owner in Accounts)
                     {
-                        if (!Present.Add(Owner.UserID)) continue;
+                        if (!Present.Add(Owner.RobloxId)) continue;
 
-                        if (!Rows.TryGetValue(Owner.UserID, out PerformanceRow Row))
-                            Rows[Owner.UserID] = Row = new PerformanceRow();
+                        if (!Rows.TryGetValue(Owner.RobloxId, out PerformanceRow Row))
+                            Rows[Owner.RobloxId] = Row = new PerformanceRow();
 
-                        RunningNow.TryGetValue(Owner.UserID, out List<PerformanceInstanceInfo> Owned);
+                        RunningNow.TryGetValue(Owner.RobloxId, out List<PerformanceInstanceInfo> Owned);
 
                         PerformanceGroup Before = Row.Group;
 
@@ -374,7 +374,7 @@ namespace RBX_Alt_Manager.UI
         // With rows highlighted it restarts those that need it; otherwise every one that needs it.
         private void Restart_Click(object sender, RoutedEventArgs e)
         {
-            List<Account> Targets = SelectedAccounts().Where(Owner => Rows.TryGetValue(Owner.UserID, out PerformanceRow Row) && Row.NeedsRestart).ToList();
+            List<Account> Targets = SelectedAccounts().Where(Owner => Rows.TryGetValue(Owner.RobloxId, out PerformanceRow Row) && Row.NeedsRestart).ToList();
 
             if (Targets.Count == 0) Targets = Shown.Where(Row => Row.NeedsRestart && Row.Account != null).Select(Row => Row.Account).ToList();
 
@@ -399,7 +399,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (!(sender is CheckBox Box) || !(Box.DataContext is PerformanceRow Row) || Row.Account == null || PerformanceManager.Store == null) return;
 
-            PerformanceManager.Store.SetEnabled(Row.Account.UserID, Box.IsChecked == true);
+            PerformanceManager.Store.SetEnabled(Row.Account.RobloxId, Box.IsChecked == true);
             PerformanceManager.SettingsChanged();
 
             RefreshRows();
@@ -632,7 +632,7 @@ namespace RBX_Alt_Manager.UI
             Account = Owner;
             IsRunning = Instances != null && Instances.Count > 0;
 
-            bool On = Store.IsEnabled(Owner.UserID);
+            bool On = Store.IsEnabled(Owner.RobloxId);
 
             if (IsRunning && Instances.Count > 1) Instances.Sort((First, Second) => First.Pid.CompareTo(Second.Pid));
 
@@ -654,14 +654,14 @@ namespace RBX_Alt_Manager.UI
                 PropertyChanged?.Invoke(this, EnabledChanged);
             }
 
-            PerformancePreset Preset = Store.GetPreset(Owner.UserID);
+            PerformancePreset Preset = Store.GetPreset(Owner.RobloxId);
 
             SetBrush(PresetColors.For(Preset));
 
             // What the account would get once ticked, so an account that is off still shows its settings.
-            PerformanceSettings Effective = Preset == PerformancePreset.Off ? Store.GetSettings(Owner.UserID) : Store.GetEffective(Owner.UserID, PerformanceManager.BackgroundRunning);
+            PerformanceSettings Effective = Preset == PerformancePreset.Off ? Store.GetSettings(Owner.RobloxId) : Store.GetEffective(Owner.RobloxId, PerformanceManager.BackgroundRunning);
             string SettingsKey = Preset == PerformancePreset.Off ? "off:" + Effective?.Signature() : Effective?.Signature();
-            int? LiveFps = Store.GetLiveFps(Owner.UserID, out _);
+            int? LiveFps = Store.GetLiveFps(Owner.RobloxId, out _);
 
             if (LiveFps != null) SettingsKey += $"|{LiveFps}";
 
@@ -676,7 +676,7 @@ namespace RBX_Alt_Manager.UI
             }
 
             Set(ref _LabelTip, $"{(AccountManager.State.HideUsernames ? Name : string.IsNullOrEmpty(Owner.Alias) ? Owner.Username : $"{Owner.Username} ({Owner.Alias})")}\nGroup: {GroupTitleConverter.Title(Owner.Group)}" +
-                               (Store.IsMain(Owner.UserID) ? "\nMarked as the main account" : ""), LabelTipChanged);
+                               (Store.IsMain(Owner.RobloxId) ? "\nMarked as the main account" : ""), LabelTipChanged);
 
             PerformanceGroup NewGroup = Grouping == PerformanceGrouping.AccountGroup ? PerformanceGroup.ForAccountGroup(Owner.Group, GroupOrder.TryGetValue(Owner.Group ?? string.Empty, out int Order) ? Order : 0) : PerformanceGroup.ForPreset(Preset);
 
@@ -696,9 +696,9 @@ namespace RBX_Alt_Manager.UI
 
             // An account that is off still says which settings it would use once ticked.
             Set(ref _Profile,
-                Preset == PerformancePreset.Off ? (Store.HasCustom(Owner.UserID) ? "Custom" : "Default")
-                : Store.IsMain(Owner.UserID) && Preset == PerformancePreset.Main ? "Main account"
-                : (Preset == PerformancePreset.Main || Preset == PerformancePreset.Background) && Store.IsAutomatic(Owner.UserID) ? PerformancePresets.Name(Preset) + " (auto)"
+                Preset == PerformancePreset.Off ? (Store.HasCustom(Owner.RobloxId) ? "Custom" : "Default")
+                : Store.IsMain(Owner.RobloxId) && Preset == PerformancePreset.Main ? "Main account"
+                : (Preset == PerformancePreset.Main || Preset == PerformancePreset.Background) && Store.IsAutomatic(Owner.RobloxId) ? PerformancePresets.Name(Preset) + " (auto)"
                 : PerformancePresets.Name(Preset), ProfileChanged);
 
             if (!IsRunning)

@@ -1,0 +1,2 @@
+AddToAccountControl({ "alpha" })
+print("added")

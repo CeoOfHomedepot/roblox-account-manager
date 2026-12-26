@@ -163,11 +163,11 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public static IntPtr FindWindow(Account Owner, Func<IntPtr, bool> BelongsToAnother)
         {
-            IntPtr Known = PerformanceManager.WindowOf(Owner.UserID);
+            IntPtr Known = PerformanceManager.WindowOf(Owner.RobloxId);
 
             if (Known != IntPtr.Zero && IsWindow(Known)) return Known;
 
-            if (string.IsNullOrEmpty(Owner.BrowserTrackerID)) return IntPtr.Zero;
+            if (string.IsNullOrEmpty(Owner.TrackerId)) return IntPtr.Zero;
 
             IntPtr Best = IntPtr.Zero;
             DateTime BestStart = DateTime.MinValue;
@@ -176,7 +176,7 @@ namespace RBX_Alt_Manager.Classes
             {
                 foreach ((int Pid, string CommandLine) in RobloxClients.CommandLines())
                 {
-                    if (CommandLine == null || !RobloxBackground.IsGameClient(Pid, CommandLine) || RobloxBackground.TrackerOf(Pid, CommandLine) != Owner.BrowserTrackerID) continue;
+                    if (CommandLine == null || !RobloxBackground.IsGameClient(Pid, CommandLine) || RobloxBackground.TrackerOf(Pid, CommandLine) != Owner.TrackerId) continue;
 
                     try
                     {
@@ -209,7 +209,7 @@ namespace RBX_Alt_Manager.Classes
             foreach (Process Each in RobloxClients.OpenShared(RobloxBackground.ProcessName))
             {
                 int Pid = Each.Id;
-                string CommandLine = Utilities.ReadCommandLine(Pid);
+                string CommandLine = ProcessReader.ReadCommandLine(Pid);
 
                 if (!RobloxBackground.IsGameClient(Pid, CommandLine)) continue;
 

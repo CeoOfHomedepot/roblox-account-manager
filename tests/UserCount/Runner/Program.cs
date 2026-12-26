@@ -53,8 +53,8 @@ internal static class Runner
 
         try
         {
-            AccountManager.IniSettings = new IniFile();
-            AccountManager.General = AccountManager.IniSettings.Section("General");
+            AccountManager.AppSettings = new SettingsStore();
+            AccountManager.General = AccountManager.AppSettings.Group("General");
 
             Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Real = Static<Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>>("Send");
 
@@ -88,7 +88,7 @@ internal static class Runner
             Start(); Thread.Sleep(250);
             Check("not available: nothing sent, and the number is kept for when a release runs again", Count == 0 && Id == null && General.Get("UserCountId") == new string('b', 32));
             General.Set("CountMeAsUser", "false"); Start();
-            Check("not available and turned off: the number is forgotten", !General.Exists("UserCountId"));
+            Check("not available and turned off: the number is forgotten", !General.Has("UserCountId"));
             General.Set("CountMeAsUser", "true");
 
             // --- on ---
@@ -114,7 +114,7 @@ internal static class Runner
             Check("a hand-edited number is replaced", IsId(Second) && Second != First);
 
             var Many = new HashSet<string>();
-            for (int I = 0; I < 50; I++) { General.RemoveProperty("UserCountId"); Start(); Many.Add(General.Get("UserCountId")); }
+            for (int I = 0; I < 50; I++) { General.Remove("UserCountId"); Start(); Many.Add(General.Get("UserCountId")); }
             Check("every new number is different", Many.Count == 50 && Many.All(IsId));
 
             // --- only one loop at a time ---
@@ -145,7 +145,7 @@ internal static class Runner
             Call("SettingChanged");
             Thread.Sleep(150); Clear(); Thread.Sleep(400);
             Check("turning off stops it at once", Count == 0 && Id == null);
-            Check("turning off forgets the number, also in the saved file", !General.Exists("UserCountId") && File.Exists("RAMSettings.ini") && !File.ReadAllText("RAMSettings.ini").Contains("UserCountId"));
+            Check("turning off forgets the number, also in the saved file", !General.Has("UserCountId") && File.Exists("RAMSettings.ini") && !File.ReadAllText("RAMSettings.ini").Contains("UserCountId"));
             Call("PingOnce", CancellationToken.None); Thread.Sleep(100);
             Check("no ping while off, even when asked", Count == 0);
 
@@ -161,11 +161,11 @@ internal static class Runner
             foreach (string Odd in new[] { "yes", "1", "truee", "false", " " })
             {
                 General.Set("CountMeAsUser", Odd); Start();
-                Check($"\"{Odd}\" counts as off and nothing breaks", Id == null && !General.Exists("UserCountId"));
+                Check($"\"{Odd}\" counts as off and nothing breaks", Id == null && !General.Has("UserCountId"));
             }
             AccountManager.General = null; Start();
             Check("no settings yet: off and nothing breaks", Id == null);
-            AccountManager.General = AccountManager.IniSettings.Section("General");
+            AccountManager.General = AccountManager.AppSettings.Group("General");
 
             // --- the request as it really goes out ---
             var Listener = new TcpListener(IPAddress.Loopback, 0);
@@ -256,7 +256,7 @@ internal static class Runner
     }
 
     private static readonly Type U = typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager.Classes.UserCount", true);
-    private static IniSection General => AccountManager.General;
+    private static SettingsGroup General => AccountManager.General;
     private static T Static<T>(string Name) => (T)U.GetField(Name, Any).GetValue(null);
     private static void Set(string Name, object Value) => U.GetField(Name, Any).SetValue(null, Value);
     private static object Call(string Name, params object[] With) => U.GetMethod(Name, Any).Invoke(null, With);

@@ -7,8 +7,10 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -30,7 +32,7 @@ namespace RBX_Alt_Manager.UI
         // A refresh stops here. Listing everything a huge game has would take hours at Roblox's request limits and hold all of it in memory.
         private const int MaxServers = 25000;
 
-        private readonly ObservableCollection<ServerData> Servers = new ObservableCollection<ServerData>();
+        private readonly ObservableCollection<GameServer> Servers = new ObservableCollection<GameServer>();
         private readonly ListCollectionView ServersSorted;
         private readonly ServerOrder Order = new ServerOrder();
 
@@ -38,24 +40,17 @@ namespace RBX_Alt_Manager.UI
         private CancellationTokenSource RegionWork;
         private int PlaceTextPending;
 
-        private static readonly Dictionary<int, string> JoinErrors = new Dictionary<int, string>
-        {
-            { 6, "Server Full" },
-            { 11, "Server no longer available" },
-            { 12, "No Access" }
-        };
+        /// <summary>What Roblox's answer to a join means, by its status, when it gives no server.</summary>
+        private static readonly Dictionary<int, string> RefusedJoins = new Dictionary<int, string> { [6] = "Server Full", [11] = "Server no longer available", [12] = "No Access" };
 
         public ServersPage()
         {
             InitializeComponent();
 
             string[] Arguments = Environment.GetCommandLineArgs(); // "-tab Favorites" (with "-page Servers") opens straight to a tab
-            int Flag = Array.FindIndex(Arguments, Argument => string.Equals(Argument, "-tab", StringComparison.OrdinalIgnoreCase));
+            string Wanted = Arguments.SkipWhile(Each => !Each.Equals("-tab", StringComparison.OrdinalIgnoreCase)).ElementAtOrDefault(1);
 
-            if (Flag >= 0 && Flag + 1 < Arguments.Length)
-                foreach (TabItem Tab in Tabs.Items)
-                    if (string.Equals(Tab.Tag as string, Arguments[Flag + 1], StringComparison.OrdinalIgnoreCase))
-                        Tabs.SelectedItem = Tab;
+            if (Wanted != null && Tabs.Items.OfType<TabItem>().FirstOrDefault(Each => Wanted.Equals(Each.Tag as string, StringComparison.OrdinalIgnoreCase)) is TabItem Asked) Tabs.SelectedItem = Asked;
 
             ServersSorted = new ListCollectionView(Servers);
             ServersView.ItemsSource = ServersSorted;
@@ -117,22 +112,23 @@ namespace RBX_Alt_Manager.UI
             return false;
         }
 
+        /// <summary>The place in the "Other place ID" box, when there is one.</summary>
         private bool TryGetOtherPlace(out long PlaceId)
         {
-            string Other = OtherPlaceBox.Text.Trim();
+            string Typed = OtherPlaceBox.Text.Trim();
 
             PlaceId = 0;
 
-            return Other.Length > 3 && long.TryParse(Other, out PlaceId);
+            return Typed.Length > 3 && long.TryParse(Typed, NumberStyles.None, CultureInfo.InvariantCulture, out PlaceId);
         }
 
         /// <summary>The one selected account, or null after telling the user to select one.</summary>
         private static Account NeedAccount()
         {
-            if (AccountManager.SelectedAccount == null)
+            if (AccountManager.PickedAccount == null)
                 MessageBox.Show("Select one account on the Accounts page first.", "Servers", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
-            return AccountManager.SelectedAccount;
+            return AccountManager.PickedAccount;
         }
 
         /// <summary>The row (or tile) a mouse event happened on, or null when it was on empty space or a scroll bar.</summary>
@@ -219,86 +215,69 @@ namespace RBX_Alt_Manager.UI
             FindPlayerButton.IsEnabled = true;
         }
 
-        private void OtherPlaceBox_KeyDown(object sender, KeyEventArgs e)
+        /// <summary>Enter in any of the page's boxes does what the button beside it does.</summary>
+        private void Box_KeyDown(object Box, KeyEventArgs Pressed)
         {
-            if (e.Key == Key.Enter && ServerWork == null) Refresh_Click(sender, e);
+            if (Pressed.Key != Key.Enter) return;
+
+            if (Box == GameSearchBox) GameSearch_Click(Box, Pressed);
+            else if (Box == UniversePlaceBox) GetUniverse_Click(Box, Pressed);
+            else if (Box == UniverseBox) ViewUniverse_Click(Box, Pressed);
+            else if (Box == OutfitUserBox) ViewOutfits_Click(Box, Pressed);
+            else if (ServerWork != null) return; // the button would cancel what is running
+            else if (Box == OtherPlaceBox) Refresh_Click(Box, Pressed);
+            else FindPlayer_Click(Box, Pressed);
         }
 
-        private void FindPlayerBox_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter && ServerWork == null) FindPlayer_Click(sender, e);
-        }
-
+        /// <summary>Lists the place's servers, a page at a time. The button cancels while something is already being listed or searched.</summary>
         private async void Refresh_Click(object sender, RoutedEventArgs e)
         {
             if (ServerWork != null) { ServerWork.Cancel(); return; }
-
             if (!TryGetListedPlace(out long PlaceId)) return;
 
+            Account Viewer = AccountManager.PickedAccount;
             CancellationTokenSource Work = BeginServerWork();
             string Note = null;
 
-            ServerList.CurrentPlaceID = PlaceId;
-            ServerList.servers.Clear();
             Servers.Clear();
+            Publish(PlaceId);
+            ServersStatus.Text = "Loading servers…";
 
             try
             {
-                // A signed-in request is allowed far more often than an anonymous one, and private servers are only listed for their account.
-                Account Viewer = AccountManager.SelectedAccount ?? AccountManager.LastValidAccount, Owner = AccountManager.SelectedAccount;
-
-                ServersStatus.Text = "Loading servers…";
-
-                string Error = await PublicServers.ForEachPage(ListQuery(PlaceId, Viewer, "Asc"), Page =>
+                string Error = await PublicServers.ForEachPage(ListQuery(PlaceId, Viewer ?? AccountManager.AnySignedIn, "Asc"), Page =>
                 {
-                    foreach (ServerData Server in Page.data)
+                    foreach (GameServer Each in Page.Servers.Take(MaxServers - Servers.Count))
                     {
-                        Server.type = "Public";
-                        Server.playerTokens = null; // only the player search needs these, and it fetches its own
-                        Server.players = null;
+                        if (Each == null) continue;
 
-                        ServerList.servers.Add(Server);
-                        Servers.Add(Server);
+                        Each.PlayerTokens = null; // only a player search needs them, and they are most of what a server takes in memory
+
+                        Servers.Add(Each);
                     }
 
-                    ServersStatus.Text = $"{Plural(Servers.Count, "server")}, loading more…";
+                    Publish(PlaceId);
 
-                    if (Servers.Count >= MaxServers) { Note = $"Stopped at {MaxServers:N0} servers"; return false; }
+                    if (Servers.Count >= MaxServers) { Note = $"Stopped at {Plural(MaxServers, "server")}"; return false; }
+
+                    ServersStatus.Text = $"{Plural(Servers.Count, "server")}, loading more…";
 
                     return true;
                 }, Work.Token);
 
-                if (Error != null && Servers.Count == 0) Note = $"Could not list the servers of {PlaceId} ({Error})";
-
-                if (Owner != null)
+                if (Error != null)
                 {
-                    int Position = 0;
-                    ServerQuery VipQuery = ListQuery(PlaceId, Owner, "Asc");
+                    Program.Logger.Warn($"Listing the servers of {PlaceId} stopped: {Error}");
 
-                    VipQuery.Private = true;
-                    VipQuery.Limit = 25;
-                    VipQuery.AcceptJson = true;
-
-                    await PublicServers.ForEachPage(VipQuery, Page =>
-                    {
-                        foreach (ServerData Server in Page.data)
-                        {
-                            // Keep Roblox's job id: name is only filled in for servers this account owns, and is often empty.
-                            Server.type = "VIP";
-
-                            ServerList.servers.Add(Server);
-                            Servers.Insert(Position++, Server); // private servers lead the list, there are only ever a few
-                        }
-
-                        return true;
-                    }, Work.Token);
+                    if (Servers.Count == 0) Note = $"Could not list the servers of {PlaceId} ({Error})";
                 }
+
+                if (Viewer != null) await ListPrivateServers(PlaceId, Viewer, Work.Token);
             }
             catch (OperationCanceledException) { }
             catch (Exception x)
             {
-                Program.Logger.Error($"Failed to list the servers of {PlaceId}: {x}");
-
+                Program.Logger.Error($"Listing the servers of {PlaceId} failed: {x.Message}");
                 Note = $"Could not list the servers: {x.Message}";
             }
             finally
@@ -306,6 +285,42 @@ namespace RBX_Alt_Manager.UI
                 EndServerWork(Work);
                 ShowServerCount(Note);
             }
+        }
+
+        /// <summary>Puts the private servers the account can see above the public ones, in the order Roblox gives them.</summary>
+        private async Task ListPrivateServers(long PlaceId, Account Viewer, CancellationToken Token)
+        {
+            ServerQuery Query = ListQuery(PlaceId, Viewer, "Asc");
+
+            Query.Private = true;
+            Query.Limit = 25;
+            Query.AcceptJson = true;
+
+            int Above = 0;
+
+            string Error = await PublicServers.ForEachPage(Query, Page =>
+            {
+                foreach (GameServer Each in Page.Servers)
+                {
+                    if (Each == null) continue;
+
+                    Each.IsPrivate = true;
+                    Servers.Insert(Above++, Each);
+                }
+
+                Publish(PlaceId);
+
+                return true;
+            }, Token);
+
+            if (Error != null) Program.Logger.Warn($"Listing the private servers of {PlaceId} stopped: {Error}");
+        }
+
+        /// <summary>Gives the rest of the app what is listed now. As a copy, since the web API reads it while more is being listed here.</summary>
+        private void Publish(long PlaceId)
+        {
+            ServerList.Listed = Servers.ToArray();
+            ServerList.ListedPlace = PlaceId;
         }
 
         /// <summary>
@@ -343,12 +358,12 @@ namespace RBX_Alt_Manager.UI
 
         private void ServersView_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
-            if (ItemAt<ServerData>(e.OriginalSource) is ServerData Server) Use(Server);
+            if (ItemAt<GameServer>(e.OriginalSource) is GameServer Server) Use(Server);
         }
 
         private void UseServer_Click(object sender, RoutedEventArgs e)
         {
-            if (ServersView.SelectedItem is ServerData Server) Use(Server);
+            if (ServersView.SelectedItem is GameServer Server) Use(Server);
         }
 
         /// <summary>
@@ -358,7 +373,7 @@ namespace RBX_Alt_Manager.UI
         /// </summary>
         private bool ListedIsOtherPlace(out long Listed)
         {
-            Listed = ServerList.CurrentPlaceID;
+            Listed = ServerList.ListedPlace;
 
             if (!TryGetOtherPlace(out long Other) || Other != Listed) return false;
 
@@ -371,14 +386,26 @@ namespace RBX_Alt_Manager.UI
             if (Listed > 0 && !(TryGetLaunchPlace(out long Current) && Current == Listed)) AccountManager.State.PlaceId = Listed.ToString();
         }
 
-        private async void Use(ServerData Server)
+        /// <summary>False, after telling the user, for one with neither an id nor an access code: launching that would end up in any public server.</summary>
+        private static bool CanBeJoined(GameServer Server)
         {
+            if (Server.JoinsByAccessCode || !string.IsNullOrEmpty(Server.JobId)) return true;
+
+            MessageBox.Show("Roblox did not say how to join this server.", "Servers", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+            return false;
+        }
+
+        private async void Use(GameServer Server)
+        {
+            if (!CanBeJoined(Server)) return;
+
             bool Vip = Server.JoinsByAccessCode;
 
             if (!Vip && ListedIsOtherPlace(out long Listed))
             {
                 // As Join Server does: book the selected accounts into the server, and leave the main place to be launched.
-                List<Account> Joiners = AccountManager.SelectedAccounts.ToList();
+                List<Account> Joiners = AccountManager.PickedAccounts.ToList();
 
                 if (Joiners.Count == 0)
                 {
@@ -389,16 +416,16 @@ namespace RBX_Alt_Manager.UI
                 AccountManager.State.JobId = string.Empty;
                 ServersStatus.Text = $"Booking {Plural(Joiners.Count, "account")} into this server…";
 
-                string JobId = Server.id;
+                string JobId = Server.JobId;
                 List<string> Problems = await Task.Run(() =>
                 {
                     List<string> Failed = new List<string>();
 
                     foreach (Account Joiner in Joiners)
                     {
-                        string Result = Joiner.SetServer(Listed, JobId, out bool Successful);
+                        (bool Booked, string Result) = Joiner.BookServer(Listed, JobId);
 
-                        if (!Successful) Failed.Add($"{AccountManager.DisplayName(Joiner)}: {Result}");
+                        if (!Booked) Failed.Add($"{AccountManager.DisplayName(Joiner)}: {Result}");
                     }
 
                     return Failed;
@@ -414,59 +441,58 @@ namespace RBX_Alt_Manager.UI
             }
 
             // A server, private or not, goes with the place it was listed for.
-            UseListedPlace(ServerList.CurrentPlaceID);
+            UseListedPlace(ServerList.ListedPlace);
 
-            AccountManager.State.JobId = Vip ? "VIP:" + Server.accessCode : Server.id;
+            AccountManager.State.JobId = Vip ? "VIP:" + Server.AccessCode : Server.JobId;
 
             ServersStatus.Text = "Server put in the launch panel";
         }
 
         private void CopyJobId_Click(object sender, RoutedEventArgs e)
         {
-            if (ServersView.SelectedItem is ServerData Server) Ui.Copy(Server.id);
+            if (ServersView.SelectedItem is GameServer Server) Ui.Copy(Server.JobId);
         }
 
         private async void JoinServer_Click(object sender, RoutedEventArgs e)
         {
-            if (!(ServersView.SelectedItem is ServerData Server)) return;
+            if (!(ServersView.SelectedItem is GameServer Server) || !(NeedAccount() is Account Joiner)) return;
 
-            Account Joiner = NeedAccount();
+            bool ByCode = Server.JoinsByAccessCode;
 
-            if (Joiner == null) return;
+            if (!CanBeJoined(Server)) return;
 
-            bool Vip = Server.JoinsByAccessCode;
-            long Listed = ServerList.CurrentPlaceID;
-
-            if (!Vip && ListedIsOtherPlace(out Listed))
+            if (!ByCode && ListedIsOtherPlace(out long Listed))
             {
-                // A place other than the game's main one cannot be launched into directly:
-                // the account is booked into the server and then lands there when it joins the game.
-                bool Successful = false;
-                string Result = await Task.Run(() => Joiner.SetServer(Listed, Server.id, out Successful));
+                (bool Booked, string Answer) = await Task.Run(() => Joiner.BookServer(Listed, Server.JobId));
 
-                if (!Successful) MessageBox.Show(Result);
-                else ServersStatus.Text = $"{AccountManager.DisplayName(Joiner)} is set to join this server";
+                if (Booked) ServersStatus.Text = $"{AccountManager.DisplayName(Joiner)} is set to join this server";
+                else MessageBox.Show(Answer, "Servers", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+                return;
             }
-            else if (Listed > 0)
-            {
-                if (!AccountManager.FitsOrAsk(new List<Account> { Joiner })) return;
 
-                // A server (a private server's access code above all) only works with the place it was listed for.
-                Joiner.LaunchedByUserAt = AccountManager.Resume();
+            long PlaceId = ServerList.ListedPlace; // not the launch panel's: a private server's code only works for its own place
 
-                string Result = await Task.Run(() => Joiner.JoinServer(Listed, Vip ? Server.accessCode : Server.id, false, Vip));
+            if (PlaceId <= 0 || !AccountManager.FitsOrAsk(new List<Account> { Joiner })) return;
 
-                if (!Result.Contains("Success")) MessageBox.Show(Result);
-            }
+            Joiner.LaunchedByUserAt = AccountManager.Resume();
+
+            string Result = await Task.Run(() => Joiner.JoinServer(PlaceId, ByCode ? Server.AccessCode : Server.JobId, false, ByCode));
+
+            if (Result != "Success") MessageBox.Show(Result, "Servers", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
-        private void LoadRegion_Click(object sender, RoutedEventArgs e)
+        private const int RegionsAtOnce = 16; // more than this and Roblox starts refusing
+        private const string RegionLoading = "Loading", RegionFailed = "Failed";
+
+        private List<GameServer> RegionRows = new List<GameServer>(); // what RegionWork is about
+
+        /// <summary>Looks up where the selected server and the ones below it are, and how far away.</summary>
+        private async void LoadRegion_Click(object sender, RoutedEventArgs e)
         {
-            int Index = ServersView.SelectedIndex;
+            if (!(ServersView.SelectedItem is GameServer First)) return;
 
-            if (Index < 0) return;
-
-            Account Viewer = AccountManager.SelectedAccount ?? AccountManager.LastValidAccount;
+            Account Viewer = AccountManager.PickedAccount ?? AccountManager.AnySignedIn;
 
             if (Viewer == null)
             {
@@ -474,171 +500,215 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            List<ServerData> Batch = new List<ServerData>();
+            RegionWork?.Cancel();
+            ForgetLoading();
 
-            for (int i = Index; i < Math.Min(Index + 16, ServersSorted.Count); i++) // more than 16 at once gets rate limited
+            CancellationTokenSource Work = RegionWork = new CancellationTokenSource();
+            List<GameServer> Rows = RegionRows = ServersSorted.Cast<GameServer>().SkipWhile(Each => Each != First).Take(RegionsAtOnce).ToList();
+            RegionLookup Lookup = new RegionLookup(Viewer, ServerList.ListedPlace, TryGetLaunchPlace(out long Main) && Main != ServerList.ListedPlace ? Main : 0, Work.Token);
+
+            foreach (GameServer Each in Rows)
+                if (!Each.RegionKnown) SetRegion(Each, RegionLoading);
+
+            await Task.Run(() => LoadRegions(Rows, Lookup));
+
+            if (ReferenceEquals(RegionWork, Work))
             {
-                ServerData Server = (ServerData)ServersSorted.GetItemAt(i);
-
-                Batch.Add(Server);
-
-                if (Server.regionLoaded) continue;
-
-                Server.region = "Loading";
-                Server.NotifyChanged();
+                ForgetLoading(); // cancelled halfway
+                RegionWork = null;
+                RegionRows = new List<GameServer>();
             }
 
-            RegionWork?.Cancel();
-            RegionWork = new CancellationTokenSource();
-
-            CancellationToken Token = RegionWork.Token;
-            long Listed = ServerList.CurrentPlaceID;
-
-            // When the listed place is not the one in the launch panel, the launch panel's is taken to be the game's main place.
-            long Lobby = TryGetLaunchPlace(out long LaunchPlace) && LaunchPlace != Listed ? LaunchPlace : 0;
-
-            Task.Run(() => LoadRegions(Viewer, Batch, Lobby, Listed, Token));
+            Work.Dispose();
         }
 
-        private static async Task LoadRegions(Account Viewer, List<ServerData> Batch, long Lobby, long Listed, CancellationToken Token)
+        private void ForgetLoading()
+        {
+            foreach (GameServer Each in RegionRows)
+                if (Each.Region == RegionLoading) SetRegion(Each, string.Empty);
+        }
+
+        private static void SetRegion(GameServer Row, string Text)
+        {
+            Row.Region = Text;
+            Row.NotifyChanged();
+        }
+
+        /// <summary>What every server of one lookup needs. Main is the game's main place when the servers are in another place of it, else 0.</summary>
+        private sealed record RegionLookup(Account Viewer, long PlaceId, long Main, CancellationToken Token)
+        {
+            public readonly string Address = Setting("IPApiLink", AccountManager.DefaultRegionLookup), Format = Setting("ServerRegionFormat", "<city>, <countryCode>");
+
+            private static string Setting(string Name, string Otherwise) => AccountManager.General.Get(Name) is string Saved && !string.IsNullOrWhiteSpace(Saved) ? Saved : Otherwise;
+        }
+
+        /// <summary>One server after another. Never throws: a server that fails says so in its row, and the rest go on.</summary>
+        private static async Task LoadRegions(List<GameServer> Rows, RegionLookup Lookup)
         {
             try
             {
-                if (!Viewer.GetCSRFToken(out _)) return;
+                if (!Lookup.Viewer.TryFetchToken(out _)) throw new InvalidOperationException("Roblox gave the account no security token");
 
-                if (Lobby != 0)
-                    await AccountManager.GameJoinClient.ExecuteAsync(Viewer.MakeRequest("v1/join-game", Method.Post).AddHeader("Content-Type", "application/json").AddJsonBody(new { placeId = Lobby }), Token);
-
-                using (Ping Pinger = new Ping())
-                    foreach (ServerData Server in Batch)
-                    {
-                        Token.ThrowIfCancellationRequested();
-
-                        if (!Server.regionLoaded || string.IsNullOrEmpty(Server.ip))
-                        {
-                            await ResolveRegion(Viewer, Server, Lobby != 0, Listed, Token);
-
-                            Server.NotifyChanged();
-
-                            if (!Server.regionLoaded) continue;
-                        }
-
-                        for (int Attempt = 0; Attempt < 5 && !Token.IsCancellationRequested; Attempt++)
-                        {
-                            PingReply Reply = await Pinger.SendPingAsync(Server.ip, 400);
-
-                            if (Reply.Status != IPStatus.Success) continue;
-
-                            Server.ping = Convert.ToInt32(Reply.RoundtripTime);
-                            Server.NotifyChanged();
-
-                            break;
-                        }
-                    }
+                // Roblox only tells about a server in another place of the game to someone who is on the way there
+                if (Lookup.Main > 0) await AskToJoin(Lookup, "v1/join-game", new { placeId = Lookup.Main });
             }
-            catch (OperationCanceledException) { }
-            catch (Exception x) { Program.Logger.Error($"Failed to load server regions: {x}"); }
-            finally
+            catch (OperationCanceledException) when (Lookup.Token.IsCancellationRequested) { return; }
+            catch (Exception x)
             {
-                foreach (ServerData Server in Batch)
-                    if (Server.region == "Loading")
-                    {
-                        Server.region = Token.IsCancellationRequested ? string.Empty : "Failed";
-                        Server.NotifyChanged();
-                    }
+                Program.Logger.Error($"Could not look up server regions: {x.Message}");
+
+                foreach (GameServer Each in Rows)
+                    if (Each.Region == RegionLoading && !Lookup.Token.IsCancellationRequested) SetRegion(Each, RegionFailed);
+
+                return;
             }
+
+            foreach (GameServer Each in Rows)
+                try
+                {
+                    Lookup.Token.ThrowIfCancellationRequested();
+
+                    if (!Each.RegionKnown || string.IsNullOrEmpty(Each.Address)) await ResolveRegion(Each, Lookup);
+                    if (!string.IsNullOrEmpty(Each.Address)) await Ping(Each, Lookup.Token);
+                }
+                catch (OperationCanceledException) when (Lookup.Token.IsCancellationRequested) { return; }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Could not look up the region of server {Each.JobId}: {x.Message}");
+
+                    if (!Each.RegionKnown) SetRegion(Each, RegionFailed);
+                }
         }
 
-        // Asks Roblox for the server's join details (which include its address) without launching, then looks the address up.
-        private static async Task ResolveRegion(Account Viewer, ServerData Server, bool ViaLobby, long PlaceId, CancellationToken Token)
+        private static async Task<RestResponse> AskToJoin(RegionLookup Lookup, string Path, object Body)
         {
-            RestRequest Request;
+            RestResponse Answer = await AccountManager.GameJoinClient.ExecuteAsync(Lookup.Viewer.MakeRequest(Path, Method.Post).AddHeader("Content-Type", "application/json").AddJsonBody(Body), Lookup.Token);
 
-            if (Server.JoinsByAccessCode) // a private server only gives its address to a request that carries its access code
-                Request = Viewer.MakeRequest("v1/join-private-game", Method.Post).AddJsonBody(new { placeId = PlaceId, accessCode = Server.accessCode, linkCode = string.Empty });
-            else if (string.IsNullOrEmpty(Server.id)) { Server.region = "No job id"; return; }
-            else if (ViaLobby) Request = Viewer.MakeRequest("v1/join-game-instance", Method.Post).AddJsonBody(new { gameId = Server.id, placeId = PlaceId, isTeleport = true });
-            else Request = Viewer.MakeRequest("v1/join-game-instance", Method.Post).AddJsonBody(new { gameId = Server.id, placeId = PlaceId });
+            Lookup.Token.ThrowIfCancellationRequested();
 
-            Request.AddHeader("Content-Type", "application/json");
+            return Answer;
+        }
 
-            RestResponse Response = await AccountManager.GameJoinClient.ExecuteAsync(Request, Token);
+        /// <summary>Asks Roblox for the server's address, as a client does before it joins (nothing is launched), then looks up where that is.</summary>
+        private static async Task ResolveRegion(GameServer Row, RegionLookup Lookup)
+        {
+            RestResponse Answer;
 
-            Token.ThrowIfCancellationRequested();
+            if (Row.JoinsByAccessCode) Answer = await AskToJoin(Lookup, "v1/join-private-game", new { placeId = Lookup.PlaceId, accessCode = Row.AccessCode, linkCode = "" });
+            else if (string.IsNullOrEmpty(Row.JobId)) { SetRegion(Row, "No job id"); return; }
+            else if (Lookup.Main > 0) Answer = await AskToJoin(Lookup, "v1/join-game-instance", new { gameId = Row.JobId, placeId = Lookup.PlaceId, isTeleport = true });
+            else Answer = await AskToJoin(Lookup, "v1/join-game-instance", new { gameId = Row.JobId, placeId = Lookup.PlaceId });
 
-            if (Response.StatusCode != HttpStatusCode.OK) { Server.region = $"{Response.StatusCode}"; return; }
+            if (Answer.StatusCode == 0) throw new HttpRequestException($"Roblox could not be reached: {Answer.ErrorMessage}");
+            if (Answer.StatusCode != HttpStatusCode.OK) { SetRegion(Row, Answer.StatusCode.ToString()); return; }
+            if (!Answer.Content.TryParseJson(out JObject Reply) || Reply == null) throw new HttpRequestException("Roblox's answer could not be read"); // it holds tickets to join with, so it is never logged
 
-            JObject Join = JObject.Parse(Response.Content);
-            JObject Script = Join["joinScript"] as JObject;
-            string Address = Script?["MachineAddress"]?.Value<string>();
+            (string Address, string Port, string Problem) = ServerAddress(Reply);
+
+            if (Address == null) { SetRegion(Row, Problem); return; }
+
+            if (!Lookup.Address.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || !Lookup.Address.Contains("<ip>")) // over http, anyone on the network could read or change it
+            {
+                SetRegion(Row, "Region lookup needs an https:// address with <ip> in it");
+                return;
+            }
+
+            // One that stops halfway must not hold up the servers after this one: the client's own limit ends with the headers
+            using CancellationTokenSource Limit = CancellationTokenSource.CreateLinkedTokenSource(Lookup.Token);
+
+            Limit.CancelAfter(TimeSpan.FromSeconds(15));
+
+            using HttpResponseMessage Found = await Http.Client.GetAsync(Lookup.Address.Replace("<ip>", Uri.EscapeDataString(Address)), HttpCompletionOption.ResponseHeadersRead, Limit.Token);
+
+            Found.EnsureSuccessStatusCode();
+            await Found.Content.LoadIntoBufferAsync(256 * 1024, Limit.Token); // more than that is no answer about one address
+
+            JObject Where = JObject.Parse(await Found.Content.ReadAsStringAsync(Limit.Token));
+
+            AddOlderNames(Where);
+            Where["address"] = Address;
+            Where["port"] = Port;
+
+            Row.Address = Address;
+            Row.RegionKnown = true;
+            SetRegion(Row, Short(FillIn(Lookup.Format, Where)));
+        }
+
+        /// <summary>The public address in Roblox's answer to a join, or a null Address with what to show instead.</summary>
+        private static (string Address, string Port, string Problem) ServerAddress(JObject Reply)
+        {
+            JObject Script = Reply["joinScript"] as JObject;
+            string Address = EndpointField(Script, "MachineAddress");
 
             if (string.IsNullOrEmpty(Address))
             {
-                if (!JoinErrors.TryGetValue(Join["status"]?.Value<int>() ?? 0, out string Reason)) Reason = Join["status"]?.Value<string>() ?? "?";
+                string Message = Reply["message"] is JValue { Type: JTokenType.String } Said && ((string)Said).Length > 0 ? (string)Said : "Error:";
+                string Status = Reply["status"] is JValue { Type: not JTokenType.Null } Given ? Given.ToString(CultureInfo.InvariantCulture) : "?";
 
-                string Message = Join["message"]?.Value<string>();
-
-                Server.region = $"{(string.IsNullOrEmpty(Message) ? "Error:" : Message)} {Reason}";
-
-                return;
+                return (null, null, $"{Message} {(int.TryParse(Status, NumberStyles.Integer, CultureInfo.InvariantCulture, out int Number) && RefusedJoins.TryGetValue(Number, out string Reason) ? Reason : Status)}");
             }
 
-            string Port = Script["ServerPort"]?.Value<string>() ?? string.Empty;
+            if (IsPublicAddress(Address)) return (Address.Trim(), EndpointField(Script, "ServerPort"), null);
 
-            // Roblox now often gives the server's address inside its own network (10.x, 192.168.x, ...), which says nothing
-            // about where it is and cannot be pinged. The address players really connect to is then in UdmuxEndpoints
-            // (or ServerConnections).
-            if (!IsPublicAddress(Address))
+            // Often it is one inside Roblox's own network, which says nothing about where that is
+            foreach (string List in new[] { "UdmuxEndpoints", "ServerConnections" })
+                if (Script[List] is JArray Others)
+                    foreach (JToken Other in Others)
+                        if (EndpointField(Other, "Address") is string Outside && IsPublicAddress(Outside)) return (Outside.Trim(), EndpointField(Other, "Port"), null);
+
+            return (null, null, "Unknown (Roblox gave no public address)");
+        }
+
+        /// <summary>Region formats saved when another service was used have that one's names in them.</summary>
+        private static void AddOlderNames(JObject Where)
+        {
+            void Add(string Name, JToken Value) { if (Value != null && Where[Name] == null) Where[Name] = Value.DeepClone(); }
+
+            Add("countryCode", Where["country_code"]);
+            Add("regionName", Where["region"]);
+            Add("lat", Where["latitude"]);
+            Add("lon", Where["longitude"]);
+
+            if (Where["connection"] is JObject Provider)
             {
-                JToken Endpoint = new[] { Script["UdmuxEndpoints"], Script["ServerConnections"] }
-                    .OfType<JArray>()
-                    .SelectMany(Each => Each)
-                    .FirstOrDefault(Each => IsPublicAddress(EndpointField(Each, "Address")));
-
-                if (Endpoint == null) { Server.region = "Unknown (Roblox gave no public address)"; return; }
-
-                Address = EndpointField(Endpoint, "Address");
-                Port = EndpointField(Endpoint, "Port") ?? Port;
+                Add("isp", Provider["isp"]);
+                Add("org", Provider["org"]);
             }
 
-            string Lookup = AccountManager.General.Get<string>("IPApiLink");
+            if (Where["timezone"] is JObject Zone) Where["timezone"] = Zone["id"]?.DeepClone();
+        }
 
-            if (string.IsNullOrEmpty(Lookup)) Lookup = AccountManager.DefaultRegionLookup;
+        /// <summary>Puts each field in place of its name between "&lt;" and "&gt;", in one go: a value that looks like a name stays as it is.</summary>
+        private static string FillIn(string Format, JObject Fields) => Regex.Replace(Format, "<([^<>]+)>", Name =>
+            Fields[Name.Groups[1].Value] is JValue { Value: not null } Field && Field.ToString(CultureInfo.InvariantCulture) is { Length: > 0 } Text ? Text : "?");
 
-            if (!Lookup.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || !Lookup.Contains("<ip>"))
-            {
-                Server.region = "Region lookup needs an https:// address with <ip> in it";
-                return;
-            }
+        /// <summary>One line that fits the table, whatever the service sent.</summary>
+        private static string Short(string Text)
+        {
+            const int Longest = 200;
 
-            JObject Location = JObject.Parse(await Http.Client.GetStringAsync(Lookup.Replace("<ip>", Uri.EscapeDataString(Address)), Token));
+            return Regex.Replace(Text.Length > Longest ? Text.Substring(0, Longest) + "…" : Text, @"\p{Cc}+", " ");
+        }
 
-            // ipwho.is names some fields differently from ip-api.com; keep the old names working in saved region formats
-            void Alias(string Old, JToken Value) { if (Location[Old] == null && Value != null) Location[Old] = Value; }
+        private static async Task Ping(GameServer Row, CancellationToken Token)
+        {
+            if (!IPAddress.TryParse(Row.Address, out IPAddress Address)) return;
 
-            Alias("countryCode", Location["country_code"]);
-            Alias("regionName", Location["region"]);
-            Alias("lat", Location["latitude"]);
-            Alias("lon", Location["longitude"]);
-            Alias("isp", Location["connection"]?["isp"]);
-            Alias("org", Location["connection"]?["org"]);
-            Alias("timezone", Location["timezone"] is JObject Zone ? Zone["id"] : null);
+            using Ping Sender = new Ping();
 
-            Location["address"] = Address;
-            Location["port"] = Port;
+            for (int Try = 0; Try < 5; Try++)
+                try
+                {
+                    PingReply Reply = await Sender.SendPingAsync(Address, TimeSpan.FromMilliseconds(400), cancellationToken: Token);
 
-            string Format = AccountManager.General.Get<string>("ServerRegionFormat");
+                    if (Reply.Status != IPStatus.Success) continue;
 
-            if (string.IsNullOrEmpty(Format)) Format = "<city>, <countryCode>";
+                    Row.PingMs = (int)Math.Max(1, Reply.RoundtripTime); // 0 shows as nothing
+                    Row.NotifyChanged();
 
-            string Region = Format;
-
-            foreach (Match Field in Regex.Matches(Format, @"<(\w+)>"))
-                Region = Region.Replace(Field.Value, Location[Field.Groups[1].Value]?.Value<string>() ?? "?");
-
-            Server.ip = Address;
-            Server.region = Region;
-            Server.regionLoaded = true;
+                    return;
+                }
+                catch (PingException) { } // no network just now
         }
 
         private static string EndpointField(JToken Endpoint, string Name) =>
@@ -670,69 +740,69 @@ namespace RBX_Alt_Manager.UI
                 || Bytes[0] == 0);
         }
 
+        /// <summary>
+        /// Finds the server a player is in. Roblox doesn't say who is in a server, but it does give the pictures of their avatars,
+        /// so the player's own picture is looked for in each.
+        /// </summary>
         private async void FindPlayer_Click(object sender, RoutedEventArgs e)
         {
-            string Username = FindPlayerBox.Text.Trim();
+            string Wanted = FindPlayerBox.Text.Trim();
 
-            if (ServerWork != null || Username.Length == 0) return;
-
-            if (!TryGetListedPlace(out long PlaceId)) return;
+            if (ServerWork != null || Wanted.Length == 0 || !TryGetListedPlace(out long PlaceId)) return;
 
             CancellationTokenSource Work = BeginServerWork();
             string Note = null;
 
+            ServersStatus.Text = $"Looking up {Wanted}…";
+
             try
             {
-                ServersStatus.Text = $"Looking up {Username}…";
+                (string Headshot, string Problem) = await Task.Run(() => GetHeadshot(Wanted)).WaitAsync(Work.Token); // cancelled at once: what was asked ends by itself
 
-                // Roblox does not say who is in a server, only what their avatar pictures are, so the search compares pictures.
-                (string Headshot, string Error) = await Task.Run(() => GetHeadshot(Username), Work.Token);
+                Work.Token.ThrowIfCancellationRequested();
 
-                if (Headshot == null) { MessageBox.Show(Error, "Find player", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
-
-                Account Viewer = AccountManager.SelectedAccount ?? AccountManager.LastValidAccount;
-                ServerData Found = null;
-                int Searched = 0;
-                ServerQuery Query = ListQuery(PlaceId, Viewer, null);
-
-                Query.PageDelay = TimeSpan.FromMilliseconds(750);
-
-                string ListError = await PublicServers.ForEachPage(Query, async Page =>
+                if (Headshot == null)
                 {
-                    Found = await MatchPlayer(Page.data, Headshot, Work.Token);
-                    Searched += Page.data.Count;
+                    MessageBox.Show(Problem, "Find player", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
 
-                    ServersStatus.Text = $"Searched {Plural(Searched, "server")} for {Username}…";
+                ServerQuery Query = ListQuery(PlaceId, AccountManager.PickedAccount ?? AccountManager.AnySignedIn, null);
+
+                Query.PageDelay = TimeSpan.FromMilliseconds(750); // each page also takes several picture requests
+
+                GameServer Found = null;
+                int Searched = 0;
+
+                string Error = await PublicServers.ForEachPage(Query, async Page =>
+                {
+                    Page.Servers.RemoveAll(Each => Each == null);
+
+                    Found = await MatchPlayer(Page.Servers, Headshot, Work.Token);
+                    Searched += Page.Servers.Count;
+
+                    ServersStatus.Text = $"Searched {Plural(Searched, "server")} for {Wanted}…";
 
                     return Found == null;
                 }, Work.Token);
 
-                if (ListError != null) Note = $"Could not search the servers of {PlaceId} ({ListError})";
-
                 if (Found != null)
                 {
-                    Found.type = "Public";
-                    Found.playerTokens = null;
-                    Found.players = null;
-
-                    ServerList.CurrentPlaceID = PlaceId;
-                    ServerList.servers.Clear();
-                    ServerList.servers.Add(Found);
+                    Found.PlayerTokens = null;
 
                     Servers.Clear();
                     Servers.Add(Found);
+                    Publish(PlaceId);
 
                     ServersView.SelectedItem = Found;
-
-                    Note = $"{Username} is in this server";
+                    Note = $"{Wanted} is in this server";
                 }
-                else Note ??= $"{Username} was not found in {Plural(Searched, "public server")}";
+                else Note = Error != null ? $"Could not search the servers of {PlaceId} ({Error})" : $"{Wanted} was not found in {Plural(Searched, "public server")}";
             }
             catch (OperationCanceledException) { }
             catch (Exception x)
             {
-                Program.Logger.Error($"Failed to search for {Username}: {x}");
-
+                Program.Logger.Error($"Searching the servers of {PlaceId} failed: {x.Message}");
                 Note = $"The search failed: {x.Message}";
             }
             finally
@@ -742,69 +812,70 @@ namespace RBX_Alt_Manager.UI
             }
         }
 
+        /// <summary>The address of a player's avatar picture, or why there is none. Asks Roblox and waits, so not on the interface thread.</summary>
         private static (string Headshot, string Error) GetHeadshot(string Username)
         {
-            if (!AccountManager.GetUserID(Username, out long UserId, out _)) return (null, $"Failed to get the user ID of {Username}");
+            long UserId = AccountManager.FindUserId(Username).Id;
 
-            RestResponse Response = Thumbnails.Client.Execute(Thumbnails.Request(Thumbnails.Headshots, new[] { UserId }, "48x48", "png", Circular: null)); // the exact size the v1/batch match below compares against
+            if (UserId < 0) return (null, $"Failed to get the user ID of {Username}");
 
-            if (Response.StatusCode != HttpStatusCode.OK) return (null, $"Failed to get the avatar picture of {Username}\n\n{Response.StatusCode}: {Response.Content}");
+            // The size and format MatchPlayer asks for as well: the addresses are only the same when the pictures are
+            RestResponse Answer = Thumbnails.Client.Execute(Thumbnails.Request(Thumbnails.Headshots, new[] { UserId }, "48x48", "png", Circular: null));
 
-            string Url = JsonConvert.DeserializeObject<AvatarRoot>(Response.Content)?.data?.FirstOrDefault()?.imageUrl;
+            if (Answer.StatusCode != HttpStatusCode.OK) return (null, $"Failed to get the avatar picture of {Username}\n\n{Answer.StatusCode}: {Answer.Content}");
 
-            return string.IsNullOrEmpty(Url) ? (null, $"{Username} has no avatar picture to search for yet") : (Url, null);
+            string Picture = JsonConvert.DeserializeObject<PlayerPictures>(Answer.Content)?.Pictures?.FirstOrDefault()?.Link;
+
+            return string.IsNullOrEmpty(Picture) ? (null, $"{Username} has no avatar picture to search for yet") : (Picture, null);
         }
 
         /// <summary>Asks for the avatar pictures of everyone in a page of servers, 100 players per request, and returns the server holding the wanted one.</summary>
-        private static async Task<ServerData> MatchPlayer(List<ServerData> Page, string Headshot, CancellationToken Token)
+        private static async Task<GameServer> MatchPlayer(List<GameServer> Page, string Headshot, CancellationToken Cancel)
         {
-            List<TokenRequest> Pending = new List<TokenRequest>(100);
-            Dictionary<string, ServerData> Owners = new Dictionary<string, ServerData>();
+            Dictionary<string, GameServer> Waiting = new Dictionary<string, GameServer>(PlayersAtOnce); // where each player token is from
 
-            async Task<ServerData> Send()
-            {
-                for (int Attempt = 0; Attempt < 4; Attempt++)
+            foreach (GameServer Server in Page)
+                foreach (string Token in Server.PlayerTokens ?? new List<string>())
                 {
-                    RestResponse Response = await Thumbnails.Client.ExecuteAsync(new RestRequest("v1/batch", Method.Post).AddJsonBody(Pending.ToArray()), Token);
+                    if (string.IsNullOrEmpty(Token)) continue;
 
-                    Token.ThrowIfCancellationRequested();
+                    Waiting[Token] = Server;
 
-                    if (Response.StatusCode == HttpStatusCode.OK)
+                    if (Waiting.Count == PlayersAtOnce)
                     {
-                        TokenAvatar Match = JsonConvert.DeserializeObject<TokenAvatarRoot>(Response.Content)?.data?.Find(Avatar => Avatar.imageUrl == Headshot);
+                        if (await WhoHas(Waiting, Headshot, Cancel) is GameServer Found) return Found;
 
-                        return Match != null && Owners.TryGetValue(Match.requestId, out ServerData Owner) ? Owner : null;
+                        Waiting.Clear();
                     }
-
-                    await Task.Delay(2000, Token); // most likely rate limited
                 }
 
-                return null;
-            }
+            return Waiting.Count > 0 ? await WhoHas(Waiting, Headshot, Cancel) : null;
+        }
 
-            foreach (ServerData Server in Page)
+        private const int PlayersAtOnce = 100; // the most Roblox takes in one request
+
+        /// <summary>The server of the player with this picture, or null when it is none of these players or Roblox keeps refusing.</summary>
+        private static async Task<GameServer> WhoHas(Dictionary<string, GameServer> Players, string Headshot, CancellationToken Cancel)
+        {
+            object[] Questions = Players.Keys.Select(PlayerPicture.Question).ToArray();
+
+            for (int TriesLeft = 4; TriesLeft > 0; TriesLeft--)
             {
-                if (Server.playerTokens == null) continue;
+                RestResponse Answer = await Thumbnails.Client.ExecuteAsync(new RestRequest("v1/batch", Method.Post).AddJsonBody(Questions), Cancel);
 
-                foreach (string PlayerToken in Server.playerTokens)
+                Cancel.ThrowIfCancellationRequested();
+
+                if (Answer.StatusCode is HttpStatusCode.OK)
                 {
-                    TokenRequest Request = new TokenRequest(PlayerToken);
+                    string AskedAs = JsonConvert.DeserializeObject<PlayerPictures>(Answer.Content)?.Pictures?.Find(Each => Each.Link == Headshot)?.AskedAs;
 
-                    Owners[Request.requestId] = Server;
-                    Pending.Add(Request);
-
-                    if (Pending.Count < 100) continue;
-
-                    ServerData Found = await Send();
-
-                    if (Found != null) return Found;
-
-                    Pending.Clear();
-                    Owners.Clear();
+                    return AskedAs == null ? null : Players.FirstOrDefault(Each => PlayerPicture.IdFor(Each.Key) == AskedAs).Value;
                 }
+
+                await Task.Delay(2000, Cancel); // most likely rate limited
             }
 
-            return Pending.Count > 0 ? await Send() : null;
+            return null;
         }
 
         /// <summary>Orders the server list by the clicked column.</summary>
@@ -815,16 +886,16 @@ namespace RBX_Alt_Manager.UI
 
             public int Compare(object First, object Second)
             {
-                ServerData A = (ServerData)First, B = (ServerData)Second;
+                GameServer A = (GameServer)First, B = (GameServer)Second;
                 int Result;
 
                 switch (Column)
                 {
-                    case "playing": Result = A.playing.CompareTo(B.playing); break;
-                    case "ping": Result = A.ping.CompareTo(B.ping); break;
-                    case "region": Result = string.Compare(A.region, B.region, StringComparison.OrdinalIgnoreCase); break;
-                    case "type": Result = string.Compare(A.type, B.type, StringComparison.Ordinal); break;
-                    default: Result = string.Compare(A.id, B.id, StringComparison.Ordinal); break;
+                    case "playing": Result = A.PlayerCount.CompareTo(B.PlayerCount); break;
+                    case "ping": Result = A.PingMs.CompareTo(B.PingMs); break;
+                    case "region": Result = string.Compare(A.Region, B.Region, StringComparison.OrdinalIgnoreCase); break;
+                    case "type": Result = string.Compare(A.Kind, B.Kind, StringComparison.Ordinal); break;
+                    default: Result = string.Compare(A.JobId, B.JobId, StringComparison.Ordinal); break;
                 }
 
                 return Descending ? -Result : Result;

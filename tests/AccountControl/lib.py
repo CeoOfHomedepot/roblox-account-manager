@@ -1,4 +1,4 @@
-"""Shared pieces of the Account Control tests: a fake Nexus client, the web server caller, and pass/fail bookkeeping.
+"""Shared pieces of the Account Control tests: a fake Hive client, the web server caller, and pass/fail bookkeeping.
 
 The tests talk to a Debug build of the app that run-tests.ps1 starts on its own data folder and its own ports, so they
 never touch a real install. They need Python 3.10+ and `pip install websockets`."""
@@ -15,7 +15,7 @@ TRACKER = "9900" + str(PORT).zfill(5)  # how the launch ids of this run begin (s
 
 SALT = "000102030405060708090a0b0c0d0e0f"  # this test install's ConnectionSalt, written into its settings by seed.py
 
-# What Nexus.lua sends: a key made from the web server password the slow way (NexusServer.ConnectionKey), never the password itself
+# What Hive.lua sends: a key made from the web server password the slow way (HiveServer.ConnectionKey), never the password itself
 KEY = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode(), bytes.fromhex(SALT), 600000, 32).hex()
 
 try:
@@ -48,8 +48,8 @@ SECOND_DIR = os.environ.get("RAM_TEST_SECOND_DIR", ".")
 
 
 def fingerprint():
-    """What "Get Nexus.lua" writes into the file, and a client sends (NexusServer.Fingerprint)."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "RBX Alt Manager", "Nexus", "Nexus.lua")
+    """What "Get Hive.lua" writes into the file, and a client sends (HiveServer.Fingerprint)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "RBX Alt Manager", "Hive", "Hive.lua")
     lines = [line.strip() for line in open(path, encoding="utf-8-sig").read().split("\n")]
     return hashlib.sha256("\n".join(line for line in lines if line and not line.startswith("--")).encode()).hexdigest()[:16]
 
@@ -79,11 +79,11 @@ def url(name, key=KEY, user_id=None, job=None, extra="", port=PORT, build=BUILD)
         q["key"] = key
     if build is not None:
         q["build"] = build
-    return f"ws://127.0.0.1:{port}/Nexus?" + urllib.parse.urlencode(q) + extra
+    return f"ws://127.0.0.1:{port}/Hive?" + urllib.parse.urlencode(q) + extra
 
 
 class Client:
-    """One Roblox client running Nexus.lua, as far as Account Control can tell."""
+    """One Roblox client running Hive.lua, as far as Account Control can tell."""
 
     def __init__(self, name, ping=True, port=PORT, user_id=None):
         self.port, self.user_id = port, user_id
@@ -91,7 +91,7 @@ class Client:
 
     async def open(self):
         self.ws = await websockets.connect(url(self.name, user_id=self.user_id, port=self.port), max_size=None)
-        await self.send("ping")  # in the instant of connecting, like Nexus.lua (this used to get clients dropped)
+        await self.send("ping")  # in the instant of connecting, like Hive.lua (this used to get clients dropped)
         asyncio.create_task(self._pump())
         asyncio.create_task(self._ping(self.ws))
         return self
@@ -118,7 +118,7 @@ class Client:
     async def ask(self, name, **payload):
         """Sends a request and returns its id straight away; `answer(id)` picks the reply up later."""
         self.rid += 1
-        rid = ("T" if name.startswith("Hive.") else "") + str(self.rid)  # as Nexus.lua marks what it asks the team
+        rid = ("T" if name.startswith("Hive.") else "") + str(self.rid)  # as Hive.lua marks what it asks the team
         await self.send(name, Id=rid, **payload)
         return rid
 

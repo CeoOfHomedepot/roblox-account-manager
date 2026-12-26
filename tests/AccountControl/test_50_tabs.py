@@ -27,7 +27,7 @@ async def main():
 
     await window("open", "SettingsTab")
     names = "\n".join(await window("names"))
-    check("Get Nexus.lua and the documentation are in Settings", "Get Nexus.lua" in names and "Documentation" in names)
+    check("Get Hive.lua and the documentation are in Settings", "Get Hive.lua" in names and "Documentation" in names)
     check("nothing went wrong", "Unhandled error" not in log())
 
 

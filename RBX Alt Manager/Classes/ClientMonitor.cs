@@ -242,11 +242,11 @@ namespace RBX_Alt_Manager.Classes
 
         private static void AddPlayed(Game Of)
         {
-            if (!(Of.Owner?.UserID > 0)) return;
+            if (!(Of.Owner?.RobloxId > 0)) return;
 
             bool Ended = Of.Handle != null && WaitForSingleObject(Of.Handle, 0) == 0;
 
-            Played.Add(new Playtime.Stretch(Of.Owner.UserID, Of.Since, Ended && GetProcessTimes(Of.Handle, out _, out long At, out _, out _) ? OnClock(DateTime.FromFileTimeUtc(At)) : long.MaxValue));
+            Played.Add(new Playtime.Stretch(Of.Owner.RobloxId, Of.Since, Ended && GetProcessTimes(Of.Handle, out _, out long At, out _, out _) ? OnClock(DateTime.FromFileTimeUtc(At)) : long.MaxValue));
         }
 
         private static long SinceOf(int Pid, SafeProcessHandle Handle) => OnClock(
@@ -297,7 +297,7 @@ namespace RBX_Alt_Manager.Classes
 
         /// <summary>The account a launch id belongs to (also one just removed: an undo may put it back), or null.</summary>
         internal static Account OwnerOf(string Tracker) =>
-            string.IsNullOrEmpty(Tracker) ? null : AccountManager.AccountsAndRemoved().FirstOrDefault(Each => Each.BrowserTrackerID == Tracker);
+            string.IsNullOrEmpty(Tracker) ? null : AccountManager.AccountsAndRemoved().FirstOrDefault(Each => Each.TrackerId == Tracker);
 
         #region Keeping the PC awake
 

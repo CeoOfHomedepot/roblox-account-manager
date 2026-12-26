@@ -103,7 +103,7 @@ namespace RBX_Alt_Manager.UI
             (HiddenAccounts.IsHidden(Row) ? HiddenTab : AccountsTab).IsChecked = true;
 
             // The list may have changed while another page was open. Only what is missing: the page sorts itself again as it loads
-            if (ReferenceEquals(AccountManager.AccountsList, ViewSource)) ApplyViewSettings();
+            if (ReferenceEquals(AccountManager.ListedAccounts, ViewSource)) ApplyViewSettings();
             else RebuildView();
 
             if (!View.Contains(Row))

@@ -51,7 +51,7 @@ namespace RBX_Alt_Manager.Classes
         {
             using RegistryKey Key = Registry.CurrentUser.OpenSubKey(CommandKey(Link));
 
-            return ClientSettingsPatcher.ExePathFromCommand(Key?.GetValue("") as string);
+            return ClientFlags.ExePathFromCommand(Key?.GetValue("") as string);
         }
 
         private static string UsedName(string Target)
@@ -128,7 +128,7 @@ namespace RBX_Alt_Manager.Classes
 
             string Command = $"\"{Path.Combine(Folder.FullName, Player)}\" %1";
 
-            try { ClientSettingsPatcher.TakeOutOwnFlags(PerformanceManager.Store); } // or the version left behind would keep them for good
+            try { ClientFlags.TakeOutOwnFlags(PerformanceManager.Store); } // or the version left behind would keep them for good
             catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Program.Logger.Warn($"The app's FastFlags stay in the version that was used until now: {x.Message}"); }
 
             using (RegistryKey Key = Registry.CurrentUser.CreateSubKey(CommandKey("roblox-player"))) Key.SetValue("", Command);

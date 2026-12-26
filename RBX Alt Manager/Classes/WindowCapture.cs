@@ -10,7 +10,7 @@ using System.Threading;
 namespace RBX_Alt_Manager.Classes
 {
     /// <summary>
-    /// Takes a picture of one Roblox window (Nexus:Screenshot). Windows draws the window itself into the picture, so it does
+    /// Takes a picture of one Roblox window (Hive:Screenshot). Windows draws the window itself into the picture, so it does
     /// not have to be in front, other windows over it do not show, and nothing else on the screen is ever in it. Only a
     /// minimized window has to be opened, as it draws nothing: it is opened behind the others without taking focus, and
     /// minimized again afterwards.
@@ -86,11 +86,11 @@ namespace RBX_Alt_Manager.Classes
             Error = null;
 
             if (!IsWindow(Window) || !IsWindowVisible(Window)) { Error = "The Roblox window is not open."; return null; }
-            FrameThrottle.LetRun(Window, IsIconic(Window) ? 8 : 2); // one held to a few FPS would answer and draw too late
+            FrameThrottle.LetRun(Window, Win32.IsMinimized(Window) ? 8 : 2); // one held to a few FPS would answer and draw too late
 
             if (!Responds(Window)) { Error = NotResponding; return null; }
 
-            if (!IsIconic(Window))
+            if (!Win32.IsMinimized(Window))
             {
                 Bitmap Open = Draw(Window);
 
@@ -104,7 +104,7 @@ namespace RBX_Alt_Manager.Classes
             if (Before.Length == 0) { Error = CouldNot; return null; }
 
             WINDOWPLACEMENT Opened = default;
-            bool WasInFront = GetForegroundWindow() == Window; // Windows can leave the focus with a window that was just minimized
+            bool WasInFront = Win32.WindowInFront() == Window; // Windows can leave the focus with a window that was just minimized
 
             try
             {
@@ -117,7 +117,7 @@ namespace RBX_Alt_Manager.Classes
                 SetWindowPlacement(Window, ref Open);
                 SetWindowPos(Window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
 
-                if (!Within(1500, () => !IsIconic(Window))) { Error = Responds(Window) ? CouldNot : NotResponding; return null; } // Windows refuses this for a Roblox that runs as administrator
+                if (!Within(1500, () => !Win32.IsMinimized(Window))) { Error = Responds(Window) ? CouldNot : NotResponding; return null; } // Windows refuses this for a Roblox that runs as administrator
 
                 Opened = PlacementOf(Window);
 
@@ -127,7 +127,7 @@ namespace RBX_Alt_Manager.Classes
 
                     if (Stopping) { Error = Closing; return null; }
                     if (!IsWindow(Window)) { Error = "The Roblox window closed."; return null; }
-                    if (IsIconic(Window)) { Error = "The Roblox window was minimized while its picture was being taken. Try again."; return null; }
+                    if (Win32.IsMinimized(Window)) { Error = "The Roblox window was minimized while its picture was being taken. Try again."; return null; }
                     if (!Responds(Window)) { Error = NotResponding; return null; }
 
                     Bitmap Now = Draw(Window);
@@ -151,10 +151,10 @@ namespace RBX_Alt_Manager.Classes
 
             bool Moved = Opened.Length != 0 && !PlacementOf(Window).Normal.Equals(Opened.Normal);
 
-            if (!WasInFront && GetForegroundWindow() == Window)
+            if (!WasInFront && Win32.WindowInFront() == Window)
             {
                 // Opened by you it would have been maximized
-                if (!Moved && !IsIconic(Window) && (Before.Flags & WPF_RESTORETOMAXIMIZED) != 0) ShowWindowAsync(Window, SW_MAXIMIZE);
+                if (!Moved && !Win32.IsMinimized(Window) && (Before.Flags & WPF_RESTORETOMAXIMIZED) != 0) ShowWindowAsync(Window, SW_MAXIMIZE);
 
                 return;
             }
@@ -169,7 +169,7 @@ namespace RBX_Alt_Manager.Classes
                 SetWindowPlacement(Window, ref Before);
             }
 
-            Within(1000, () => IsIconic(Window)); // so whoever has the next turn finds it as it was
+            Within(1000, () => Win32.IsMinimized(Window)); // so whoever has the next turn finds it as it was
         }
 
         private static WINDOWPLACEMENT PlacementOf(IntPtr Window)
@@ -197,7 +197,7 @@ namespace RBX_Alt_Manager.Classes
 
         private static Bitmap Draw(IntPtr Window)
         {
-            if (!GetClientRect(Window, out RECT Inside) || Inside.Right <= 0 || Inside.Bottom <= 0) return null;
+            if (!GetClientRect(Window, out Win32.Area Inside) || Inside.Right <= 0 || Inside.Bottom <= 0) return null;
 
             Bitmap Picture = new Bitmap(Inside.Right, Inside.Bottom, PixelFormat.Format32bppRgb);
             bool Drawn = false;
@@ -271,18 +271,15 @@ namespace RBX_Alt_Manager.Classes
         private const int WPF_RESTORETOMAXIMIZED = 0x2, WPF_ASYNCWINDOWPLACEMENT = 0x4;
         private static readonly IntPtr HWND_BOTTOM = new IntPtr(1), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
 
-        [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
-
-        [StructLayout(LayoutKind.Sequential)]
         private struct WINDOWPLACEMENT
         {
             public int Length, Flags, ShowCommand;
             public int MinX, MinY, MaxX, MaxY;
-            public RECT Normal;
+            public Win32.Area Normal;
         }
 
         [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr Window, IntPtr Context, uint Flags);
-        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr Window, out RECT Rect);
+        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr Window, out Win32.Area Rect);
         [DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr Window, ref WINDOWPLACEMENT Placement);
         [DllImport("user32.dll")] private static extern bool SetWindowPlacement(IntPtr Window, ref WINDOWPLACEMENT Placement);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr Window, IntPtr After, int X, int Y, int Width, int Height, uint Flags);
@@ -290,9 +287,7 @@ namespace RBX_Alt_Manager.Classes
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr Window, uint Message, IntPtr WParam, IntPtr LParam, uint Flags, uint TimeoutMs, out IntPtr Result);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr Window);
-        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool IsHungAppWindow(IntPtr Window);
-        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr Context);
     }
 }

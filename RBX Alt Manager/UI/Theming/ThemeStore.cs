@@ -51,7 +51,7 @@ namespace RBX_Alt_Manager.UI.Theming
         /// <summary>Applies the theme named in the settings. Called once at start-up.</summary>
         public static void ApplySaved()
         {
-            string Saved = AccountManager.General != null && AccountManager.General.Exists("CustomTheme") ? AccountManager.General.Get("CustomTheme") : DefaultName;
+            string Saved = AccountManager.General != null && AccountManager.General.Has("CustomTheme") ? AccountManager.General.Get("CustomTheme") : DefaultName;
 
             ThemeEngine.Apply(Find(Saved) ?? Find(DefaultName));
         }

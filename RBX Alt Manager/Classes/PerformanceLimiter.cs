@@ -214,20 +214,20 @@ namespace RBX_Alt_Manager.Classes
 
         public void Dispose()
         {
-            if (Handle != IntPtr.Zero) { CloseHandle(Handle); Handle = IntPtr.Zero; }
-            if (Job != IntPtr.Zero) { CloseHandle(Job); Job = IntPtr.Zero; }
+            if (Handle != IntPtr.Zero) { Win32.Release(Handle); Handle = IntPtr.Zero; }
+            if (Job != IntPtr.Zero) { Win32.Release(Job); Job = IntPtr.Zero; }
         }
 
         #region Window helpers
 
-        public static bool IsMinimized(IntPtr Window) => Window != IntPtr.Zero && IsIconic(Window);
+        public static bool IsMinimized(IntPtr Window) => Window != IntPtr.Zero && Win32.IsMinimized(Window);
 
         public static void MinimizeWindow(IntPtr Window)
         {
-            if (Window == IntPtr.Zero || IsIconic(Window)) return;
+            if (Window == IntPtr.Zero || Win32.IsMinimized(Window)) return;
 
             // A focused window has to hand focus to the next one, otherwise it stays "in use" while minimized.
-            ShowWindowAsync(Window, Window == GetForegroundWindow() ? SW_MINIMIZE : SW_SHOWMINNOACTIVE);
+            ShowWindowAsync(Window, Window == Win32.WindowInFront() ? SW_MINIMIZE : SW_SHOWMINNOACTIVE);
         }
 
         /// <summary>
@@ -238,8 +238,8 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Window == IntPtr.Zero || Size == PerformanceWindowSize.Unchanged) return;
 
-            RECT Work = WorkArea(Window);
-            int ScreenWidth = Work.Right - Work.Left, ScreenHeight = Work.Bottom - Work.Top;
+            Win32.Area Work = WorkArea(Window);
+            int ScreenWidth = Work.Width, ScreenHeight = Work.Height;
 
             int Width, Height;
 
@@ -259,13 +259,13 @@ namespace RBX_Alt_Manager.Classes
                 WindowArranger.SetBounds(Window, null, null, Width, Height);
         }
 
-        private static RECT WorkArea(IntPtr Window)
+        private static Win32.Area WorkArea(IntPtr Window)
         {
             MONITORINFO Info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
 
             if (GetMonitorInfo(MonitorFromWindow(Window, MONITOR_DEFAULTTONEAREST), ref Info)) return Info.rcWork;
 
-            return new RECT { Right = 1920, Bottom = 1080 };
+            return new Win32.Area { Right = 1920, Bottom = 1080 };
         }
 
         #endregion
@@ -307,22 +307,14 @@ namespace RBX_Alt_Manager.Classes
         private const int SM_CXMINTRACK = 34;
         private const int SM_CYMINTRACK = 35;
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct RECT
-        {
-            public int Left, Top, Right, Bottom;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
         private struct MONITORINFO
         {
             public int cbSize;
-            public RECT rcMonitor;
-            public RECT rcWork;
+            public Win32.Area rcMonitor;
+            public Win32.Area rcWork;
             public uint dwFlags;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
         private struct PROCESS_POWER_THROTTLING_STATE
         {
             public uint Version;
@@ -330,14 +322,12 @@ namespace RBX_Alt_Manager.Classes
             public uint StateMask;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
         private struct JOBOBJECT_CPU_RATE_CONTROL_INFORMATION
         {
             public uint ControlFlags;
             public uint CpuRate;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
         private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
         {
             public long PerProcessUserTimeLimit;
@@ -351,7 +341,6 @@ namespace RBX_Alt_Manager.Classes
             public uint SchedulingClass;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
         private struct IO_COUNTERS
         {
             public ulong ReadOperationCount;
@@ -362,7 +351,6 @@ namespace RBX_Alt_Manager.Classes
             public ulong OtherTransferCount;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
         private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
         {
             public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
@@ -375,9 +363,6 @@ namespace RBX_Alt_Manager.Classes
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr OpenProcess(uint Access, bool Inherit, int Pid);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CloseHandle(IntPtr Handle);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetPriorityClass(IntPtr Process, uint PriorityClass);
@@ -417,12 +402,6 @@ namespace RBX_Alt_Manager.Classes
 
         [DllImport("user32.dll")]
         private static extern bool ShowWindowAsync(IntPtr Window, int Command);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
-
-        [DllImport("user32.dll")]
-        private static extern bool IsIconic(IntPtr Window);
 
         [DllImport("user32.dll")]
         private static extern IntPtr MonitorFromWindow(IntPtr Window, uint Flags);

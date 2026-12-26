@@ -1,9 +1,9 @@
 -- seed: team
--- Nexus:SetStat with names and texts that cannot be sent as they are: the other figures are shown all the same
+-- Hive:SetStat with names and texts that cannot be sent as they are: the other figures are shown all the same
 Ids = { gamma = 103 }
 
 local C = Client('gamma')
-local gamma = C.Nexus
+local gamma = C.Hive
 local http = C.game:GetService('HttpService')
 local real = http.JSONEncode
 local sent, seen = {}, {}

@@ -437,7 +437,7 @@ label.row{cursor:pointer}
     if (items.some(function (i) { return i[0] === was; })) select.value = was;
   }
 
-  // What scripts listed with Nexus:Settings, for every account or a group
+  // What scripts listed with Hive:Settings, for every account or a group
   function drawSettings() {
     var all = remote.x && remote.c || [], box = $("settings"), busy = document.activeElement;
     $("settingsBox").hidden = all.length === 0;

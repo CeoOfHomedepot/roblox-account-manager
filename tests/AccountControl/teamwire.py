@@ -1,4 +1,4 @@
-"""One end of a team's connection, for tests that play a PC that does not mean well (see Nexus/TeamWire.cs)."""
+"""One end of a team's connection, for tests that play a PC that does not mean well (see Hive/TeamWire.cs)."""
 import asyncio, base64, hashlib, hmac, json, os, shutil, ssl, struct, subprocess, tempfile
 
 BEAT, HELLO, ASKED, WELCOME, REFUSED, ACCOUNTS, OPENED, SAID, ENDED, TELL, DROP, LAUNCH, CLOSE, RESULT, LEAVE = range(15)

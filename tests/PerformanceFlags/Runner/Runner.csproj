@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Runs the Performance Mode FastFlag scenarios (RBX Alt Manager\Classes\ClientSettingsPatcher.cs) against the app's Debug
+    Runs the Performance Mode FastFlag scenarios (RBX Alt Manager\Classes\ClientFlags.cs) against the app's Debug
     build, whose assemblies are loaded from the app's own output folder at run time.
   -->
   <PropertyGroup>

@@ -1,9 +1,9 @@
 -- seed: team
--- Nexus:Settings through the real Nexus.lua
+-- Hive:Settings through the real Hive.lua
 Ids = { alpha = 101, gamma = 103 }
 
 local G = Client('gamma')
-local gamma = G.Nexus
+local gamma = G.Hive
 local list = {
 	{ Name = 'On', Default = true, Text = 'Sell' },
 	{ Name = 'At', Default = 50, Min = 0, Max = 100, Step = 0.5 },

@@ -1,5 +1,5 @@
 <#
-Tests for the FastFlags Performance Mode writes for a launch (RBX Alt Manager\Classes\ClientSettingsPatcher.cs).
+Tests for the FastFlags Performance Mode writes for a launch (RBX Alt Manager\Classes\ClientFlags.cs).
 
   .\run-tests.ps1            build and run
   .\run-tests.ps1 -NoBuild   skip the builds

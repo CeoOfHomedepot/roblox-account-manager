@@ -236,7 +236,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (!AccountManager.SavingIsBlocked && (Known.Length > 0 || Removed)) // else the list is one that could not be read
                 {
-                    HashSet<long> Ids = Known.Select(Each => Each.UserID).ToHashSet();
+                    HashSet<long> Ids = Known.Select(Each => Each.RobloxId).ToHashSet();
 
                     foreach (long Each in Data.Accounts.Keys)
                         if (!Ids.Contains(Each)) { Data.Accounts.Remove(Each); Dirty = true; }

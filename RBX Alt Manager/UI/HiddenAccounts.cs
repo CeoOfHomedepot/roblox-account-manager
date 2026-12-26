@@ -106,7 +106,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (GroupsChanged) Save();
 
-            AccountManager.SaveAccounts();
+            AccountManager.RequestSave();
             AccountManager.RaiseAccountsChanged();
         }
 

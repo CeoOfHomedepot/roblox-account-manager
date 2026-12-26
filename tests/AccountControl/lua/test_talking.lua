@@ -1,9 +1,9 @@
 -- seed: crowd
--- Nexus:Ask, Nexus:Handle, tables in messages and channels, through the real Nexus.lua
+-- Hive:Ask, Hive:Handle, tables in messages and channels, through the real Hive.lua
 Ids = { w1 = 201, w2 = 202, w3 = 203 }
 
-local w1, C2, w3 = Client('w1').Nexus, Client('w2'), Client('w3').Nexus
-local w2 = C2.Nexus
+local w1, C2, w3 = Client('w1').Hive, Client('w2'), Client('w3').Hive
+local w2 = C2.Hive
 
 w2:Handle('Double', function(from, data) return { From = from, Value = data.Value * 2 } end)
 w2:Handle('Slow', function() task.wait(0.6) return 'done' end)

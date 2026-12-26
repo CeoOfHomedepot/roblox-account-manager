@@ -1,4 +1,4 @@
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -114,7 +114,7 @@ namespace RBX_Alt_Manager.UI
             Drawing.DrawLine(Thin, new Point(Dot.X, Top), new Point(Dot.X, Top + High));
             Drawing.DrawEllipse(Of(StrokeProperty), new Pen(Of(SurfaceProperty), 2), Dot, 5, 5);
 
-            string Label = $"{NexusServer.StatText(Near.Value)}  ·  {(Near.Ago == 0 ? "now" : Since(Near.Ago))}";
+            string Label = $"{HiveServer.StatText(Near.Value)}  ·  {(Near.Ago == 0 ? "now" : Since(Near.Ago))}";
             FormattedText Text = Format(Label);
             double Start = Math.Max(Left, Math.Min(Dot.X - Text.Width / 2, Left + Wide - Text.Width));
             double Above = Dot.Y - 30 < 0 ? Dot.Y + 10 : Dot.Y - 30;
