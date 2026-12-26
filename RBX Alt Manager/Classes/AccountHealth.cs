@@ -198,7 +198,7 @@ namespace RBX_Alt_Manager.Classes
                     return;
                 }
 
-                if (Me.StatusCode != HttpStatusCode.OK || !Utilities.TryParseJson(Me.Content, out JObject MeData) || MeData?["id"] == null)
+                if (Me.StatusCode != HttpStatusCode.OK || !Tools.TryParseJson(Me.Content, out JObject MeData) || MeData?["id"] == null)
                 {
                     SignedIn.Set(HealthState.Failed, $"Could not ask Roblox who is signed in: {Describe(Me)}");
                     SkipRest("Roblox could not be reached");
@@ -208,9 +208,9 @@ namespace RBX_Alt_Manager.Classes
                 long SignedInId = MeData["id"].Value<long>();
                 string SignedInName = MeData["name"]?.Value<string>() ?? "?";
 
-                if (Account.UserID != 0 && SignedInId != Account.UserID)
+                if (Account.RobloxId != 0 && SignedInId != Account.RobloxId)
                 {
-                    SignedIn.Set(HealthState.Failed, $"The saved cookie signs in as {Shown(SignedInName)} (id {SignedInId}), not as this account (id {Account.UserID}). Sign in to the right account again.");
+                    SignedIn.Set(HealthState.Failed, $"The saved cookie signs in as {Shown(SignedInName)} (id {SignedInId}), not as this account (id {Account.RobloxId}). Sign in to the right account again.");
                     Report.NeedsSignIn = true;
                     SkipRest("Signed in as a different account");
                     return;
@@ -219,7 +219,7 @@ namespace RBX_Alt_Manager.Classes
                 SignedIn.Set(HealthState.Passed, "Signed in as this account" + (!string.Equals(SignedInName, Account.Username, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(Account.Username) ? $" (its username was changed to {Shown(SignedInName)}: sign in to it again to update the list)" : ""));
 
                 // Roblox rejects cookies in its old formats, the oldest first; one that still signs in may stop any day: renew it now
-                if (CookieRotation.IsOutdated(Account.SecurityToken))
+                if (CookieRotation.IsOutdated(Account.SignInCookie))
                 {
                     CookieRotation.RefreshResult Renewal = CookieRotation.Refresh(Account);
 
@@ -237,7 +237,7 @@ namespace RBX_Alt_Manager.Classes
 
                 RestResponse Moderation = await ModerationClient.ExecuteAsync(Account.MakeRequest("v1/not-approved"), Token);
 
-                if (Moderation.StatusCode == HttpStatusCode.OK && Utilities.TryParseJson(Moderation.Content, out JObject Punishment))
+                if (Moderation.StatusCode == HttpStatusCode.OK && Tools.TryParseJson(Moderation.Content, out JObject Punishment))
                 {
                     string Type = Punishment?["punishmentTypeDescription"]?.Value<string>();
 
@@ -263,7 +263,7 @@ namespace RBX_Alt_Manager.Classes
                 Token.ThrowIfCancellationRequested();
                 Security.State = HealthState.Running;
 
-                if (!Account.GetCSRFToken(out string CsrfResult))
+                if (!Account.TryFetchToken(out string CsrfResult))
                 {
                     Security.Set(HealthState.Failed, $"Roblox would not give a security token, so a launch would stop here: {CsrfResult}");
                     SkipRest("A launch would already have stopped");
@@ -276,7 +276,7 @@ namespace RBX_Alt_Manager.Classes
                 Token.ThrowIfCancellationRequested();
                 Ticket.State = HealthState.Running;
 
-                if (!Account.GetAuthTicket(out string LaunchTicket, out string TicketFailure, CsrfResult) || string.IsNullOrEmpty(LaunchTicket))
+                if (!Account.TryGetTicket(out string LaunchTicket, out string TicketFailure, CsrfResult) || string.IsNullOrEmpty(LaunchTicket))
                 {
                     Ticket.Set(HealthState.Failed, $"Roblox would not give a launch ticket, so Roblox could not sign in: {TicketFailure}");
                     SkipRest("A launch would already have stopped");
@@ -291,7 +291,7 @@ namespace RBX_Alt_Manager.Classes
 
                 System.IO.DirectoryInfo Version = null;
 
-                try { Version = ClientSettingsPatcher.FindVersionFolder(); } catch (Exception x) { Program.Logger.Error($"Health check could not look for Roblox: {x.Message}"); }
+                try { Version = ClientFlags.FindVersionFolder(); } catch (Exception x) { Program.Logger.Error($"Health check could not look for Roblox: {x.Message}"); }
 
                 if (Version != null) Installed.Set(HealthState.Passed, Version.Name);
                 else Installed.Set(HealthState.Failed, "Roblox Player was not found, so the launch link would not open anything. Install Roblox from roblox.com.");
@@ -303,11 +303,11 @@ namespace RBX_Alt_Manager.Classes
 
                 IntPtr Window = IntPtr.Zero;
 
-                try { Window = WindowNames.FindWindow(Account, Candidate => PerformanceManager.IsWindowOfOtherAccount(Candidate, Account.UserID)); } catch { }
+                try { Window = WindowNames.FindWindow(Account, Candidate => PerformanceManager.IsWindowOfOtherAccount(Candidate, Account.RobloxId)); } catch { }
 
                 if (Window != IntPtr.Zero)
                     Join.Set(HealthState.Skipped, "Roblox is open for this account right now. The join test was left out so it does not disturb that game.");
-                else if (Account.Presence?.userPresenceType == UserPresenceType.InGame)
+                else if (Account.Presence?.Doing == UserActivity.InGame)
                     Join.Set(HealthState.Skipped, "Roblox shows this account in a game (maybe on another device). The join test was left out so it does not disturb that game.");
                 else if (PlaceId <= 0)
                     Join.Set(HealthState.Skipped, "Choose a game on the Launch panel to test joining it");
@@ -347,7 +347,7 @@ namespace RBX_Alt_Manager.Classes
 
                 RestRequest Request = Account.MakeRequest("v1/join-game", Method.Post)
                     .AddHeader("Content-Type", "application/json")
-                    .AddHeader("X-CSRF-TOKEN", Account.CSRFToken ?? string.Empty) // just fetched by the security token step
+                    .AddHeader("X-CSRF-TOKEN", Account.RequestToken ?? string.Empty) // just fetched by the security token step
                     .AddJsonBody(new { placeId = PlaceId, isTeleport = false });
 
                 RestResponse Response = await AccountManager.GameJoinClient.ExecuteAsync(Request, Token);
@@ -358,7 +358,7 @@ namespace RBX_Alt_Manager.Classes
                     return;
                 }
 
-                if (Response.StatusCode != HttpStatusCode.OK || !Utilities.TryParseJson(Response.Content, out JObject Data) || Data == null)
+                if (Response.StatusCode != HttpStatusCode.OK || !Tools.TryParseJson(Response.Content, out JObject Data) || Data == null)
                 {
                     Join.Set(HealthState.Warning, $"Could not ask Roblox for a server: {Describe(Response)}");
                     return;
@@ -374,7 +374,7 @@ namespace RBX_Alt_Manager.Classes
                     JObject Script = Data["joinScript"] as JObject;
                     long ScriptUser = Script?["UserId"]?.Type == JTokenType.Integer ? Script["UserId"].Value<long>() : 0;
 
-                    if (ScriptUser != 0 && Account.UserID != 0 && ScriptUser != Account.UserID)
+                    if (ScriptUser != 0 && Account.RobloxId != 0 && ScriptUser != Account.RobloxId)
                     {
                         Join.Set(HealthState.Failed, $"Roblox would seat a different user (id {ScriptUser}) with this sign-in.");
                         return;

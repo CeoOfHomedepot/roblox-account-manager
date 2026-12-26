@@ -1,8 +1,8 @@
 -- seed: team
--- Listening while the account may not work with others yet, and controls with spaces in their name, through the real Nexus.lua
+-- Listening while the account may not work with others yet, and controls with spaces in their name, through the real Hive.lua
 Ids = { gamma = 103, alpha = 101 }
 
-local gamma = Client('gamma').Nexus
+local gamma = Client('gamma').Hive
 
 local watch, why = gamma.Shared:OnChange('Boss', function() end)
 check('OnChange gives a connection, and says what it waits for', watch and watch.Disconnect and why and why:find('not allowed'), why)

@@ -1,5 +1,5 @@
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
@@ -37,8 +37,8 @@ namespace RBX_Alt_Manager.UI
 
         private void ShowOutputHint()
         {
-            OutputHint.Visibility = NexusServer.Output.Any(Shows) ? Visibility.Collapsed : Visibility.Visible;
-            OutputHint.Text = ShownKinds.Count == 0 ? "Nothing logged yet. Lines your scripts log through Nexus appear here, and their errors." : "Nothing of what is ticked in the filter.";
+            OutputHint.Visibility = HiveServer.Output.Any(Shows) ? Visibility.Collapsed : Visibility.Visible;
+            OutputHint.Text = ShownKinds.Count == 0 ? "Nothing logged yet. Lines your scripts log through Hive appear here, and their errors." : "Nothing of what is ticked in the filter.";
         }
 
         #region The filter
@@ -64,7 +64,7 @@ namespace RBX_Alt_Manager.UI
 
         private void FilterOutput()
         {
-            CollectionViewSource.GetDefaultView(NexusServer.Output).Filter = ShownKinds.Count == 0 ? null : Each => Shows((OutputLine)Each);
+            CollectionViewSource.GetDefaultView(HiveServer.Output).Filter = ShownKinds.Count == 0 ? null : Each => Shows((OutputLine)Each);
             ShowOutputHint();
         }
 
@@ -75,15 +75,15 @@ namespace RBX_Alt_Manager.UI
         // Every second while the tab is open. Does nothing while there is no new error.
         private void RefreshErrors(bool Always = false)
         {
-            long Version = NexusServer.ErrorsVersion;
+            long Version = HiveServer.ErrorsVersion;
 
             if (!Always && Version == ShownErrors) return;
 
             ShownErrors = Version;
 
-            Dictionary<long, ScriptError> Errors = NexusServer.Errors().ToDictionary(Each => Each.Number);
+            Dictionary<long, ScriptError> Errors = HiveServer.Errors().ToDictionary(Each => Each.Number);
 
-            foreach (OutputLine Each in NexusServer.Output)
+            foreach (OutputLine Each in HiveServer.Output)
                 if (Each.Error != null && Errors.TryGetValue(Each.Error.Number, out ScriptError Now)) Each.Error = Now;
 
             ShowError();
@@ -91,7 +91,7 @@ namespace RBX_Alt_Manager.UI
 
         private void OutputList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            OutputLine Moving = NexusServer.MovingLine;
+            OutputLine Moving = HiveServer.MovingLine;
 
             if (Moving == null || !e.RemovedItems.Contains(Moving)) { ShowError(); return; }
 
@@ -125,16 +125,16 @@ namespace RBX_Alt_Manager.UI
 
         #endregion
 
-        private void ClearOutput_Click(object sender, RoutedEventArgs e) => NexusServer.ClearOutput();
+        private void ClearOutput_Click(object sender, RoutedEventArgs e) => HiveServer.ClearOutput();
 
-        private void CopyOutput_Click(object sender, RoutedEventArgs e) => CopyLines(NexusServer.Output.Where(Shows));
+        private void CopyOutput_Click(object sender, RoutedEventArgs e) => CopyLines(HiveServer.Output.Where(Shows));
 
         private void CopyOutputLines_Click(object sender, RoutedEventArgs e)
         {
             // SelectedItems is in click order; copy the lines in the order they were logged.
             HashSet<OutputLine> Picked = OutputList.SelectedItems.Cast<OutputLine>().ToHashSet();
 
-            CopyLines(NexusServer.Output.Where(Picked.Contains));
+            CopyLines(HiveServer.Output.Where(Picked.Contains));
         }
 
         private static void CopyLines(IEnumerable<OutputLine> Lines) =>

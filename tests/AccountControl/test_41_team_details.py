@@ -1,6 +1,6 @@
 # seed: team
 # second: member
-"""What people run into with a team of PCs: what is told about accounts that take no part, clients that were there first, and an old Nexus.lua."""
+"""What people run into with a team of PCs: what is told about accounts that take no part, clients that were there first, and an old Hive.lua."""
 import asyncio, json, os, urllib.request
 
 from lib import *
@@ -62,7 +62,7 @@ async def main():
         await old.send("Hive.Accounts", Id=f"1-{each}")
     await asyncio.sleep(1)
     there = open(os.path.join(SECOND_DIR, "log.txt"), encoding="utf-8", errors="replace").read()
-    check("an old Nexus.lua is told of in the activity there, once", there.count("sue's Nexus.lua is too old") == 1, there.count("too old"))
+    check("an old Hive.lua is told of in the activity there, once", there.count("sue's Hive.lua is too old") == 1, there.count("too old"))
 
     try:
         got = urllib.request.urlopen(urllib.request.Request(f"http://localhost:{SECOND_PORT + 10000}/GetLocks", headers={"X-RAM-Password": PASSWORD}), timeout=5).read().decode()

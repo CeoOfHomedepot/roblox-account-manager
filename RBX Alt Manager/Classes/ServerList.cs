@@ -16,56 +16,77 @@ namespace RBX_Alt_Manager
     /// </summary>
     public static class ServerList
     {
-        public static RestClient ThumbClient => Classes.Thumbnails.Client;
-        public static RestClient DevelopClient;
-        public static RestClient GamesClient;
+        /// <summary>Clients for develop.roblox.com and games.roblox.com. Null until <see cref="Start"/>.</summary>
+        public static RestClient DevelopClient { get; set; }
+        public static RestClient GamesClient { get; set; }
 
-        /// <summary>The servers found by the last refresh.</summary>
-        public static List<ServerData> servers = new List<ServerData>();
+        /// <summary>
+        /// What the Servers tab listed last, and for which place. The web API reads both from other threads, so a list that is in
+        /// here is never changed: another one takes its place.
+        /// </summary>
+        public static IReadOnlyList<GameServer> Listed { get; set; } = Array.Empty<GameServer>();
+        public static long ListedPlace { get; set; }
 
-        /// <summary>The place the last refresh was for.</summary>
-        public static long CurrentPlaceID = 0;
-
+        /// <summary>The favourite games. Read them with <see cref="FavoritesSnapshot"/>.</summary>
         public static List<FavoriteGame> Favorites { get; private set; } = new List<FavoriteGame>();
 
-        /// <summary>The favourites list changed. May be raised on any thread.</summary>
+        /// <summary>A favourite was added, removed or renamed. May be raised on any thread.</summary>
         public static event Action FavoritesChanged;
 
-        private static readonly string FavGamesFN = Path.Combine(Program.DataFolder, "FavoriteGames.json");
-        private static readonly object SaveLock = new object();
+        private static readonly Lock Guard = new Lock(); // the list of favourites and their file
+        private static volatile bool Loaded;
+        private static bool Unreadable; // the file could not be read, so it is kept under another name before it is written
 
+        private static string FavoritesFile => Path.Combine(Program.DataFolder, "FavoriteGames.json");
+
+        /// <summary>Makes the web clients. Called once, at start-up.</summary>
         public static void Start()
         {
-            GamesClient = Classes.CookieRotation.Client("https://games.roblox.com/");
-            DevelopClient = Classes.CookieRotation.Client("https://develop.roblox.com/");
+            GamesClient = CookieRotation.Client("https://games.roblox.com/");
+            DevelopClient = CookieRotation.Client("https://develop.roblox.com/");
         }
 
-        private static bool FavoritesLoaded;
-
-        /// <summary>Reads FavoriteGames.json the first time the favourites are needed. Later calls do nothing.</summary>
+        /// <summary>Reads the favourites the first time it is called, on whichever thread needs them first; the others wait for it.</summary>
         public static void LoadFavorites()
         {
-            Exception Problem = null;
+            if (Loaded) return;
 
-            lock (SaveLock)
+            string Problem = null;
+
+            lock (Guard)
             {
-                if (FavoritesLoaded) return;
-
-                FavoritesLoaded = true;
-
-                if (!File.Exists(FavGamesFN)) return;
+                if (Loaded) return;
 
                 try
                 {
-                    Favorites = JsonConvert.DeserializeObject<List<FavoriteGame>>(File.ReadAllText(FavGamesFN)) ?? new List<FavoriteGame>();
+                    string Saved = FavoritesFile;
+                    string Text = File.Exists(Saved) ? File.ReadAllText(Saved) : null;
+                    List<FavoriteGame> Found = Text == null ? null : JsonConvert.DeserializeObject<List<FavoriteGame>>(Text);
 
-                    foreach (FavoriteGame Game in Favorites)
-                        if (Game.Details != null) Game.Details.name = Game.Name; // show the name the favourite was saved (or renamed) with
+                    if (Found == null && Text != null && Text.Trim() != "null") throw new InvalidDataException("The file is empty or damaged."); // what a power cut can leave
+
+                    if (Found != null)
+                    {
+                        Found.RemoveAll(Each => Each == null);
+
+                        foreach (FavoriteGame Each in Found)
+                            if (Each.Place is PlaceInfo Known) Known.Name = Each.Title; // what the user called it, not what the game was called back then
+
+                        Favorites = Found;
+                    }
                 }
-                catch (Exception x) { Problem = x; }
+                catch (Exception x)
+                {
+                    Unreadable = true;
+                    Problem = x.Message;
+
+                    Program.Logger.Error($"Failed to load the favorite games: {x.Message}");
+                }
+
+                Loaded = true;
             }
 
-            if (Problem != null) MessageBox.Show("Failed to load favorite games!\n" + Problem);
+            if (Problem != null) MessageBox.Show($"Failed to load favorite games!\n{Problem}", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error); // without the lock: others may need the list meanwhile
         }
 
         /// <summary>A copy of the favourites that is safe to read while another thread adds or removes one.</summary>
@@ -73,41 +94,78 @@ namespace RBX_Alt_Manager
         {
             LoadFavorites();
 
-            lock (SaveLock) return new List<FavoriteGame>(Favorites);
+            lock (Guard) return new List<FavoriteGame>(Favorites);
         }
 
-        public static void SaveFavorites()
+        /// <summary>Saves the favourites, after <see cref="LoadFavorites"/>. When that fails the main window says so, and it can be tried again from there.</summary>
+        public static void StoreFavorites()
         {
-            lock (SaveLock)
-            {
-                if (Favorites.Count == 0 && !File.Exists(FavGamesFN)) { SaveProblems.Saved("your favorite games"); return; }
+            const string What = "your favorite games";
 
-                // Favourites whose details never loaded cannot be shown or joined, so they are not kept.
+            lock (Guard)
                 try
                 {
-                    File.WriteAllText(FavGamesFN, JsonConvert.SerializeObject(Favorites.Where(Game => Game.Details != null).ToList()));
-                    SaveProblems.Saved("your favorite games");
+                    string Target = FavoritesFile;
+
+                    if (Favorites.Count > 0 || File.Exists(Target))
+                    {
+                        if (Unreadable) { SetAside(Target); Unreadable = false; }
+
+                        // Written next to it first, so a crash can't leave half a file. One without details could not be shown or joined.
+                        string New = Target + ".tmp";
+
+                        // Straight to the disk, or a power cut could leave the new name on a file without its contents.
+                        using (FileStream To = new FileStream(New, FileMode.Create, FileAccess.Write, FileShare.None))
+                        {
+                            To.Write(System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Favorites.Where(Each => Each.Place != null))));
+                            To.Flush(true);
+                        }
+
+                        Replace(New, Target);
+                    }
+
+                    SaveProblems.Saved(What);
                 }
                 catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
                 {
-                    Program.Logger.Error($"Failed to save the favorites: {x.Message}");
-                    SaveProblems.Failed("your favorite games", x.Message, SaveFavorites);
+                    Program.Logger.Error($"Failed to save the favorite games: {x.Message}");
+                    SaveProblems.Failed(What, x.Message, StoreFavorites);
                 }
-            }
         }
 
-        /// <summary>Adds a favourite unless the same place with the same private server (or none) is already there.</summary>
+        /// <summary>Other programs (virus scanners, backups) often have a file open for a moment just after it changed.</summary>
+        private static void Replace(string New, string Target)
+        {
+            for (int Try = 1; ; Try++)
+                try { File.Move(New, Target, true); return; }
+                catch (Exception x) when (Try < 4 && (x is IOException || x is UnauthorizedAccessException)) { Thread.Sleep(25 * Try); }
+        }
+
+        /// <summary>Keeps a file that could not be read, as .bak or the first free name after it: the favourites in it may still be saved by hand.</summary>
+        private static void SetAside(string Damaged)
+        {
+            if (!File.Exists(Damaged)) return;
+
+            string Kept = Damaged + ".bak";
+
+            for (int Number = 2; File.Exists(Kept); Number++) Kept = $"{Damaged}.bak{Number}";
+
+            File.Copy(Damaged, Kept);
+            Program.Logger.Info($"Kept the favorite games file that could not be read as {Path.GetFileName(Kept)}");
+        }
+
+        /// <summary>Adds a favourite, which saves itself once its details are there. False when the same place with the same private server is one already.</summary>
         public static bool AddFavorite(FavoriteGame Game)
         {
-            LoadFavorites(); // otherwise a later load would replace the list and drop this one
+            LoadFavorites();
 
-            lock (SaveLock)
+            string Private = Game.PrivateLink ?? string.Empty;
+
+            lock (Guard)
             {
-                string Private = Game.PrivateServer ?? string.Empty;
+                if (Favorites.Exists(Each => Each.PlaceId == Game.PlaceId && (Each.PrivateLink ?? string.Empty) == Private)) return false;
 
-                if (Favorites.Exists(Existing => Existing.PlaceID == Game.PlaceID && (Existing.PrivateServer ?? string.Empty) == Private)) return false;
-
-                Game.Callback = SaveFavorites; // saves once the game's details have arrived
+                Game.WhenKnown = StoreFavorites;
                 Favorites.Add(Game);
             }
 
@@ -120,9 +178,9 @@ namespace RBX_Alt_Manager
         {
             LoadFavorites();
 
-            lock (SaveLock) Favorites.Remove(Game);
+            lock (Guard) Favorites.Remove(Game);
 
-            SaveFavorites();
+            StoreFavorites();
             FavoritesChanged?.Invoke();
         }
 
@@ -144,7 +202,7 @@ namespace RBX_Alt_Manager
 
             string Private = FavoritePrivateServer(JobText);
 
-            return FavoritesSnapshot().FirstOrDefault(Each => Each.PlaceID == PlaceId && (Each.PrivateServer ?? string.Empty) == Private);
+            return FavoritesSnapshot().FirstOrDefault(Each => Each.PlaceId == PlaceId && (Each.PrivateLink ?? string.Empty) == Private);
         }
 
         /// <summary>
@@ -168,34 +226,31 @@ namespace RBX_Alt_Manager
                 Name = Found.Length > 0 ? Found : $"Place {PlaceId}";
             }
 
-            FavoriteGame Favorite = new FavoriteGame(Private.Length > 0 ? $"{Name} (VIP)" : Name, PlaceId, Private)
-            {
-                // Enough to save and show the favourite straight away; the full details replace this when Roblox answers.
-                Details = GameDetails.Unknown(PlaceId, Name)
-            };
+            FavoriteGame Favorite = new FavoriteGame(PlaceId, Private.Length > 0 ? $"{Name} (VIP)" : Name, Private);
+
+            // Enough to save and show the favourite straight away; the full details replace this when Roblox answers.
+            // Only if there are none yet: for a place looked up before, they can be there already.
+            Interlocked.CompareExchange(ref Favorite.Place, PlaceInfo.Placeholder(PlaceId, Name), null);
 
             if (!AddFavorite(Favorite)) return null;
 
-            SaveFavorites();
+            StoreFavorites();
 
             return Favorite;
         }
 
-        /// <summary>Renames a favourite. The name is trimmed, and a blank one changes nothing. True when it was renamed.</summary>
-        public static bool RenameFavorite(FavoriteGame Game, string NewName)
+        /// <summary>Gives a favourite another name. False, and nothing changed, without one.</summary>
+        public static bool RenameFavorite(FavoriteGame Game, string Name)
         {
-            NewName = (NewName ?? string.Empty).Trim();
+            Name = Name?.Trim();
 
-            if (Game == null || NewName.Length == 0) return false;
+            if (Game == null || string.IsNullOrEmpty(Name)) return false;
 
-            lock (SaveLock)
-            {
-                Game.Name = NewName;
+            Game.Title = Name;
 
-                if (Game.Details != null) Game.Details.name = NewName;
-            }
+            if (Game.Place is PlaceInfo Known) Known.Name = Name;
 
-            SaveFavorites();
+            StoreFavorites();
             FavoritesChanged?.Invoke();
 
             return true;
@@ -207,18 +262,18 @@ namespace RBX_Alt_Manager
         /// </summary>
         public static string FavoriteLink(FavoriteGame Game)
         {
-            string Private = Game?.PrivateServer ?? string.Empty;
+            string Private = Game?.PrivateLink ?? string.Empty;
 
-            return Private.Contains("privateServerLinkCode") ? Private : $"https://www.roblox.com/games/{Game?.PlaceID}/-";
+            return Private.Contains("privateServerLinkCode") ? Private : $"https://www.roblox.com/games/{Game?.PlaceId}/-";
         }
 
-        /// <summary>Puts a favourite in the launch panel: its place, and its private server or no server at all.</summary>
+        /// <summary>Puts a favourite in the launch panel: its place, and its private server or none.</summary>
         public static void UseFavorite(FavoriteGame Game)
         {
             if (Game == null) return;
 
-            AccountManager.State.PlaceId = Game.PlaceID.ToString();
-            AccountManager.State.JobId = Game.PrivateServer ?? string.Empty;
+            AccountManager.State.PlaceId = Game.PlaceId.ToString();
+            AccountManager.State.JobId = Game.PrivateLink ?? string.Empty;
         }
     }
 }

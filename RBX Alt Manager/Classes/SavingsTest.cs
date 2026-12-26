@@ -103,7 +103,7 @@ namespace RBX_Alt_Manager.Classes
                 {
                     await Task.Delay(1000, Stop);
 
-                    foreach (int Pid in Pids) if (Utilities.ReadMemory(Pid, out long Working, out _)) Ram += Working / 1048576.0;
+                    foreach (int Pid in Pids) if (ProcessReader.ReadMemory(Pid, out long Working, out _)) Ram += Working / 1048576.0;
 
                     Looks++;
 

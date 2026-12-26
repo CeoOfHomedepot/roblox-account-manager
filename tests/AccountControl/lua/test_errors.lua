@@ -1,9 +1,9 @@
 -- seed: team Scripts=1
--- Where errors come from in the real Nexus.lua, and how they are counted before they are sent
+-- Where errors come from in the real Hive.lua, and how they are counted before they are sent
 Ids = { alpha = 101 }
 
 local A = Client('alpha')
-local alpha, sent, logged = A.Nexus, {}, {}
+local alpha, sent, logged = A.Hive, {}, {}
 local send = alpha.Send
 function alpha:Send(command, payload)
 	if command == 'Error' then sent[#sent + 1] = payload end
@@ -52,11 +52,11 @@ alpha.MessageReceived:Fire('ElementChanged:Speed 5')
 check('an error in what a button or another control does', (got('click failed') or {}).Count == 1 and (got('change failed') or {}).Count == 1, sent)
 
 sent = {}
-alpha.MessageReceived:Fire("execute assert(Nexus:Load('Breaks'))")
+alpha.MessageReceived:Fire("execute assert(Hive:Load('Breaks'))")
 task.wait(1.5)
 check('an error that goes on through another script happened once', #sent == 1 and sent[1].Count == 1, sent)
 sent = {}
-alpha.MessageReceived:Fire("execute for i = 1, 3 do Nexus:Load('Breaks') end")
+alpha.MessageReceived:Fire("execute for i = 1, 3 do Hive:Load('Breaks') end")
 task.wait(1.5)
 check('and one that happens three times three times', #sent == 1 and sent[1].Count == 3, sent)
 

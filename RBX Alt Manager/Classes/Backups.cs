@@ -206,19 +206,19 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>The settings as text, without the backup's own, and with the Discord webhook in a form another PC can read.</summary>
         private static string PortableSettings()
         {
-            if (AccountManager.IniSettings == null) return null;
+            if (AccountManager.AppSettings == null) return null;
 
-            using StringReader Now = new StringReader(AccountManager.IniSettings.ToString());
+            using StringReader Now = new StringReader(AccountManager.AppSettings.FileText());
 
-            IniFile Copy = new IniFile(Now);
-            IniSection Alerts = Copy.Section("Alerts");
+            SettingsStore Copy = SettingsStore.Read(Now);
+            SettingsGroup Alerts = Copy.Group("Alerts");
 
-            Copy.RemoveSection(SettingsSection);
+            Copy.RemoveGroup(SettingsSection);
             Alerts.Set(PlainWebhookKey, ClientAlerts.ReadStored(Alerts.Get(ClientAlerts.WebhookKey))?.AbsoluteUri);
-            Alerts.RemoveProperty(ClientAlerts.WebhookKey);
-            Alerts.RemoveProperty(PcWatch.DeviceKey); // this PC's own place on our server: no use anywhere else
+            Alerts.Remove(ClientAlerts.WebhookKey);
+            Alerts.Remove(PcWatch.DeviceKey); // this PC's own place on our server: no use anywhere else
 
-            return Copy.ToString();
+            return Copy.FileText();
         }
 
         /// <summary>Whether a file in a backup is one the app puts there. Nothing else is ever written to disk, whatever a backup holds.</summary>
@@ -351,7 +351,7 @@ namespace RBX_Alt_Manager.Classes
 
             foreach (Account Saved in From.Accounts)
             {
-                bool Same(Account Other) => Saved.UserID > 0 && Other.UserID > 0 ? Other.UserID == Saved.UserID : string.Equals(Other.Username, Saved.Username, StringComparison.OrdinalIgnoreCase);
+                bool Same(Account Other) => Saved.RobloxId > 0 && Other.RobloxId > 0 ? Other.RobloxId == Saved.RobloxId : string.Equals(Other.Username, Saved.Username, StringComparison.OrdinalIgnoreCase);
 
                 if (!KeepPasswords) Saved.Password = string.Empty;
 
@@ -359,12 +359,12 @@ namespace RBX_Alt_Manager.Classes
                 {
                     if (Here.NeedsLogin && !Saved.NeedsLogin)
                     {
-                        lock (Here) Here.SecurityToken = Saved.SecurityToken;
-                        Here.Valid = true;
+                        lock (Here) Here.SignInCookie = Saved.SignInCookie;
+                        Here.SignInWorked = true;
                         SignedIn++;
                     }
 
-                    if (Here.UserID <= 0) Here.UserID = Saved.UserID;
+                    if (Here.RobloxId <= 0) Here.RobloxId = Saved.RobloxId;
                     if (string.IsNullOrEmpty(Here.Alias)) Here.Alias = Saved.Alias;
                     if (string.IsNullOrEmpty(Here.Description)) Here.Description = Saved.Description;
                     if (string.IsNullOrEmpty(Here.Password)) Here.Password = Saved.Password;
@@ -372,9 +372,9 @@ namespace RBX_Alt_Manager.Classes
                 }
                 else if (!New.Any(Same))
                 {
-                    Saved.Fields ??= new Dictionary<string, string>();
+                    Saved.SavedValues ??= new Dictionary<string, string>();
                     if (string.IsNullOrEmpty(Saved.Group)) Saved.Group = "Default";
-                    if (Saved.BrowserTrackerID != null && !Saved.BrowserTrackerID.All(char.IsAsciiDigit)) Saved.BrowserTrackerID = null; // it goes into the launch link; a launch makes a new one
+                    if (Saved.TrackerId != null && !Saved.TrackerId.All(char.IsAsciiDigit)) Saved.TrackerId = null; // it goes into the launch link; a launch makes a new one
 
                     New.Add(Saved);
                 }
@@ -489,28 +489,28 @@ namespace RBX_Alt_Manager.Classes
         {
             using StringReader Text = new StringReader(Encoding.UTF8.GetString(Saved).TrimStart('\uFEFF'));
 
-            IniFile Merged = new IniFile(Text), Now = File.Exists(Here(SettingsFile)) ? new IniFile(SettingsFile) : new IniFile();
+            SettingsStore Merged = SettingsStore.Read(Text), Now = File.Exists(Here(SettingsFile)) ? SettingsStore.Open(SettingsFile) : new SettingsStore();
 
             foreach (string Section in new[] { "Developer", "WebServer", SettingsSection })
             {
-                Merged.RemoveSection(Section);
+                Merged.RemoveGroup(Section);
 
-                foreach (IniProperty Each in Now.Section(Section).Properties) Merged.Section(Section).Set(Each.Name, Each.Value, Each.Comment);
+                foreach (SavedSetting Each in Now.Group(Section).All) Merged.Group(Section).Set(Each.Name, Each.Value, Each.Note);
             }
 
             foreach ((string Section, string Key) in new[] { ("AccountControl", "AllowExternalConnections"), ("AccountControl", "ConnectionSalt"), ("AccountControl", "StartOnLaunch"), ("General", "CustomClientSettings"), ("General", "UseProxies"), ("General", "IPApiLink"), ("General", PhoneApi.ScriptsKey) })
-                Merged.Section(Section).Set(Key, Now.Section(Section).Get(Key));
+                Merged.Group(Section).Set(Key, Now.Group(Section).Get(Key));
 
-            IniSection Alerts = Merged.Section("Alerts");
+            SettingsGroup Alerts = Merged.Group("Alerts");
 
             Alerts.Set(ClientAlerts.WebhookKey, ClientAlerts.ParseWebhook(Alerts.Get(PlainWebhookKey)) is Uri Webhook ? ClientAlerts.Protect(Webhook) : null);
-            Alerts.RemoveProperty(PlainWebhookKey);
+            Alerts.Remove(PlainWebhookKey);
 
             // The PC watch stays as it is here. A device from a backup would take the place of the one the server knows, which
             // could then never be erased there; and a backup must not make this PC give its webhook and name to our server.
-            foreach (string Key in new[] { PcWatch.DeviceKey, PcWatch.SettingKey }) Alerts.Set(Key, Now.Section("Alerts").Get(Key));
+            foreach (string Key in new[] { PcWatch.DeviceKey, PcWatch.SettingKey }) Alerts.Set(Key, Now.Group("Alerts").Get(Key));
 
-            return Merged.ToString();
+            return Merged.FileText();
         }
 
         // What the app wrote into Roblox's own files on this PC, and what was there before. From another day or PC it would "put back" the wrong values.
@@ -552,7 +552,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Raised from any thread when <see cref="Status"/> may have changed.</summary>
         public static event Action Changed;
 
-        private static IniSection Saved => AccountManager.IniSettings.Section(SettingsSection);
+        private static SettingsGroup Saved => AccountManager.AppSettings.Group(SettingsSection);
 
         public static Pace Every { get; private set; }
 
@@ -601,7 +601,7 @@ namespace RBX_Alt_Manager.Classes
             {
                 Saved.Set(FolderKey, Path.GetFullPath(Into));
                 Saved.Set(KeyKey, Stored);
-                Saved.RemoveProperty(LastKey);
+                Saved.Remove(LastKey);
                 SetPace(Pace);
             });
         }
@@ -613,7 +613,7 @@ namespace RBX_Alt_Manager.Classes
         public static void SetPace(Pace Pace)
         {
             Saved.Set(EveryKey, Pace.ToString());
-            if (Pace == Pace.Off) Saved.RemoveProperty(KeyKey);
+            if (Pace == Pace.Off) Saved.Remove(KeyKey);
             AccountManager.SaveSettings();
 
             LoadSetting();

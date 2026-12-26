@@ -3,7 +3,7 @@
 Ids = { w1 = 201, w2 = 202, w3 = 203 }
 
 local C1, C2 = Client('w1'), Client('w2')
-local w1, w2 = C1.Nexus, C2.Nexus
+local w1, w2 = C1.Hive, C2.Hive
 local drops = 0
 w1.Disconnected:Connect(function() drops = drops + 1 end)
 w2.Disconnected:Connect(function() drops = drops + 1 end)

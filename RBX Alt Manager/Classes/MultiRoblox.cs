@@ -172,6 +172,7 @@ namespace RBX_Alt_Manager.Classes
         private const uint PROCESS_DUP_HANDLE = 0x0040;
         private const uint DUPLICATE_CLOSE_SOURCE = 0x1;
         private const uint DUPLICATE_SAME_ACCESS = 0x2;
+        private static readonly IntPtr ThisProcess = new IntPtr(-1); // stands for the process that uses it
 
         [StructLayout(LayoutKind.Sequential)]
         private struct HandleEntry // SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX
@@ -204,15 +205,7 @@ namespace RBX_Alt_Manager.Classes
         private static extern IntPtr OpenProcess(uint Access, bool Inherit, int ProcessId);
 
         [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool DuplicateHandle(IntPtr SourceProcess, IntPtr SourceHandle, IntPtr TargetProcess, out IntPtr TargetHandle, uint Access, bool Inherit, uint Options);
-
-        [DllImport("kernel32.dll")]
-        private static extern IntPtr GetCurrentProcess();
-
-        [DllImport("kernel32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool CloseHandle(IntPtr Handle);
 
         /// <summary>Closes every handle to the named Event or Mutant that open RobloxPlayerBeta processes hold. Returns how many were closed.</summary>
         private static int CloseRobloxHandles(string Name)
@@ -245,7 +238,7 @@ namespace RBX_Alt_Manager.Classes
 
                         if (Owner == IntPtr.Zero) continue;
 
-                        if (!DuplicateHandle(Owner, Entry.HandleValue, GetCurrentProcess(), out IntPtr Copy, 0, false, DUPLICATE_SAME_ACCESS)) continue;
+                        if (!DuplicateHandle(Owner, Entry.HandleValue, ThisProcess, out IntPtr Copy, 0, false, DUPLICATE_SAME_ACCESS)) continue;
 
                         bool Match;
 
@@ -255,7 +248,7 @@ namespace RBX_Alt_Manager.Classes
                             string Type = QueryString(Copy, ObjectTypeInformation);
                             Match = (Type == "Event" || Type == "Mutant") && (QueryString(Copy, ObjectNameInformation)?.EndsWith("\\" + Name, StringComparison.Ordinal) ?? false);
                         }
-                        finally { CloseHandle(Copy); }
+                        finally { Win32.Release(Copy); }
 
                         if (Match && DuplicateHandle(Owner, Entry.HandleValue, IntPtr.Zero, out _, 0, false, DUPLICATE_CLOSE_SOURCE))
                             Closed++;
@@ -264,7 +257,7 @@ namespace RBX_Alt_Manager.Classes
                 finally
                 {
                     foreach (IntPtr Owner in Opened.Values)
-                        if (Owner != IntPtr.Zero) CloseHandle(Owner);
+                        if (Owner != IntPtr.Zero) Win32.Release(Owner);
                 }
 
                 return Closed;

@@ -1,5 +1,5 @@
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -10,7 +10,7 @@ using System.Windows.Threading;
 namespace RBX_Alt_Manager.UI
 {
     /// <summary>
-    /// Several PCs as one team (Nexus/TeamLink.cs): making this the main PC, letting others in one by one, or joining another.
+    /// Several PCs as one team (Hive/TeamLink.cs): making this the main PC, letting others in one by one, or joining another.
     /// Closing the window ends the code that is out and turns a PC that waits away.
     /// </summary>
     public partial class TeamDialog : Window
@@ -99,7 +99,7 @@ namespace RBX_Alt_Manager.UI
                 _ => Role switch
                 {
                     TeamRole.Main => "This is the main PC. The accounts of the PCs below work together with yours, as if they were all here.",
-                    TeamRole.Member => $"This PC is part of the team of {TeamLink.MainName}. Your scripts share locks, values, channels and jobs with the accounts there, and the main PC can launch and close the accounts here that other accounts can use.\n\nScripts here need the current Nexus.lua: click Get Nexus.lua on the Settings tab and use that file from now on.",
+                    TeamRole.Member => $"This PC is part of the team of {TeamLink.MainName}. Your scripts share locks, values, channels and jobs with the accounts there, and the main PC can launch and close the accounts here that other accounts can use.\n\nScripts here need the current Hive.lua: click Get Hive.lua on the Settings tab and use that file from now on.",
                     _ => "Accounts on two or more PCs can share locks, values, channels and jobs. One PC is the main one, the others join it. No cookie or password leaves a PC, and none can run scripts on another.",
                 },
             };
@@ -136,7 +136,7 @@ namespace RBX_Alt_Manager.UI
 
             if (TeamLink.Role == TeamRole.Member)
             {
-                Say(TeamLink.IsConnected ? $"Connected to {TeamLink.MainName}." : TeamLink.Problem ?? (NexusServer.Running ? "Connecting…" : "It connects when Account Control is started."));
+                Say(TeamLink.IsConnected ? $"Connected to {TeamLink.MainName}." : TeamLink.Problem ?? (HiveServer.Running ? "Connecting…" : "It connects when Account Control is started."));
                 return;
             }
 

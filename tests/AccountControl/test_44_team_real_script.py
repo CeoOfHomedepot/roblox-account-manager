@@ -1,7 +1,7 @@
 # seed: team
 # second: crowd
 # launch: 1
-"""The real Nexus.lua on a PC that joined: what its tests expect of one PC holds when the team is kept on another."""
+"""The real Hive.lua on a PC that joined: what its tests expect of one PC holds when the team is kept on another."""
 import asyncio, subprocess, sys
 
 from lib import *
@@ -23,7 +23,7 @@ async def main():
     check("they are connected", await until(connected, 15) is not None)
     await asyncio.sleep(1)
     for name in sys.argv[1:] or ("test_shared", "test_talking", "test_jobs"):
-        done = await asyncio.create_subprocess_exec(RUNNER, os.path.join(HERE, "..", "..", "RBX Alt Manager", "Nexus", "Nexus.lua"), os.path.join(HERE, "lua", "roblox.lua"),
+        done = await asyncio.create_subprocess_exec(RUNNER, os.path.join(HERE, "..", "..", "RBX Alt Manager", "Hive", "Hive.lua"), os.path.join(HERE, "lua", "roblox.lua"),
                                                     os.path.join(HERE, "lua", name + ".lua"), str(SECOND_PORT), KEY, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         said = (await done.communicate())[0].decode(errors="replace")
         check(name, done.returncode == 0, "\n".join(line for line in said.splitlines() if "  ok " not in line)[-1500:])

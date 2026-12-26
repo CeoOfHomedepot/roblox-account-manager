@@ -51,10 +51,10 @@ async def main():
     check("the right key but another user's id: closed", await outcome(url("alpha", user_id=999)) == "closed 1000")
     check("the right key but an account that is not in Account Control: closed", await outcome(url("nobody", user_id=1)) == "closed 1000")
     check("the right key and identity: stays open", await outcome(url("alpha")) == "open")
-    check("another path than /Nexus: refused", await outcome(url("alpha").replace("/Nexus?", "/Other?")) == "refused 404")
+    check("another path than /Hive: refused", await outcome(url("alpha").replace("/Hive?", "/Other?")) == "refused 404")
 
     try:
-        urllib.request.urlopen(f"http://127.0.0.1:{PORT}/Nexus?name=alpha&id=101", timeout=5)
+        urllib.request.urlopen(f"http://127.0.0.1:{PORT}/Hive?name=alpha&id=101", timeout=5)
         status = 200
     except urllib.error.HTTPError as error:
         status = error.code

@@ -33,15 +33,15 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>The parts of an account in the original's file that are copied.</summary>
         private sealed class ImportedAccount
         {
-            public string Username { get; set; }
-            public long UserID { get; set; }
-            public string Alias { get; set; }
-            public string Description { get; set; }
-            public string Password { get; set; }
-            public string Group { get; set; }
-            public Dictionary<string, string> Fields { get; set; }
-            public string SecurityToken { get; set; }
-            public string BrowserTrackerID { get; set; }
+            [JsonProperty("Username")] public string Name { get; set; }
+            [JsonProperty("UserID")] public long Id { get; set; }
+            [JsonProperty("SecurityToken")] public string Cookie { get; set; }
+            [JsonProperty("BrowserTrackerID")] public string Tracker { get; set; }
+            [JsonProperty("Password")] public string TypedPassword { get; set; }
+            [JsonProperty("Alias")] public string OwnName { get; set; }
+            [JsonProperty("Description")] public string Notes { get; set; }
+            [JsonProperty("Group")] public string InGroup { get; set; }
+            [JsonProperty("Fields")] public Dictionary<string, string> Values { get; set; }
         }
 
         /// <summary>
@@ -50,7 +50,7 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public static void OfferOnFirstRun()
         {
-            if (AccountManager.AccountsList.Count > 0 || AccountManager.General.Get<bool>(OfferedSetting)) return;
+            if (AccountManager.ListedAccounts.Count > 0 || AccountManager.General.Get<bool>(OfferedSetting)) return;
 
             AccountManager.General.Set(OfferedSetting, "true");
             AccountManager.SaveSettings();
@@ -169,7 +169,7 @@ namespace RBX_Alt_Manager.Classes
                 if (MessageBox.Ask(
                     Summary + $"\n{Waiting} had no cookie in the original, so {(Waiting == 1 ? "it needs" : "they need")} signing in. Signing in opens one window per account with the username, and the password if it was saved, already filled in; you can also do it later from the Accounts page.",
                     Caption, $"Transferred {Added} account{(Added == 1 ? "" : "s")}", "Sign in now", "Later", MessageBoxIcon.Information))
-                    ReloginDialog.Open(AccountManager.AccountsList.Where(Account => Account.NeedsLogin).ToList());
+                    ReloginDialog.Open(AccountManager.ListedAccounts.Where(Account => Account.NeedsLogin).ToList());
             }
             catch (Exception x)
             {
@@ -327,11 +327,11 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Json == null) return null; // the password prompt was cancelled
 
-                return (JsonConvert.DeserializeObject<List<ImportedAccount>>(Json) ?? new List<ImportedAccount>()).Where(Account => Account != null && !string.IsNullOrWhiteSpace(Account.Username)).ToList();
+                return (JsonConvert.DeserializeObject<List<ImportedAccount>>(Json) ?? new List<ImportedAccount>()).Where(Account => Account != null && !string.IsNullOrWhiteSpace(Account.Name)).ToList();
             }
             catch (Exception x)
             {
-                Program.Logger.Error($"Could not read {DataFile} in {Folder}: {x.Message}");
+                Program.Logger.Error($"Could not read {DataFile} in {Folder}: {(x is JsonException ? "it is damaged" : x.Message)}");
 
                 Problem = $"The account file in this folder could not be read:\n{Folder}\n\nWindows protects it for the user account that created it, so it can only be read while logged in to Windows as that same user on the same PC.";
 
@@ -354,21 +354,20 @@ namespace RBX_Alt_Manager.Classes
 
             foreach (ImportedAccount Source in Imported)
             {
-                bool Same(Account Other) => (Source.UserID > 0 && Other.UserID == Source.UserID) || string.Equals(Other.Username, Source.Username, StringComparison.OrdinalIgnoreCase);
+                bool Same(Account Other) => (Source.Id > 0 && Other.RobloxId == Source.Id) || string.Equals(Other.Username, Source.Name, StringComparison.OrdinalIgnoreCase);
 
-                string Cookie = Source.SecurityToken?.Trim();
+                string Cookie = Source.Cookie?.Trim();
 
-                if (AccountManager.AccountsList.ToArray().FirstOrDefault(Same) is Account Existing)
+                if (AccountManager.ListedAccounts.ToArray().FirstOrDefault(Same) is Account Existing)
                 {
                     // Already here (for example from an earlier import without cookies): fill in what it is missing, never overwrite.
-                    if (KeepPasswords && string.IsNullOrEmpty(Existing.Password) && !string.IsNullOrEmpty(Source.Password)) Existing.Password = Source.Password;
+                    if (KeepPasswords && string.IsNullOrEmpty(Existing.Password) && !string.IsNullOrEmpty(Source.TypedPassword)) Existing.Password = Source.TypedPassword;
 
-                    if (Existing.NeedsLogin && !string.IsNullOrEmpty(Cookie))
+                    if (GiveCookie(Existing, Cookie))
                     {
-                        Existing.SecurityToken = Cookie;
-                        Existing.Valid = true;
-                        if (Existing.UserID <= 0 && Source.UserID > 0) Existing.UserID = Source.UserID;
-                        if (string.IsNullOrEmpty(Existing.BrowserTrackerID)) Existing.BrowserTrackerID = Source.BrowserTrackerID;
+                        Existing.SignInWorked = true;
+                        if (Existing.RobloxId <= 0 && Source.Id > 0) Existing.RobloxId = Source.Id;
+                        if (Existing.TrackerId is null or "") Existing.TrackerId = Source.Tracker;
                         Existing.NotifyChanged();
 
                         CookiesFilled++;
@@ -382,17 +381,17 @@ namespace RBX_Alt_Manager.Classes
 
                 Account Created = new Account
                 {
-                    Valid = true,
-                    Username = Source.Username.Trim(),
-                    UserID = Source.UserID,
-                    Group = string.IsNullOrEmpty(Source.Group) ? "Default" : Source.Group,
-                    Fields = Source.Fields != null ? new Dictionary<string, string>(Source.Fields) : new Dictionary<string, string>(),
-                    SecurityToken = string.IsNullOrEmpty(Cookie) ? null : Cookie,
-                    BrowserTrackerID = Source.BrowserTrackerID
+                    SignInWorked = true,
+                    Username = Source.Name.Trim(),
+                    RobloxId = Source.Id,
+                    Group = string.IsNullOrEmpty(Source.InGroup) ? "Default" : Source.InGroup,
+                    SavedValues = Source.Values != null ? new Dictionary<string, string>(Source.Values) : new Dictionary<string, string>(),
+                    SignInCookie = string.IsNullOrEmpty(Cookie) ? null : Cookie,
+                    TrackerId = Source.Tracker
                 };
 
-                Created.ImportTexts(Source.Alias, Source.Description, Shortened);
-                Created.Password = KeepPasswords ? Source.Password ?? string.Empty : string.Empty;
+                Created.ImportTexts(Source.OwnName, Source.Notes, Shortened);
+                Created.Password = KeepPasswords ? Source.TypedPassword ?? string.Empty : string.Empty;
 
                 if (!Created.NeedsLogin) SignedIn++;
 
@@ -400,9 +399,24 @@ namespace RBX_Alt_Manager.Classes
             }
 
             if (New.Count > 0) AccountManager.AddImported(New);
-            else AccountManager.SaveAccounts(true);
+            else AccountManager.RequestSave(true);
 
             return New.Count;
+        }
+
+        /// <summary>Signs in an account that is not signed in. False when it already is, or there is no cookie to give it.</summary>
+        private static bool GiveCookie(Account To, string Cookie)
+        {
+            if (string.IsNullOrEmpty(Cookie)) return false;
+
+            lock (To) // as everything that changes a cookie: it may be signed in at this very moment
+            {
+                if (!To.NeedsLogin) return false;
+
+                To.SignInCookie = Cookie;
+
+                return true;
+            }
         }
 
         #endregion

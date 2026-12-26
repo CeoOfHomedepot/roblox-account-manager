@@ -144,7 +144,7 @@
                                 ToolTip="Lists the servers of the place in the launch panel. Press again to stop." />
 
                         <Grid DockPanel.Dock="Left" Width="190" Margin="8,0,0,0">
-                            <TextBox x:Name="OtherPlaceBox" KeyDown="OtherPlaceBox_KeyDown"
+                            <TextBox x:Name="OtherPlaceBox" KeyDown="Box_KeyDown"
                                      ToolTip="Lists the servers of this place instead of the one in the launch panel.&#x0a;Useful for the other places of a game: keep the game's main place in the launch panel." />
                             <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=OtherPlaceBox}" Text="Other place ID (optional)" />
                         </Grid>
@@ -153,7 +153,7 @@
                                 ToolTip="Searches the place's public servers for a player by comparing avatar pictures." />
 
                         <Grid DockPanel.Dock="Right" Width="190">
-                            <TextBox x:Name="FindPlayerBox" KeyDown="FindPlayerBox_KeyDown" />
+                            <TextBox x:Name="FindPlayerBox" KeyDown="Box_KeyDown" />
                             <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=FindPlayerBox}" Text="Username to find" />
                         </Grid>
                     </DockPanel>
@@ -166,7 +166,7 @@
                                       ContextMenuOpening="List_ContextMenuOpening">
                                 <ListView.View>
                                     <GridView AllowsColumnReorder="False">
-                                        <GridViewColumn Width="300" DisplayMemberBinding="{Binding id}">
+                                        <GridViewColumn Width="300" DisplayMemberBinding="{Binding JobId}">
                                             <GridViewColumn.Header>
                                                 <GridViewColumnHeader Content="Job ID" Tag="id" Click="ServerHeader_Click" />
                                             </GridViewColumn.Header>
@@ -191,7 +191,7 @@
                                                 </DataTemplate>
                                             </GridViewColumn.CellTemplate>
                                         </GridViewColumn>
-                                        <GridViewColumn Width="80" DisplayMemberBinding="{Binding Type}">
+                                        <GridViewColumn Width="80" DisplayMemberBinding="{Binding Kind}">
                                             <GridViewColumn.Header>
                                                 <GridViewColumnHeader Content="Type" Tag="type" Click="ServerHeader_Click" />
                                             </GridViewColumn.Header>
@@ -236,7 +236,7 @@
 
                     <DockPanel Margin="0,0,0,12" LastChildFill="False">
                         <Grid DockPanel.Dock="Left" Width="320">
-                            <TextBox x:Name="GameSearchBox" KeyDown="GameSearchBox_KeyDown" />
+                            <TextBox x:Name="GameSearchBox" KeyDown="Box_KeyDown" />
                             <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=GameSearchBox}" Text="Search games (empty for the most played)" />
                         </Grid>
                         <Button x:Name="GameSearchButton" DockPanel.Dock="Left" Style="{StaticResource AccentButton}" Content="Search" MinWidth="80" Margin="8,0,0,0" Click="GameSearch_Click" />
@@ -257,7 +257,7 @@
                                         <GridViewColumn Header="Name" Width="300" DisplayMemberBinding="{Binding Name}" />
                                         <GridViewColumn Header="Playing" Width="100" DisplayMemberBinding="{Binding PlayingText}" />
                                         <GridViewColumn Header="Likes" Width="80" DisplayMemberBinding="{Binding LikesText}" />
-                                        <GridViewColumn Header="Place ID" Width="160" DisplayMemberBinding="{Binding Id}" />
+                                        <GridViewColumn Header="Place ID" Width="160" DisplayMemberBinding="{Binding TargetId}" />
                                     </GridView>
                                 </ListView.View>
                             </ListView>
@@ -311,7 +311,7 @@
                                     <GridView AllowsColumnReorder="False">
                                         <GridViewColumn Header="Name" Width="300" DisplayMemberBinding="{Binding Name}" />
                                         <GridViewColumn Header="Server" Width="140" DisplayMemberBinding="{Binding Detail}" />
-                                        <GridViewColumn Header="Place ID" Width="160" DisplayMemberBinding="{Binding Id}" />
+                                        <GridViewColumn Header="Place ID" Width="160" DisplayMemberBinding="{Binding TargetId}" />
                                     </GridView>
                                 </ListView.View>
                             </ListView>
@@ -340,14 +340,14 @@
 
                     <DockPanel Margin="0,0,0,12" LastChildFill="False">
                         <Grid DockPanel.Dock="Left" Width="170">
-                            <TextBox x:Name="UniversePlaceBox" KeyDown="UniversePlaceBox_KeyDown" />
+                            <TextBox x:Name="UniversePlaceBox" KeyDown="Box_KeyDown" />
                             <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=UniversePlaceBox}" Text="Place ID" />
                         </Grid>
                         <Button DockPanel.Dock="Left" Content="Get universe ID" Margin="8,0,0,0" Click="GetUniverse_Click"
                                 ToolTip="Finds the universe (the whole game) a place belongs to. Leave the box empty to use the place in the launch panel." />
 
                         <Grid DockPanel.Dock="Left" Width="170" Margin="20,0,0,0">
-                            <TextBox x:Name="UniverseBox" KeyDown="UniverseBox_KeyDown" />
+                            <TextBox x:Name="UniverseBox" KeyDown="Box_KeyDown" />
                             <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=UniverseBox}" Text="Universe ID" />
                         </Grid>
                         <Button DockPanel.Dock="Left" Style="{StaticResource AccentButton}" Content="View places" Margin="8,0,0,0" Click="ViewUniverse_Click" />
@@ -382,7 +382,7 @@
 
                     <DockPanel Margin="0,0,0,12" LastChildFill="False">
                         <Grid DockPanel.Dock="Left" Width="220">
-                            <TextBox x:Name="OutfitUserBox" KeyDown="OutfitUserBox_KeyDown" />
+                            <TextBox x:Name="OutfitUserBox" KeyDown="Box_KeyDown" />
                             <TextBlock Style="{StaticResource Placeholder}" Tag="{Binding Text, ElementName=OutfitUserBox}" Text="Username" />
                         </Grid>
                         <Button DockPanel.Dock="Left" Style="{StaticResource AccentButton}" Content="View outfits" Margin="8,0,0,0" Click="ViewOutfits_Click" />

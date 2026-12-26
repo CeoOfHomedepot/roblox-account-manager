@@ -1,64 +1,51 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 
 namespace RBX_Alt_Manager
 {
-    public class ServerData : INotifyPropertyChanged
+    /// <summary>A server of a game: what Roblox's server list says about it, and what the Servers page finds out afterwards.</summary>
+    [JsonObject(ItemNullValueHandling = NullValueHandling.Ignore)] // one null number would otherwise lose the whole page of servers
+    public class GameServer : INotifyPropertyChanged
     {
-        public string id { get; set; }
-        public int maxPlayers { get; set; }
-        public int playing { get; set; }
-        public List<string> playerTokens { get; set; }
-        public List<object> players { get; set; }
-        public string fps { get; set; }
-        public int ping { get; set; }
-        public string name;
-        public long vipServerId;
-        public string accessCode;
-        public string type;
-        public string region;
-        public string ip;
-        public bool regionLoaded;
+        [JsonProperty("id")] public string JobId { get; set; }
+        [JsonProperty("playing")] public int PlayerCount { get; set; }
+        [JsonProperty("maxPlayers")] public int Slots { get; set; }
+        [JsonProperty("ping")] public int PingMs { get; set; }
+
+        /// <summary>One for each player, to ask for their picture with. Most of what a server takes in memory, so only a player search keeps them.</summary>
+        [JsonProperty("playerTokens")] public List<string> PlayerTokens { get; set; }
+
+        /// <summary>What a private server is joined with.</summary>
+        [JsonProperty("accessCode")] public string AccessCode { get; set; }
+
+        // Filled in by the app
+        [JsonIgnore] public bool IsPrivate { get; set; }
+        [JsonIgnore] public string Region { get; set; }
+        [JsonIgnore] public string Address { get; set; }
+        [JsonIgnore] public bool RegionKnown { get; set; }
+
+        // How the Servers table shows it
+        [JsonIgnore] public string Players => $"{PlayerCount}/{Slots}";
+        [JsonIgnore] public string Ping => PingMs > 0 ? PingMs.ToString(CultureInfo.InvariantCulture) : string.Empty; // private servers have none
+        [JsonIgnore] public string Kind => IsPrivate ? "VIP" : "Public";
+
+        /// <summary>A private server is joined with its access code, any other with its id.</summary>
+        [JsonIgnore] public bool JoinsByAccessCode => IsPrivate && !string.IsNullOrEmpty(AccessCode);
 
         public event PropertyChangedEventHandler PropertyChanged;
 
-        // What the Servers page shows in its columns. None of this is part of Roblox's JSON.
-        [JsonIgnore] public string Players => $"{playing}/{maxPlayers}";
-        [JsonIgnore] public string Ping => ping > 0 ? ping.ToString() : string.Empty;
-        [JsonIgnore] public string Region => region;
-        [JsonIgnore] public string Type => type;
-
-        /// <summary>A private server this account can open with its access code. Others are joined by job id like any server.</summary>
-        [JsonIgnore] public bool JoinsByAccessCode => type == "VIP" && !string.IsNullOrEmpty(accessCode);
-
-        /// <summary>Redraws this server's row after its region or ping was filled in. Safe to call from any thread.</summary>
+        /// <summary>Has the table read every column again. Any thread may call it: WPF passes it on to the interface thread.</summary>
         public void NotifyChanged() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
-
-        public ServerData()
-        {
-        }
-
-        public ServerData(string id, int maxPlayers, int playing, string fps, int ping)
-        {
-            this.id = id;
-            this.maxPlayers = maxPlayers;
-            this.playing = playing;
-            this.fps = fps;
-            this.ping = ping;
-        }
     }
-    public class ServersInfo
-    {
-        public string previousPageCursor;
-        public string nextPageCursor;
-        public List<ServerData> data;
 
-        public ServersInfo()
-        {
-            previousPageCursor = "_";
-            nextPageCursor = "_";
-            data = new List<ServerData>();
-        }
+    /// <summary>One page of Roblox's server list.</summary>
+    public class ServerPage
+    {
+        [JsonProperty("data")] public List<GameServer> Servers { get; set; } = new List<GameServer>();
+
+        /// <summary>What to ask for the next page with. Null after the last one.</summary>
+        [JsonProperty("nextPageCursor")] public string Next { get; set; }
     }
 }

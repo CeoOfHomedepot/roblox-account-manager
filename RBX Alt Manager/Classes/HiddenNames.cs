@@ -54,10 +54,10 @@ namespace RBX_Alt_Manager.Classes
         }
 
         /// <summary>The text with every username in it replaced by what the account is called on screen. The same text while usernames are shown,
-        /// but never with what the window can't draw (see NexusServer.Drawable). Any thread.</summary>
+        /// but never with what the window can't draw (see HiveServer.Drawable). Any thread.</summary>
         public static string Hide(string Text)
         {
-            Text = Nexus.NexusServer.Drawable(Text);
+            Text = Hive.HiveServer.Drawable(Text);
 
             if (!On || string.IsNullOrEmpty(Text)) return Text;
 

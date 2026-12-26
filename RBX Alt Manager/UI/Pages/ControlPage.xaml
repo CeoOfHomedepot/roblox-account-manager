@@ -95,18 +95,18 @@
                     <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE72E;" FontSize="16" Margin="0,1,10,0" VerticalAlignment="Top"
                                Foreground="{DynamicResource SystemFillColorCautionBrush}" />
                     <TextBlock TextWrapping="Wrap"
-                               Text="Locked: no Roblox client can connect. Set a web server password of at least 6 characters (Settings page, Web server), then get a new Nexus.lua from the Settings tab here." />
+                               Text="Locked: no Roblox client can connect. Set a web server password of at least 6 characters (Settings page, Developer tab, Local web server), then get a new Hive.lua from the Settings tab here." />
                 </DockPanel>
             </Border>
 
-            <!-- Shown while a connected account runs an older Nexus.lua than this app has -->
+            <!-- Shown while a connected account runs an older Hive.lua than this app has -->
             <Border x:Name="OldScriptBanner" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,12,0,0" Padding="12,9" CornerRadius="4" BorderThickness="1"
                     BorderBrush="{DynamicResource SystemFillColorCautionBrush}" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE7BA;" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center"
                                Foreground="{DynamicResource SystemFillColorCautionBrush}" />
-                    <Button x:Name="OldScriptButton" DockPanel.Dock="Right" Content="Get Nexus.lua" Margin="12,0,0,0" VerticalAlignment="Center" Click="NexusDownload_Click"
-                            ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
+                    <Button x:Name="OldScriptButton" DockPanel.Dock="Right" Content="Get Hive.lua" Margin="12,0,0,0" VerticalAlignment="Center" Click="HiveDownload_Click"
+                            ToolTip="Saves Hive.lua next to the app and shows it in File Explorer" />
                     <TextBlock x:Name="OldScriptText" TextWrapping="Wrap" VerticalAlignment="Center" />
                 </DockPanel>
             </Border>
@@ -114,7 +114,7 @@
             <TextBlock DockPanel.Dock="Left" Text="Account Control" Style="{StaticResource PageTitle}" />
 
             <Button x:Name="StartStopButton" DockPanel.Dock="Right" Content="Start" MinWidth="76" Margin="12,0,0,0" Click="StartStop_Click"
-                    ToolTip="Account Control listens for Roblox clients that run Nexus.lua. While it is stopped nothing is relaunched, minimized or closed." />
+                    ToolTip="Account Control listens for Roblox clients that run Hive.lua. While it is stopped nothing is relaunched, minimized or closed." />
             <TextBlock x:Name="StatusText" DockPanel.Dock="Right" Text="Stopped" VerticalAlignment="Center"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <Ellipse x:Name="StatusDot" DockPanel.Dock="Right" Width="8" Height="8" Margin="0,1,8,0" VerticalAlignment="Center"
@@ -231,7 +231,7 @@
                                       ToolTip="Launches the account into the place below again whenever its client stops answering&#x0a;(or, with the presence API, whenever Roblox says it is not in a game).&#x0a;Not done for an account other accounts can use, or while another account holds it:&#x0a;those are launched when they are asked for." />
 
                             <CheckBox x:Name="CanUseOthersBox" Style="{StaticResource SettingCheck}" Content="Can use other accounts" Click="CanUseOthers_Click"
-                                      ToolTip="Scripts on this account may message the other accounts that work together, and may lock,&#x0a;launch and close the accounts that are shared (Nexus:Claim, Nexus:Launch, Nexus:Release)." />
+                                      ToolTip="Scripts on this account may message the other accounts that work together, and may lock,&#x0a;launch and close the accounts that are shared (Hive:Claim, Hive:Launch, Hive:Release)." />
                             <CheckBox x:Name="SharedBox" Style="{StaticResource SettingCheck}" Content="Other accounts can use it" Click="Shared_Click"
                                       ToolTip="Accounts that can use other accounts may lock this one for themselves, launch it into a game&#x0a;and close it. Only one account holds it at a time; it is freed when that account is done or gone." />
 
@@ -272,7 +272,7 @@
                         </Border>
                         <TextBlock x:Name="ElementsHint" Style="{StaticResource Hint}" Text="Nothing yet. What your scripts create shows up here." />
 
-                        <!-- What scripts listed with Nexus:Settings; not there until one did -->
+                        <!-- What scripts listed with Hive:Settings; not there until one did -->
                         <StackPanel x:Name="SettingsPart" Visibility="Collapsed">
                             <Border Style="{StaticResource Divider}" Margin="0,16,0,12" />
                             <TextBlock Text="Script settings" Style="{StaticResource SectionTitle}" />
@@ -416,7 +416,7 @@
                                 <ComboBox x:Name="LibraryPicker" HorizontalAlignment="Stretch" VerticalAlignment="Center" DropDownOpened="LibraryPicker_Opened" SelectionChanged="LibraryPicker_Changed" />
                             </DockPanel>
                             <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
-                                <Button Content="Save" Click="SaveLibrary_Click" ToolTip="Any account can then run this script by its name with Nexus:Load" />
+                                <Button Content="Save" Click="SaveLibrary_Click" ToolTip="Any account can then run this script by its name with Hive:Load" />
                                 <Button Content="New" Margin="8,0,0,0" Click="NewLibrary_Click" />
                                 <Button x:Name="DeleteLibraryButton" Content="Delete" Margin="8,0,0,0" IsEnabled="False" Click="DeleteLibrary_Click" />
                                 <Button Content="Open folder" Margin="8,0,0,0" Click="LibraryFolder_Click"
@@ -537,7 +537,7 @@
                                                     <DataTemplate>
                                                         <StackPanel Orientation="Horizontal">
                                                             <Ellipse Style="{StaticResource StatusDot}" Margin="0,0,8,0" />
-                                                            <TextBlock Text="{Binding Name, Converter={x:Static ui:HideNamesConverter.Instance}}" ToolTip="{Binding Name, Converter={x:Static ui:HideNamesConverter.Instance}}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding Who, Converter={x:Static ui:HideNamesConverter.Instance}}" ToolTip="{Binding Who, Converter={x:Static ui:HideNamesConverter.Instance}}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                                         </StackPanel>
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
@@ -653,11 +653,11 @@
 
                         <TextBlock Text="Shared memory and jobs" Style="{StaticResource SectionTitle}" Margin="0,16,0,8" />
                         <DockPanel Style="{StaticResource SettingRow}">
-                            <Button x:Name="ClearSharedButton" DockPanel.Dock="Right" Content="Clear" VerticalAlignment="Center" Click="ClearShared_Click" ToolTip="Forgets every value scripts keep with Nexus.Shared" />
+                            <Button x:Name="ClearSharedButton" DockPanel.Dock="Right" Content="Clear" VerticalAlignment="Center" Click="ClearShared_Click" ToolTip="Forgets every value scripts keep with Hive.Shared" />
                             <TextBlock x:Name="SharedText" Style="{StaticResource FieldLabel}" TextTrimming="CharacterEllipsis" />
                         </DockPanel>
                         <DockPanel Style="{StaticResource SettingRow}">
-                            <Button x:Name="ClearJobsButton" DockPanel.Dock="Right" Content="Clear" VerticalAlignment="Center" Click="ClearJobs_Click" ToolTip="Forgets every job scripts added with Nexus.Jobs, also those that are being done" />
+                            <Button x:Name="ClearJobsButton" DockPanel.Dock="Right" Content="Clear" VerticalAlignment="Center" Click="ClearJobs_Click" ToolTip="Forgets every job scripts added with Hive.Jobs, also those that are being done" />
                             <TextBlock x:Name="JobsText" Style="{StaticResource FieldLabel}" TextTrimming="CharacterEllipsis" />
                         </DockPanel>
 
@@ -667,7 +667,7 @@
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Content="Send" Margin="8,0,0,0" Click="Announce_Click" />
                             <TextBox x:Name="AnnounceBox" KeyDown="AnnounceBox_KeyDown"
-                                     ToolTip="Sent as text only. A script receives it from Nexus.AccountMessage, with &quot;Account Control&quot; as the sender." />
+                                     ToolTip="Sent as text only. A script receives it from Hive.AccountMessage, with &quot;Account Control&quot; as the sender." />
                         </DockPanel>
                         <TextBlock x:Name="AnnounceState" Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
                                    Visibility="Collapsed" />
@@ -767,7 +767,7 @@
                                 </ListView.View>
                             </ListView>
                             <TextBlock x:Name="StatsHint" Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="24,0" IsHitTestVisible="False"
-                                       Text="Nothing yet. Scripts show numbers here with Nexus:SetStat('Gold', 500)." />
+                                       Text="Nothing yet. Scripts show numbers here with Hive:SetStat('Gold', 500)." />
                         </Grid>
                     </Border>
 
@@ -784,10 +784,10 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                     <StackPanel Style="{StaticResource TabBody}">
                         <TextBlock Text="Connect your accounts" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Style="{StaticResource Hint}" Text="Put Nexus.lua in your executor's autoexec folder. It updates itself when the app does. Get it again only when you change the web server password, and keep it private." />
+                        <TextBlock Style="{StaticResource Hint}" Text="Put Hive.lua in your executor's autoexec folder. It updates itself when the app does. Get it again only when you change the web server password, and keep it private." />
                         <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                            <Button Content="Get Nexus.lua" Click="NexusDownload_Click" ToolTip="Saves Nexus.lua next to the app and shows it in File Explorer" />
-                            <Button Content="Documentation" Margin="8,0,0,0" Click="NexusDocs_Click" ToolTip="Opens the scripting guide for this version in your browser: every Nexus function, with examples" />
+                            <Button Content="Get Hive.lua" Click="HiveDownload_Click" ToolTip="Saves Hive.lua next to the app and shows it in File Explorer" />
+                            <Button Content="Documentation" Margin="8,0,0,0" Click="HiveDocs_Click" ToolTip="Opens the scripting guide for this version in your browser: every Hive function, with examples" />
                         </StackPanel>
 
                         <Border Style="{StaticResource Divider}" />
@@ -795,28 +795,28 @@
                         <TextBlock Text="Server" Style="{StaticResource SectionTitle}" />
                         <CheckBox x:Name="StartOnLaunchBox" Style="{StaticResource SettingCheck}" Content="Start Account Control when the app starts" Tag="StartOnLaunch" Click="Setting_Click" />
                         <CheckBox x:Name="ExternalBox" Style="{StaticResource SettingCheck}" Content="Allow external connections" Tag="AllowExternalConnections" Click="Setting_Click"
-                                  ToolTip="Lets clients on other devices connect, not just Roblox on this PC.&#x0a;Takes effect the next time Account Control starts." />
+                                  ToolTip="Lets clients on other devices connect, not just Roblox on this PC.&#x0a;The connection is not encrypted: only turn this on in a network you trust.&#x0a;Takes effect the next time Account Control starts." />
                         <DockPanel Style="{StaticResource SettingRow}">
-                            <ui:NumberBox VerticalAlignment="Center" x:Name="PortBox" DockPanel.Dock="Right" Minimum="1" Maximum="65535" Tag="NexusPort" ValueChanged="Number_ValueChanged" />
-                            <TextBlock Text="Port" Style="{StaticResource FieldLabel}" ToolTip="Takes effect the next time Account Control starts. Nexus.lua must use the same port." />
+                            <ui:NumberBox VerticalAlignment="Center" x:Name="PortBox" DockPanel.Dock="Right" Minimum="1" Maximum="65535" Tag="HivePort" ValueChanged="Number_ValueChanged" />
+                            <TextBlock Text="Port" Style="{StaticResource FieldLabel}" ToolTip="Takes effect the next time Account Control starts. Hive.lua must use the same port." />
                         </DockPanel>
 
                         <Border Style="{StaticResource Divider}" />
 
                         <TextBlock Text="Scripts" Style="{StaticResource SectionTitle}" />
                         <CheckBox x:Name="ScriptNotifyBox" Style="{StaticResource SettingCheck}" Content="Let scripts send notifications" Tag="AllowScriptNotifications" Click="Setting_Click"
-                                  ToolTip="Scripts can tell you something with Nexus:Notify: in Discord and as a Windows notification,&#x0a;when those are set up in Settings. At most 10 a minute for each account." />
+                                  ToolTip="Scripts can tell you something with Hive:Notify: in Discord and as a Windows notification,&#x0a;when those are set up in Settings. At most 10 a minute for each account." />
 
                         <Border Style="{StaticResource Divider}" />
 
                         <TextBlock Text="Relaunching" Style="{StaticResource SectionTitle}" />
                         <CheckBox x:Name="InternetCheckBox" Style="{StaticResource SettingCheck}" Content="Check for internet before launching" Tag="InternetCheck" Click="Setting_Click" />
                         <CheckBox x:Name="UsePresenceBox" Style="{StaticResource SettingCheck}" Content="Use the presence API" Tag="UsePresence" Click="Setting_Click"
-                                  ToolTip="Uses Roblox's presence API to check if an account is in a game,&#x0a;instead of waiting for Nexus to connect, when deciding to relaunch.&#x0a;After a relaunch, the relaunch delay below is given for the game to load first." />
+                                  ToolTip="Uses Roblox's presence API to check if an account is in a game,&#x0a;instead of waiting for Hive to connect, when deciding to relaunch.&#x0a;After a relaunch, the relaunch delay below is given for the game to load first." />
                         <DockPanel Style="{StaticResource SettingRow}">
                             <ui:NumberBox VerticalAlignment="Center" x:Name="RelaunchDelayBox" DockPanel.Dock="Right" Minimum="1" Maximum="3600" Tag="RelaunchDelay" ValueChanged="Number_ValueChanged" />
                             <TextBlock Text="Relaunch delay per account (sec)" Style="{StaticResource FieldLabel}"
-                                       ToolTip="How long an account may go without answering before it is launched again.&#x0a;A script can set its own account's with Nexus:SetRelaunch." />
+                                       ToolTip="How long an account may go without answering before it is launched again.&#x0a;A script can set its own account's with Hive:SetRelaunch." />
                         </DockPanel>
                         <DockPanel Style="{StaticResource SettingRow}">
                             <ui:NumberBox VerticalAlignment="Center" x:Name="LauncherDelayBox" DockPanel.Dock="Right" Minimum="1" Maximum="3600" Tag="LauncherDelayNumber" ValueChanged="Number_ValueChanged" />

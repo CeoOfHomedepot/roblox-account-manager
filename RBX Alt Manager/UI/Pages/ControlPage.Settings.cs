@@ -1,6 +1,6 @@
 using Newtonsoft.Json.Linq;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -10,7 +10,7 @@ using System.Windows.Input;
 
 namespace RBX_Alt_Manager.UI
 {
-    // The Control tab's script settings: what scripts listed with Nexus:Settings, set for everyone, a group or one account.
+    // The Control tab's script settings: what scripts listed with Hive:Settings, set for everyone, a group or one account.
     public partial class ControlPage
     {
         internal sealed record SettingScope(string Key, string Group, string Title)
@@ -62,7 +62,7 @@ namespace RBX_Alt_Manager.UI
         {
             List<SettingScope> Scopes = ScriptSettings.SharedScopes().Select(Each => new SettingScope(Each.Key, null, Each.Title)).ToList();
 
-            Scopes.AddRange(NexusServer.Everyone().Select(Each => new SettingScope(ScriptSettings.OfAccount(Each), Each.LinkedAccount?.Group, Each.ShownName)));
+            Scopes.AddRange(HiveServer.Everyone().Select(Each => new SettingScope(ScriptSettings.OfAccount(Each), Each.Listing?.Group, Each.ShownName)));
 
             return Scopes;
         }

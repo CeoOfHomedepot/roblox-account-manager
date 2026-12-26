@@ -1,5 +1,5 @@
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -12,7 +12,7 @@ using System.Windows.Data;
 
 namespace RBX_Alt_Manager.UI
 {
-    // The Stats tab: what scripts show with Nexus:SetStat, a row for each account, and one number of it over the last hour, day or week.
+    // The Stats tab: what scripts show with Hive:SetStat, a row for each account, and one number of it over the last hour, day or week.
     public partial class ControlPage
     {
         private const double StatWidth = 96;
@@ -39,13 +39,13 @@ namespace RBX_Alt_Manager.UI
         // Every second while the tab is open. Does nothing while no figure changed.
         private void RefreshStats(bool Always = false)
         {
-            long Version = NexusServer.StatsVersion;
+            long Version = HiveServer.StatsVersion;
 
             if (!Always && Version == ShownStats) return;
 
             ShownStats = Version;
 
-            StatTable Table = NexusServer.StatsNow(MaxStatColumns, StatNames);
+            StatTable Table = HiveServer.StatsNow(MaxStatColumns, StatNames);
 
             StatNames = Table.Names;
 
@@ -146,7 +146,7 @@ namespace RBX_Alt_Manager.UI
             if (!(StatChoice.SelectedItem is string Name)) return;
 
             ControlledAccount Of = (StatsView.SelectedItem as StatRow)?.Account;
-            StatLine Line = NexusServer.StatHistory(Of, Name, (StatSpan)Math.Max(0, StatSpanChoice.SelectedIndex));
+            StatLine Line = HiveServer.StatHistory(Of, Name, (StatSpan)Math.Max(0, StatSpanChoice.SelectedIndex));
 
             Graph.Show(Line);
 
@@ -154,7 +154,7 @@ namespace RBX_Alt_Manager.UI
 
             if (Line.Seconds >= 30 && double.IsFinite(Line.Change))
             {
-                string Signed(double Number) => (Number < 0 ? "" : "+") + NexusServer.StatText(Number);
+                string Signed(double Number) => (Number < 0 ? "" : "+") + HiveServer.StatText(Number);
 
                 double Rounded(double Number) => Math.Abs(Number) < 100 ? Number : Math.Round(Number); // "+639.58 an hour" says no more than "+640"
 
@@ -164,7 +164,7 @@ namespace RBX_Alt_Manager.UI
             }
 
             GraphTitle.Text = Of?.ShownName ?? "All connected accounts together";
-            GraphNow.Text = (double.IsNaN(Line.Now) ? (Of != null ? "It does not have this right now" : "Nobody has it right now") : NexusServer.StatText(Line.Now)) + Change;
+            GraphNow.Text = (double.IsNaN(Line.Now) ? (Of != null ? "It does not have this right now" : "Nobody has it right now") : HiveServer.StatText(Line.Now)) + Change;
         }
 
         private void StatChoice_Changed(object sender, SelectionChangedEventArgs e)
@@ -188,7 +188,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (!MessageBox.Ask("The figures of all accounts from the last week go too. Scripts that are running show their next ones again.", "Clear the stats", "Forget every figure?", "Clear", "Cancel", MessageBoxIcon.Warning)) return;
 
-            NexusServer.ClearStats();
+            HiveServer.ClearStats();
             RefreshStats();
         }
 
@@ -204,7 +204,7 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                await Task.Run(() => System.IO.File.WriteAllText(Picker.FileName, NexusServer.StatsForSpreadsheet() ?? "", new System.Text.UTF8Encoding(true))); // with the mark Excel needs for letters like é
+                await Task.Run(() => System.IO.File.WriteAllText(Picker.FileName, HiveServer.StatsForSpreadsheet() ?? "", new System.Text.UTF8Encoding(true))); // with the mark Excel needs for letters like é
             }
             catch (Exception x) when (x is System.IO.IOException || x is UnauthorizedAccessException)
             {

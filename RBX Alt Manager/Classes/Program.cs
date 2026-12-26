@@ -5,17 +5,18 @@ using RBX_Alt_Manager.UI;
 using System;
 using System.IO;
 using System.Linq;
-using System.Security.Principal;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 
 namespace RBX_Alt_Manager
 {
-    static class Program
+    internal static class Program
     {
         public static readonly ILog Logger = LogManager.GetLogger("Account Manager");
-        public static bool Closed = false; // RobloxProcess.cs would cause the program to chill in the background as long roblox was also running
-        public static bool Elevated;
+
+        /// <summary>The app is closing. Watched clients and background work stop on it: they would keep the app alive for as long as Roblox is open.</summary>
+        public static bool Closed;
 
         /// <summary>Held by the one running copy of the app (and briefly by the updater while it swaps the exe).</summary>
 #if UPDATE_TEST_FEED
@@ -50,23 +51,11 @@ namespace RBX_Alt_Manager
         private static RegisteredWaitHandle ShowRequestWait;
 
         /// <summary>True when started with the Windows folder as the working directory, as Windows does for start-up entries made before -startup existed.</summary>
-        private static bool InSystemFolder()
-        {
-            try
-            {
-                string Current = Path.GetFullPath(Environment.CurrentDirectory).TrimEnd(Path.DirectorySeparatorChar);
-                string Windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd(Path.DirectorySeparatorChar);
+        private static bool InSystemFolder() => IsInside(Environment.CurrentDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows));
 
-                return !string.IsNullOrEmpty(Windows) && (string.Equals(Current, Windows, StringComparison.OrdinalIgnoreCase) || Current.StartsWith(Windows + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
-            }
-            catch { return false; }
-        }
-
-        /// <summary>
-        /// The main entry point for the application.
-        /// </summary>
+        /// <summary>Installs what is waiting to be installed, makes sure this is the only copy, then runs the app until its window closes.</summary>
         [STAThread]
-        static void Main(params string[] Arguments)
+        private static void Main(string[] Arguments)
         {
             // Installing an update comes before everything else: either this copy was started to do it, or one is waiting and goes in now.
             if (Updater.RunInstaller(Arguments) || Updater.StartMainExeInstead(Arguments) || Updater.InstallDownloadedUpdate(Arguments)) return;
@@ -92,11 +81,7 @@ namespace RBX_Alt_Manager
                 MessageBox.Show($"Something went wrong:\n\n{e.Exception.Message}\n\nThe details are in log.txt.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
             };
 
-            // Data files (accounts, settings, logs) live next to the executable, as they always have.
-            string BaseDirectory = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
-            bool RunningFromTemp = false;
-
-            try { RunningFromTemp = BaseDirectory.StartsWith(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase); } catch { }
+            bool InTemporaryFolder = IsInside(AppContext.BaseDirectory, Path.GetTempPath());
 
             string Restored = Backups.ApplyPending(); // before anything reads the files it replaces
 
@@ -108,18 +93,11 @@ namespace RBX_Alt_Manager
 
             if (SelfInstall.Uninstall(Arguments)) return;
 
-            if (RunningFromTemp)
+            if (InTemporaryFolder) // opened from inside a zip: Windows deletes that folder again, and the accounts with it
             {
                 MessageBox.Show("Flam's Account Manager must be extracted in order to function correctly!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 Environment.Exit(1337);
             }
-
-            try
-            {
-                if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
-                    Elevated = true;
-            }
-            catch { }
 
             try
             {
@@ -136,69 +114,107 @@ namespace RBX_Alt_Manager
             try { Logger.Info($"Flam's Account Manager {Updater.CurrentVersion} started"); if (Restored != null) Logger.Info(Restored); } catch { }
 
 #if !DEBUG
-            bool OnlyInstance;
+            if (!TakeInstance())
+            {
+                if (!AskRunningCopyToShow()) MessageBox.Show("Flam's Account Manager is already running!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+                return;
+            }
+#endif
 
             try
             {
-                mutex = new Mutex(false, InstanceMutexName);
-                OnlyInstance = mutex.WaitOne(TimeSpan.Zero, true);
+                using (HoldCookieFile()) RunWindow(App, Arguments);
             }
-            catch (AbandonedMutexException) { OnlyInstance = true; } // the copy that held it was killed
-            catch (UnauthorizedAccessException) { OnlyInstance = false; } // the running copy was started as administrator, and this one was not
-
-            if (OnlyInstance)
+            finally
             {
+                Closed = true;
+#if !DEBUG
+                mutex.ReleaseMutex(); // on the thread that took it, as Windows wants
+                mutex.Dispose();
 #endif
-                try
-                {
-                    string CookiesFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Roblox\LocalStorage\RobloxCookies.dat");
-                    bool Apply773Fix = !(string.IsNullOrEmpty(CookiesFile) || !File.Exists(CookiesFile) || File.Exists(Path.Combine(Environment.CurrentDirectory, "no773fix.txt")));
-
-                    if (!Apply773Fix) Logger.Error($"Not applying 773 error fix | Cookies File Exists: {File.Exists(CookiesFile)} | User No Fix File Exists: {File.Exists(Path.Combine(Environment.CurrentDirectory, "no773fix.txt"))}");
-
-                    if (Apply773Fix) try { using (new FileStream(CookiesFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } } catch { Apply773Fix = false; } // Check if the file is already locked by another program
-
-                    using (Apply773Fix ? new FileStream(CookiesFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null)
-                    {
-                        if (AccountManager.Start())
-                        {
-                            MainWindow Window = new MainWindow();
-
-                            App.MainWindow = Window;
-                            App.ShutdownMode = ShutdownMode.OnMainWindowClose;
-                            App.SessionEnding += (s, e) => { Window.Exiting = Window.SigningOut = true; PcWatch.WindowsEnding(); FrameThrottle.LetAllRun(60); }; // signing out must close the app, not hide it, and Windows asks every Roblox to close as well
-
-                            TrayIcon.Apply();
-                            ListenForShowRequests();
-
-                            if (TrayIcon.StartsHidden && Array.IndexOf(Arguments, StartupFlag) >= 0)
-                            {
-                                Logger.Info("Started next to the clock, without opening the window");
-                                Window.StartHidden();
-                                App.Run();
-                            }
-                            else App.Run(Window);
-
-                            CookieRotation.Finish(TimeSpan.FromSeconds(5)); // a refresh or browser check still going may yet renew a cookie
-                            AccountManager.FlushAccounts();
-                        }
-                    }
-                }
-#if DEBUG
-                finally { Closed = true; }
-#else
-                finally
-                {
-                    Closed = true;
-
-                    mutex.ReleaseMutex();
-                }
-
-                Updater.InstallOnExit(); // a downloaded update goes in now that this copy is done
             }
-            else if (!AskRunningCopyToShow())
-                MessageBox.Show("Flam's Account Manager is already running!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+#if !DEBUG
+            Updater.InstallOnExit();
 #endif
+        }
+
+        /// <summary>Loads everything, shows the window and returns once the app has closed and all is saved.</summary>
+        private static void RunWindow(Application App, string[] Arguments)
+        {
+            if (AccountManager.Start())
+            {
+                MainWindow Window = new MainWindow();
+
+                App.MainWindow = Window;
+                App.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                App.SessionEnding += (s, e) => { Window.Exiting = Window.SigningOut = true; PcWatch.WindowsEnding(); FrameThrottle.LetAllRun(60); }; // signing out must close the app, not hide it, and Windows asks every Roblox to close as well
+
+                TrayIcon.Apply();
+                ListenForShowRequests();
+
+                if (TrayIcon.StartsHidden && Array.IndexOf(Arguments, StartupFlag) >= 0)
+                {
+                    Logger.Info("Started next to the clock, without opening the window");
+                    Window.StartHidden();
+                    App.Run();
+                }
+                else App.Run(Window);
+
+                CookieRotation.Finish(TimeSpan.FromSeconds(5)); // a refresh or browser check still going may yet renew a cookie
+                AccountManager.FlushAccounts();
+            }
+        }
+
+        /// <summary>Whether a folder is the other one or somewhere in it. False when that can't be told.</summary>
+        private static bool IsInside(string Folder, string Outer)
+        {
+            static string Whole(string Each) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Each)) + Path.DirectorySeparatorChar; // the separator: "Temp2" is not in "Temp"
+
+            bool Inside = false;
+
+            try { Inside = !string.IsNullOrEmpty(Outer) && Whole(Folder).StartsWith(Whole(Outer), StringComparison.OrdinalIgnoreCase); } catch { }
+
+            return Inside;
+        }
+
+#if !DEBUG
+        /// <summary>Makes this the one running copy. False when another one is.</summary>
+        private static bool TakeInstance()
+        {
+            try
+            {
+                mutex = new Mutex(false, InstanceMutexName);
+
+                return mutex.WaitOne(0);
+            }
+            catch (AbandonedMutexException) { return true; } // the other copy was killed or crashed, and this one has it now
+            catch (UnauthorizedAccessException) { return false; } // the other copy runs as administrator
+        }
+#endif
+
+        /// <summary>
+        /// Keeps the file all Roblox clients share their sign-in through open, so none can write to it: with several accounts
+        /// they overwrite each other's, and teleporting then fails with error 773. It is never read or changed. Null when it is not held.
+        /// </summary>
+        private static FileStream HoldCookieFile()
+        {
+            try
+            {
+                string Shared = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "LocalStorage", "RobloxCookies.dat");
+
+                if (File.Exists(Path.Combine(DataFolder, "no773fix.txt"))) { Logger.Info("Not holding Roblox's cookie file: no773fix.txt is there"); return null; }
+                if (!File.Exists(Shared)) { Logger.Info("Not holding Roblox's cookie file: there is none"); return null; }
+
+                return new FileStream(Shared, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1);
+            }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException)
+            {
+                Logger.Warn($"Not holding Roblox's cookie file, so teleports may fail with error 773: {x.Message}");
+
+                return null;
+            }
         }
 
         /// <summary>Has the window brought forward whenever another copy of the app is opened. Waits without a thread or a timer of its own.</summary>
@@ -239,7 +255,7 @@ namespace RBX_Alt_Manager
             catch (Exception x) { Logger.Error($"Could not reach the running copy: {x.Message}"); return false; }
         }
 
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [DllImport("user32.dll", ExactSpelling = true)]
         private static extern bool AllowSetForegroundWindow(int ProcessId);
     }
 }

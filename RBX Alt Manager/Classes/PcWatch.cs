@@ -101,7 +101,7 @@ namespace RBX_Alt_Manager.Classes
             // the one that read the older settings must not be the one whose answer stays
             lock (Sync)
             {
-                IniSection Saved = AccountManager.Alerts;
+                SettingsGroup Saved = AccountManager.Alerts;
                 Uri Webhook = ClientAlerts.Webhook;
                 Wanted Now = null;
 

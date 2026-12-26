@@ -506,7 +506,7 @@ namespace RBX_Alt_Manager.Classes
                 if (Wanted == null) return Message(409, "e", "That preset has changed. Pull down to refresh.");
 
                 Accounts = LaunchPresets.AccountsOf(Wanted, out _);
-                PlaceId = Wanted.PlaceId;
+                PlaceId = Wanted.Game;
                 JobText = Wanted.JobId; // the preset's own server; the phone never sees it
                 Where = string.IsNullOrEmpty(Wanted.PlaceName) ? null : Wanted.PlaceName;
 
@@ -575,7 +575,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Closes the account's game the way a schedule does: asked first, so Roblox leaves its server properly.</summary>
         private static void CloseGame(Account Owner)
         {
-            string Tracker = Owner.BrowserTrackerID;
+            string Tracker = Owner.TrackerId;
 
             Owner.StartedOrClosedAt = DateTime.UtcNow; // also when it crashed and is about to rejoin
 
@@ -847,7 +847,7 @@ namespace RBX_Alt_Manager.Classes
                 Json.WriteStartArray();
                 WriteId(Json, PresetId(Each, Index));
                 Json.WriteStringValue(Short(string.IsNullOrWhiteSpace(Each.Name) ? "Preset" : Each.Name));
-                Json.WriteStringValue(Short(string.IsNullOrWhiteSpace(Each.PlaceName) ? "Place " + Each.PlaceId : Each.PlaceName));
+                Json.WriteStringValue(Short(string.IsNullOrWhiteSpace(Each.PlaceName) ? "Place " + Each.Game : Each.PlaceName));
                 Json.WriteNumberValue(Each.Accounts.Count);
                 Json.WriteStringValue(LaunchPresets.ServerNote(Each.JobId));
                 Json.WriteEndArray();
@@ -877,7 +877,7 @@ namespace RBX_Alt_Manager.Classes
 
             if (Open.Count > 0)
                 for (int Index = 0; Index < Accounts.Length; Index++)
-                    if (Accounts[Index]?.BrowserTrackerID is string Tracker && Tracker.Length > 0 && Open.Contains(Tracker)) Json.WriteNumberValue(Index);
+                    if (Accounts[Index]?.TrackerId is string Tracker && Tracker.Length > 0 && Open.Contains(Tracker)) Json.WriteNumberValue(Index);
 
             Json.WriteEndArray();
             Json.WriteBoolean("h"u8, AccountManager.Halted);
@@ -917,11 +917,11 @@ namespace RBX_Alt_Manager.Classes
             List<(long, string)> Found = new List<(long, string)>();
             HashSet<long> Seen = new HashSet<long>();
 
-            foreach (Game Each in AccountManager.RecentGamesNewestFirst())
-                if (Found.Count < MostGames && Seen.Add(Each.Details.placeId)) Found.Add((Each.Details.placeId, AccountManager.RecentGameLabel(Each)));
+            foreach (RecentGame Each in AccountManager.RecentGamesNewestFirst())
+                if (Found.Count < MostGames && Seen.Add(Each.Place.PlaceId)) Found.Add((Each.Place.PlaceId, AccountManager.RecentGameLabel(Each)));
 
             foreach (LaunchPreset Each in LaunchPresets.Snapshot())
-                if (Found.Count < MostGames && Seen.Add(Each.PlaceId)) Found.Add((Each.PlaceId, string.IsNullOrWhiteSpace(Each.PlaceName) ? "Place " + Each.PlaceId : Each.PlaceName));
+                if (Found.Count < MostGames && Seen.Add(Each.Game)) Found.Add((Each.Game, string.IsNullOrWhiteSpace(Each.PlaceName) ? "Place " + Each.Game : Each.PlaceName));
 
             return Found;
         }
@@ -982,12 +982,12 @@ namespace RBX_Alt_Manager.Classes
             return Id(What);
         }
 
-        private static ulong AccountId(Account Of) => Of == null ? 0 : NumberId((byte)'a', Of.UserID);
+        private static ulong AccountId(Account Of) => Of == null ? 0 : NumberId((byte)'a', Of.RobloxId);
 
         private static ulong GameId(long PlaceId) => NumberId((byte)'g', PlaceId);
 
         // Its place in the list too: two presets may be alike. A preset that was changed or moved gets a new id, so an old tap can't start something else.
-        private static ulong PresetId(LaunchPreset Of, int Index) => Id(Encoding.UTF8.GetBytes($"p{Index}\n{Of.PlaceId}\n{Of.Accounts.Count}\n{Of.Name}\n{Of.JobId}"));
+        private static ulong PresetId(LaunchPreset Of, int Index) => Id(Encoding.UTF8.GetBytes($"p{Index}\n{Of.Game}\n{Of.Accounts.Count}\n{Of.Name}\n{Of.JobId}"));
 
         private static void WriteId(Utf8JsonWriter Json, ulong Id)
         {

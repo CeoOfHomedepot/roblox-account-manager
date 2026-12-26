@@ -5,7 +5,7 @@ using log4net.Layout;
 using Newtonsoft.Json;
 using RBX_Alt_Manager;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using RBX_Alt_Manager.UI;
 using System;
 using System.Collections.Generic;
@@ -160,7 +160,7 @@ internal static class Runner
         Check("a wrong scale: " + Wrong, Wrong == null);
     }
 
-    // What is kept for a week (Nexus\StatDays.cs): its files, odd ones too, what a new start makes of them, and the file for a spreadsheet
+    // What is kept for a week (Hive\StatDays.cs): its files, odd ones too, what a new start makes of them, and the file for a spreadsheet
     private static void Days()
     {
         const int Size = StatDays.StepSeconds;
@@ -254,11 +254,11 @@ internal static class Runner
         ControlledAccount One = Runner.Add("Timed", 7);
         Add("7/", new[] { "Gold" }, 100);
         Send(One, "Gold", 160);
-        StatLine Line = NexusServer.StatHistory(One, "Gold", StatSpan.Day);
+        StatLine Line = HiveServer.StatHistory(One, "Gold", StatSpan.Day);
         double Since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() % Size;
         Check($"{Line.Change} in {Line.Seconds} seconds, {Since} after it was written down", Line.Change == 60 && Math.Abs(Line.Seconds - Since) < 5);
-        lock (NexusServer.Accounts) NexusServer.Accounts.Remove(One);
-        lock (AccountManager.AccountsList) AccountManager.AccountsList.Clear();
+        lock (HiveServer.Accounts) HiveServer.Accounts.Remove(One);
+        lock (AccountManager.ListedAccounts) AccountManager.ListedAccounts.Clear();
         Clear();
 
         // The label of a time days ago names the day and the time
@@ -288,13 +288,13 @@ internal static class Runner
 
     private static ControlledAccount Add(string Name, long Id)
     {
-        Account Made = new Account { Username = Name, UserID = Id };
+        Account Made = new Account { Username = Name, RobloxId = Id };
 
-        lock (AccountManager.AccountsList) AccountManager.AccountsList.Add(Made);
+        lock (AccountManager.ListedAccounts) AccountManager.ListedAccounts.Add(Made);
 
-        ControlledAccount Under = new ControlledAccount(Made) { Status = AccountStatus.Online };
+        ControlledAccount Under = new ControlledAccount(Made) { IsOnline = true };
 
-        lock (NexusServer.Accounts) NexusServer.Accounts.Add(Under);
+        lock (HiveServer.Accounts) HiveServer.Accounts.Add(Under);
 
         return Under;
     }
@@ -305,7 +305,7 @@ internal static class Runner
         TextWriter Out = Console.Out;
 
         Console.SetOut(TextWriter.Null); // a Debug build writes down every message
-        From.HandleMessage(JsonConvert.SerializeObject(new { Name = "Stats", Payload = new { Stats = Json } }));
+        From.Receive(JsonConvert.SerializeObject(new { Name = "Stats", Payload = new { Stats = Json } }));
         Console.SetOut(Out);
     }
 
@@ -316,8 +316,8 @@ internal static class Runner
     {
         FieldInfo Stats = typeof(ControlledAccount).GetField("Stats", Any);
 
-        lock (typeof(NexusServer).GetField("StatLock", Any).GetValue(null))
-            foreach (ControlledAccount Each in NexusServer.Accounts.ToArray())
+        lock (typeof(HiveServer).GetField("StatLock", Any).GetValue(null))
+            foreach (ControlledAccount Each in HiveServer.Accounts.ToArray())
                 if (Stats.GetValue(Each) is System.Collections.IDictionary Mine)
                     foreach (object Stat in Mine.Values)
                     {
@@ -331,8 +331,8 @@ internal static class Runner
                         }
                     }
 
-        typeof(NexusServer).GetField("StatTick", Any).SetValue(null, Environment.TickCount64 / 30000 - 1);
-        typeof(NexusServer).GetMethod("SampleStats", Any).Invoke(null, new object[] { NexusServer.Accounts.ToArray() });
+        typeof(HiveServer).GetField("StatTick", Any).SetValue(null, Environment.TickCount64 / 30000 - 1);
+        typeof(HiveServer).GetMethod("SampleStats", Any).Invoke(null, new object[] { HiveServer.Accounts.ToArray() });
     }
 
     private static IEnumerable<DependencyObject> Under(DependencyObject Of)
@@ -348,8 +348,8 @@ internal static class Runner
 
     private static void Page()
     {
-        AccountManager.AccountsList = new List<Account>();
-        NexusServer.EnsureLoaded();
+        AccountManager.ListedAccounts = new List<Account>();
+        HiveServer.EnsureLoaded();
 
         ControlledAccount First = Add("SecretName77", 1), Second = Add("OtherPerson88", 2);
 
@@ -418,7 +418,7 @@ internal static class Runner
 
         foreach (string Each in new[] { Tall, Marks, Zalgo, Right, "\ufdfd\ufdfd\ufdfd", "\U0001F468\u200d\U0001F469\u200d\U0001F467\u200d\U0001F466", new string('\u200b', 60), new string('W', 5000), "Gold", "_a__b_", "{Binding}", "\u0f40\u0f90\u0fb5\u0f71\u0f72" })
         {
-            NexusServer.ClearStats();
+            HiveServer.ClearStats();
             Send(First, Each, Each);
             Refresh();
             Check($"a row of {Height()} instead of {Row} high after {string.Concat(Each.Take(4).Select(Letter => $"{(int)Letter:x4} "))}", Height() <= Row * 1.6);
@@ -432,7 +432,7 @@ internal static class Runner
         // Hidden usernames, wherever a script puts them
         Send(First, "SecretName77 gems", 5);
         Send(First, "Partner", "with OtherPerson88");
-        NexusServer.ClearStats();
+        HiveServer.ClearStats();
         Send(First, "SecretName77 gems", 5);
         Send(First, "Partner", "with OtherPerson88");
         Send(First, "OtherPerson88", "x");
@@ -496,7 +496,7 @@ internal static class Runner
             try
             {
                 while (!Volatile.Read(ref Stop))
-                    Each.HandleMessage(JsonConvert.SerializeObject(new { Name = "Stats", Payload = new { Stats = JsonConvert.SerializeObject(Enumerable.Range(0, 40).ToDictionary(i => $"r{Dice.Next(200)} {i}", i => Dice.Next(3) switch { 0 => (object)null, 1 => i * 5e-324, _ => "text" })) } }));
+                    Each.Receive(JsonConvert.SerializeObject(new { Name = "Stats", Payload = new { Stats = JsonConvert.SerializeObject(Enumerable.Range(0, 40).ToDictionary(i => $"r{Dice.Next(200)} {i}", i => Dice.Next(3) switch { 0 => (object)null, 1 => i * 5e-324, _ => "text" })) } }));
             }
             catch (Exception x) { Thrown = x.ToString(); }
         }, TaskCreationOptions.LongRunning)).ToArray();
@@ -512,7 +512,7 @@ internal static class Runner
             Pump(1);
             Slowest = Math.Max(Slowest, Time.ElapsedMilliseconds);
             Sample();
-            if (i == 30) { Remade = !ReferenceEquals(Kept, ((GridView)List.View).Columns[1]); NexusServer.ClearStats(); }
+            if (i == 30) { Remade = !ReferenceEquals(Kept, ((GridView)List.View).Columns[1]); HiveServer.ClearStats(); }
         }
 
         Volatile.Write(ref Stop, true);
@@ -522,14 +522,14 @@ internal static class Runner
         Check($"the slowest look during a flood took {Slowest} ms", Slowest < 5000);
         Check("the columns were made again, which takes long", !Remade);
         Check("a flood threw " + Thrown, Thrown == null);
-        Check("an account shows more than 30", Crowd.All(Each => { lock (NexusServer.Accounts) return ((System.Collections.ICollection)typeof(ControlledAccount).GetField("Stats", Any).GetValue(Each))?.Count is null or <= 30; }));
+        Check("an account shows more than 30", Crowd.All(Each => { lock (HiveServer.Accounts) return ((System.Collections.ICollection)typeof(ControlledAccount).GetField("Stats", Any).GetValue(Each))?.Count is null or <= 30; }));
 
         // An account that was removed leaves the tab, also when no figure changes any more
-        NexusServer.ClearStats();
+        HiveServer.ClearStats();
         Send(First, "Gold", 1);
         Send(Second, "Gold", 1);
         Refresh();
-        lock (NexusServer.Accounts) NexusServer.Accounts.Remove(Second);
+        lock (HiveServer.Accounts) HiveServer.Accounts.Remove(Second);
         typeof(ControlPage).GetMethod("QueueRefresh", Any).Invoke(Shown, null); // what the server's news of it does
         Pump(100);
         Refresh();

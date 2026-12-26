@@ -1,6 +1,6 @@
 # seed: team ScriptSettings=1
 # phases: 2
-"""Script settings against a script that sends what Nexus.lua never would: it reaches no other account, no value the user set, and not the file."""
+"""Script settings against a script that sends what Hive.lua never would: it reaches no other account, no value the user set, and not the file."""
 import asyncio
 import json
 import time

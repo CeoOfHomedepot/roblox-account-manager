@@ -1,5 +1,5 @@
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -20,7 +20,7 @@ namespace RBX_Alt_Manager.UI
         {
             InitializeComponent();
 
-            List<string> Scripts = NexusServer.Library.Saved();
+            List<string> Scripts = HiveServer.Library.Saved();
 
             Now ??= new Rule();
             On = Now.On;
@@ -28,7 +28,7 @@ namespace RBX_Alt_Manager.UI
             if (Now.Script != null && !Scripts.Contains(Now.Script)) Scripts.Insert(0, Now.Script); // deleted meanwhile
             if (!Scopes.Exists(Each => Each.Key == Now.For)) Scopes = Scopes.Append(new ControlPage.SettingScope(Now.For, null, "One that is not here now")).ToList();
 
-            Stat.ItemsSource = NexusServer.StatsNow(0, null).Names.Take(200).ToList();
+            Stat.ItemsSource = HiveServer.StatsNow(0, null).Names.Take(200).ToList();
             Stat.Text = Now.Stat ?? (Stat.Items.Count > 0 ? (string)Stat.Items[0] : "");
             When.SelectedIndex = (int)Now.When;
             Value.Text = Now.When is RuleWhen.Above or RuleWhen.Below ? Now.Number?.ToString("0.##########", CultureInfo.CurrentCulture) ?? "" : Now.Value ?? "";
@@ -56,7 +56,7 @@ namespace RBX_Alt_Manager.UI
             return new Rule
             {
                 On = On,
-                Stat = NexusServer.CleanText(Stat.Text, 40), // as the figures' names are
+                Stat = HiveServer.CleanText(Stat.Text, 40), // as the figures' names are
                 When = Chosen,
                 Value = Chosen is RuleWhen.NotRisen or RuleWhen.NotChanged ? null : Typed,
                 Minutes = (int)Minutes.Value,

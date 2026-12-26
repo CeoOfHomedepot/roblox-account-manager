@@ -257,7 +257,7 @@ internal static class Runner
         return Started;
     }
 
-    private static Account NewAccount(string Name, long UserID, string Tracker) => new Account { Username = Name, UserID = UserID, BrowserTrackerID = Tracker };
+    private static Account NewAccount(string Name, long UserID, string Tracker) => new Account { Username = Name, RobloxId = UserID, TrackerId = Tracker };
 
     /// <summary>
     /// A fake interface thread: WPF's Application exists (so Ui.Post queues work) but its dispatcher never runs, so
@@ -576,7 +576,7 @@ internal static class Runner
         string Line = Tray.Process.GetCommandLine();
 
         Check("5a AfterEarlyExit -> true", Result, $"after {Clock.ElapsedMilliseconds} ms; launcher exit {Launcher.ExitCode}");
-        Check("5b TrackerOf(pid, real command line) == account tracker", RobloxBackground.TrackerOf(Tray.Id, Line) == Acc.BrowserTrackerID, $"cmdline \"{Line}\" -> {RobloxBackground.TrackerOf(Tray.Id, Line)}");
+        Check("5b TrackerOf(pid, real command line) == account tracker", RobloxBackground.TrackerOf(Tray.Id, Line) == Acc.TrackerId, $"cmdline \"{Line}\" -> {RobloxBackground.TrackerOf(Tray.Id, Line)}");
         Check("5c IsGameClient true", RobloxBackground.IsGameClient(Tray.Id, Line), "");
         Check("5d AdoptedUser == UserID", RobloxBackground.AdoptedUser(Tray.Id) == 101, $"{RobloxBackground.AdoptedUser(Tray.Id)}");
         Thread.Sleep(200);

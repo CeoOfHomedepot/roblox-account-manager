@@ -2,6 +2,7 @@ using Newtonsoft.Json.Linq;
 using RestSharp;
 using System;
 using System.Collections.Specialized;
+using System.Linq;
 using System.Net;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -247,37 +248,40 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public static async Task<RestResponse> PostJson(Account Viewer, RestClient Client, string Path, object Body, CancellationToken Cancel = default)
         {
-            string Csrf = Viewer?.CSRFToken;
-            RestResponse Response = null;
+            string Csrf = Viewer?.RequestToken;
+            RestResponse Answer = await Ask();
 
-            for (int Attempt = 0; Attempt < 2; Attempt++)
+            if (GotToken()) { Answer = await Ask(); GotToken(); }
+
+            return Answer;
+
+            async Task<RestResponse> Ask()
             {
                 RestRequest Request = (Viewer?.MakeRequest(Path, Method.Post) ?? new RestRequest(Path, Method.Post)).AddJsonBody(Body);
 
                 if (!string.IsNullOrEmpty(Csrf)) Request.AddHeader("X-CSRF-TOKEN", Csrf);
 
-                Response = await Client.ExecuteAsync(Request, Cancel);
+                RestResponse Got = await Client.ExecuteAsync(Request, Cancel);
 
                 Cancel.ThrowIfCancellationRequested();
 
-                string Fresh = null;
+                return Got;
+            }
 
-                if (Response.Headers != null)
-                    foreach (HeaderParameter Header in Response.Headers)
-                        if (string.Equals(Header.Name, "x-csrf-token", StringComparison.OrdinalIgnoreCase)) Fresh = Header.Value?.ToString();
-
-                if (Response.StatusCode != HttpStatusCode.Forbidden || string.IsNullOrEmpty(Fresh) || Fresh == Csrf) break;
+            bool GotToken()
+            {
+                if (Answer.StatusCode != HttpStatusCode.Forbidden || !(TokenIn(Answer) is string Fresh) || Fresh == Csrf) return false;
 
                 Csrf = Fresh;
 
-                if (Viewer != null)
-                {
-                    Viewer.CSRFToken = Fresh;
-                    Viewer.TokenSet = DateTime.Now;
-                }
-            }
+                if (Viewer != null) (Viewer.RequestToken, Viewer.RequestTokenAt) = (Fresh, DateTime.Now);
 
-            return Response;
+                return true;
+            }
         }
+
+        /// <summary>The anti-forgery token Roblox hands out with a refusal, or null.</summary>
+        internal static string TokenIn(RestResponse Answer) =>
+            Answer.Headers?.LastOrDefault(Each => string.Equals(Each.Name, "x-csrf-token", StringComparison.OrdinalIgnoreCase))?.Value?.ToString() is { Length: > 0 } Token ? Token : null;
     }
 }

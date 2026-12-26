@@ -17,12 +17,7 @@ namespace RBX_Alt_Manager.UI
 
         private bool _IsCollapsed;
 
-        internal AccountGroup(string Name, bool Collapsed)
-        {
-            this.Name = Name;
-
-            _IsCollapsed = Collapsed;
-        }
+        internal AccountGroup(string Name, bool Collapsed) => (this.Name, _IsCollapsed) = (Name, Collapsed);
 
         /// <summary>The group as stored on its accounts; empty for accounts without one.</summary>
         public string Name { get; }

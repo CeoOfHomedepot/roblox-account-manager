@@ -6,13 +6,13 @@ Tests for the renewal of Roblox sign-in cookies (RBX Alt Manager\Classes\CookieR
   .\run-tests.ps1 -NoBuild        skip the builds
 
 Scenarios: 1 renewal through the pipeline, 2 redirects, 3 not accepted, 4 races and request reuse, 5 parsing
-(TryReadSetCookie, IsOutdated, CookieIn), 6 new Account(cookie) and AddAccount, 7 ImportCookies, 8 Refresh,
+(TryReadSetCookie, IsOutdated, CookieIn), 6 Account.FromCookie and AddByCookie, 7 ImportCookies, 8 Refresh,
 9 backoff, 10 RefreshPass, 11 AcceptFromBrowser, 12 Check Health step 2,
 13 who can join an account in games (JoinPrivacy.cs; here because it needs the same fake Roblox). Lines starting NOTE report behaviour
 that is not pass/fail.
 
 Fully offline: every request goes to a fake handler inside the runner (a dead local proxy catches anything else), the
-cookies are made-up strings, and the runner's current folder is a throw-away folder under %TEMP% (AddAccount saves an
+cookies are made-up strings, and the runner's current folder is a throw-away folder under %TEMP% (AddByCookie saves an
 AccountData.json of made-up accounts there), deleted afterwards. Scenario 10 waits a lot (the refresh pass waits 5 seconds
 after each account), so its parts (10, 10c, 10d, 10f) run side by side with the rest, each in its own process and folder.
 #>

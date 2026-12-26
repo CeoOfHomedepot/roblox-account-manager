@@ -1,6 +1,6 @@
 # seed: team
 # phases: 2
-"""What Nexus:SaveState keeps: the same value again is not written again, and an account that was removed leaves nothing behind."""
+"""What Hive:SaveState keeps: the same value again is not written again, and an account that was removed leaves nothing behind."""
 import asyncio, json, os
 
 from lib import *

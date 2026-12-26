@@ -2,7 +2,7 @@ using log4net;
 using log4net.Config;
 using RBX_Alt_Manager;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -20,7 +20,7 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 
 /// <summary>Checks for Notifier and everything that sends a notification. See run-tests.ps1.</summary>
-internal static class Runner
+internal static partial class Runner
 {
     private const BindingFlags Any = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
 
@@ -34,6 +34,8 @@ internal static class Runner
     [STAThread]
     private static int Main(string[] Args)
     {
+        if (Args[0] == "-window") return new Application().Run(new Window { WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000, Width = 200, Height = 100, ShowActivated = false }); // a stand-in, see AutoClose
+
         string AppDir = Path.GetFullPath(Args[0]);
 
         HttpClient.DefaultProxy = new WebProxy("http://127.0.0.1:9") { BypassProxyOnLocal = false };
@@ -65,11 +67,11 @@ internal static class Runner
             AccountManager.LoadSettings();
             _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; // its dispatcher is the interface thread here
 
-            A = new Account { Username = "Alpha_real", UserID = 1, Alias = "Al" };
-            B = new Account { Username = "Bravo_real", UserID = 2 };
-            C = new Account { Username = "Charlie_real", UserID = 3 };
-            Hidden = new Account { Username = "Secret_real", UserID = 4, Alias = "Sec", Hidden = true };
-            AccountManager.AccountsList = new List<Account> { A, B, C, Hidden };
+            A = new Account { Username = "Alpha_real", RobloxId = 1, Alias = "Al" };
+            B = new Account { Username = "Bravo_real", RobloxId = 2 };
+            C = new Account { Username = "Charlie_real", RobloxId = 3 };
+            Hidden = new Account { Username = "Secret_real", RobloxId = 4, Alias = "Sec", Hidden = true };
+            AccountManager.ListedAccounts = new List<Account> { A, B, C, Hidden };
 
             Check("on by default", AccountManager.General.Get("Notifications") == "true");
             Check("without the icon it is off", !(bool)N.GetProperty("On", Any).GetValue(null));
@@ -87,8 +89,11 @@ internal static class Runner
             Rejoins();
             Watcher();
             WatcherLook();
+            WatcherRules();
             Relaunches();
             RelaunchLoop();
+            RelaunchWho();
+            AutoClose();
             Scheduled();
             Overlapping();
             Box();
@@ -286,7 +291,7 @@ internal static class Runner
 
     private static void Rejoins()
     {
-        A.SecurityToken = "x"; A.AutoRejoin = true; Hidden.SecurityToken = "x"; Hidden.AutoRejoin = true;
+        A.SignInCookie = "x"; A.AutoRejoin = true; Hidden.SignInCookie = "x"; Hidden.AutoRejoin = true;
 
         bool? Answer = true;
         FieldInfo Start = R.GetField("StartNow", Any);
@@ -294,7 +299,7 @@ internal static class Runner
         Answers = () => Answer;
         Start.SetValue(null, typeof(Runner).GetMethod(nameof(Take), Any).MakeGenericMethod(Join).CreateDelegate(Start.FieldType));
         Set(R, "Wait", TimeSpan.FromMilliseconds(100));
-        Set(R, "WhereIs", (Func<Account, Task<UserPresence>>)(_ => Task.FromResult<UserPresence>(null)));
+        Set(R, "WhereIs", (Func<Account, Task<UserWhereabouts>>)(_ => Task.FromResult<UserWhereabouts>(null)));
         Set(R, "CanJoin", (Func<long, string, Account, Task<bool?>>)((_, _, _) => Task.FromResult<bool?>(true)));
         Set(R, "RobloxAnswers", (Func<Task<bool>>)(() => Task.FromResult(true)));
         ICollection<long> Waiting = (ICollection<long>)R.GetField("Waiting", Any).GetValue(null);
@@ -312,7 +317,7 @@ internal static class Runner
         foreach (long User in new[] { 1L, 4L })
         {
             object Made = Activator.CreateInstance(Join, true);
-            Join.GetField("PlaceID", Any).SetValue(Made, 100L); Join.GetField("JobID", Any).SetValue(Made, "VIP-SECRET-CODE"); Join.GetField("JoinVIP", Any).SetValue(Made, true);
+            Join.GetField("Place", Any).SetValue(Made, 100L); Join.GetField("JobID", Any).SetValue(Made, "VIP-SECRET-CODE"); Join.GetField("JoinVIP", Any).SetValue(Made, true);
             ((IDictionary)T("PerformanceManager").GetField("LastJoins", Any).GetValue(null))[User] = Made;
         }
 
@@ -377,13 +382,13 @@ internal static class Runner
                 return Tell == null ? "off" : Taken();
             }
 
-            A.BrowserTrackerID = "990000000001";
+            A.TrackerId = "990000000001";
             string Said = Closed();
             Check("the Watcher closed one: " + Said, Said == "Closed by the Roblox Watcher: Alpha_real: Low Memory (1 < 200)");
             Check("not when the rejoin tells it", Closed(false) == "");
             A.Hidden = true; Said = Closed(); A.Hidden = false;
             Check("a hidden account: " + Said, Said == "Closed by the Roblox Watcher: An account: Low Memory (1 < 200)");
-            A.BrowserTrackerID = "990000000009";
+            A.TrackerId = "990000000009";
             Said = Closed();
             Check("nobody's: " + Said, Said == "Closed by the Roblox Watcher: A Roblox client: Low Memory (1 < 200)");
             Option("Notifications", false);
@@ -402,7 +407,7 @@ internal static class Runner
 
         string Told(bool Started, DateTime? Asked = null)
         {
-            Call(typeof(NexusServer), "TellRelaunched", Target, Started, "stopped answering", Asked ?? DateTime.UtcNow);
+            Call(typeof(HiveServer), "TellRelaunched", Target, Started, "stopped answering", Asked ?? DateTime.UtcNow);
             return Taken();
         }
 
@@ -430,7 +435,7 @@ internal static class Runner
     {
         if (Process.GetProcessesByName("RobloxPlayerBeta").Length > 0) { Console.WriteLine("SKIPPED: a look of the Watcher (Roblox is open)"); return; }
 
-        Type Look = T("RobloxWatcher"), Background = T("RobloxBackground"), Adopted = Background.GetNestedType("Adoption", Any);
+        Type Look = T("ClientWatcher"), Background = T("RobloxBackground"), Adopted = Background.GetNestedType("Adoption", Any);
         string Exe = Path.Combine(Environment.CurrentDirectory, "RobloxPlayerBeta.exe");
         File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), Exe);
 
@@ -440,17 +445,17 @@ internal static class Runner
 
             try
             {
-                A.BrowserTrackerID = "990000000001";
+                A.TrackerId = "990000000001";
 
                 object Playing = Activator.CreateInstance(Adopted, true); // as if it had been playing for a minute
                 void Put(string Name, object Value) => Adopted.GetField(Name).SetValue(Playing, Value);
-                Put("Process", Process.GetProcessById(Stand.Id)); Put("Tracker", A.BrowserTrackerID); Put("UserID", 1L); Put("At", DateTime.Now.AddMinutes(-1)); Put("NextWindowCheck", DateTime.MaxValue);
+                Put("Process", Process.GetProcessById(Stand.Id)); Put("Tracker", A.TrackerId); Put("AccountId", 1L); Put("At", DateTime.Now.AddMinutes(-1)); Put("NextWindowCheck", DateTime.MaxValue);
                 ((IDictionary)Background.GetField("Adoptions", Any).GetValue(null))[Stand.Id] = Playing;
 
                 if (Discord) { Set(T("ClientAlerts"), "Target", new Uri("https://discord.com/x")); Set(T("ClientAlerts"), "OnClosed", true); Set(T("ClientAlerts"), "Sending", true); } // "sending": they only pile up
-                Set(Look, "CloseIfMemoryLow", true); Set(Look, "MemoryLowValue", 100000); Set(Look, "CloseIfWindowTitle", true);
+                Set(Look, "CloseIfMemoryLow", true); Set(Look, "LeastMemoryMB", 100000); Set(Look, "CloseIfWindowTitle", true);
                 Set(T("RobloxClients"), "CheckedAt", long.MinValue / 2); // list again now
-                Call(Look, "CheckProcesses");
+                Call(Look, "LookAtAll");
                 Pump(60);
 
                 int Held = Recent.Values.Cast<object>().Sum(Each => (int)Each.GetType().GetField("Held").GetValue(Each));
@@ -476,9 +481,9 @@ internal static class Runner
     /// <summary>Auto Relaunch's own loop, with launches that only pretend.</summary>
     private static void RelaunchLoop()
     {
-        Type S = typeof(NexusServer);
+        Type S = typeof(HiveServer);
         List<ControlledAccount> List = (List<ControlledAccount>)S.GetField("Accounts", Any).GetValue(null);
-        ControlledAccount Target = new ControlledAccount(C) { AutoRelaunch = true, PlaceId = 5 }, Fine = new ControlledAccount(B) { AutoRelaunch = true };
+        ControlledAccount Target = new ControlledAccount(C) { AutoRelaunch = true, RelaunchPlace = 5 }, Fine = new ControlledAccount(B) { AutoRelaunch = true };
         PropertyInfo Running = S.GetProperty("Running", Any);
 
         AccountManager.AccountControl.Set("InternetCheck", "false"); AccountManager.AccountControl.Set("UsePresence", "false");
@@ -487,8 +492,8 @@ internal static class Runner
 
         string Tick(bool Silent = true)
         {
-            Fine.LastPing = DateTime.Now;
-            Target.LastPing = Silent ? DateTime.Now.AddDays(-1) : DateTime.Now;
+            Fine.LastSign = DateTime.Now;
+            Target.LastSign = Silent ? DateTime.Now.AddDays(-1) : DateTime.Now;
             Call(S, "RelaunchTick");
             Pump(5000, () => (int)S.GetField("RelaunchBusy", Any).GetValue(null) == 0);
             return Taken();
@@ -508,11 +513,183 @@ internal static class Runner
         finally { Running.SetValue(null, false); List.Clear(); }
     }
 
+    private sealed class Whereabouts : HttpMessageHandler
+    {
+        public string Says; // null: Roblox does not answer
+        public int Asked;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage Request, CancellationToken Stopping)
+        {
+            Asked++;
+
+            return Task.FromResult(new HttpResponseMessage(Says == null ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK) { Content = new StringContent(Says ?? "") });
+        }
+    }
+
+    /// <summary>Which account Auto Relaunch launches, and above all which not: a second launch takes an account out of its game.</summary>
+    private static void RelaunchWho()
+    {
+        Type S = typeof(HiveServer);
+        List<ControlledAccount> List = (List<ControlledAccount>)S.GetField("Accounts", Any).GetValue(null);
+        ControlledAccount One = new ControlledAccount(B) { AutoRelaunch = true, RelaunchPlace = 5 }, Two = new ControlledAccount(C) { AutoRelaunch = true, RelaunchPlace = 5 };
+        PropertyInfo Running = S.GetProperty("Running", Any);
+        DateTime Long = DateTime.Now.AddDays(-1);
+
+        void Fresh() // both have been away for a day
+        {
+            Set(S, "Anew", DateTime.MinValue);
+
+            foreach (ControlledAccount Each in List)
+            {
+                Each.LastSign = Long; Each.LastRelaunch = DateTime.MinValue; Each.ScriptRelaunchDelay = null; Each.RelaunchPlace = 5; Each.RelaunchTold = null; foreach ((string Name, object To) in new (string, object)[] { ("AskAgainAt", 0L), ("PlaceMissed", false) }) typeof(ControlledAccount).GetField(Name, Any | BindingFlags.Instance).SetValue(Each, To);
+                Each.Listing.StartedOrClosedAt = Each.Listing.LaunchedByUserAt = DateTime.MinValue; Each.Listing.Presence = null;
+                typeof(ControlledAccount).GetField("_IsOnline", Any).SetValue(Each, false);
+            }
+        }
+
+        string Tick() // who was launched
+        {
+            DateTime[] Before = List.Select(Each => Each.LastRelaunch).ToArray();
+            Call(S, "RelaunchTick");
+            Pump(5000, () => (int)S.GetField("RelaunchBusy", Any).GetValue(null) == 0);
+            Taken();
+            return string.Join(",", List.Where((Each, i) => Each.LastRelaunch != Before[i]).Select(Each => Each.Username.Split('_')[0]));
+        }
+
+        void Online(ControlledAccount Who, double Silent) { typeof(ControlledAccount).GetField("_IsOnline", Any).SetValue(Who, true); Who.LastSign = DateTime.Now.AddSeconds(-Silent); }
+
+        List.Clear(); List.Add(One); List.Add(Two);
+        Running.SetValue(null, true);
+
+        try
+        {
+            Fresh();
+            Check("one at a time", Tick() == "Bravo");
+            Check("then the next", Tick() == "Charlie");
+            Check("and both have time to load", Tick() == "" && One.LastSign > DateTime.Now.AddSeconds(-10));
+
+            One.LastSign = Two.LastSign = Long;
+            Two.LastRelaunch = DateTime.Now.AddHours(-1);
+            Check("the one that was launched the longest ago comes first", Tick() == "Charlie");
+
+            Fresh(); B.StartedOrClosedAt = DateTime.UtcNow.AddSeconds(-20);
+            Check("not one that was launched otherwise a moment ago", Tick() == "Charlie" && Tick() == "");
+            B.StartedOrClosedAt = DateTime.UtcNow.AddMinutes(-5);
+            Check("but once it had the time to load", Tick() == "Bravo");
+
+            Fresh(); C.LaunchedByUserAt = DateTime.UtcNow.AddSeconds(-20);
+            Check("nor one that the user has just asked for", Tick() == "Bravo" && Tick() == "");
+
+            Fresh(); One.ScriptRelaunchDelay = Two.ScriptRelaunchDelay = 1; Online(One, 3); Online(Two, 3);
+            Check("a late ping is no silence, however short the delay a script asked for", Tick() == "");
+            Online(One, 20);
+            Check("one that stays silent is", Tick() == "Bravo");
+
+            Fresh(); One.ScriptRelaunchDelay = Two.ScriptRelaunchDelay = 1; One.LastSign = Two.LastSign = DateTime.Now.AddSeconds(-20);
+            Set(S, "Anew", DateTime.Now.AddSeconds(-20));
+            Check("one that was not heard since Account Control started may still connect", Tick() == "");
+            Set(S, "Anew", DateTime.Now.AddSeconds(-25));
+            Check("one that went away since is launched after its delay", Tick() == "Bravo");
+
+            Fresh(); One.RelaunchPlace = Two.RelaunchPlace = 0;
+            Check("without a place there is nowhere to go", Tick() == "" && One.RelaunchTold == null);
+
+            Fresh(); typeof(ControlledAccount).GetField("Launching", Any).SetValue(One, true); typeof(ControlledAccount).GetField("Launching", Any).SetValue(Two, true);
+            Check("not while something else launches it", Tick() == "");
+            typeof(ControlledAccount).GetField("Launching", Any).SetValue(One, false); typeof(ControlledAccount).GetField("Launching", Any).SetValue(Two, false);
+
+            Fresh(); Set(S, "Ahead", (double)S.GetField("Ahead", Any).GetValue(null) - 240); One.LastRelaunch = DateTime.Now.AddHours(1);
+            Tick(); // launching one would set its last ping to now
+            Check("the PC slept: they start anew", new[] { One, Two }.All(Each => Each.LastSign > DateTime.Now.AddSeconds(-30) && Each.LastSign < DateTime.Now.AddSeconds(-15)) && One.LastRelaunch <= DateTime.Now);
+
+            // By what Roblox says
+            if (!Tools.IsOnline()) { Console.WriteLine("SKIPPED: relaunching by presence (Windows says it is offline)"); return; }
+
+            RestSharp.RestClient Before = RBX_Alt_Manager.Classes.Whereabouts.Client;
+            Whereabouts Roblox = new Whereabouts();
+            RBX_Alt_Manager.Classes.Whereabouts.Client = new RestSharp.RestClient(new HttpClient(Roblox), new RestSharp.RestClientOptions("https://presence.roblox.com/"));
+            AccountManager.AccountControl.Set("UsePresence", "true");
+            string Says(int OfB, int OfC) => $"{{\"userPresences\":[{{\"userId\":2,\"userPresenceType\":{OfB}}},{{\"userId\":3,\"userPresenceType\":{OfC}}}]}}";
+
+            try
+            {
+                Fresh(); Roblox.Says = Says(2, 0);
+                Check("by presence: only the one that is in no game", Tick() == "Charlie" && B.Presence?.Doing == UserActivity.InGame && Roblox.Asked == 1);
+                Check("one that is in its game is not asked about at every tick", Tick() == "" && Roblox.Asked == 1);
+                Check("which has time to load", Tick() == "");
+
+                Fresh(); B.Presence = C.Presence = new UserWhereabouts { Doing = UserActivity.Offline };
+                Roblox.Says = null;
+                Check("Roblox does not answer: what it said before does not count", Tick() == "");
+                Roblox.Says = "{\"userPresences\":[{\"userId\":3,\"userPresenceType\":1}]}";
+                Check("nor for the one it leaves out", Tick() == "Charlie" && Tick() == "");
+
+                Fresh(); Roblox.Says = Says(0, 0); Roblox.Asked = 0; Online(One, 1); Online(Two, 1);
+                Check("one whose script answers is in its game, whatever Roblox says, and it is not even asked", Tick() == "" && Roblox.Asked == 0);
+            }
+            finally { AccountManager.AccountControl.Set("UsePresence", "false"); RBX_Alt_Manager.Classes.Whereabouts.Client = Before; }
+        }
+        finally { Running.SetValue(null, false); Fresh(); List.Clear(); }
+    }
+
+    /// <summary>Auto close, with programs of this test in place of Roblox: it is handed those, and never looks for others.</summary>
+    private static void AutoClose()
+    {
+        Type Background = T("RobloxBackground"), Adopted = Background.GetNestedType("Adoption", Any);
+        IDictionary Adoptions = (IDictionary)Background.GetField("Adoptions", Any).GetValue(null);
+        List<Process> Stands = new List<Process>();
+
+        Process Stand(bool Window)
+        {
+            Process Made = Process.Start(new ProcessStartInfo(Window ? Environment.ProcessPath : Path.Combine(Environment.SystemDirectory, "cmd.exe"), Window ? "-window" : "/c pause") { CreateNoWindow = true, RedirectStandardInput = !Window, RedirectStandardOutput = !Window, UseShellExecute = false });
+            Stands.Add(Made);
+            return Made;
+        }
+
+        void Age(Process Of, int Minutes)
+        {
+            object Playing = Activator.CreateInstance(Adopted, true);
+            void Put(string Name, object Value) => Adopted.GetField(Name).SetValue(Playing, Value);
+            Put("Process", Process.GetProcessById(Of.Id)); Put("Tracker", "990000000009"); Put("AccountId", 9L); Put("At", DateTime.Now.AddMinutes(-Minutes)); Put("NextWindowCheck", DateTime.MaxValue);
+            Adoptions[Of.Id] = Playing;
+        }
+
+        void Close(params Process[] Open) => Call(typeof(HiveServer), "CloseSome", Open.ToList());
+        void Option(string Key, int Value) => AccountManager.AccountControl.Set(Key, Value.ToString());
+
+        try
+        {
+            Option("AutoCloseType", 0); Option("AutoCloseInterval", 5); Option("MaxInstances", 1);
+            Process Young = Stand(false), Old = Stand(false);
+            Age(Old, 6); Age(Young, 4);
+            Close(Young, Old);
+            Check("auto close: the one that is older than the interval, and only that", Old.WaitForExit(3000) && !Young.WaitForExit(300));
+
+            Option("AutoCloseType", 1);
+            Close(Young);
+            Check("auto close: all at once", Young.WaitForExit(3000));
+
+            Option("AutoCloseType", 0); Option("AutoCloseInterval", 60);
+            Process First = Stand(true), Second = Stand(true), Third = Stand(true), Bare = Stand(false);
+            bool Up = Pump(20000, () => new[] { First, Second, Third }.All(Each => { Each.Refresh(); return Each.MainWindowHandle != IntPtr.Zero; }));
+            Check("the stand-ins have their windows", Up);
+            Age(First, 30); Age(Second, 10); Age(Third, 20);
+            Option("MaxInstances", 2);
+            Close(Third, First, Second, Bare);
+            Check("more than there may be: the newest goes, and what has no window is not counted", Second.WaitForExit(3000) && !First.HasExited && !Third.HasExited && !Bare.HasExited);
+        }
+        finally
+        {
+            foreach (Process Each in Stands) { Adoptions.Remove(Each.Id); if (!Each.HasExited) Each.Kill(true); Each.WaitForExit(3000); Each.Dispose(); }
+            Option("AutoCloseInterval", 20); Option("MaxInstances", 25);
+        }
+    }
+
     /// <summary>A schedule that is due, through its real path; only the launching itself pretends, or is the real one that fails.</summary>
     private static void Scheduled()
     {
         PresetSchedule When = new PresetSchedule { On = true, Minute = 60, Days = Enum.GetValues<DayOfWeek>().ToList() };
-        LaunchPreset Preset = new LaunchPreset { Name = "Alpha_real's farm", PlaceId = 5, Schedule = When, Accounts = { new PresetAccount { UserId = 77 } } };
+        LaunchPreset Preset = new LaunchPreset { Name = "Alpha_real's farm", Game = 5, Schedule = When, Accounts = { new PresetAccount { Id = 77 } } };
         LaunchPresets.Add(Preset);
 
         string Due(Action Meanwhile = null)
@@ -542,8 +719,8 @@ internal static class Runner
         // The real launch from here on; every account fails, as none is signed in
         FieldInfo One = typeof(AccountManager).GetFields(Any).Single(Each => Each.FieldType == typeof(AccountManager) && Each.IsStatic);
         object Before = One.GetValue(null); One.SetValue(null, Manager);
-        Preset.Accounts.Clear(); Preset.Accounts.Add(new PresetAccount { UserId = 2 }); Preset.Accounts.Add(new PresetAccount { UserId = 4 });
-        B.BrowserTrackerID = Hidden.BrowserTrackerID = null; Hidden.SecurityToken = null;
+        Preset.Accounts.Clear(); Preset.Accounts.Add(new PresetAccount { Id = 2 }); Preset.Accounts.Add(new PresetAccount { Id = 4 });
+        B.TrackerId = Hidden.TrackerId = null; Hidden.SignInCookie = null;
 
         try
         {
@@ -559,7 +736,7 @@ internal static class Runner
         Task<bool> Begin(Account[] Who, bool Scheduled = false, bool Remote = false) =>
             Task.Run(() => (Task<bool>)typeof(AccountManager).GetMethod("RunLaunch", Any).Invoke(Manager, new object[] { Who.ToList(), 100L, "", false, false, false, "Game", DateTime.UtcNow, Scheduled ? new List<Account>() : null, Remote, null }));
 
-        A.SecurityToken = null; // not signed in: it fails at once
+        A.SignInCookie = null; // not signed in: it fails at once
 
         // A schedule's launch asks this thread for each name, so it stands still for as long as this does not let it go on
         Task<bool> First = Begin(new[] { A, B }, Scheduled: true); Thread.Sleep(150);
@@ -571,7 +748,7 @@ internal static class Runner
         Check("a schedule's, replaced by one at the PC: only the last is told: " + Said, Said.StartsWith("Launch failed: 0 of 2") && !Said.Contains(" | "));
 
         First = Begin(new[] { A, B }, Scheduled: true); Thread.Sleep(150);
-        Manager.CancelLaunching();
+        Manager.StopLaunching();
         Pump(5000, () => First.IsCompleted);
         Check("Cancel: nothing", Taken() == "");
 

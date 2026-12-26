@@ -1,7 +1,4 @@
-using RBX_Alt_Manager.Properties;
 using System;
-using System.Diagnostics;
-using System.IO;
 using System.Windows.Threading;
 
 namespace RBX_Alt_Manager.Classes
@@ -13,68 +10,51 @@ namespace RBX_Alt_Manager.Classes
     {
         private static DispatcherTimer ScanTimer;
 
-        private static IniSection Settings => AccountManager.Watcher;
+        private static SettingsGroup Settings => AccountManager.Watcher;
 
         public static bool Enabled => ScanTimer != null && ScanTimer.IsEnabled;
 
-        public static int ScanIntervalSeconds => Settings.Exists("ScanInterval") ? Math.Max(1, Settings.Get<int>("ScanInterval")) : 6;
-        public static int ReadIntervalMs => Settings.Exists("ReadInterval") ? Math.Max(50, Settings.Get<int>("ReadInterval")) : 250;
+        public static int ScanIntervalSeconds => Settings.Has("ScanInterval") ? Math.Clamp(Settings.Get<int>("ScanInterval"), 1, 600) : 6; // as in Settings: the timer refuses a very big one, and the app would not start
+        public static int ReadIntervalMs => Settings.Has("ReadInterval") ? Math.Clamp(Settings.Get<int>("ReadInterval"), 50, 3000) : 250;
+        public static int MemoryLowMB => Math.Clamp(Settings.Get("MemoryLowValue", 200), 20, 1000); // a very big one would close every client
 
         /// <summary>Applies the saved settings and starts the watcher if it was left on.</summary>
         public static void Start()
         {
-            if (!Settings.Exists("VerifyDataModel")) Settings.Set("VerifyDataModel", "true");
-            if (!Settings.Exists("IgnoreExistingProcesses")) Settings.Set("IgnoreExistingProcesses", "true");
-            if (!Settings.Exists("ExpectedWindowTitle")) Settings.Set("ExpectedWindowTitle", "Roblox");
+            foreach ((string Name, string Usual) in new[] { ("VerifyDataModel", "true"), ("IgnoreExistingProcesses", "true"), ("ExpectedWindowTitle", "Roblox") })
+                if (!Settings.Has(Name)) Settings.Set(Name, Usual);
 
-            RobloxWatcher.RememberWindowPositions = Settings.Get<bool>("SaveWindowPositions");
-            RobloxWatcher.VerifyDataModel = Settings.Get<bool>("VerifyDataModel");
-            RobloxWatcher.IgnoreExistingProcesses = Settings.Get<bool>("IgnoreExistingProcesses");
-            RobloxWatcher.CloseIfWindowTitle = Settings.Get<bool>("CloseRbxWindowTitle");
-            RobloxWatcher.CloseIfMemoryLow = Settings.Get<bool>("CloseRbxMemory");
-            RobloxWatcher.ExpectedWindowTitle = Settings.Get<string>("ExpectedWindowTitle");
-            RobloxWatcher.MemoryLowValue = Settings.Exists("MemoryLowValue") ? Settings.Get<int>("MemoryLowValue") : 200;
+            ClientWatcher.RememberWindowPositions = Settings.Get<bool>("SaveWindowPositions");
+            ClientWatcher.VerifyDataModel = Settings.Get<bool>("VerifyDataModel");
+            ClientWatcher.IgnoreExistingProcesses = Settings.Get<bool>("IgnoreExistingProcesses");
+            ClientWatcher.CloseIfWindowTitle = Settings.Get<bool>("CloseRbxWindowTitle");
+            ClientWatcher.CloseIfMemoryLow = Settings.Get<bool>("CloseRbxMemory");
+            ClientWatcher.RightTitle = Settings.Get<string>("ExpectedWindowTitle");
+            ClientWatcher.LeastMemoryMB = MemoryLowMB;
 
             ScanTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(ScanIntervalSeconds) };
-            ScanTimer.Tick += (s, e) => RobloxWatcher.CheckProcesses();
+            ScanTimer.Tick += (s, e) => ClientWatcher.LookAtAll();
 
-            RobloxWatcher.ReadTimer.Interval = ReadIntervalMs;
+            ClientWatcher.ReadTimer.Interval = ReadIntervalMs;
 
-            if (Settings.Get<bool>("Enabled"))
-            {
-                if (RobloxWatcher.IsHandleEulaAccepted() && RobloxWatcher.EnsureHandle()) Run(true); // the licence prompt is only shown when the watcher is switched on by hand
-            }
+            if (Settings.Get<bool>("Enabled")) Run(true);
         }
 
         private static void Run(bool On)
         {
             ScanTimer.IsEnabled = On;
-            RobloxWatcher.ReadTimer.Enabled = On;
+            ClientWatcher.ReadTimer.Enabled = On;
         }
 
-        /// <summary>
-        /// Turns the watcher on or off and remembers it. Turning it on needs SysInternals Handle, which has a licence to accept;
-        /// returns whether the watcher is running afterwards.
-        /// </summary>
+        /// <summary>Turns the watcher on or off and remembers it. Returns whether the watcher is running afterwards.</summary>
         public static bool SetEnabled(bool On)
         {
-            if (On)
-            {
-                if (!RobloxWatcher.EnsureHandle()) return false;
-
-                if (!RobloxWatcher.IsHandleEulaAccepted() && Utilities.YesNoPrompt("Roblox Watcher", "This feature uses SysInternals Handle which requires you to accept a EULA.", "Do you want to continue?"))
-                    using (Process Eula = Process.Start(new ProcessStartInfo { FileName = RobloxWatcher.HandlePath, Arguments = "-p 99999", UseShellExecute = false }))
-                        Eula?.WaitForExit();
-
-                On = RobloxWatcher.IsHandleEulaAccepted();
-            }
-
             Run(On);
 
             Settings.Set("Enabled", On ? "true" : "false");
             AccountManager.SaveSettings();
 
-            return On;
+            return Enabled;
         }
 
         public static void SetScanInterval(int Seconds)
@@ -87,10 +67,10 @@ namespace RBX_Alt_Manager.Classes
 
         public static void SetReadInterval(int Milliseconds)
         {
-            RobloxWatcher.ReadTimer.Interval = Math.Max(Milliseconds, 50);
-
             Settings.Set("ReadInterval", Milliseconds.ToString());
             AccountManager.SaveSettings();
+
+            ClientWatcher.ReadTimer.Interval = ReadIntervalMs;
         }
     }
 }

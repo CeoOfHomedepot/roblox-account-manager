@@ -129,7 +129,7 @@ namespace RBX_Alt_Manager.UI
             return Shell_NotifyIcon(NIM_MODIFY, ref Data);
         }
 
-        private NOTIFYICONDATA NewData() => new NOTIFYICONDATA { cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(), hWnd = Source.Handle, uID = 1 };
+        private NOTIFYICONDATA NewData() => new NOTIFYICONDATA { Size = (uint)Marshal.SizeOf<NOTIFYICONDATA>(), hWnd = Source.Handle, uID = 1 };
 
         private IntPtr WndProc(IntPtr Window, int Message, IntPtr WParam, IntPtr LParam, ref bool Handled)
         {
@@ -278,7 +278,7 @@ namespace RBX_Alt_Manager.UI
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct NOTIFYICONDATA
         {
-            public uint cbSize;
+            public uint Size;
             public IntPtr hWnd;
             public uint uID;
             public uint uFlags;

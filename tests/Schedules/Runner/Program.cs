@@ -55,7 +55,7 @@ internal static class Runner
         try
         {
             AccountManager.LoadSettings();
-            AccountManager.AccountsList = new List<Account> { new Account { Username = "A", UserID = 1, SecurityToken = "x", BrowserTrackerID = "111" }, new Account { Username = "B", UserID = 2, SecurityToken = "x", BrowserTrackerID = "222" } };
+            AccountManager.ListedAccounts = new List<Account> { new Account { Username = "A", RobloxId = 1, SignInCookie = "x", TrackerId = "111" }, new Account { Username = "B", RobloxId = 2, SignInCookie = "x", TrackerId = "222" } };
 
             Times();
             Running();
@@ -106,7 +106,7 @@ internal static class Runner
 
     private static LaunchPreset Add(string Name, PresetSchedule When, params long[] Users)
     {
-        LaunchPreset Made = new LaunchPreset { Name = Name, PlaceId = 5, Schedule = When, Accounts = Users.Select(Each => new PresetAccount { UserId = Each }).ToList() };
+        LaunchPreset Made = new LaunchPreset { Name = Name, Game = 5, Schedule = When, Accounts = Users.Select(Each => new PresetAccount { Id = Each }).ToList() };
         LaunchPresets.Add(Made);
         return Made;
     }
@@ -179,7 +179,7 @@ internal static class Runner
 
         // Only what a schedule started is closed, by the last one that started it
         PresetSchedule Short = Daily(13); Short.CloseAfter = 30; Fails = "B"; Closed.Clear();
-        Fresh.Accounts.Add(new PresetAccount { UserId = 2 }); Fresh.Schedule = Short;
+        Fresh.Accounts.Add(new PresetAccount { Id = 2 }); Fresh.Schedule = Short;
         At(Now.Date.AddHours(12).AddMinutes(59)); Still(); At(Now.Date.AddHours(13)); Still(); Went();
         Check("one that could not be started is not closed later", Waiting() == 1);
         LaunchPreset Next = Add("next", Daily(14), 1);
@@ -202,11 +202,11 @@ internal static class Runner
         Check("a removed preset closes nothing", Waiting() == 0 && Closed.Count == 0);
 
         // Launched by hand a moment ago: left alone
-        AccountManager.AccountsList[0].LaunchedByUserAt = DateTime.UtcNow;
+        AccountManager.ListedAccounts[0].LaunchedByUserAt = DateTime.UtcNow;
         Next.Schedule = Daily(15);
         At(Now.Date.AddHours(14).AddMinutes(59)); Still(); At(Now.Date.AddHours(15)); Still();
         Check("an account the user is just launching is left alone", Went());
-        AccountManager.AccountsList[0].LaunchedByUserAt = default;
+        AccountManager.ListedAccounts[0].LaunchedByUserAt = default;
         Next.Schedule = null;
 
         // Turned off while it waits its turn
@@ -235,10 +235,10 @@ internal static class Runner
         Check("not after a panic stop", Went() && AccountManager.Halted);
         AccountManager.Resume();
 
-        One.Accounts = new List<PresetAccount> { new PresetAccount { UserId = 77 } };
+        One.Accounts = new List<PresetAccount> { new PresetAccount { Id = 77 } };
         At(Now.Date.AddDays(1).AddHours(4).AddMinutes(59)); Still(); At(Now.Date.AddHours(5)); Still();
         Check("accounts that are gone: nothing", Went());
-        One.Accounts = new List<PresetAccount> { new PresetAccount { UserId = 1 } };
+        One.Accounts = new List<PresetAccount> { new PresetAccount { Id = 1 } };
 
         Call("Stop");
         At(Now.Date.AddDays(1).AddHours(5));

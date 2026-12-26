@@ -1,116 +1,140 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using RBX_Alt_Manager.Classes;
 using System;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace RBX_Alt_Manager
 {
-    public class Game
+    /// <summary>
+    /// What Roblox says about a place. RecentGames.json and FavoriteGames.json hold it as well, and other versions of the app read
+    /// those: the names in quotes, and the order the members are in, must stay as they are.
+    /// </summary>
+    [JsonObject(ItemNullValueHandling = NullValueHandling.Ignore)] // Roblox sends null for what it doesn't know, also for numbers
+    public class PlaceInfo
     {
-        public GameDetails Details;
-        [JsonIgnore] public Action Callback;
+        private static readonly Regex Tags = new Regex(@" ?\[[^\]]*\] ?"), Unusual = new Regex(@"[^A-Za-z0-9% ._]");
 
-        public Game() { } // Default Constructor so that Details isn't overriden with Unknown when deserializing
+        private string Shown = string.Empty;
 
-        public Game(long PlaceId) : this(PlaceId, "Unknown") { }
+        [JsonProperty("placeId")] public long PlaceId { get; set; }
+        [JsonProperty("description")] public string About { get; set; }
+        [JsonProperty("sourceName")] public string UntranslatedName { get; set; }
+        [JsonProperty("sourceDescription")] public string UntranslatedAbout { get; set; }
+        [JsonProperty("url")] public string Link { get; set; }
+        [JsonProperty("builder")] public string Creator { get; set; }
+        [JsonProperty("builderId")] public long CreatorId { get; set; }
+        [JsonProperty("hasVerifiedBadge")] public bool CreatorIsVerified { get; set; }
+        [JsonProperty("isPlayable")] public bool CanBePlayed { get; set; }
+        [JsonProperty("reasonProhibited")] public string WhyNot { get; set; }
+        [JsonProperty("universeId")] public long Universe { get; set; }
+        [JsonProperty("universeRootPlaceId")] public long StartPlace { get; set; }
+        [JsonProperty("price")] public long Robux { get; set; }
+        [JsonProperty("imageToken")] public string PictureToken { get; set; }
 
-        public Game(long PlaceId, string Name)
+        /// <summary>The name without tags such as "[UPDATE]" and without emoji, for lists and the place box.</summary>
+        [JsonProperty("filteredName")] public string PlainName { get; set; } = string.Empty;
+
+        [JsonProperty("name")]
+        public string Name
         {
-            Task.Run(async () =>
+            get => Shown;
+            set
             {
-                GameDetails Found = null;
-
-                try { Found = await Batch.GetPlaceDetails(PlaceId); }
-                catch (Exception x) { Program.Logger.Error($"Could not look up place {PlaceId}: {x.Message}"); }
-
-                // Recent and favourite games come with saved details: those stay unless Roblox gave newer ones.
-                // Details is always set in the end, so nothing waiting for it waits forever.
-                Details = Found ?? Details ?? GameDetails.Unknown(PlaceId, Name);
-            });
+                Shown = value ?? string.Empty;
+                PlainName = Unusual.Replace(Tags.Replace(Shown, string.Empty), string.Empty);
+            }
         }
 
-        /// <summary>True when the name of this place was never found (it was saved as "Unknown").</summary>
-        [JsonIgnore] public bool HasUnknownName => Details == null || string.IsNullOrWhiteSpace(Details.name) || Details.name == "Unknown";
+        /// <summary>Stands in for a place Roblox gave no details of.</summary>
+        public static PlaceInfo Placeholder(long Id = 0, string Called = RecentGame.NoName) => new PlaceInfo { PlaceId = Id, Name = Called };
 
-        /// <summary>Asks Roblox again for the details of a place whose name is unknown. True when they were found.</summary>
+        internal PlaceInfo Copy() => (PlaceInfo)MemberwiseClone();
+    }
+
+    /// <summary>A recently played game. What it is gets looked up in the background.</summary>
+    public class RecentGame
+    {
+        internal const string NoName = "Unknown";
+
+        [JsonProperty("Details")] public PlaceInfo Place;
+
+        /// <summary>Run once, when it is known what the place is.</summary>
+        [JsonIgnore] public Action WhenKnown;
+
+        /// <summary>For reading a saved game, which brings its own details.</summary>
+        public RecentGame() { }
+
+        /// <param name="Otherwise">What to call it if Roblox does not say.</param>
+        public RecentGame(long Id, string Otherwise = NoName) => Task.Run(() => LookUp(Id, Otherwise)); // away from the interface thread, which loads the favourites
+
+        /// <summary>Whether the name still has to be found.</summary>
+        [JsonIgnore] public bool HasUnknownName => !IsName(Place?.Name);
+
+        private static bool IsName(string Text) => !string.IsNullOrWhiteSpace(Text) && Text != NoName;
+
+        private async Task LookUp(long Id, string Otherwise)
+        {
+            PlaceInfo Found = null;
+
+            try { Found = await GroupedLookups.PlaceDetails(Id).ConfigureAwait(false); }
+            catch (Exception x) { Program.Logger.Error($"Failed to look up place {Id}: {x.Message}"); }
+
+            if (Found != null) Place = Found;
+            else Interlocked.CompareExchange(ref Place, PlaceInfo.Placeholder(Id, Otherwise), null); // a saved game keeps the details it was saved with
+
+            Tell();
+        }
+
+        /// <summary>Asks Roblox again about a game whose name was not found before. True when it is known now.</summary>
         public async Task<bool> RefreshDetails()
         {
-            if (Details == null || Details.placeId <= 0 || !HasUnknownName) return false;
+            if (Place is not { PlaceId: > 0 and long Id } || !HasUnknownName) return false;
 
-            GameDetails Found = await Batch.GetPlaceDetails(Details.placeId);
+            PlaceInfo Found = await GroupedLookups.PlaceDetails(Id).ConfigureAwait(false);
 
-            if (Found == null || string.IsNullOrWhiteSpace(Found.name)) return false;
+            if (!IsName(Found?.Name)) return false;
 
-            Details = Found;
+            Place = Found;
 
             return true;
         }
 
-        public async Task WaitForDetails(int Delay = 60)
+        /// <summary>
+        /// Waits until there are details, looking every so many milliseconds, then runs <see cref="WhenKnown"/> unless that was done already.
+        /// It looks instead of waiting for the lookup, because details can also be filled in from a file or by the caller.
+        /// </summary>
+        public async Task UntilKnown(int LookEvery = 60)
         {
-            while (Details == null)
-                await Task.Delay(Delay);
+            LookEvery = Math.Max(1, LookEvery);
 
-            Callback?.Invoke();
+            while (Volatile.Read(ref Place) == null) await Task.Delay(LookEvery).ConfigureAwait(false);
+
+            Tell();
+        }
+
+        // Taken out as it is run: the lookup and UntilKnown both get here, and a favourite needs saving only once
+        private void Tell()
+        {
+            try { Interlocked.Exchange(ref WhenKnown, null)?.Invoke(); }
+            catch (Exception x) { Program.Logger.Error($"Failed after looking up place {Place?.PlaceId}: {x.Message}"); }
         }
     }
 
-    public class GameDetails
+    /// <summary>A favourite game: a place under a name the user can change, and maybe a private server of it.</summary>
+    public class FavoriteGame : RecentGame
     {
-        private string _Name = "";
+        [JsonProperty("Name")] public string Title = "???";
+        [JsonProperty("PrivateServer")] public string PrivateLink = string.Empty;
+        [JsonProperty("PlaceID")] public long PlaceId;
 
-        public string filteredName;
-        public string name
-        {
-            get => _Name;
-            set
-            {
-                _Name = value;
-
-                value = Regex.Replace(value, @"[\s]?\[[^]]*\][\s]?", "");
-                value = Regex.Replace(value, "[^a-zA-Z0-9% ._]", string.Empty);
-
-                filteredName = value;
-            }
-        }
-
-        public long placeId;
-        public string description;
-        public string sourceName;
-        public string sourceDescription;
-        public string url;
-        public string builder;
-        public long builderId;
-        public bool hasVerifiedBadge;
-        public bool isPlayable;
-        public string reasonProhibited;
-        public long universeId;
-        public long universeRootPlaceId;
-        public long price;
-        public string imageToken;
-
-        public static GameDetails Unknown(long PlaceID = 0, string Name = "Unknown") => new GameDetails() { placeId = PlaceID, name = Name };
-    }
-
-    public class FavoriteGame : Game
-    {
-        public string Name;
-        public string PrivateServer;
-        public long PlaceID;
-
+        /// <summary>For reading a saved favourite: its name and details are filled in right after, and newer details looked up.</summary>
         [JsonConstructor]
-        public FavoriteGame(long PlaceID, Action Callback = null) : base(PlaceID)
-        {
-            Name = "???";
-            PrivateServer = "";
-            this.PlaceID = PlaceID;
-            this.Callback = Callback;
-        }
+        public FavoriteGame(long PlaceId) : base(PlaceId) => this.PlaceId = PlaceId;
 
-        public FavoriteGame(string Name, long PlaceID) : this(PlaceID) => this.Name = Name;
-        public FavoriteGame(string Name, long PlaceID, Action Callback) : this(PlaceID, Callback) => this.Name = Name;
-        public FavoriteGame(string Name, long PlaceID, string PrivateServer) : this(Name, PlaceID) => this.PrivateServer = PrivateServer;
-        public FavoriteGame(string Name, long PlaceID, string PrivateServer, Action Callback) : this(Name, PlaceID, Callback) => this.PrivateServer = PrivateServer;
+        /// <param name="PrivateLink">The private server it is for, or empty for the game itself.</param>
+        public FavoriteGame(long PlaceId, string Title, string PrivateLink) : base(PlaceId, Title) =>
+            (this.PlaceId, this.Title, this.PrivateLink) = (PlaceId, Title, PrivateLink);
     }
 }

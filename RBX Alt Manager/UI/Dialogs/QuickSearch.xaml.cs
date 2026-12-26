@@ -251,15 +251,15 @@ namespace RBX_Alt_Manager.UI
 
             foreach (FavoriteGame Each in ServerList.FavoritesSnapshot())
             {
-                bool Private = !string.IsNullOrEmpty(Each.PrivateServer);
+                bool Private = !string.IsNullOrEmpty(Each.PrivateLink);
 
-                if (!Private) Listed.Add(Each.PlaceID);
+                if (!Private) Listed.Add(Each.PlaceId);
 
-                AddGame(Each.PlaceID, Each.Name, Private ? "Favorite private server" : "Favorite", Each.PrivateServer);
+                AddGame(Each.PlaceId, Each.Title, Private ? "Favorite private server" : "Favorite", Each.PrivateLink);
             }
 
-            foreach (Game Each in AccountManager.RecentGamesNewestFirst())
-                if (Listed.Add(Each.Details.placeId)) AddGame(Each.Details.placeId, Each.HasUnknownName ? null : Each.Details.name, "Recent", null);
+            foreach (RecentGame Each in AccountManager.RecentGamesNewestFirst())
+                if (Listed.Add(Each.Place.PlaceId)) AddGame(Each.Place.PlaceId, Each.HasUnknownName ? null : Each.Place.Name, "Recent", null);
 
             return Found;
         }

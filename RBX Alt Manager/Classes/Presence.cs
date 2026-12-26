@@ -1,4 +1,3 @@
-#pragma warning disable CS8632
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RestSharp;
@@ -9,58 +8,70 @@ using System.Threading.Tasks;
 
 namespace RBX_Alt_Manager.Classes
 {
-    public static class Presence
+    /// <summary>Asks Roblox where users are, and whether they can be joined there. Nothing here throws when Roblox can't be asked.</summary>
+    public static class Whereabouts
     {
-        public static RestClient PresenceClient = CookieRotation.Client("https://presence.roblox.com/");
+        /// <summary>Tests replace it.</summary>
+        public static RestClient Client = CookieRotation.Client("https://presence.roblox.com/");
+
+        private static Account AnySignedIn(IEnumerable<Account> From) => From.FirstOrDefault(Each => !Each.NeedsLogin);
 
         /// <summary>
-        /// Refreshes the presence shown next to the accounts with these user ids. Roblox only answers a signed-in request,
+        /// Refreshes what is shown next to the accounts with these user ids. Roblox only answers a signed-in request,
         /// so it is asked as one of the accounts (the first signed-in one among them, or any signed-in account).
         /// </summary>
-        public static async Task UpdatePresence(params long[] UserIds)
+        public static async Task Refresh(long[] Ids)
         {
-            Account[] Accounts = AccountManager.AccountsList.ToArray();
-            Account Viewer = Accounts.FirstOrDefault(acc => !acc.NeedsLogin && UserIds.Contains(acc.UserID)) ?? Accounts.FirstOrDefault(acc => !acc.NeedsLogin);
+            Account[] Everyone = AccountManager.ListedAccounts.ToArray();
+            Dictionary<long, UserWhereabouts> Seen = await Find(AnySignedIn(Everyone.Where(Each => Ids.Contains(Each.RobloxId))) ?? AnySignedIn(Everyone), Ids);
 
-            if (await GetPresence(Viewer, UserIds) is Dictionary<long, UserPresence> Found)
-                foreach (UserPresence Presence in Found.Values)
-                    if (Accounts.FirstOrDefault(acc => acc.UserID == Presence.userId) is Account account)
-                        account.Presence = Presence; // raises a change notification, which redraws the account's row
+            if (Seen == null) return;
+
+            foreach (Account Each in Everyone)
+                if (Seen.Remove(Each.RobloxId, out UserWhereabouts Now)) Each.Presence = Now; // raises a change notification, which redraws the account's row
         }
 
         /// <summary>
         /// Where these users are, as the viewer is allowed to see it (a friend sees more than a stranger).
-        /// Returns null when Roblox could not be asked or would not answer; it never throws.
+        /// Null when Roblox could not be asked or would not answer.
         /// </summary>
-        public static async Task<Dictionary<long, UserPresence>> GetPresence(Account Viewer, params long[] UserIds)
+        public static async Task<Dictionary<long, UserWhereabouts>> Find(Account Viewer, params long[] Ids)
         {
-            if (UserIds == null || UserIds.Length == 0 || !Utilities.IsConnectedToInternet()) return null;
+            if (Ids is not { Length: > 0 } || !Tools.IsOnline()) return null;
 
-            if (Viewer == null || Viewer.NeedsLogin)
-                Viewer = AccountManager.AccountsList.ToArray().FirstOrDefault(acc => !acc.NeedsLogin);
+            if (Viewer?.NeedsLogin != false) Viewer = AnySignedIn(AccountManager.ListedAccounts.ToArray());
+
+            string Problem;
 
             try
             {
-                RestResponse Response = await RobloxWeb.PostJson(Viewer, PresenceClient, "v1/presence/users", new { userIds = UserIds });
+                RestResponse Answer = await RobloxWeb.PostJson(Viewer, Client, "v1/presence/users", new { userIds = Ids });
 
-                if (Response.IsSuccessful && JsonConvert.DeserializeObject(Response.Content) is JObject Data && Data.ContainsKey("userPresences"))
+                if (Answer.IsSuccessful && Answer.Content.TryParseJson(out JObject Reply) && Reply?["userPresences"] is JArray Users)
                 {
-                    var Dict = new Dictionary<long, UserPresence>();
+                    Dictionary<long, UserWhereabouts> Seen = new Dictionary<long, UserWhereabouts>(Users.Count);
 
-                    foreach (var Presence in Data["userPresences"].ToObject<List<UserPresence>>())
-                        Dict[Presence.userId] = Presence;
+                    foreach (JObject User in Users.OfType<JObject>())
+                    {
+                        UserWhereabouts Now = User.ToObject<UserWhereabouts>();
 
-                    return Dict;
+                        Seen[Now.UserId] = Now;
+                    }
+
+                    return Seen;
                 }
 
-                Program.Logger.Error($"Failed to get presence: {(int)Response.StatusCode} {Response.StatusDescription} {Response.ErrorMessage}");
+                Problem = $"{(int)Answer.StatusCode} {Answer.StatusDescription} {Answer.ErrorMessage}";
             }
-            catch (Exception x) { Program.Logger.Error($"Failed to get presence: {x.Message}"); }
+            catch (Exception x) { Problem = x.Message; }
+
+            Program.Logger.Error($"Failed to get presence: {Problem}");
 
             return null;
         }
 
-        public static async Task<UserPresence> GetPresenceSingular(long UserId, Account Viewer = null) => ((await GetPresence(Viewer, UserId)) is Dictionary<long, UserPresence> Dict && Dict.ContainsKey(UserId)) ? Dict[UserId] : null;
+        /// <summary>The same for one user.</summary>
+        public static async Task<UserWhereabouts> FindOne(long Id, Account Viewer) => (await Find(Viewer, Id))?.GetValueOrDefault(Id);
 
         /// <summary>
         /// Whether the viewer can follow this user into their game right now, and Roblox's reason when not.
@@ -72,8 +83,7 @@ namespace RBX_Alt_Manager.Classes
         {
             if (await AskToJoin(Viewer, "v1/play-with-user", new { userIdToFollow = UserId }) is (bool, string) Answer) return Answer;
 
-            if (await GetPresenceSingular(UserId, Viewer) is UserPresence Seen && Seen.userPresenceType == UserPresenceType.InGame)
-                return (null, null);
+            if (await FindOne(UserId, Viewer) is { Doing: UserActivity.InGame }) return (null, null);
 
             return (null, "Roblox doesn't show this user in a game. They may be offline, or their privacy settings may hide which game they're in.");
         }
@@ -82,7 +92,7 @@ namespace RBX_Alt_Manager.Classes
         public static async Task<bool?> CanJoinServer(long PlaceId, string JobId, Account Viewer) =>
             (await AskToJoin(Viewer, "v1/join-game-instance", new { gameId = JobId, placeId = PlaceId }))?.Joinable;
 
-        // What a real join asks Roblox's join service, without starting Roblox. Null when it could not be asked; it never throws.
+        // What a real join asks Roblox's join service, without starting Roblox. Null when it could not be asked.
         private static async Task<(bool Joinable, string Reason)?> AskToJoin(Account Viewer, string Path, object Body)
         {
             if (Viewer != null && !Viewer.NeedsLogin)
@@ -110,23 +120,17 @@ namespace RBX_Alt_Manager.Classes
         }
     }
 
-    public class UserPresence
+    /// <summary>Where a user is. What the viewer may not see is left out or null in Roblox's answer, and stays empty here.</summary>
+    [JsonObject(ItemNullValueHandling = NullValueHandling.Ignore)]
+    public class UserWhereabouts
     {
-        public UserPresenceType userPresenceType { get; set; }
-        public string lastLocation { get; set; }
-        public long? placeId { get; set; }
-        public long? rootPlaceId { get; set; }
-        public string? gameId { get; set; }
-        public long? universeId { get; set; }
-        public long userId { get; set; }
-        public DateTime lastOnline { get; set; }
+        [JsonProperty("userId")] public long UserId { get; set; }
+        [JsonProperty("userPresenceType")] public UserActivity Doing { get; set; }
+        [JsonProperty("placeId")] public long? PlaceId { get; set; }
+        [JsonProperty("rootPlaceId")] public long? StartPlace { get; set; }
+        [JsonProperty("gameId")] public string JobId { get; set; }
     }
 
-    public enum UserPresenceType
-    {
-        Offline,
-        Online,
-        InGame,
-        InStudio
-    }
+    /// <summary>The numbers are Roblox's.</summary>
+    public enum UserActivity { Offline, Online, InGame, InStudio }
 }

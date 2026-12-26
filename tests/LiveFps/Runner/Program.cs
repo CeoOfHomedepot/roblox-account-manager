@@ -586,7 +586,7 @@ internal static class Runner
 
     private static Account NewAccount(long Id)
     {
-        Account Made = new Account { UserID = Id, Username = $"Player{Id}_real", BrowserTrackerID = (9000 + Id).ToString(), Valid = true };
+        Account Made = new Account { RobloxId = Id, Username = $"Player{Id}_real", TrackerId = (9000 + Id).ToString(), SignInWorked = true };
         return Made;
     }
 
@@ -598,7 +598,7 @@ internal static class Runner
         typeof(AccountManager).GetProperty("Instance").SetValue(null, Activator.CreateInstance(typeof(AccountManager), true));
         PerformanceStore Store = NewStore();
         Account Owner = NewAccount(5);
-        AccountManager.AccountsList = new List<Account> { Owner };
+        AccountManager.ListedAccounts = new List<Account> { Owner };
         IDictionary Instances = (IDictionary)M.GetField("Instances", Any).GetValue(null);
 
         using Game One = Game.Open(60, 3, "window");
@@ -623,9 +623,9 @@ internal static class Runner
         Store.SetLiveFps(5, 1, true);
         Check("stays when asked to", Look(60, One.Window).EndsWith("about 1 FPS") && Soon(() => IsPaused(One.Pid)));
 
-        AccountManager.AccountsList.Clear();
+        AccountManager.ListedAccounts.Clear();
         Check("account removed: runs", Look() == "Off" && !Limited() && !IsPaused(One.Pid));
-        AccountManager.AccountsList.Add(Owner);
+        AccountManager.ListedAccounts.Add(Owner);
         Check("removal undone: limited again", Look().EndsWith("about 1 FPS") && Soon(() => IsPaused(One.Pid)));
 
         Put("GameClient", false);
@@ -678,12 +678,12 @@ internal static class Runner
 
         // Account Control waits for its script: under a low limit it would never get to load
         Store.SetLiveFps(5, 1, false);
-        Type Server = typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager.Nexus.NexusServer", true), Controlled = typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager.Nexus.ControlledAccount", true);
+        Type Server = typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager.Hive.HiveServer", true), Controlled = typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager.Hive.ControlledAccount", true);
         object Under = RuntimeHelpers.GetUninitializedObject(Controlled);
-        Controlled.GetField("LinkedAccount", Any).SetValue(Under, Owner);
+        Controlled.GetField("Listing", Any).SetValue(Under, Owner);
         Controlled.GetField("_AutoRelaunch", Any).SetValue(Under, true);
-        FieldInfo Status = Controlled.GetField("_Status", Any);
-        Status.SetValue(Under, Enum.Parse(Status.FieldType, "Offline"));
+        FieldInfo Status = Controlled.GetField("_IsOnline", Any);
+        Status.SetValue(Under, false);
         IList All = (IList)Server.GetField("Accounts", Any).GetValue(null);
         All.Add(Under);
         Check("Account Control off: limited", Look().EndsWith("about 1 FPS") && Limited());
@@ -691,10 +691,10 @@ internal static class Runner
         Check("on, waiting for its script: runs", Look().EndsWith("starts once its script has connected") && !Limited() && !IsPaused(One.Pid));
         Check("but not for ever", Look(181).EndsWith("about 1 FPS") && Limited());
         Remove(One);
-        Status.SetValue(Under, Enum.Parse(Status.FieldType, "Online"));
+        Status.SetValue(Under, true);
         Check("connected: limited", Look().EndsWith("about 1 FPS") && Limited());
-        Status.SetValue(Under, Enum.Parse(Status.FieldType, "Offline"));
-        Controlled.GetField("LastPing", Any).SetValue(Under, One.Process.StartTime.AddSeconds(200)); // Look counts from its start
+        Status.SetValue(Under, false);
+        Controlled.GetField("LastSign", Any).SetValue(Under, One.Process.StartTime.AddSeconds(200)); // Look counts from its start
         Check("a teleport long after its start (the script is gone for a moment): runs until it is back", Look(300).EndsWith("starts once its script has connected") && !Limited() && !IsPaused(One.Pid));
         Check("but not for ever either", Look(381).EndsWith("about 1 FPS") && Limited());
         Server.GetProperty("Running").SetValue(null, false);
@@ -706,7 +706,7 @@ internal static class Runner
         Type Background = Load("RobloxBackground"), Adoption = Background.GetNestedType("Adoption", Any);
         IDictionary Adopted = (IDictionary)Background.GetField("Adoptions", Any).GetValue(null);
         object Handed = RuntimeHelpers.GetUninitializedObject(Adoption);
-        foreach ((string Name, object Value) in new (string, object)[] { ("Process", Process.GetProcessById(One.Pid)), ("UserID", 5L), ("Tracker", "9005"), ("At", DateTime.Now) })
+        foreach ((string Name, object Value) in new (string, object)[] { ("Process", Process.GetProcessById(One.Pid)), ("AccountId", 5L), ("Tracker", "9005"), ("At", DateTime.Now) })
         {
             if (Adoption.GetField(Name, Any) is FieldInfo Field) Field.SetValue(Handed, Value);
             else Adoption.GetProperty(Name, Any).SetValue(Handed, Value);
@@ -721,20 +721,20 @@ internal static class Runner
         using (Game Loading = Game.Open(60, 3))
         using (FileStream Written = File.Create("made-up.log"))
         {
-            Type Watched = Load("RobloxProcess"), Watcher = Load("RobloxWatcher");
+            Type Watched = Load("WatchedClient"), Watcher = Load("ClientWatcher");
             object Its = RuntimeHelpers.GetUninitializedObject(Watched);
             void Set(string Name, object Value) => Watched.GetField(Name, Any).SetValue(Its, Value);
-            Set("RbxProcess", Loading.Process); Set("LogStream", Written); Set("Reading", new object()); Set("LostGame", Activator.CreateInstance(Load("LostGameDetector"), true));
-            Set("DisconnectedTime", DateTime.Now.AddSeconds(50)); // its start plus 90
+            Set("Client", Loading.Process); Set("Log", Written); Set("Reading", new object()); Set("LostGame", Activator.CreateInstance(Load("LostGameDetector"), true));
+            Set("OutSince", DateTime.UtcNow.AddSeconds(50)); // its start plus 90
             System.Timers.Timer Reads = (System.Timers.Timer)Watcher.GetProperty("ReadTimer", Any).GetValue(null);
             Reads.Start();
             void Watch() { Set("LastRead", Environment.TickCount64); Watched.GetMethod("CheckConnection", Any).Invoke(Its, null); }
 
             Limit(Loading, 1);
             Soon(() => Holding(Loading));
-            Set("IsConnected", true); Watch();
-            Check("the Watcher: in a game, stays limited", IsPaused(Loading.Pid));
-            Set("IsConnected", false); Watch();
+            Set("OutSince", null); Watch();
+            Check("the Watcher: in a game, stays limited", (long)F(Clients[Loading.Pid], "RunUntil") == 0 && Soon(() => IsPaused(Loading.Pid))); // a limited one runs for a moment each second as well
+            Set("OutSince", DateTime.UtcNow.AddSeconds(50)); Watch();
             Check("not in its first game yet: runs, so it can load", !IsPaused(Loading.Pid) && Loading.Fps(1200) > 20);
             Reads.Stop();
             Remove(Loading);

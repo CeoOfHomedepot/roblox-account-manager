@@ -48,7 +48,7 @@ class Notes(unittest.TestCase):
         self.assertEqual(notes(["PC check: new\n\n- **Launching**: waited for the fix"]), "### PC check\n- New\n")
 
     def test_nothing_goes_missing(self):
-        self.assertEqual(notes(["Nexus: bug fixes", "Phone: bug fixes"]), "### Nexus\n- Bug fixes\n\n### Phone\n- Bug fixes\n")
+        self.assertEqual(notes(["Hive: bug fixes", "Phone: bug fixes"]), "### Hive\n- Bug fixes\n\n### Phone\n- Bug fixes\n")
         self.assertEqual(notes(["X: 1\n\n+ **Dark mode**", "Y: 1\n\n+ **Dark mode**"]), "### X\n- **+** **Dark mode**\n\n### Y\n- **+** **Dark mode**\n")
         self.assertEqual(notes(["Version 4.4: new look\n\n+ **Colours** - labels"]), "- **+** **Colours** - labels\n")
         self.assertEqual(notes(["Release 5 accounts at once"]), "- Release 5 accounts at once\n")

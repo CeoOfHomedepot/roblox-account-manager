@@ -1,8 +1,8 @@
 -- seed: crowd
--- Nexus.Shared through the real Nexus.lua
+-- Hive.Shared through the real Hive.lua
 Ids = { w1 = 201, w2 = 202, w3 = 203, w4 = 204 }
 
-local w1, w2, w3 = Client('w1').Nexus, Client('w2').Nexus, Client('w3').Nexus
+local w1, w2, w3 = Client('w1').Hive, Client('w2').Hive, Client('w3').Hive
 
 check('a value that is not there gives the default', w1.Shared:Get('Boss', 'none') == 'none')
 check('set', w1.Shared:Set('Boss', { Alive = true, At = { 1, 2.5, -3 }, Name = 'Ünï "x"\n' }))

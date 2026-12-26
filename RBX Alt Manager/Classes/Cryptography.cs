@@ -15,26 +15,24 @@ namespace RBX_Alt_Manager.Classes
     /// </summary>
     internal static class Cryptography
     {
-        public static readonly byte[] RAMHeader = new byte[] { 82, 111, 98, 108, 111, 120, 32, 65, 99, 99, 111, 117, 110, 116, 32, 77, 97, 110, 97, 103, 101, 114, 32, 99, 114, 101, 97, 116, 101, 100, 32, 98, 121, 32, 105, 99, 51, 119, 48, 108, 102, 50, 50, 32, 64, 32, 103, 105, 116, 104, 117, 98, 46, 99, 111, 109, 32, 46, 46, 46, 46, 46, 46, 46 };
+        /// <summary>How a locked file begins: its format, so these 64 characters can never change.</summary>
+        public static readonly byte[] RAMHeader = "Roblox Account Manager created by ic3w0lf22 @ github.com ......."u8.ToArray();
 
         private const int SaltLength = 16, NonceLength = 24, KeyLength = 32;
 
         public static bool IsPasswordLocked(byte[] Data) => Data != null && Data.Length >= RAMHeader.Length && Data.AsSpan(0, RAMHeader.Length).SequenceEqual(RAMHeader);
 
         /// <summary>Decrypts a password-locked save file. Throws if the password is wrong or the file was altered.</summary>
-        public static byte[] Decrypt(byte[] Encrypted, byte[] Password)
+        /// <param name="Password">Its SHA-512.</param>
+        public static byte[] Unlock(byte[] Locked, byte[] Password)
         {
-            int HeaderLength = RAMHeader.Length;
+            int SaltAt = RAMHeader.Length, NonceAt = SaltAt + SaltLength, SealedAt = NonceAt + NonceLength;
 
-            if (!IsPasswordLocked(Encrypted) || Encrypted.Length < HeaderLength + SaltLength + NonceLength)
-                throw new ArgumentException("Missing RAMHeader");
+            if (!IsPasswordLocked(Locked) || Locked.Length < SealedAt) throw new ArgumentException("Missing RAMHeader");
 
-            byte[] Salt = Encrypted.AsSpan(HeaderLength, SaltLength).ToArray();
-            byte[] Nonce = Encrypted.AsSpan(HeaderLength + SaltLength, NonceLength).ToArray();
-            byte[] CipherText = Encrypted.AsSpan(HeaderLength + SaltLength + NonceLength).ToArray();
-            byte[] Key = PasswordHash.ArgonHashBinary(Password, Salt, PasswordHash.StrengthArgon.Moderate, KeyLength);
+            byte[] Key = PasswordHash.ArgonHashBinary(Password, Locked[SaltAt..NonceAt], PasswordHash.StrengthArgon.Moderate, KeyLength);
 
-            try { return SecretBox.Open(CipherText, Nonce, Key); }
+            try { return SecretBox.Open(Locked[SealedAt..], Locked[NonceAt..SealedAt], Key); }
             finally { CryptographicOperations.ZeroMemory(Key); }
         }
     }

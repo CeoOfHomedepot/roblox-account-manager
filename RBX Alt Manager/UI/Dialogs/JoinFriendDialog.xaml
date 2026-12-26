@@ -35,7 +35,7 @@
                         <DataTemplate>
                             <DockPanel Height="54" Background="Transparent">
                                 <Button DockPanel.Dock="Right" Content="Join" Style="{StaticResource AccentButton}" MinWidth="68" Margin="8,0,2,0" Click="Join_Click"
-                                        ToolTip="{Binding Tip}" Visibility="{Binding Friend.InGame, Converter={StaticResource BoolToVisibility}}" />
+                                        ToolTip="{Binding ButtonHint}" Visibility="{Binding Friend.InGame, Converter={StaticResource BoolToVisibility}}" />
                                 <Grid DockPanel.Dock="Left" Width="40" Height="40" Margin="2,0,12,0">
                                     <Ellipse Fill="{DynamicResource SubtleFillColorSecondaryBrush}" />
                                     <Image Source="{Binding Image}" Stretch="UniformToFill">

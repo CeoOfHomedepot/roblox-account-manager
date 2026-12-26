@@ -1,6 +1,6 @@
 # seed: team
 # second: member
-"""The real Nexus.lua on the PC that joined, also while the main PC is started again (lua/team_member.lua)."""
+"""The real Hive.lua on the PC that joined, also while the main PC is started again (lua/team_member.lua)."""
 import asyncio, os
 
 from lib import *
@@ -19,7 +19,7 @@ async def main():
     await asyncio.sleep(2)
 
     script = await asyncio.create_subprocess_exec(
-        os.path.join(HERE, "LuaRunner", "bin", "Debug", "net10.0", "LuaRunner.exe"), os.path.join(HERE, "..", "..", "RBX Alt Manager", "Nexus", "Nexus.lua"),
+        os.path.join(HERE, "LuaRunner", "bin", "Debug", "net10.0", "LuaRunner.exe"), os.path.join(HERE, "..", "..", "RBX Alt Manager", "Hive", "Hive.lua"),
         os.path.join(HERE, "lua", "roblox.lua"), os.path.join(HERE, "lua", "team_member.lua"), str(SECOND_PORT), KEY, stdout=-1, stderr=-2)
     output = asyncio.create_task(script.communicate())
 

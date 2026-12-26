@@ -84,6 +84,7 @@ internal static partial class Runner
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext()); // as while the app runs
             AnswerBoxes();
             Faults(Environment.ProcessPath, AppDir);
+            OldFiles();
             Bar(Ours, Picture);
 
             string[] Errors = Log.GetEvents().Where(Each => Each.Level >= log4net.Core.Level.Error && !Each.RenderedMessage.Contains("Failed to look up") && !Each.RenderedMessage.StartsWith("Health check of") && !Each.RenderedMessage.StartsWith("Failed to save accounts: System.")).Select(Each => Each.RenderedMessage).ToArray();
@@ -124,14 +125,14 @@ internal static partial class Runner
 
     #region The app's insides
 
-    private static List<Account> Listed { get => AccountManager.AccountsList; set => AccountManager.AccountsList = value; }
+    private static List<Account> Listed { get => AccountManager.ListedAccounts; set => AccountManager.ListedAccounts = value; }
     private static T Static<T>(Type Of, string Name) => (T)Of.GetField(Name, Any).GetValue(null);
     private static T Part<T>(object Of, string Name) => (T)Of.GetType().GetField(Name, Any).GetValue(Of);
     private static object Call(Type Of, string Name, params object[] With) => Of.GetMethod(Name, Any).Invoke(null, With);
     private static Type App(string Name) => typeof(AccountManager).Assembly.GetType("RBX_Alt_Manager." + Name, true);
     private static DispatcherTimer Clock => Static<DispatcherTimer>(typeof(AccountManager), "UndoTimer");
 
-    private static Account Make(string Name, long Id, string Group = "Default") => new Account { Username = Name, UserID = Id, Group = Group, SecurityToken = "COOKIE-" + Name, Valid = true };
+    private static Account Make(string Name, long Id, string Group = "Default") => new Account { Username = Name, RobloxId = Id, Group = Group, SignInCookie = "COOKIE-" + Name, SignInWorked = true };
     private static List<Account> Letters(string Names) => Names.Select((Each, i) => Make(Each.ToString(), i + 1)).ToList();
     private static string Order => string.Concat(Listed.Select(Each => Each.Username));
     private static void Remove(string Names) => AccountManager.RemoveAccounts(Listed.Where(Each => Names.Contains(Each.Username)).ToList());
@@ -156,8 +157,8 @@ internal static partial class Runner
 
             foreach (Account Each in All)
             {
-                Each.Alias = "alias " + Each.UserID; Each.Description = "about"; Each.Password = "pw"; Each.Hidden = Dice.Next(4) == 0; Each.AutoRejoin = Dice.Next(4) == 0;
-                Each.Fields["SavedPlaceId"] = "12"; Each.BrowserTrackerID = "9" + Each.UserID; Each.LastUse = new DateTime(2026, 1, 1).AddDays(Each.UserID); Each.CSRFToken = "t";
+                Each.Alias = "alias " + Each.RobloxId; Each.Description = "about"; Each.Password = "pw"; Each.Hidden = Dice.Next(4) == 0; Each.AutoRejoin = Dice.Next(4) == 0;
+                Each.SavedValues["SavedPlaceId"] = "12"; Each.TrackerId = "9" + Each.RobloxId; Each.LastUse = new DateTime(2026, 1, 1).AddDays(Each.RobloxId); Each.RequestToken = "t";
             }
 
             Listed = new List<Account>(All);
@@ -184,7 +185,7 @@ internal static partial class Runner
 
         Listed = Enumerable.Range(1, 5000).Select(i => Make("P" + i, i)).ToList();
         List<Account> Many = new List<Account>(Listed);
-        AccountManager.RemoveAccounts(Many.Where(Each => Each.UserID % 2 == 0));
+        AccountManager.RemoveAccounts(Many.Where(Each => Each.RobloxId % 2 == 0));
         Stopwatch Took = Stopwatch.StartNew();
         AccountManager.UndoRemove();
         Check($"2500 of 5000 are put back quickly, saving included ({Took.ElapsedMilliseconds} ms)", Listed.SequenceEqual(Many) && Took.ElapsedMilliseconds < 2000);
@@ -195,8 +196,8 @@ internal static partial class Runner
         foreach (string Each in Directory.GetFiles(".", "AccountData*")) File.Delete(Each);
 
         Listed = Letters("ABC");
-        AccountManager.LastValidAccount = Listed[0];
-        AccountManager.SaveAccounts(true, true); AccountManager.FlushAccounts();
+        AccountManager.AnySignedIn = Listed[0];
+        AccountManager.RequestSave(true, true); AccountManager.FlushAccounts();
         File.Copy("AccountData.json", "AccountData.json.backup", true);
         Check("the test sees what is on disk", OnDisk("COOKIE-B"));
 
@@ -215,7 +216,7 @@ internal static partial class Runner
         Remove("B");
         Check("removed: in no file from that moment, others still are", !OnDisk("COOKIE-B") && Decoded("AccountData.json").Contains("COOKIE-A") && Decoded("AccountData.json.backup").Contains("COOKIE-C"));
 
-        Listed[0].Alias = "changed"; AccountManager.SaveAccounts(true); AccountManager.FlushAccounts();
+        Listed[0].Alias = "changed"; AccountManager.RequestSave(true); AccountManager.FlushAccounts();
         Check("nor after another save while it can be undone", !OnDisk("COOKIE-B") && Decoded("AccountData.json").Contains("changed"));
 
         object Json = typeof(AccountManager).GetMethod("AccountsAsJson", Any).Invoke(null, new object[] { 0 });
@@ -225,13 +226,13 @@ internal static partial class Runner
         Check("undone: in the file and its backup again", Decoded("AccountData.json").Contains("COOKIE-B") && Decoded("AccountData.json.backup").Contains("COOKIE-B"));
 
         Remove("ABC");
-        Check("all removed: an empty file and no backup", Decoded("AccountData.json").Trim() == "[]" && !File.Exists("AccountData.json.backup") && AccountManager.LastValidAccount == null);
+        Check("all removed: an empty file and no backup", Decoded("AccountData.json").Trim() == "[]" && !File.Exists("AccountData.json.backup") && AccountManager.AnySignedIn == null);
         AccountManager.UndoRemove();
         Check("and all back", Order == "ABC" && Decoded("AccountData.json").Contains("COOKIE-C"));
 
         Remove("C");
         Call(typeof(AccountManager), "ForgetRemoved"); // what closing the app does
-        AccountManager.SaveAccounts(true, true); AccountManager.FlushAccounts();
+        AccountManager.RequestSave(true, true); AccountManager.FlushAccounts();
         Check("after the app closed nothing can be undone, and it is in no file", AccountManager.UndoRemove().Count == 0 && !OnDisk("COOKIE-C"));
     }
 
@@ -239,7 +240,7 @@ internal static partial class Runner
     private static void SaveFails()
     {
         Listed = Letters("ABC");
-        AccountManager.SaveAccounts(true, true); AccountManager.FlushAccounts();
+        AccountManager.RequestSave(true, true); AccountManager.FlushAccounts();
         File.Copy("AccountData.json", "AccountData.json.backup", true);
 
         using (new FileStream("AccountData.json.backup", FileMode.Open, FileAccess.Read, FileShare.None)) Remove("B");
@@ -258,7 +259,7 @@ internal static partial class Runner
         for (int i = 1; i <= 40; i++)
         {
             Listed[^1].Alias = "a" + i;
-            Task Saving = Task.Run(() => { AccountManager.SaveAccounts(true); AccountManager.FlushAccounts(); });
+            Task Saving = Task.Run(() => { AccountManager.RequestSave(true); AccountManager.FlushAccounts(); });
             Thread.Sleep(i % 8);
             string Name = Listed[0].Username + "\"";
             AccountManager.RemoveAccounts(new[] { Listed[0] });
@@ -282,7 +283,7 @@ internal static partial class Runner
         Writer = Task.Run(() => { lock (typeof(AccountManager).GetField("saveLock", Any).GetValue(null)) { Writing.Set(); Thread.Sleep(300); } });
         Writing.Wait();
         Waited.Restart();
-        AccountManager.SaveAccounts(true);
+        AccountManager.RequestSave(true);
         Check("only asking for a save doesn't", Waited.ElapsedMilliseconds < 150);
         Writer.Wait();
     }
@@ -290,45 +291,45 @@ internal static partial class Runner
     /// <summary>Something still holds the removed account (a window, its open Roblox, a launch): it can't be used once the undo is over.</summary>
     private static void NothingLeft()
     {
-        bool Empty(Account Of) => Of.SecurityToken == null && Of.CSRFToken == null && Of.Password == "" && Of.GetType().GetField("TokenCookie", Any).GetValue(Of) == null;
-        void Fill(Account Of) { Of.Password = "pw"; Of.CSRFToken = "t"; Of.GetType().GetField("TokenCookie", Any).SetValue(Of, Of.SecurityToken); }
+        bool Empty(Account Of) => Of.SignInCookie == null && Of.RequestToken == null && Of.Password == "" && Of.GetType().GetField("TokenCookie", Any).GetValue(Of) == null;
+        void Fill(Account Of) { Of.Password = "pw"; Of.RequestToken = "t"; Of.GetType().GetField("TokenCookie", Any).SetValue(Of, Of.SignInCookie); }
 
         Listed = Letters("ABCD");
         Account A = Listed[0], B = Listed[1], C = Listed[2], D = Listed[3];
         foreach (Account Each in Listed) Fill(Each);
 
         Remove("A");
-        Check("whole while it can be undone", A.SecurityToken == "COOKIE-A" && A.Password == "pw");
-        AccountManager.LastValidAccount = D;
+        Check("whole while it can be undone", A.SignInCookie == "COOKIE-A" && A.Password == "pw");
+        AccountManager.AnySignedIn = D;
         Call(typeof(AccountManager), "Used", A);
-        Check("a request of it that ends late doesn't make the app use it", AccountManager.LastValidAccount == D);
+        Check("a request of it that ends late doesn't make the app use it", AccountManager.AnySignedIn == D);
         Call(typeof(AccountManager), "Used", B);
-        Check("one of a listed account does", AccountManager.LastValidAccount == B);
+        Check("one of a listed account does", AccountManager.AnySignedIn == B);
         Check("a launch it was waiting in leaves it out", A.JoinServer(1).GetAwaiter().GetResult() == "ERROR: The account was removed");
         AccountManager.UndoRemove();
-        Check("undone: nothing is taken off it", A.SecurityToken == "COOKIE-A" && A.Password == "pw");
+        Check("undone: nothing is taken off it", A.SignInCookie == "COOKIE-A" && A.Password == "pw");
 
         Remove("A"); Remove("B");
-        Check("a newer removal empties the one before, not itself", Empty(A) && B.SecurityToken == "COOKIE-B");
+        Check("a newer removal empties the one before, not itself", Empty(A) && B.SignInCookie == "COOKIE-B");
         Clock.Stop(); Clock.Interval = TimeSpan.FromMilliseconds(60); Clock.Start();
         Check("the time being up empties it", Pump(2000, () => AccountManager.Undoable.Count == 0) && Empty(B));
         Clock.Interval = TimeSpan.FromSeconds(10); Clock.Stop();
         Remove("C"); Call(typeof(AccountManager), "ForgetRemoved");
-        Check("and closing the app", Empty(C) && D.SecurityToken == "COOKIE-D");
+        Check("and closing the app", Empty(C) && D.SignInCookie == "COOKIE-D");
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference RemoveFirst()
     {
-        AccountManager.SelectedAccount = AccountManager.LastValidAccount = Listed[0];
-        AccountManager.SelectedAccounts = new List<Account> { Listed[0], Listed[1] };
+        AccountManager.PickedAccount = AccountManager.AnySignedIn = Listed[0];
+        AccountManager.PickedAccounts = new List<Account> { Listed[0], Listed[1] };
         WeakReference First = new WeakReference(Listed[0]);
         AccountManager.RemoveAccounts(new[] { Listed[0] });
         return First;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)] // so no account stays on the caller's stack
-    private static bool NotUsed(string Name) => AccountManager.SelectedAccount == null && AccountManager.SelectedAccounts.Count == 1 && AccountManager.SelectedAccounts.Append(AccountManager.LastValidAccount).All(Each => Each.Username != Name);
+    private static bool NotUsed(string Name) => AccountManager.PickedAccount == null && AccountManager.PickedAccounts.Count == 1 && AccountManager.PickedAccounts.Append(AccountManager.AnySignedIn).All(Each => Each.Username != Name);
 
     private static bool IsGone(WeakReference Of) { for (int i = 0; i < 3; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); } return !Of.IsAlive; }
 
@@ -361,38 +362,38 @@ internal static partial class Runner
         Check("removing what isn't there changes nothing", AccountManager.UndoRemove().Count == 1);
 
         AccountManager.UndoChanged -= Count;
-        AccountManager.SelectedAccounts = new List<Account>();
+        AccountManager.PickedAccounts = new List<Account>();
     }
 
     private static void AddedAgain()
     {
         Listed = Letters("ABCD");
         Account B = Listed[1];
-        B.Alias = "Farmer"; B.Group = "Mine"; B.Password = "typed"; B.Fields["x"] = "1"; B.LastUse = new DateTime(2026, 1, 1);
+        B.Alias = "Farmer"; B.Group = "Mine"; B.Password = "typed"; B.SavedValues["x"] = "1"; B.LastUse = new DateTime(2026, 1, 1);
 
         Remove("BC");
-        AccountManager.AddAccount("COOKIE-NEW", "", "{\"Name\":\"B2\",\"UserId\":2}"); // signed in again, and renamed on Roblox
+        AccountManager.AddByCookie("COOKIE-NEW", "", "{\"Name\":\"B2\",\"UserId\":2}"); // signed in again, and renamed on Roblox
         AccountManager.UndoRemove();
-        Check("signed in again meanwhile: once, in its old place, with the new sign-in and everything it had", Order == "AB2CD" && Listed[1] == B && B.SecurityToken == "COOKIE-NEW" && B.Alias == "Farmer" && B.Group == "Mine" && B.Password == "typed" && B.Fields["x"] == "1");
-        Check("the last account used is the listed one", Listed.Contains(AccountManager.LastValidAccount));
+        Check("signed in again meanwhile: once, in its old place, with the new sign-in and everything it had", Order == "AB2CD" && Listed[1] == B && B.SignInCookie == "COOKIE-NEW" && B.Alias == "Farmer" && B.Group == "Mine" && B.Password == "typed" && B.SavedValues["x"] == "1");
+        Check("the last account used is the listed one", Listed.Contains(AccountManager.AnySignedIn));
 
         B.LastUse = DateTime.Now;
         Remove("B2");
-        AccountManager.AddImported(new List<Account> { new Account { Username = "b2", SecurityToken = "COOKIE-OLD", LastUse = new DateTime(2020, 1, 1) }, Make("E", 5) }); // what restoring an older backup adds
+        AccountManager.AddImported(new List<Account> { new Account { Username = "b2", SignInCookie = "COOKIE-OLD", LastUse = new DateTime(2020, 1, 1) }, Make("E", 5) }); // what restoring an older backup adds
         AccountManager.UndoRemove();
-        Check("an older copy from a file doesn't replace its sign-in", Order == "AB2CDE" && Listed[1] == B && B.SecurityToken == "COOKIE-NEW");
+        Check("an older copy from a file doesn't replace its sign-in", Order == "AB2CDE" && Listed[1] == B && B.SignInCookie == "COOKIE-NEW");
 
-        B.SecurityToken = null;
+        B.SignInCookie = null;
         Remove("B2");
-        AccountManager.AddImported(new List<Account> { new Account { Username = "B2", UserID = 2, SecurityToken = "COOKIE-OLD", LastUse = new DateTime(2020, 1, 1) } });
+        AccountManager.AddImported(new List<Account> { new Account { Username = "B2", RobloxId = 2, SignInCookie = "COOKIE-OLD", LastUse = new DateTime(2020, 1, 1) } });
         AccountManager.UndoRemove();
-        Check("unless it had none", Order == "AB2CDE" && B.SecurityToken == "COOKIE-OLD");
+        Check("unless it had none", Order == "AB2CDE" && B.SignInCookie == "COOKIE-OLD");
 
-        B.SecurityToken = null;
+        B.SignInCookie = null;
         Remove("B2");
-        AccountManager.AddImported(new List<Account> { new Account { Username = "B2", SecurityToken = "COOKIE-NAMED" } });
+        AccountManager.AddImported(new List<Account> { new Account { Username = "B2", SignInCookie = "COOKIE-NAMED" } });
         AccountManager.UndoRemove();
-        Check("a copy without a user id doesn't take the one it had", B.SecurityToken == "COOKIE-NAMED" && B.UserID == 2);
+        Check("a copy without a user id doesn't take the one it had", B.SignInCookie == "COOKIE-NAMED" && B.RobloxId == 2);
 
         Remove("AC");
         AccountManager.AddImported(new List<Account> { Make("C", 3), Make("A", 1) });
@@ -446,7 +447,7 @@ internal static partial class Runner
         Remove("B");
         bool Took = (bool)Call(typeof(CookieRotation), "Accept", "COOKIE-B", "COOKIE-RENEWED", "a test");
         AccountManager.FlushAccounts();
-        Check("a renewed cookie reaches it, not the disk", Took && B.SecurityToken == "COOKIE-RENEWED" && !OnDisk("COOKIE-RENEWED"));
+        Check("a renewed cookie reaches it, not the disk", Took && B.SignInCookie == "COOKIE-RENEWED" && !OnDisk("COOKIE-RENEWED"));
         AccountManager.UndoRemove();
         Check("and is saved once it is back", Decoded("AccountData.json").Contains("COOKIE-RENEWED"));
         Remove("B"); Call(typeof(AccountManager), "ForgetRemoved");
@@ -469,7 +470,7 @@ internal static partial class Runner
 
         // Presets (and the schedules that start them), Roblox that is running
         Listed = Letters("ABC");
-        B = Listed[1]; B.BrowserTrackerID = "777"; B.AutoRejoin = true;
+        B = Listed[1]; B.TrackerId = "777"; B.AutoRejoin = true;
         LaunchPreset Preset = LaunchPresets.Create("Farm", Listed, 5, "Game", "");
         Remove("B");
         LaunchPresets.AccountsOf(Preset, out int Missing);
@@ -500,26 +501,28 @@ internal static partial class Runner
             {
                 for (int i = 0; !Volatile.Read(ref Done); i++)
                 {
-                    Account Row = ((Account[])Call(typeof(AccountManager), "AccountsAndRemoved")).First(Each => Each.UserID == 7);
-                    if ((bool)Call(typeof(CookieRotation), "Accept", Row.SecurityToken, "COOKIE-7-" + i, "a test")) Renewed++; else throw new Exception("a renewal was lost");
-                    if (i % 50 == 0) AccountManager.AddAccount("COOKIE-9", "", "{\"Name\":\"P9\",\"UserId\":9}");
+                    Account Row = ((Account[])Call(typeof(AccountManager), "AccountsAndRemoved")).First(Each => Each.RobloxId == 7);
+                    if ((bool)Call(typeof(CookieRotation), "Accept", Row.SignInCookie, "COOKIE-7-" + i, "a test")) Renewed++; else throw new Exception("a renewal was lost");
+                    if (i % 50 == 0) AccountManager.AddByCookie("COOKIE-9", "", "{\"Name\":\"P9\",\"UserId\":9}");
                 }
             }
             catch (Exception x) { Wrong = x; }
         });
 
-        for (int i = 0; i < 60; i++) { AccountManager.RemoveAccounts(Listed.ToArray().Where(Each => Each.UserID < 20)); Thread.Sleep(3); AccountManager.UndoRemove(); }
+        for (int i = 0; i < 60; i++) { AccountManager.RemoveAccounts(Listed.ToArray().Where(Each => Each.RobloxId < 20)); Thread.Sleep(3); AccountManager.UndoRemove(); }
 
         Volatile.Write(ref Done, true);
         Others.Wait();
-        Check($"60 times over while other threads are busy: no renewal lost ({Renewed}), nothing doubled {Wrong?.Message}", Wrong == null && Listed.Select(Each => Each.UserID).SequenceEqual(Enumerable.Range(1, 200).Select(i => (long)i)));
+        Check($"60 times over while other threads are busy: no renewal lost ({Renewed}), nothing doubled {Wrong?.Message}", Wrong == null && Listed.Select(Each => Each.RobloxId).SequenceEqual(Enumerable.Range(1, 200).Select(i => (long)i)));
     }
 
     #region On screen
 
     private static readonly List<string> Asked = new List<string>();
 
-    private static void AnswerBoxes() // with Yes
+    private static bool SayNo;
+
+    private static void AnswerBoxes() // with Yes, or No while SayNo is set
     {
         DispatcherTimer Timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(30) };
         Timer.Tick += (s, e) =>
@@ -527,7 +530,7 @@ internal static partial class Runner
             foreach (MessageDialog Box in Application.Current.Windows.OfType<MessageDialog>().ToList())
             {
                 Asked.Add(Part<string>(Box, "PlainText"));
-                Click(Part<Panel>(Box, "ButtonRow").Children.OfType<Button>().First());
+                Click(Part<Panel>(Box, "ButtonRow").Children.OfType<Button>().ElementAtOrDefault(SayNo ? 1 : 0) ?? Part<Panel>(Box, "ButtonRow").Children.OfType<Button>().First());
             }
         };
         Timer.Start();
@@ -577,14 +580,14 @@ internal static partial class Runner
         Check("usernames hidden meanwhile: " + Says(Page), Says(Page) == "Removed Br****");
 
         Undo(Page); Pump(80);
-        Check("undo puts it back in the list, selected, and the bar goes", AllBack() && Says(Page) == null && List.SelectedItems.Cast<Account>().SequenceEqual(new[] { Bravo }) && AccountManager.SelectedAccount == Bravo);
+        Check("undo puts it back in the list, selected, and the bar goes", AllBack() && Says(Page) == null && List.SelectedItems.Cast<Account>().SequenceEqual(new[] { Bravo }) && AccountManager.PickedAccount == Bravo);
         AccountManager.State.HideUsernames = false;
 
         Delete(Alpha, Carol);
-        Check("two removed: " + Says(Page), Says(Page) == "Removed 2 accounts" && AccountManager.SelectedAccounts.Count == 0);
+        Check("two removed: " + Says(Page), Says(Page) == "Removed 2 accounts" && AccountManager.PickedAccounts.Count == 0);
         List.SelectedItem = Bravo;
         Undo(Page); Pump(80);
-        Check("something else selected since stays selected", AllBack() && AccountManager.SelectedAccount == Bravo);
+        Check("something else selected since stays selected", AllBack() && AccountManager.PickedAccount == Bravo);
 
         // Another page and back
         Delete(Carol);
@@ -697,14 +700,14 @@ internal static partial class Runner
             Account[] Chosen = List.SelectedItems.Cast<Account>().ToArray();
 
             if (!List.Items.Cast<Account>().ToHashSet().SetEquals(Listed.Where(Each => HiddenAccounts.IsHidden(Each) == Hidden && (Search.Text == "" || (bool)Call(typeof(AccountsPage), "Matches", Each, Search.Text))))) Wrong = "another list on screen";
-            else if (Chosen.Any(Each => !Listed.Contains(Each) || AccountGroups.For(Each.Group).IsCollapsed) || !Chosen.ToHashSet().SetEquals(AccountManager.SelectedAccounts)) Wrong = $"another selection: on screen {string.Join("+", Chosen.Select(Each => Each.Username[0]))}, in use {string.Join("+", AccountManager.SelectedAccounts.Select(Each => Each.Username[0]))}, listed {string.Join("+", Listed.Select(Each => Each.Username[0]))}, {(Hidden ? "Hidden" : "Accounts")} tab";
+            else if (Chosen.Any(Each => !Listed.Contains(Each) || AccountGroups.For(Each.Group).IsCollapsed) || !Chosen.ToHashSet().SetEquals(AccountManager.PickedAccounts)) Wrong = $"another selection: on screen {string.Join("+", Chosen.Select(Each => Each.Username[0]))}, in use {string.Join("+", AccountManager.PickedAccounts.Select(Each => Each.Username[0]))}, listed {string.Join("+", Listed.Select(Each => Each.Username[0]))}, {(Hidden ? "Hidden" : "Accounts")} tab";
             else if (Listed.Concat(AccountManager.Undoable).Distinct().Count() != Listed.Count + AccountManager.Undoable.Count) Wrong = "listed and removed";
             else if (Says(Page) != null && AccountManager.Undoable.Any(Each => HiddenAccounts.IsHidden(Each) != Hidden)) Wrong = "the bar on the wrong tab";
 
             foreach (Account Each in Whole.Where(Each => !Listed.Contains(Each) && !AccountManager.Undoable.Contains(Each)).ToList()) // gone for good: there again for the next steps
             {
                 Listed.Add(Each);
-                Each.SecurityToken = "COOKIE-" + Each.Username;
+                Each.SignInCookie = "COOKIE-" + Each.Username;
             }
 
             AccountManager.RaiseAccountsChanged();

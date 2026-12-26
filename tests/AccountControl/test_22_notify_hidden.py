@@ -1,5 +1,5 @@
 # seed: team General.HideUsernames=true
-"""Nexus:Notify while usernames are hidden: a script usually puts the player's name in its text."""
+"""Hive:Notify while usernames are hidden: a script usually puts the player's name in its text."""
 import asyncio, os
 
 from lib import *

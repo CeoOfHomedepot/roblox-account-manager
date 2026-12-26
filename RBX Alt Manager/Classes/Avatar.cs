@@ -1,51 +1,31 @@
-﻿using System.Collections.Generic;
+using Newtonsoft.Json;
+using System.Collections.Generic;
 
 namespace RBX_Alt_Manager
 {
-    public class Avatar
+    /// <summary>What thumbnails.roblox.com answers when it is asked for pictures of players.</summary>
+    public class PlayerPictures
     {
-        public long targetId { get; set; }
-        public string state { get; set; }
-        public string imageUrl { get; set; }
+        [JsonProperty("data")] public List<PlayerPicture> Pictures { get; set; }
     }
 
-    public class AvatarRoot
+    public class PlayerPicture
     {
-        public List<Avatar> data { get; set; }
-    }
+        /// <summary>The <see cref="IdFor"/> it was asked for with. Only in answers from v1/batch.</summary>
+        [JsonProperty("requestId")] public string AskedAs { get; set; }
 
-    public class TokenRequest
-    {
-        public string requestId { get; set; }
-        public string type { get; set; }
-        public long targetId { get; set; }
-        public string token { get; set; }
-        public string format { get; set; }
-        public string size { get; set; }
+        [JsonProperty("imageUrl")] public string Link { get; set; }
 
-        public TokenRequest(string Token)
-        {
-            requestId = $"0:{Token}:AvatarHeadshot:48x48:png:regular";
-            type = "AvatarHeadShot";
-            targetId = 0;
-            format = "png";
-            size = "48x48";
-            token = Token;
-        }
-    }
+        private const string Size = "48x48", Format = "png";
 
-    public class TokenAvatar
-    {
-        public string requestId { get; set; }
-        public int errorCode { get; set; }
-        public string errorMessage { get; set; }
-        public long targetId { get; set; }
-        public string state { get; set; }
-        public string imageUrl { get; set; }
-    }
+        /// <summary>The name v1/batch gives its answer about a player token.</summary>
+        public static string IdFor(string Token) => $"0:{Token}:AvatarHeadshot:{Size}:{Format}:regular";
 
-    public class TokenAvatarRoot
-    {
-        public List<TokenAvatar> data { get; set; }
+        /// <summary>
+        /// The question for v1/batch about someone in a server's player list. Roblox only gives a token for each player there,
+        /// not who it is, so the picture is what a player is recognised by.
+        /// </summary>
+        public static object Question(string Token) =>
+            new { requestId = IdFor(Token), type = "AvatarHeadShot", targetId = 0L, token = Token, format = Format, size = Size };
     }
 }

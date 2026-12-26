@@ -1,5 +1,5 @@
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -410,7 +410,7 @@ namespace RBX_Alt_Manager.UI
             try
             {
                 System.IO.Directory.CreateDirectory(AppScripts.Folder);
-                Utilities.OpenUrl(AppScripts.Folder);
+                Tools.OpenUrl(AppScripts.Folder);
             }
             catch (Exception x) { Program.Logger.Error($"Scripts: could not open the folder: {x.Message}"); }
         }

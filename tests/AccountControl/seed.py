@@ -6,7 +6,7 @@ import json, os, shutil, sys
 folder, kind, extra = sys.argv[1], sys.argv[2], dict(a.split("=", 1) for a in sys.argv[3:])
 
 for name in os.listdir(folder):
-    if name.startswith("AccountData.json") or ".json.changes-" in name or name in ("AccountControlData.json", "AccountControlLocks.json", "AccountControlShared.json", "AccountControlState.json", "AccountControlJobs.json", "Team.dat", "log.txt", "RAMSettings.ini", "ScriptSettings.json", "StatRules.json", "ids.json", "Nexus.lua", "NexusDocs.html", "test_discord.txt"):
+    if name.startswith("AccountData.json") or ".json.changes-" in name or name in ("AccountControlData.json", "AccountControlData.json.unreadable", "AccountControlLocks.json", "AccountControlShared.json", "AccountControlState.json", "AccountControlJobs.json", "Team.dat", "log.txt", "RAMSettings.ini", "ScriptSettings.json", "StatRules.json", "ids.json", "Hive.lua", "HiveDocs.html", "test_discord.txt"):
         os.remove(os.path.join(folder, name))
 shutil.rmtree(os.path.join(folder, "Stat History"), ignore_errors=True)
 
@@ -51,13 +51,14 @@ else:
     control = [{"Username": f"w{i}", "CanUseOthers": True} for i in range(1, 11)] \
         + [{"Username": f"f{i}", "Shared": True} for i in range(1, 4)] + [{"Username": "solo", "Shared": True}]
 
-settings = {"ConnectionSalt": "000102030405060708090a0b0c0d0e0f", "StartOnLaunch": "true", "NexusPort": os.environ.get("RAM_TEST_PORT", "5299"), "LockGraceSeconds": "4", "LauncherDelayNumber": "1", "LaunchesPerMinute": "0"}
+settings = {"ConnectionSalt": "000102030405060708090a0b0c0d0e0f", "StartOnLaunch": "true", "HivePort": os.environ.get("RAM_TEST_PORT", "5299"), "LockGraceSeconds": "4", "LauncherDelayNumber": "1", "LaunchesPerMinute": "0"}
 settings.update({k: v for k, v in extra.items() if not k.startswith(("General.", "WebServer."))})
 web = {k[len("WebServer."):]: v for k, v in extra.items() if k.startswith("WebServer.")}
 general = {k[len("General."):]: v for k, v in extra.items() if k.startswith("General.")}
 
 with open(os.path.join(folder, "RAMSettings.ini"), "w", newline="\r\n") as ini:
-    ini.write("[General]\nEnableMultiRbx=false\nHideRbxAlert=true\nAccountJoinDelay=0\n")
+    # No offer to clear Roblox's cache: that is the real one of this PC, and a test that presses "Clear" would take that button
+    ini.write("[General]\nCacheWarning=false\nEnableMultiRbx=false\nHideRbxAlert=true\nAccountJoinDelay=0\n")
     ini.writelines(f"{k}={v}\n" for k, v in general.items())
     ini.write("[Developer]\nEnableWebServer=true\n[AccountControl]\n")
     ini.writelines(f"{k}={v}\n" for k, v in settings.items())
@@ -69,7 +70,7 @@ shutil.rmtree(os.path.join(folder, "Roblox Scripts"), ignore_errors=True)
 if "Scripts" in extra:  # what test_library loads
     os.makedirs(os.path.join(folder, "Roblox Scripts"), exist_ok=True)
     for name, code in {"Adds": "local a, b = ...\nreturn a + b, Player.Name", "Breaks": "local x\nreturn x.y", "Mistake": "return return", "Tools": "return { Sell = function() return Player.Name .. ' sold' end }",
-                       "Waits": "task.wait(0.2)\nlocal ok, sum = Nexus:Load('Adds', 2, 3)\nreturn ..., nil, sum, nil, 'last'", "Fails Late": "task.wait(0.1)\nerror('late')", "Never Ends": "while true do print('on') warn('and on') Nexus.Rounds = (Nexus.Rounds or 0) + 1 task.wait(0.1) end",
+                       "Waits": "task.wait(0.2)\nlocal ok, sum = Hive:Load('Adds', 2, 3)\nreturn ..., nil, sum, nil, 'last'", "Fails Late": "task.wait(0.1)\nerror('late')", "Never Ends": "while true do print('on') warn('and on') Hive.Rounds = (Hive.Rounds or 0) + 1 task.wait(0.1) end",
                        "Too Large": "--" + "x" * 1024 * 1024}.items():
         open(os.path.join(folder, "Roblox Scripts", name + ".lua"), "w").write(code)
 
@@ -114,6 +115,11 @@ if "ScriptSettings" in extra:  # what test_34_settings starts with
     values = {"*": {"At": 60, "Area": "Nowhere", "Gone": 1}, "g:Farmers": {"At": 70, "On": "yes"}, "a:102/": {"At": 8000}, "a:999/": None}
     json.dump({"Farm": {"List": [{"Name": "At", "Default": 1}], "Values": values}, "Broken": {"List": 5}, "Nothing": None, "Old": {"List": [{"Name": "x", "Default": True}], "Values": None}}, open(os.path.join(folder, "ScriptSettings.json"), "w"))
 
+if "AutoExecute" in extra:  # what test_51 waits for
+    control[2]["AutoExecute"] = 'print("hello")\nprint(2)'
+
 json.dump(accounts, open(os.path.join(folder, "AccountData.json"), "w"))
 json.dump(control, open(os.path.join(folder, "AccountControlData.json"), "w"))
+if "Damaged" in extra:  # test_53: cut off in the middle
+    open(os.path.join(folder, "AccountControlData.json"), "w").write('[{"Username":"alpha","AutoExe')
 json.dump({a["Username"]: a.get("UserID", 1) for a in accounts}, open(os.path.join(folder, "ids.json"), "w"))

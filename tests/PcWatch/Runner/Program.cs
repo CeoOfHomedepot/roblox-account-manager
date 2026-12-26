@@ -49,9 +49,9 @@ internal static class Runner
 
         try
         {
-            AccountManager.IniSettings = new IniFile();
-            AccountManager.General = AccountManager.IniSettings.Section("General");
-            AccountManager.Alerts = AccountManager.IniSettings.Section("Alerts");
+            AccountManager.AppSettings = new SettingsStore();
+            AccountManager.General = AccountManager.AppSettings.Group("General");
+            AccountManager.Alerts = AccountManager.AppSettings.Group("Alerts");
 
             int Port = FreePort();
             StartServer(Port);
@@ -89,14 +89,14 @@ internal static class Runner
         Directory.CreateDirectory(Work);
         Environment.CurrentDirectory = Work;
 
-        AccountManager.IniSettings = new IniFile();
-        AccountManager.General = AccountManager.IniSettings.Section("General");
-        AccountManager.Alerts = AccountManager.IniSettings.Section("Alerts");
+        AccountManager.AppSettings = new SettingsStore();
+        AccountManager.General = AccountManager.AppSettings.Group("General");
+        AccountManager.Alerts = AccountManager.AppSettings.Group("Alerts");
         AccountManager.Alerts.Set("OnPcOffline", "true");
         Alert("SetWebhook", Hook);
 
         WaitFor(() => Status.StartsWith("On."), 20000);
-        Check("live: connected and watched", Status.StartsWith("On.") && AccountManager.Alerts.Exists("WatchDevice"));
+        Check("live: connected and watched", Status.StartsWith("On.") && AccountManager.Alerts.Has("WatchDevice"));
 
         bool Held = true;
         for (int I = 0; I < 80 && Held; I++) { Thread.Sleep(1000); Held = Status.StartsWith("On."); }
@@ -106,8 +106,8 @@ internal static class Runner
         Check("live: a changed setting is accepted", Status.StartsWith("On."));
 
         AccountManager.Alerts.Set("OnPcOffline", "false"); Apply();
-        WaitFor(() => Status == "Off." && !AccountManager.Alerts.Exists("WatchDevice"), 20000);
-        Check("live: turned off and the device erased on the server", Status == "Off." && !AccountManager.Alerts.Exists("WatchDevice"));
+        WaitFor(() => Status == "Off." && !AccountManager.Alerts.Has("WatchDevice"), 20000);
+        Check("live: turned off and the device erased on the server", Status == "Off." && !AccountManager.Alerts.Has("WatchDevice"));
 
         Call("Stop");
         Environment.CurrentDirectory = Path.GetTempPath();
@@ -244,10 +244,10 @@ internal static class Runner
 
         try
         {
-            AccountManager.IniSettings = new IniFile();
-            AccountManager.General = AccountManager.IniSettings.Section("General");
-            AccountManager.Alerts = AccountManager.IniSettings.Section("Alerts");
-            IniSection Alerts = AccountManager.Alerts;
+            AccountManager.AppSettings = new SettingsStore();
+            AccountManager.General = AccountManager.AppSettings.Group("General");
+            AccountManager.Alerts = AccountManager.AppSettings.Group("Alerts");
+            SettingsGroup Alerts = AccountManager.Alerts;
 
             int Port = FreePort();
             StartServer(Port);
@@ -271,10 +271,10 @@ internal static class Runner
             // --- off, but an earlier run could not tell the server so ---
             string Left = new string('b', 48);
             Call("Store", Activator.CreateInstance(W.GetNestedType("Device", Any), Left, "d_" + new string('b', 64)));
-            Check("a device left from before is saved", Alerts.Exists("WatchDevice"));
+            Check("a device left from before is saved", Alerts.Has("WatchDevice"));
             Apply();
-            WaitFor(() => !Alerts.Exists("WatchDevice"));
-            Check("and erased on the server at the next start, although the watch is off", Count(C => true) == 1 && Last(C => C.Method == "DELETE")?.Path == "/v1/devices/" + Left && !Alerts.Exists("WatchDevice") && Status == "Off.");
+            WaitFor(() => !Alerts.Has("WatchDevice"));
+            Check("and erased on the server at the next start, although the watch is off", Count(C => true) == 1 && Last(C => C.Method == "DELETE")?.Path == "/v1/devices/" + Left && !Alerts.Has("WatchDevice") && Status == "Off.");
 
             // --- on ---
             Check("the webhook is accepted", (bool)Alert("SetWebhook", Hook)); // this calls Apply by itself
@@ -400,7 +400,7 @@ internal static class Runner
                 CloseLines(4006);
                 WaitFor(() => Count(C => C.Method == "POST" && C.Path == "/v1/devices") > Posts, 5000);
                 Thread.Sleep(200);
-                Check("a new device that " + What + " is not used or saved", !Alerts.Exists("WatchDevice") && !Status.StartsWith("On."));
+                Check("a new device that " + What + " is not used or saved", !Alerts.Has("WatchDevice") && !Status.StartsWith("On."));
                 CreateReply = null;
                 WaitFor(() => Devices == Made + 1 && Status.StartsWith("On."), 6000);
                 Check("and a good one afterwards is", Devices == Made + 1 && Status.StartsWith("On."));
@@ -417,7 +417,7 @@ internal static class Runner
             WsStatus = 307; Elsewhere = Count(C => C.Path == "/elsewhere");
             CloseLines(1001);
             WaitFor(() => Status.Contains("reach"), 5000); Thread.Sleep(300);
-            Check("nor is one given instead of the connection", Count(C => C.Path == "/elsewhere") == Elsewhere && Status.Contains("reach") && Alerts.Exists("WatchDevice"));
+            Check("nor is one given instead of the connection", Count(C => C.Path == "/elsewhere") == Elsewhere && Status.Contains("reach") && Alerts.Has("WatchDevice"));
             WsStatus = 0;
             WaitFor(() => Status.StartsWith("On."), 6000);
 
@@ -441,10 +441,10 @@ internal static class Runner
             DeleteStatus = 500; Asked = Count(C => C.Method == "DELETE");
             Alerts.Set("OnPcOffline", "false"); Apply();
             WaitFor(() => Status == "Off." && Count(C => C.Method == "DELETE") >= Asked + 2);
-            Check("turning off while the server can't erase: off here, the device kept, and asked again", Status == "Off." && Alerts.Exists("WatchDevice") && Count(C => C.Method == "DELETE") >= Asked + 2 && Id == Live);
+            Check("turning off while the server can't erase: off here, the device kept, and asked again", Status == "Off." && Alerts.Has("WatchDevice") && Count(C => C.Method == "DELETE") >= Asked + 2 && Id == Live);
             DeleteStatus = 0;
-            WaitFor(() => Status == "Off." && !Alerts.Exists("WatchDevice"));
-            Check("turning off erases the device on the server and here", Last(C => C.Method == "DELETE")?.Path == "/v1/devices/" + Live && !Alerts.Exists("WatchDevice") && Status == "Off.");
+            WaitFor(() => Status == "Off." && !Alerts.Has("WatchDevice"));
+            Check("turning off erases the device on the server and here", Last(C => C.Method == "DELETE")?.Path == "/v1/devices/" + Live && !Alerts.Has("WatchDevice") && Status == "Off.");
             WaitFor(() => !File.ReadAllText("RAMSettings.ini").Contains("WatchDevice"));
             Check("and in the saved file", !File.ReadAllText("RAMSettings.ini").Contains("WatchDevice"));
             WaitFor(() => OpenLines == 0);
@@ -461,7 +461,7 @@ internal static class Runner
 
             Live = Id;
             Alert("SetWebhook", new object[] { null });
-            WaitFor(() => Status == "Off." && !Alerts.Exists("WatchDevice"));
+            WaitFor(() => Status == "Off." && !Alerts.Has("WatchDevice"));
             Check("removing the webhook erases the device too", Last(C => C.Method == "DELETE")?.Path == "/v1/devices/" + Live && Status == "Off.");
             Since.Restart();
             Alert("SetWebhook", Hook);
@@ -486,7 +486,7 @@ internal static class Runner
             Clock.Stop();
             WaitFor(() => SaidCount("{\"t\":\"bye\"}") == Byes + 1, 1500);
             Check("closing the app says goodbye first, quickly", SaidCount("{\"t\":\"bye\"}") == Byes + 1 && Clock.ElapsedMilliseconds < 3500);
-            Check("and keeps the device for next time", Count(C => C.Method == "DELETE") == Deleted && Alerts.Exists("WatchDevice") && Id == Live);
+            Check("and keeps the device for next time", Count(C => C.Method == "DELETE") == Deleted && Alerts.Has("WatchDevice") && Id == Live);
             Quiet = Count(C => true); Thread.Sleep(600);
             Check("after closing nothing more is sent", Count(C => true) == Quiet);
             Call("Stop");

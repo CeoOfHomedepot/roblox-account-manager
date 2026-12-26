@@ -20,13 +20,13 @@ namespace RBX_Alt_Manager.UI
     /// </summary>
     public partial class SettingsPage : UserControl
     {
-        private const string RunKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
-        private const string RunValueName = "Roblox Account Manager";
+        internal const string RunKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+        internal const string RunValueName = "Roblox Account Manager";
 
-        private static IniSection General => AccountManager.General;
-        private static IniSection Developer => AccountManager.Developer;
-        private static IniSection WebServer => AccountManager.WebServer;
-        private static IniSection Watcher => AccountManager.Watcher;
+        private static SettingsGroup General => AccountManager.General;
+        private static SettingsGroup Developer => AccountManager.Developer;
+        private static SettingsGroup WebServer => AccountManager.WebServer;
+        private static SettingsGroup Watcher => AccountManager.Watcher;
 
         public SettingsPage()
         {
@@ -54,14 +54,14 @@ namespace RBX_Alt_Manager.UI
 
             // Here rather than with the General tab's switch, which may never be built: the page is made once and kept.
             if (MainWindow.Instance != null) MainWindow.Instance.AccountControlShownChanged += Shown => ShowAdvancedTabs();
-            Nexus.NexusServer.RunningChanged += () => Ui.Post(ShowAdvancedTabs);
+            Hive.HiveServer.RunningChanged += () => Ui.Post(ShowAdvancedTabs);
         }
 
         // The Developer tab holds the web server password that Account Control needs (so it is there while Account Control is
         // shown or running) and the test-branch picker (so it is there once that is unlocked).
         internal static bool TabShown(string Tab) =>
             (Tab != "Watcher" && Tab != "Developer") || General.Get<bool>(AccountManager.ShowAdvancedSettingsKey)
-            || (Tab == "Developer" && (General.Get<bool>(AccountManager.ShowAccountControlKey) || Nexus.NexusServer.Running || Updater.TestBranchesUnlocked));
+            || (Tab == "Developer" && (General.Get<bool>(AccountManager.ShowAccountControlKey) || Hive.HiveServer.Running || Updater.TestBranchesUnlocked));
 
         /// <summary>Shows or hides the Watcher and Developer tabs. A new install starts without them, to keep Settings short.</summary>
         private void ShowAdvancedTabs()
@@ -201,12 +201,12 @@ namespace RBX_Alt_Manager.UI
             Button ResetPrompts = new Button { Content = "Reset" };
             ResetPrompts.Click += (s, e) =>
             {
-                int Forgotten = Utilities.ResetPrompts();
+                int Forgotten = Questions.ForgetAnswers();
 
                 MessageBox.Show(Forgotten == 0 ? "There were no \"Don't show this again\" answers to forget." : $"Forgot {Forgotten} \"Don't show this again\" answer{(Forgotten == 1 ? "" : "s")}. Those questions are asked again next time.",
                     "Reset answers", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
-            Row(App, "Reset \"Don't show again\" answers", "Questions you answered with \"Don't show this again\" ticked, such as the Roblox Watcher licence, are asked again.", ResetPrompts);
+            Row(App, "Reset \"Don't show again\" answers", "Questions you answered with \"Don't show this again\" ticked, such as whether to close every Roblox window, are asked again.", ResetPrompts);
 
             Toggle(App, "Low-memory browser windows", "Browser windows run without GPU acceleration, which uses roughly 20% less memory. Takes effect the next time the app starts.", General, "BrowserLowMemory");
 
@@ -609,8 +609,9 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(Launch, "Multi Roblox", "Lets more than one Roblox window be open at the same time, so you can play several accounts at once. Turned off, only one account can be in a game at a time.", General, "EnableMultiRbx", On =>
             {
-                if (!AccountManager.Instance.UpdateMultiRoblox())
-                    MessageBox.Show(AccountManager.MultiRobloxBlocked, "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                bool Works = AccountManager.Instance.UpdateMultiRoblox();
+
+                if (!Works) MessageBox.Show(AccountManager.MultiRobloxBlocked, MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             });
             Toggle(Launch, "Hide the multi Roblox alert", "Do not warn at start-up when Multi Roblox could not be turned on.", General, "HideRbxAlert");
 
@@ -663,7 +664,7 @@ namespace RBX_Alt_Manager.UI
 
             void ShowCustom()
             {
-                bool Active = General.Exists("CustomClientSettings") && File.Exists(General.Get("CustomClientSettings"));
+                bool Active = General.Has("CustomClientSettings") && File.Exists(General.Get("CustomClientSettings"));
 
                 State.Text = Active ? "In use: " + Path.GetFileName(General.Get("CustomClientSettings")) + ". This replaces the Unlock FPS setting." : "Use your own ClientAppSettings.json instead of the Unlock FPS setting.";
                 State.Visibility = Visibility.Visible;
@@ -673,34 +674,42 @@ namespace RBX_Alt_Manager.UI
 
             Choose.Click += (s, e) =>
             {
-                OpenFileDialog Picker = new OpenFileDialog { Title = "Choose a ClientAppSettings file", Filter = "JSON files (*.json)|*.json|All files (*.*)|*.*" };
+                Microsoft.Win32.OpenFileDialog Dialog = new Microsoft.Win32.OpenFileDialog { Title = "Choose a ClientAppSettings file", Filter = "JSON files (*.json)|*.json|All files (*.*)|*.*" };
 
-                if (Picker.ShowDialog(Window.GetWindow(this)) != true) return;
+                if (Dialog.ShowDialog(Window.GetWindow(this)) != true) return;
 
                 try
                 {
-                    if (!File.ReadAllText(Picker.FileName).TryParseJson<object>(out _))
+                    string Picked = Path.GetFullPath(Dialog.FileName), Kept = Path.GetFullPath(Path.Combine(Program.DataFolder, "CustomClientAppSettings.json"));
+
+                    if (!File.ReadAllText(Picked).TryParseJson(out Newtonsoft.Json.Linq.JObject Flags) || Flags == null)
                     {
-                        MessageBox.Show("Invalid file selected, make sure it contains valid JSON", "Settings", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show("This file can't be used: what is in it is not valid JSON.", "Settings", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return;
                     }
 
-                    string Copy = Path.Combine(Program.DataFolder, "CustomClientAppSettings.json");
+                    if (!string.Equals(Picked, Kept, StringComparison.OrdinalIgnoreCase)) // a copy, so it stays when the picked one is moved or deleted
+                    {
+                        AccountManager.AllowReplacing(Kept);
+                        File.Copy(Picked, Kept, true);
+                        AccountManager.AllowReplacing(Kept); // read-only is copied too, and another file could not be chosen later
+                    }
 
-                    if (!string.Equals(Path.GetFullPath(Picker.FileName), Copy, StringComparison.OrdinalIgnoreCase))
-                        File.Copy(Picker.FileName, Copy, true);
-
-                    General.Set("CustomClientSettings", Copy);
+                    General.Set("CustomClientSettings", Kept);
                     AccountManager.SaveSettings();
                 }
-                catch (Exception x) { MessageBox.Show($"Could not use that file.\n\n{x.Message}", "Settings", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"Could not use a custom ClientAppSettings file: {x.Message}");
+                    MessageBox.Show($"Could not use that file.\n\n{x.Message}", "Settings", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
 
                 ShowCustom();
             };
 
             Clear.Click += (s, e) =>
             {
-                General.RemoveProperty("CustomClientSettings");
+                General.Remove("CustomClientSettings");
                 AccountManager.SaveSettings();
 
                 ShowCustom();
@@ -738,9 +747,9 @@ namespace RBX_Alt_Manager.UI
             };
             Row(Rows, "Key to press", "The camera uses the left and right arrow keys. Jump uses the space bar.", Key);
 
-            Script = Toggle(Rows, "Let Account Control keep its accounts awake", "Needs the Nexus.lua from \"Get Nexus.lua\" (Account Control page, Settings tab; turn on \"Show Account Control\" on the General tab to see that page) made by this version or later. Accounts with an older copy get the key press instead.",
+            Script = Toggle(Rows, "Let Account Control keep its accounts awake", "Needs the Hive.lua from \"Get Hive.lua\" (Account Control page, Settings tab; turn on \"Show Account Control\" on the General tab to see that page) made by this version or later. Accounts with an older copy get the key press instead.",
                 General, AntiAfk.UseScriptKey, Enabled => AntiAfk.LoadSetting());
-            Script.IsChecked = !General.Exists(AntiAfk.UseScriptKey) || General.Get<bool>(AntiAfk.UseScriptKey);
+            Script.IsChecked = !General.Has(AntiAfk.UseScriptKey) || General.Get<bool>(AntiAfk.UseScriptKey);
 
             Now = new Button { Content = "Press now" };
             Now.Click += (s, e) => AntiAfk.NudgeNow();
@@ -1124,7 +1133,7 @@ namespace RBX_Alt_Manager.UI
                 State.Visibility = Visibility.Visible;
                 Set.IsEnabled = !Testing;
                 Test.IsEnabled = Has && !Testing;
-                Remove.IsEnabled = !Testing && AccountManager.Alerts.Exists(ClientAlerts.WebhookKey);
+                Remove.IsEnabled = !Testing && AccountManager.Alerts.Has(ClientAlerts.WebhookKey);
 
                 foreach (CheckBox Kind in Kinds) Kind.IsEnabled = Has;
             }
@@ -1172,16 +1181,7 @@ namespace RBX_Alt_Manager.UI
             {
                 try
                 {
-                    bool Wanted = Enabled.IsChecked == true;
-
-                    Enabled.IsChecked = WatcherControl.SetEnabled(Wanted);
-
-                    // Never switch back off without saying why: the licence prompt may not even have been shown, when "No" was remembered earlier.
-                    if (Wanted && Enabled.IsChecked != true)
-                        MessageBox.Show(File.Exists(RobloxWatcher.HandlePath) && !RobloxWatcher.IsHandleEulaAccepted()
-                            ? "The watcher is off because SysInternals Handle's licence was not accepted.\n\nIf you answered No with \"Don't show this again\" ticked, use Reset \"Don't show again\" answers (Settings, General) and turn the watcher on again."
-                            : "The watcher could not be turned on because SysInternals Handle could not be set up. The log has the details.",
-                            "Roblox Watcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Enabled.IsChecked = WatcherControl.SetEnabled(Enabled.IsChecked == true);
                 }
                 catch (Exception x)
                 {
@@ -1190,7 +1190,7 @@ namespace RBX_Alt_Manager.UI
                     MessageBox.Show($"Could not start the watcher.\n\n{x.Message}", "Roblox Watcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             };
-            Row(Main, "Enable Roblox Watcher", "Uses SysInternals Handle, which asks you to accept its licence the first time.", Enabled);
+            Row(Main, "Enable Roblox Watcher", "Looks for open Roblox clients and reads the log each one writes. Everything below needs it to be on.", Enabled);
 
             NumberBox Scan = NumberBoxFor(1, 600, WatcherControl.ScanIntervalSeconds);
             Scan.ValueChanged += (s, e) => WatcherControl.SetScanInterval((int)Scan.Value);
@@ -1204,11 +1204,11 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(Close, "The beta home menu is detected", "Closes a client that has dropped out of the game to Roblox's home screen.", Watcher, "ExitOnBeta");
             Toggle(Close, "Verify the closing signal", "Games can print anything to Roblox's logs, including the text used to detect the home menu. This checks that the signal is real.", Watcher, "VerifyDataModel",
-                On => RobloxWatcher.VerifyDataModel = On);
+                On => ClientWatcher.VerifyDataModel = On);
 
             Toggle(Close, "There is no connection to the server", "Closes a client that was kicked, lost its connection or never got into a game, once that has lasted longer than the time below.", Watcher, "ExitIfNoConnection", On =>
             {
-                if (On && !Watcher.Exists("NoConnectionTimeout")) // the timeout only counts once it has been saved
+                if (On && !Watcher.Has("NoConnectionTimeout")) // the timeout only counts once it has been saved
                 {
                     Watcher.Set("NoConnectionTimeout", "60");
                     AccountManager.SaveSettings();
@@ -1217,18 +1217,18 @@ namespace RBX_Alt_Manager.UI
             Number(Close, "Disconnected for (seconds)", "A client that was in a game always gets at least 30 seconds, so a teleport is never mistaken for a lost connection.", Watcher, "NoConnectionTimeout", 10, 3600, 60);
             Toggle(Close, "Rejoin after that", "Launches the account again, if it was in a game and has \"Rejoin if Roblox Crashes\" ticked (right-click it). Roblox also disconnects an account that is opened on another device: rejoining would then disconnect that device, up to 3 times in 15 minutes.", Watcher, "RejoinAfterNoConnection");
 
-            Toggle(Close, "Its memory is too low", "A client using very little memory has usually crashed or frozen.", Watcher, "CloseRbxMemory", On => RobloxWatcher.CloseIfMemoryLow = On);
-            Number(Close, "Less than (MB)", null, Watcher, "MemoryLowValue", 20, 1000, 200, Value => RobloxWatcher.MemoryLowValue = (int)Value);
+            Toggle(Close, "Its memory is too low", "A client using very little memory has usually crashed or frozen.", Watcher, "CloseRbxMemory", On => ClientWatcher.CloseIfMemoryLow = On);
+            Number(Close, "Less than (MB)", null, Watcher, "MemoryLowValue", 20, 1000, 200, Value => ClientWatcher.LeastMemoryMB = (int)Value);
 
-            Toggle(Close, "Its window title is wrong", "Closes a client whose window title is not the text below.", Watcher, "CloseRbxWindowTitle", On => RobloxWatcher.CloseIfWindowTitle = On);
-            Text(Close, "Expected window title", null, Watcher, "ExpectedWindowTitle", 180, Value => RobloxWatcher.ExpectedWindowTitle = Value);
+            Toggle(Close, "Its window title is wrong", "Closes a client whose window title is not the text below.", Watcher, "CloseRbxWindowTitle", On => ClientWatcher.CloseIfWindowTitle = On);
+            Text(Close, "Expected window title", null, Watcher, "ExpectedWindowTitle", 180, Value => ClientWatcher.RightTitle = Value, WhenDone: true); // half a title would be the wrong one for every client
 
             StackPanel Other = Section(Body, "Other");
 
             Toggle(Other, "Ignore clients that were already open", "Clients that were running before the account manager started are left alone.", Watcher, "IgnoreExistingProcesses",
-                On => RobloxWatcher.IgnoreExistingProcesses = On);
+                On => ClientWatcher.IgnoreExistingProcesses = On);
             Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time. Needs the Roblox Watcher to be on. Minimized windows are not recorded. Not used while a window layout is on (Settings, Launching).", Watcher, "SaveWindowPositions",
-                On => RobloxWatcher.RememberWindowPositions = On);
+                On => ClientWatcher.RememberWindowPositions = On);
         }
 
         /// <summary>Roblox's own log and cache files: on the General tab, since everyone may need to clear the cache, watcher or not.</summary>
@@ -1317,16 +1317,20 @@ namespace RBX_Alt_Manager.UI
             StackPanel Server = Section(Body, "Local web server", "Lets other programs on this PC control the account manager. The web server and its port need a restart to change.");
 
             Toggle(Server, "Enable the web server", null, Developer, "EnableWebServer",
-                On => MessageBox.Show("Flam's Account Manager must be restarted to enable this setting", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
+                On => MessageBox.Show("The web server is turned on or off the next time the app starts.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information));
             Number(Server, "Port", null, WebServer, "WebServerPort", 1, 65535, 7963);
 
             TextBox Password = null;
 
-            Password = Text(Server, "Password", "Every request except /Running must send it, and it also locks Account Control (Nexus). At least 6 characters: letters, numbers and spaces only. Do not reuse a real password.", WebServer, "Password", 220, Value =>
+            Password = Text(Server, "Password", "Every request except /Running must send it, and it also locks Account Control (Hive). At least 6 characters: letters, numbers and spaces only. Do not reuse a real password." + (WebPassword.IsUnreadable ? " The saved one can't be read on this PC or Windows account: set it again." : string.Empty), WebPassword.Value, 220, Value =>
             {
                 string Cleaned = Regex.Replace(Value, "[^0-9a-zA-Z ]", string.Empty);
 
-                if (Cleaned == Value) return;
+                if (Cleaned == Value)
+                {
+                    WebPassword.Value = Value.Trim(); // spaces at the ends are lost in a web request. The box keeps them: more may be typed after one
+                    return;
+                }
 
                 int Caret = Math.Max(0, Password.CaretIndex - (Value.Length - Cleaned.Length));
 
@@ -1485,7 +1489,7 @@ namespace RBX_Alt_Manager.UI
         private static CheckBox Switch(bool On) => new CheckBox { IsChecked = On, MinWidth = 0, Padding = new Thickness(0) };
 
         /// <summary>An on/off setting stored as true/false.</summary>
-        private CheckBox Toggle(StackPanel Rows, string Title, string About, IniSection Store, string Key, Action<bool> Changed = null)
+        private CheckBox Toggle(StackPanel Rows, string Title, string About, SettingsGroup Store, string Key, Action<bool> Changed = null)
         {
             CheckBox Box = Switch(Store.Get<bool>(Key));
 
@@ -1507,7 +1511,7 @@ namespace RBX_Alt_Manager.UI
         private static NumberBox NumberBoxFor(decimal Minimum, decimal Maximum, decimal Value) => new NumberBox { Width = 96, Maximum = Maximum, Minimum = Minimum, Value = Value };
 
         /// <summary>A whole-number setting. A saved value outside the range is shown clamped but only rewritten when it is changed here.</summary>
-        private NumberBox Number(StackPanel Rows, string Title, string About, IniSection Store, string Key, decimal Minimum, decimal Maximum, decimal Fallback, Action<decimal> Changed = null)
+        private NumberBox Number(StackPanel Rows, string Title, string About, SettingsGroup Store, string Key, decimal Minimum, decimal Maximum, decimal Fallback, Action<decimal> Changed = null)
         {
             decimal Saved = decimal.TryParse(Store.Get(Key), NumberStyles.Float, CultureInfo.InvariantCulture, out decimal Parsed) ? Parsed : Fallback;
 
@@ -1526,19 +1530,30 @@ namespace RBX_Alt_Manager.UI
             return Box;
         }
 
-        /// <summary>A text setting. It takes effect as it is typed and is written to disk when the box is left.</summary>
-        private TextBox Text(StackPanel Rows, string Title, string About, IniSection Store, string Key, double Width, Action<string> Changed = null, string Comment = null)
-        {
-            TextBox Box = new TextBox { Width = Width, Text = Store.Get(Key) ?? string.Empty };
-
-            Box.TextChanged += (s, e) =>
+        /// <summary>A text setting. It takes effect as it is typed, or with WhenDone once Enter is pressed or the box is left, and is written to disk then.</summary>
+        private TextBox Text(StackPanel Rows, string Title, string About, SettingsGroup Store, string Key, double Width, Action<string> Changed = null, string Comment = null, bool WhenDone = false) =>
+            Text(Rows, Title, About, Store.Get(Key), Width, Value =>
             {
-                Store.Set(Key, Box.Text, Comment);
+                Store.Set(Key, Value, Comment);
 
-                Changed?.Invoke(Box.Text);
-            };
-            Box.LostKeyboardFocus += (s, e) => AccountManager.SaveSettings();
-            Box.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) AccountManager.SaveSettings(); };
+                Changed?.Invoke(Value);
+            }, WhenDone);
+
+        // The same for text that is not saved as it is typed
+        private TextBox Text(StackPanel Rows, string Title, string About, string Now, double Width, Action<string> Changed, bool WhenDone = false)
+        {
+            TextBox Box = new TextBox { Width = Width, Text = Now ?? string.Empty };
+
+            void Done()
+            {
+                if (WhenDone) Changed(Box.Text);
+
+                AccountManager.SaveSettings();
+            }
+
+            if (!WhenDone) Box.TextChanged += (s, e) => Changed(Box.Text);
+            Box.LostKeyboardFocus += (s, e) => Done();
+            Box.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) Done(); };
 
             Row(Rows, Title, About, Box);
 
@@ -1552,19 +1567,57 @@ namespace RBX_Alt_Manager.UI
         /// <summary>What the start-up entry runs: the exe, quoted, with -startup so the app finds its data files next to it.</summary>
         private static string StartupCommand => $"\"{Environment.ProcessPath}\" {Program.StartupFlag}";
 
+        /// <summary>The exe a start-up entry runs, with or without quotes and arguments. Null when there is none in it.</summary>
+        internal static string ExeOf(string Entry)
+        {
+            Entry = Entry.Trim();
+
+            if (Entry.StartsWith('"'))
+            {
+                int Quote = Entry.IndexOf('"', 1);
+
+                return Quote > 1 ? Entry.Substring(1, Quote - 1) : null;
+            }
+
+            int End = Entry.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+
+            return End > 0 ? Entry.Substring(0, End + 4) : null;
+        }
+
+        /// <summary>
+        /// Whether a start-up entry is this copy's, and whether it has to be written again. One that names another copy of the app
+        /// is left alone, or opening Settings in a test build or a backup would have that start with Windows from then on. When
+        /// the exe it names is gone the app was moved, and the entry follows it here.
+        /// </summary>
+        /// <param name="IsGone">Whether an exe is certain not to exist any more.</param>
+        internal static (bool Ours, bool Rewrite) ReadStartupEntry(string Entry, string ThisExe, string Command, Func<string, bool> IsGone)
+        {
+            if (string.IsNullOrWhiteSpace(Entry)) return (false, false);
+
+            string Exe = ExeOf(Entry);
+            bool Ours = Exe == null || string.Equals(Exe, ThisExe, StringComparison.OrdinalIgnoreCase) || IsGone(Exe);
+
+            return (Ours, Ours && !string.Equals(Entry, Command, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>False when that can't be told: its drive may only be unplugged.</summary>
+        private static bool IsGone(string Exe) => Path.IsPathFullyQualified(Exe) && Directory.Exists(Path.GetPathRoot(Exe)) && !File.Exists(Exe);
+
         private static bool StartsWithWindows()
         {
             try
             {
-                using (RegistryKey Run = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
-                {
-                    if (!(Run?.GetValue(RunValueName) is string Registered)) return false;
+                string Entry;
 
-                    if (!string.Equals(Registered, StartupCommand, StringComparison.OrdinalIgnoreCase)) // the app was moved, or the entry is from an older version
-                        Run.SetValue(RunValueName, StartupCommand);
+                using (RegistryKey Run = Registry.CurrentUser.OpenSubKey(RunKeyPath, false)) Entry = Run?.GetValue(RunValueName) as string;
 
-                    return true;
-                }
+                (bool Ours, bool Rewrite) = ReadStartupEntry(Entry, Environment.ProcessPath, StartupCommand, IsGone);
+
+                if (Rewrite)
+                    try { using (RegistryKey Run = Registry.CurrentUser.OpenSubKey(RunKeyPath, true)) Run?.SetValue(RunValueName, StartupCommand); }
+                    catch (Exception x) { Program.Logger.Error($"Could not correct the start-up entry: {x.Message}"); }
+
+                return Ours;
             }
             catch (Exception x)
             {
@@ -1578,12 +1631,10 @@ namespace RBX_Alt_Manager.UI
         {
             try
             {
-                using (RegistryKey Run = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
+                using (RegistryKey Run = Registry.CurrentUser.CreateSubKey(RunKeyPath, true))
                 {
-                    if (Run == null) return false;
-
                     if (On) Run.SetValue(RunValueName, StartupCommand);
-                    else Run.DeleteValue(RunValueName, false);
+                    else if (ReadStartupEntry(Run.GetValue(RunValueName) as string, Environment.ProcessPath, StartupCommand, IsGone).Ours) Run.DeleteValue(RunValueName, false);
 
                     return On;
                 }

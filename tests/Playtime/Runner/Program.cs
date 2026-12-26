@@ -112,8 +112,8 @@ internal static class Runner
     private static long Clock => (long)P.GetProperty("Clock", Any).GetValue(null);
     private static void Save() => Call(P, "Save");
 
-    private static Account Make(string Name, long Id, bool Hidden = false) => new Account { Username = Name, UserID = Id, Hidden = Hidden, Valid = true, SecurityToken = "x", BrowserTrackerID = "9" + Id };
-    private static List<Account> Listed { get => AccountManager.AccountsList; set => AccountManager.AccountsList = value; }
+    private static Account Make(string Name, long Id, bool Hidden = false) => new Account { Username = Name, RobloxId = Id, Hidden = Hidden, SignInWorked = true, SignInCookie = "x", TrackerId = "9" + Id };
+    private static List<Account> Listed { get => AccountManager.ListedAccounts; set => AccountManager.ListedAccounts = value; }
 
     /// <summary>What the app knows after it was closed (saved or not) and opened again.</summary>
     private static void Restart(bool Saved = true)
@@ -388,7 +388,7 @@ internal static class Runner
 
         // The size with many accounts
         Fresh(); Listed = Enumerable.Range(1, 1000).Select(i => Make("P" + i, 1_000_000_000L + i)).ToList();
-        for (int i = 0; i < 20; i++) Look(i * 80_000, Noon.AddDays(i), Listed.Select(Each => (Each.UserID, 0L, (long?)null)).ToArray());
+        for (int i = 0; i < 20; i++) Look(i * 80_000, Noon.AddDays(i), Listed.Select(Each => (Each.RobloxId, 0L, (long?)null)).ToArray());
         Save();
         Stopwatch Time = Stopwatch.StartNew(); Set(P, "Dirty", true); Save(); long Wrote = Time.ElapsedMilliseconds;
         Restart(); Time.Restart(); Total(1); long Took = Time.ElapsedMilliseconds;
@@ -716,7 +716,7 @@ internal static class Runner
         File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), Exe);
 
         Call(M, "Look", true);
-        using Process Game = Stand(Exe, "-t ticket -j place -b " + Listed[0].BrowserTrackerID), Again = Stand(Exe, "-t ticket -j place -b " + Listed[0].BrowserTrackerID), Tray = Stand(Exe, "--launch-to-tray -b2 " + Listed[1].BrowserTrackerID);
+        using Process Game = Stand(Exe, "-t ticket -j place -b " + Listed[0].TrackerId), Again = Stand(Exe, "-t ticket -j place -b " + Listed[0].TrackerId), Tray = Stand(Exe, "--launch-to-tray -b2 " + Listed[1].TrackerId);
 
         try
         {
@@ -733,7 +733,7 @@ internal static class Runner
         Call(M, "Look", true);
         long Whole = (long)Math.Round((Game.ExitTime - Game.StartTime).TotalSeconds), Counted = Of(1, DateTime.Now).Total;
         Check($"open for {Whole} s, counted {Counted} s", Math.Abs(Whole - Counted) <= 1 && Counted > 0);
-        Check("nobody else played", Listed.Skip(1).All(Each => Of(Each.UserID, DateTime.Now).Total == 0));
+        Check("nobody else played", Listed.Skip(1).All(Each => Of(Each.RobloxId, DateTime.Now).Total == 0));
         Check("saved when the last game ended, and nothing is held", File.Exists(FileName) && Games.Count == 0);
 
         // A launch handed to Roblox's background process, which was there before and stays when the game is over
@@ -826,6 +826,9 @@ internal static class Runner
         Application Ours = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         App("UI.AppTheme").GetMethod("Apply", Any).Invoke(null, new object[] { Ours });
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+
+        // Cards ask Roblox for display names. Nothing answers here, and the error for that came before or after the end of this test
+        Static<HashSet<long>>(App("UI.AccountAvatars"), "NamesAsked").UnionWith(Enumerable.Range(1, 1000).Select(Id => (long)Id));
 
         Fresh();
         Listed = new List<Account> { Make("Alpha_real", 1), Make("Bravo_real", 2), Make("Carol_real", 3), Make("Secret_real", 4, true) };

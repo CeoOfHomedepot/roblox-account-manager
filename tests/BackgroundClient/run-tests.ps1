@@ -38,7 +38,7 @@ if ($Smoke) {
 
     # Settings that keep the copy away from a Roblox that may be running: no multi-Roblox, no prompts, no updates,
     # no cookie refresh, its own ports, and no lock on Roblox's cookie file (no773fix.txt)
-    Set-Content -Encoding ASCII (Join-Path $App "RAMSettings.ini") "[General]`r`nEnableMultiRbx=false`r`nHideRbxAlert=true`r`nAutoUpdate=false`r`nAutoCookieRefresh=false`r`n[AccountControl]`r`nNexusPort=5297`r`n[WebServer]`r`nWebServerPort=7997`r`n"
+    Set-Content -Encoding ASCII (Join-Path $App "RAMSettings.ini") "[General]`r`nEnableMultiRbx=false`r`nHideRbxAlert=true`r`nAutoUpdate=false`r`nAutoCookieRefresh=false`r`n[AccountControl]`r`nHivePort=5297`r`n[WebServer]`r`nWebServerPort=7997`r`n"
     Set-Content (Join-Path $App "no773fix.txt") ""
 
     $Process = Start-Process -FilePath (Join-Path $App "Roblox Account Manager.exe") -WorkingDirectory $App -WindowStyle Minimized -PassThru # minimized, to stay out of the way of a game being played

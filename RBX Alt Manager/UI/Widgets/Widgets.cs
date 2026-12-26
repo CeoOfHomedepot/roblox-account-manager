@@ -103,11 +103,11 @@ namespace RBX_Alt_Manager.UI.Widgets
 
             Account[] All;
 
-            try { All = AccountManager.AccountsList.Where(Each => !HiddenAccounts.IsHidden(Each)).ToArray(); } // hidden accounts are not counted: the figures would give them away
+            try { All = AccountManager.ListedAccounts.Where(Each => !HiddenAccounts.IsHidden(Each)).ToArray(); } // hidden accounts are not counted: the figures would give them away
             catch (Exception x) when (x is InvalidOperationException || x is ArgumentException) { return; } // the list changed while it was being copied: the next pass will get it
 
-            int Playing = All.Count(Each => Each?.Presence?.userPresenceType == UserPresenceType.InGame);
-            int Present = All.Count(Each => Each?.Presence?.userPresenceType == UserPresenceType.Online || Each?.Presence?.userPresenceType == UserPresenceType.InStudio);
+            int Playing = All.Count(Each => Each?.Presence?.Doing == UserActivity.InGame);
+            int Present = All.Count(Each => Each?.Presence?.Doing == UserActivity.Online || Each?.Presence?.Doing == UserActivity.InStudio);
             int Stale = All.Count(Each => Each != null && (DateTime.Now - Each.LastUse).TotalDays >= 20);
             int GroupCount = All.Where(Each => Each != null).Select(Each => Each.Group ?? "Default").Distinct().Count();
 
@@ -182,44 +182,53 @@ namespace RBX_Alt_Manager.UI.Widgets
         {
             if (Interlocked.Exchange(ref Busy, 1) == 1) return;
 
-            Task.Run(() =>
+            _ = Task.Run(() =>
             {
-                int Count = 0;
-                long Bytes = 0;
-
                 try
                 {
-                    HashSet<int> Seen = new HashSet<int>();
+                    (int Open, long Bytes) = Look();
 
-                    foreach (Process Client in RobloxClients.OpenShared())
-                        try
-                        {
-                            Seen.Add(Client.Id);
-
-                            string CommandLine = CommandLines.Get(Client);
-
-                            // The same rule as Performance Mode and the Watcher: Roblox's helper process and its idle
-                            // background process are not clients; a background process a launch was handed to is.
-                            if (!RobloxBackground.IsGameClient(Client.Id, CommandLine)) continue;
-
-                            Bytes += Utilities.ReadMemory(Client.Id, out long WorkingSet, out _) ? WorkingSet : Client.WorkingSet64;
-                            Count++;
-                        }
-                        catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // it closed while we were looking
-
-                    CommandLines.KeepOnly(Seen);
+                    Ui.Post(() => Show(Open, Bytes));
                 }
-                catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
                 finally { Interlocked.Exchange(ref Busy, 0); }
-
-                Ui.Post(() =>
-                {
-                    if (Running == null) return;
-
-                    Running.Text = Count.ToString(CultureInfo.CurrentCulture);
-                    Memory.Text = Count == 0 ? "No clients open" : $"{Bytes / 1073741824d:0.0} GB of memory in use";
-                });
             });
+        }
+
+        private (int Open, long Bytes) Look()
+        {
+            (int Open, long Bytes) = (0, 0);
+
+            try
+            {
+                HashSet<int> Seen = new HashSet<int>();
+
+                foreach (Process Client in RobloxClients.OpenShared())
+                    try
+                    {
+                        Seen.Add(Client.Id);
+
+                        // The same rule as Performance Mode and the Watcher: Roblox's helper process and its idle
+                        // background process are not clients; a background process a launch was handed to is.
+                        if (!RobloxBackground.IsGameClient(Client.Id, CommandLines.Get(Client))) continue;
+
+                        Bytes += ProcessReader.ReadMemory(Client.Id, out long WorkingSet, out _) ? WorkingSet : Client.WorkingSet64;
+                        Open++;
+                    }
+                    catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { } // it closed while we were looking
+
+                CommandLines.KeepOnly(Seen);
+            }
+            catch (Exception x) when (x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { }
+
+            return (Open, Bytes);
+        }
+
+        private void Show(int Open, long Bytes)
+        {
+            if (Running == null) return;
+
+            Running.Text = Open.ToString(CultureInfo.CurrentCulture);
+            Memory.Text = Open == 0 ? "No clients open" : $"{Bytes / 1073741824d:0.0} GB of memory in use";
         }
 
         public override void Start() => Scan();
@@ -233,7 +242,6 @@ namespace RBX_Alt_Manager.UI.Widgets
     /// <summary>This PC's processor and memory use.</summary>
     public sealed class SystemWidget : Widget
     {
-        [StructLayout(LayoutKind.Sequential)]
         private struct MemoryStatus
         {
             public uint Length, MemoryLoad;
@@ -241,11 +249,9 @@ namespace RBX_Alt_Manager.UI.Widgets
         }
 
         [DllImport("kernel32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GlobalMemoryStatusEx(ref MemoryStatus Status);
 
         [DllImport("kernel32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetSystemTimes(out long Idle, out long Kernel, out long User);
 
         private TextBlock CpuText, MemoryText;
@@ -366,7 +372,7 @@ namespace RBX_Alt_Manager.UI.Widgets
             Join = new Button { Content = "Join", Style = Shared("AccentButton"), ToolTip = "Join the place with every selected account" };
             Join.Click += (s, e) =>
             {
-                if (AccountManager.SelectedAccounts.Count == 0) return; // with no game chosen, JoinServer says how to choose one
+                if (AccountManager.PickedAccounts.Count == 0) return; // with no game chosen, JoinServer says how to choose one
 
                 AccountManager.Instance.JoinServer();
             };
@@ -406,9 +412,9 @@ namespace RBX_Alt_Manager.UI.Widgets
         {
             if (Selected == null) return;
 
-            int Count = AccountManager.SelectedAccounts.Count;
+            int Count = AccountManager.PickedAccounts.Count;
 
-            Selected.Text = Count == 0 ? "Select accounts on the Accounts page first" : Count == 1 ? $"{AccountManager.DisplayName(AccountManager.SelectedAccounts[0])} selected" : $"{Count} accounts selected";
+            Selected.Text = Count == 0 ? "Select accounts on the Accounts page first" : Count == 1 ? $"{AccountManager.DisplayName(AccountManager.PickedAccounts[0])} selected" : $"{Count} accounts selected";
             Join.IsEnabled = Count > 0;
         }
 
@@ -446,10 +452,10 @@ namespace RBX_Alt_Manager.UI.Widgets
 
             List.Children.Clear();
 
-            foreach (Game Each in AccountManager.RecentGamesNewestFirst())
+            foreach (RecentGame Each in AccountManager.RecentGamesNewestFirst())
             {
-                long PlaceId = Each.Details.placeId;
-                string Name = Each.HasUnknownName || string.IsNullOrWhiteSpace(Each.Details.name) ? $"Place {PlaceId.ToString(CultureInfo.InvariantCulture)}" : Each.Details.name;
+                long PlaceId = Each.Place.PlaceId;
+                string Name = Each.HasUnknownName || string.IsNullOrWhiteSpace(Each.Place.Name) ? $"Place {PlaceId.ToString(CultureInfo.InvariantCulture)}" : Each.Place.Name;
 
                 Button Row = new Button { Style = Shared("WidgetRow"), Content = new TextBlock { Text = Name, TextTrimming = TextTrimming.CharacterEllipsis }, ToolTip = $"Set {Name} as the place to join" };
 

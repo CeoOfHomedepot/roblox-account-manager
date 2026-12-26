@@ -1,5 +1,5 @@
 # seed: team
-"""Nexus:Screenshot: an account gets a picture of its own window (covered or minimized too), nobody else's, and the window
+"""Hive:Screenshot: an account gets a picture of its own window (covered or minimized too), nobody else's, and the window
 is left as it was."""
 import asyncio, base64, ctypes, io, os, subprocess, sys
 

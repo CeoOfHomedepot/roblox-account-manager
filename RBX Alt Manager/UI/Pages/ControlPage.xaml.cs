@@ -1,5 +1,5 @@
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -21,16 +21,21 @@ using System.Windows.Threading;
 namespace RBX_Alt_Manager.UI
 {
     /// <summary>
-    /// Account Control ("Nexus"): the accounts whose Roblox clients are driven through Nexus.lua, and the commands, scripts,
-    /// output and settings for them. The server itself is <see cref="NexusServer"/> and keeps running while this page is closed;
+    /// Account Control ("Hive"): the accounts whose Roblox clients are driven through Hive.lua, and the commands, scripts,
+    /// output and settings for them. The server itself is <see cref="HiveServer"/> and keeps running while this page is closed;
     /// the page only listens to it while it is on screen.
     /// </summary>
     public partial class ControlPage : UserControl
     {
-        private const string DefaultScript = "print(\"Hello World!\")\n\n-- This is not a built-in executor, only a proxy.\n-- Your own executor must be connected to this\n-- with Nexus (see the Settings tab).";
+        private const string DefaultScript =
+            "print(\"Hello World\")\n" +
+            "\n" +
+            "-- This box does not run anything on its own. Execute hands the script to the accounts that are ticked in the list,\n" +
+            "-- and the script tool in each account's Roblox runs it there. That works once Hive.lua has connected the account:\n" +
+            "-- the Settings tab has the file and says where to put it.\n";
 
         // A number box a script creates has no range, but stepping must not overflow.
-        private const decimal ElementLimit = NexusElement.MaxNumber;
+        private const decimal ElementLimit = HiveElement.MaxNumber;
 
         private readonly ObservableCollection<ControlledAccount> Rows = new ObservableCollection<ControlledAccount>();
 
@@ -40,7 +45,7 @@ namespace RBX_Alt_Manager.UI
         private string LoadedPlaceId = string.Empty, LoadedJobId = string.Empty, LoadedAutoExecute = string.Empty;
 
         private WrapPanel ElementRow;
-        private readonly List<(NexusElement Element, FrameworkElement Made)> ShownElements = new List<(NexusElement, FrameworkElement)>(); // Made: null for a new line
+        private readonly List<(HiveElement Element, FrameworkElement Made)> ShownElements = new List<(HiveElement, FrameworkElement)>(); // Made: null for a new line
         private bool ElementsPlanned;
 
         private ScrollViewer OutputScroller, ActivityScroller;
@@ -78,12 +83,9 @@ namespace RBX_Alt_Manager.UI
         // "-tab Settings" on the command line opens this page on that tab.
         private void SelectStartTab()
         {
-            string[] Arguments = Environment.GetCommandLineArgs();
-            int Flag = Array.FindIndex(Arguments, Argument => string.Equals(Argument, "-tab", StringComparison.OrdinalIgnoreCase));
+            string Wanted = Environment.GetCommandLineArgs().SkipWhile(Each => !Each.Equals("-tab", StringComparison.OrdinalIgnoreCase)).ElementAtOrDefault(1)?.Replace(" ", string.Empty);
 
-            if (Flag < 0 || Flag + 1 >= Arguments.Length) return;
-
-            string Wanted = Arguments[Flag + 1].Replace(" ", string.Empty);
+            if (Wanted == null) return;
 
             bool Select(TabControl In)
             {
@@ -108,18 +110,18 @@ namespace RBX_Alt_Manager.UI
 
             Listening = true;
 
-            NexusServer.EnsureLoaded();
+            HiveServer.EnsureLoaded();
 
-            NexusServer.AccountsChanged += QueueRefresh;
-            NexusServer.RunningChanged += QueueStatus;
-            NexusServer.OldScriptsChanged += QueueStatus;
-            NexusServer.Output.CollectionChanged += Output_Changed;
-            NexusServer.Elements.CollectionChanged += Elements_Changed;
-            NexusServer.HiveChanged += QueueTeam;
-            NexusServer.Activity.CollectionChanged += Activity_Changed;
+            HiveServer.AccountsChanged += QueueRefresh;
+            HiveServer.RunningChanged += QueueStatus;
+            HiveServer.OldScriptsChanged += QueueStatus;
+            HiveServer.Output.CollectionChanged += Output_Changed;
+            HiveServer.Elements.CollectionChanged += Elements_Changed;
+            HiveServer.HiveChanged += QueueTeam;
+            HiveServer.Activity.CollectionChanged += Activity_Changed;
 
-            OutputList.ItemsSource = NexusServer.Output; // only bound while the page is shown, so a hidden page does no work per logged line
-            ActivityList.ItemsSource = NexusServer.Activity;
+            OutputList.ItemsSource = HiveServer.Output; // only bound while the page is shown, so a hidden page does no work per logged line
+            ActivityList.ItemsSource = HiveServer.Activity;
 
             TeamTimer.Start();
 
@@ -160,13 +162,13 @@ namespace RBX_Alt_Manager.UI
 
             Listening = false;
 
-            NexusServer.AccountsChanged -= QueueRefresh;
-            NexusServer.RunningChanged -= QueueStatus;
-            NexusServer.OldScriptsChanged -= QueueStatus;
-            NexusServer.Output.CollectionChanged -= Output_Changed;
-            NexusServer.Elements.CollectionChanged -= Elements_Changed;
-            NexusServer.HiveChanged -= QueueTeam;
-            NexusServer.Activity.CollectionChanged -= Activity_Changed;
+            HiveServer.AccountsChanged -= QueueRefresh;
+            HiveServer.RunningChanged -= QueueStatus;
+            HiveServer.OldScriptsChanged -= QueueStatus;
+            HiveServer.Output.CollectionChanged -= Output_Changed;
+            HiveServer.Elements.CollectionChanged -= Elements_Changed;
+            HiveServer.HiveChanged -= QueueTeam;
+            HiveServer.Activity.CollectionChanged -= Activity_Changed;
 
             TeamTimer.Stop();
             ScriptsHidden();
@@ -183,9 +185,9 @@ namespace RBX_Alt_Manager.UI
 
         private void ShowStatus()
         {
-            bool Running = NexusServer.Running;
+            bool Running = HiveServer.Running;
 
-            LockedBanner.Visibility = NexusServer.HasPassword ? Visibility.Collapsed : Visibility.Visible; // read each time: the password is set on another page
+            LockedBanner.Visibility = HiveServer.HasPassword ? Visibility.Collapsed : Visibility.Visible; // read each time: the password is set on another page
 
             ShowOldScripts();
 
@@ -198,22 +200,22 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            bool Stale = NexusServer.ListeningPort != NexusServer.Port || NexusServer.ListeningExternally != AccountManager.AccountControl.Get<bool>("AllowExternalConnections");
+            bool Stale = HiveServer.ListeningPort != HiveServer.Port || HiveServer.ListeningExternally != AccountManager.AccountControl.Get<bool>("AllowExternalConnections");
 
-            StatusText.Text = $"Listening on port {NexusServer.ListeningPort} ({(NexusServer.ListeningExternally ? "any device" : "this PC only")})" +
+            StatusText.Text = $"Listening on port {HiveServer.ListeningPort} ({(HiveServer.ListeningExternally ? "any device" : "this PC only")})" +
                 (Stale ? "  ·  stop and start to apply the new settings" : string.Empty);
         }
 
-        // Says which connected accounts run an older Nexus.lua: files from before they updated themselves have to be replaced, and
+        // Says which connected accounts run an older Hive.lua: files from before they updated themselves have to be replaced, and
         // a newer one that started without Account Control only has to run again
         private void ShowOldScripts()
         {
-            bool Running = NexusServer.Running, Replace = true;
-            List<string> Old = Running ? NexusServer.AccountsWithOldScript(false) : new List<string>();
+            bool Running = HiveServer.Running, Replace = true;
+            List<string> Old = Running ? HiveServer.AccountsWithOldScript(false) : new List<string>();
 
             if (Running && Old.Count == 0)
             {
-                Old = NexusServer.AccountsWithOldScript(true);
+                Old = HiveServer.AccountsWithOldScript(true);
                 Replace = false;
             }
 
@@ -225,21 +227,21 @@ namespace RBX_Alt_Manager.UI
 
             OldScriptButton.Visibility = Replace ? Visibility.Visible : Visibility.Collapsed;
             OldScriptText.Text = Replace
-                ? $"{Who} an older Nexus.lua. It still works, but newer functions are missing in it. Get the new file, put it in your executor's autoexec folder in place of the old one, and join again. From then on it updates itself."
-                : $"{Who} an older Nexus.lua, from before Account Control was started or updated. It still works, and gets the newest one by itself when it joins a game again while Account Control is started.";
+                ? $"{Who} an older Hive.lua. It still works, but newer functions are missing in it. Get the new file, put it in your executor's autoexec folder in place of the old one, and join again. From then on it updates itself."
+                : $"{Who} an older Hive.lua, from before Account Control was started or updated. It still works, and gets the newest one by itself when it joins a game again while Account Control is started.";
             OldScriptText.ToolTip = Old.Count == 1 ? null : HiddenNames.Hide(string.Join("\n", Old.Take(30))) + (Old.Count > 30 ? "\n..." : string.Empty);
         }
 
         private void StartStop_Click(object sender, RoutedEventArgs e)
         {
-            if (NexusServer.Running) NexusServer.Stop();
-            else { AccountManager.Resume(); NexusServer.Start(); } // the user wants it running again after a panic stop
+            if (HiveServer.Running) HiveServer.Stop();
+            else { AccountManager.Resume(); HiveServer.Start(); } // the user wants it running again after a panic stop
 
             ShowStatus();
         }
 
-        // Sending waits on the network, so it stays off the interface thread.
-        private static void Send(string Message) => Task.Run(() => NexusServer.EmitMessage(Message));
+        // Only puts it in the queue of each client, and in the order of the clicks
+        private static void Send(string Message) => HiveServer.Broadcast(Message);
 
         #endregion
 
@@ -265,22 +267,25 @@ namespace RBX_Alt_Manager.UI
 
             ControlledAccount[] Current;
 
-            lock (NexusServer.Accounts) Current = NexusServer.Accounts.ToArray();
+            lock (HiveServer.Accounts) Current = HiveServer.Accounts.ToArray();
 
             HashSet<ControlledAccount> Wanted = new HashSet<ControlledAccount>(Current);
 
-            for (int i = Rows.Count - 1; i >= 0; i--)
-                if (!Wanted.Contains(Rows[i]))
-                    Rows.RemoveAt(i);
+            foreach (ControlledAccount Gone in Rows.Where(Each => !Wanted.Contains(Each)).ToList()) Rows.Remove(Gone);
 
-            for (int i = 0; i < Current.Length; i++)
+            int Place = 0;
+
+            foreach (ControlledAccount Each in Current)
             {
-                if (i < Rows.Count && ReferenceEquals(Rows[i], Current[i])) continue;
+                if (Rows.ElementAtOrDefault(Place) != Each)
+                {
+                    int Was = Rows.IndexOf(Each);
 
-                int At = Rows.IndexOf(Current[i]);
+                    if (Was < 0) Rows.Insert(Place, Each);
+                    else Rows.Move(Was, Place);
+                }
 
-                if (At >= 0) Rows.Move(At, i);
-                else Rows.Insert(i, Current[i]);
+                Place++;
             }
 
             SizeColumns();
@@ -305,8 +310,7 @@ namespace RBX_Alt_Manager.UI
 
         private void SetListHidden(bool Hidden)
         {
-            AccountManager.AccountControl.Set(HideListKey, Hidden ? "true" : "false"); // not NexusServer.Set: that starts the auto close countdown over
-            AccountManager.SaveSettings();
+            HiveServer.Set(HideListKey, Hidden ? "true" : "false");
             ShowList(!Hidden);
 
             (Hidden ? ShowListButton : HideListButton).Focus(); // the one that was clicked is gone
@@ -422,12 +426,12 @@ namespace RBX_Alt_Manager.UI
 
         private void CopyJobId_Click(object sender, RoutedEventArgs e)
         {
-            if (AccountsView.SelectedItem is ControlledAccount Picked) Ui.Copy(Picked.InGameJobId);
+            if (AccountsView.SelectedItem is ControlledAccount Picked && !string.IsNullOrEmpty(Picked.InGameJobId)) Ui.Copy(Picked.InGameJobId);
         }
 
         private void AddSelected_Click(object sender, RoutedEventArgs e)
         {
-            List<Account> Picked = AccountManager.SelectedAccounts.ToList();
+            List<Account> Picked = AccountManager.PickedAccounts.ToList();
 
             if (Picked.Count == 0)
             {
@@ -436,7 +440,7 @@ namespace RBX_Alt_Manager.UI
                 return;
             }
 
-            int Added = NexusServer.AddAndStart(Picked); // the same as Add to Account Control on the Accounts page
+            int Added = HiveServer.AddAndStart(Picked); // the same as Add to Account Control on the Accounts page
 
             ShowStatus();
 
@@ -446,57 +450,59 @@ namespace RBX_Alt_Manager.UI
 
         private void Remove_Click(object sender, RoutedEventArgs e)
         {
-            if (AccountsView.SelectedItems.Count == 0)
-                MessageBox.Show("Select an account in the list first.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            else
-                RemoveSelected();
+            if (AccountsView.SelectedItem != null) RemoveSelected();
+            else MessageBox.Show("Select an account in the list first.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void RemoveSelected()
         {
             List<ControlledAccount> Picked = SelectedRows;
 
-            string Question = Picked.Count == 1 ? $"Remove {Picked[0].ShownName} from Account Control?" : $"Remove {Picked.Count} accounts from Account Control?";
+            if (Picked.Count == 0) return;
 
-            if (MessageBox.Show(Question, "Account Control", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            string Which = Picked.Count == 1 ? Picked[0].ShownName : $"{Picked.Count} accounts";
 
-            Editing.Clear(); // nothing typed for them should be saved back
+            if (MessageBox.Show($"Remove {Which} from Account Control?", "Account Control", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
-            NexusServer.RemoveAccounts(Picked);
+            Editing.Clear(); // the selection changes with this, and what is typed in the boxes must not be saved for them
+
+            HiveServer.RemoveAccounts(Picked);
         }
 
         #endregion
 
         #region Settings of the selected accounts
 
+        // Fills everything that is about the selected accounts
         private void ShowSelection()
         {
             Editing.Clear();
-            Editing.AddRange(AccountsView.SelectedItems.Cast<ControlledAccount>());
+            Editing.AddRange(SelectedRows);
 
-            bool Any = Editing.Count > 0;
-            ControlledAccount First = Any ? Editing[0] : null;
+            ControlledAccount First = Editing.FirstOrDefault();
+            bool Any = First != null;
 
             SelectionTitle.Text = !Any ? "No account selected" : Editing.Count == 1 ? First.ShownName : $"{Editing.Count} accounts selected";
-
-            AccountSettings.IsEnabled = Any;
-            AutoExecBox.IsEnabled = Any;
-            ClearAutoExecButton.IsEnabled = Any;
-
-            LoadedPlaceId = Any && First.PlaceId != 0 ? First.PlaceId.ToString(CultureInfo.InvariantCulture) : string.Empty;
-            LoadedJobId = NexusServer.Drawable(Any ? First.JobId : null) ?? string.Empty; // a script can set it
-            LoadedAutoExecute = (Any ? First.AutoExecute : null) ?? string.Empty;
+            AccountSettings.IsEnabled = AutoExecBox.IsEnabled = ClearAutoExecButton.IsEnabled = Any;
 
             FillingBoxes = true;
 
-            AutoRelaunchBox.IsChecked = !Any ? false : Editing.Exists(Each => Each.AutoRelaunch != First.AutoRelaunch) ? (bool?)null : First.AutoRelaunch;
-            CanUseOthersBox.IsChecked = !Any ? false : Editing.Exists(Each => Each.CanUseOthers != First.CanUseOthers) ? (bool?)null : First.CanUseOthers;
-            SharedBox.IsChecked = !Any ? false : Editing.Exists(Each => Each.Shared != First.Shared) ? (bool?)null : First.Shared;
-            PlaceIdBox.Text = LoadedPlaceId;
-            JobIdBox.Text = LoadedJobId;
-            AutoExecBox.Text = LoadedAutoExecute;
+            try
+            {
+                PlaceIdBox.Text = PlaceText(First?.RelaunchPlace ?? 0);
+                JobIdBox.Text = HiveServer.Drawable(First?.RelaunchJob) ?? string.Empty; // a script can set it to a text that WPF takes forever to draw
+                AutoExecBox.Text = First?.AutoExecute ?? string.Empty;
 
-            FillingBoxes = false;
+                // As the boxes give them back, so that only what the user does makes a difference
+                LoadedPlaceId = PlaceIdBox.Text;
+                LoadedJobId = JobIdBox.Text.Trim();
+                LoadedAutoExecute = AutoExecBox.Text;
+
+                AutoRelaunchBox.IsChecked = Common(Each => Each.AutoRelaunch);
+                CanUseOthersBox.IsChecked = Common(Each => Each.CanUseOthers);
+                SharedBox.IsChecked = Common(Each => Each.Shared);
+            }
+            finally { FillingBoxes = false; }
 
             AutoExecTitle.Text = !Any ? "Select an account to edit its script."
                 : Editing.Count == 1 ? $"{First.ShownName} runs this script each time it connects."
@@ -505,13 +511,23 @@ namespace RBX_Alt_Manager.UI
             ShowAutoExecState();
         }
 
+        private static string PlaceText(long PlaceId) => PlaceId == 0 ? string.Empty : PlaceId.ToString(CultureInfo.InvariantCulture);
+
+        // What all selected accounts have set, null when they differ, off without any
+        private bool? Common(Func<ControlledAccount, bool> Setting)
+        {
+            bool First = Editing.Count > 0 && Setting(Editing[0]);
+
+            return Editing.TrueForAll(Each => Setting(Each) == First) ? First : null;
+        }
+
         private void AutoRelaunch_Click(object sender, RoutedEventArgs e)
         {
             if (Editing.Count == 0 || !(AutoRelaunchBox.IsChecked is bool Wanted)) return;
 
             foreach (ControlledAccount Each in Editing) Each.AutoRelaunch = Wanted;
 
-            NexusServer.SaveAccounts();
+            HiveServer.SaveList();
         }
 
         // Turning either switch off takes effect within a couple of seconds: the server frees the locks it no longer allows.
@@ -521,7 +537,7 @@ namespace RBX_Alt_Manager.UI
 
             foreach (ControlledAccount Each in Editing) Each.CanUseOthers = Wanted;
 
-            NexusServer.SaveAccounts();
+            HiveServer.SaveList();
         }
 
         private void Shared_Click(object sender, RoutedEventArgs e)
@@ -530,14 +546,14 @@ namespace RBX_Alt_Manager.UI
 
             foreach (ControlledAccount Each in Editing) Each.Shared = Wanted;
 
-            NexusServer.SaveAccounts();
+            HiveServer.SaveList();
         }
 
         private void ReleaseLock_Click(object sender, RoutedEventArgs e)
         {
             List<ControlledAccount> Picked = SelectedRows;
 
-            Task.Run(() => NexusServer.ForceRelease(Picked));
+            Task.Run(() => HiveServer.ForceRelease(Picked));
         }
 
         private void PlaceJob_LostFocus(object sender, KeyboardFocusChangedEventArgs e) => CommitPlaceAndJob();
@@ -547,10 +563,12 @@ namespace RBX_Alt_Manager.UI
             if (e.Key != Key.Enter) return;
 
             CommitPlaceAndJob();
-
             ((TextBox)sender).SelectAll();
+
+            e.Handled = true;
         }
 
+        // Only a box that was changed counts: several accounts can have different values, and only the first one's are shown
         private void CommitPlaceAndJob()
         {
             if (Editing.Count == 0) return;
@@ -560,33 +578,33 @@ namespace RBX_Alt_Manager.UI
 
             if (Place != LoadedPlaceId)
             {
-                long PlaceId = 0;
+                long Wanted = 0;
 
-                if (Place.Length == 0 || long.TryParse(Place, NumberStyles.Integer, CultureInfo.InvariantCulture, out PlaceId))
+                if (Place.Length == 0 || long.TryParse(Place, NumberStyles.None, CultureInfo.InvariantCulture, out Wanted))
                 {
-                    foreach (ControlledAccount Each in Editing) Each.PlaceId = PlaceId;
+                    foreach (ControlledAccount Each in Editing) Each.RelaunchPlace = Wanted;
 
-                    LoadedPlaceId = Place;
+                    LoadedPlaceId = PlaceText(Wanted);
                     Changed = true;
                 }
-                else
-                    PlaceIdBox.Text = LoadedPlaceId; // not a number: put the saved one back
+
+                PlaceIdBox.Text = LoadedPlaceId; // the old one again when it was no whole number
             }
 
             if (Job != LoadedJobId)
             {
-                foreach (ControlledAccount Each in Editing) Each.JobId = Job;
+                foreach (ControlledAccount Each in Editing) Each.RelaunchJob = Job;
 
                 LoadedJobId = Job;
                 Changed = true;
             }
 
-            if (Changed) NexusServer.SaveAccounts();
+            if (Changed) HiveServer.SaveList();
         }
 
         private void AutoExecBox_TextChanged(object sender, TextChangedEventArgs e)
         {
-            if (!FillingBoxes && IsInitialized) ShowAutoExecState();
+            if (IsInitialized && !FillingBoxes) ShowAutoExecState();
         }
 
         private void AutoExecBox_LostFocus(object sender, KeyboardFocusChangedEventArgs e) => CommitAutoExecute(false);
@@ -600,21 +618,21 @@ namespace RBX_Alt_Manager.UI
             CommitAutoExecute(false);
         }
 
-        // One account saves as soon as the box is left. Overwriting the scripts of several accounts needs the Save button and a yes.
+        // One account's script is saved when the box is left. With several selected it would replace scripts that are not even shown:
+        // that takes the Save button (Asked) and a yes.
         private void CommitAutoExecute(bool Asked)
         {
-            if (Editing.Count == 0 || AutoExecBox.Text == LoadedAutoExecute) return;
-            if (Editing.Count > 1 && !Asked) return;
+            string Script = AutoExecBox.Text;
 
-            if (Editing.Count > 1 && MessageBox.Show($"Are you sure you want to apply this script to {Editing.Count} accounts?", "Account Control", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-                return;
+            if (Editing.Count == 0 || Script == LoadedAutoExecute) return;
 
-            LoadedAutoExecute = AutoExecBox.Text;
+            if (Editing.Count > 1 && (!Asked || MessageBox.Show($"Apply this script to {Editing.Count} accounts? It replaces the script that each of them has now.", "Account Control", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)) return;
 
-            foreach (ControlledAccount Each in Editing) Each.AutoExecute = LoadedAutoExecute;
+            foreach (ControlledAccount Each in Editing) Each.AutoExecute = Script;
 
-            NexusServer.SaveAccounts();
+            LoadedAutoExecute = Script;
 
+            HiveServer.SaveList();
             ShowAutoExecState();
         }
 
@@ -622,8 +640,8 @@ namespace RBX_Alt_Manager.UI
         {
             bool Unsaved = Editing.Count > 0 && AutoExecBox.Text != LoadedAutoExecute;
 
+            AutoExecState.Text = Unsaved ? "Not saved" : Editing.Count > 0 ? "Saved" : string.Empty;
             SaveAutoExecButton.IsEnabled = Unsaved;
-            AutoExecState.Text = Editing.Count == 0 ? string.Empty : Unsaved ? "Not saved" : "Saved";
         }
 
         #endregion
@@ -636,12 +654,12 @@ namespace RBX_Alt_Manager.UI
         {
             if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None) return;
 
-            Send(CommandBox.Text);
+            Send(CommandBox.Text); // it stays in the box, to be sent again
 
             e.Handled = true;
         }
 
-        private void Execute_Click(object sender, RoutedEventArgs e) => Send($"execute {ScriptBox.Text}");
+        private void Execute_Click(object sender, RoutedEventArgs e) => Send("execute " + ScriptBox.Text);
 
         #endregion
 
@@ -666,7 +684,7 @@ namespace RBX_Alt_Manager.UI
         // the box the user is typing in would lose what is typed, and an open list would close.
         private void SyncElements()
         {
-            HashSet<NexusElement> Now = new HashSet<NexusElement>(NexusServer.Elements);
+            HashSet<HiveElement> Now = new HashSet<HiveElement>(HiveServer.Elements);
 
             ShownElements.RemoveAll(Each =>
             {
@@ -696,8 +714,8 @@ namespace RBX_Alt_Manager.UI
                 ShownElements.Clear();
             }
 
-            for (int i = ShownElements.Count; i < NexusServer.Elements.Count; i++)
-                ShownElements.Add((NexusServer.Elements[i], AppendElement(NexusServer.Elements[i])));
+            for (int i = ShownElements.Count; i < HiveServer.Elements.Count; i++)
+                ShownElements.Add((HiveServer.Elements[i], AppendElement(HiveServer.Elements[i])));
 
             ElementsHint.Visibility = ElementsHost.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -708,9 +726,9 @@ namespace RBX_Alt_Manager.UI
             object Row = null;
             bool NewLine = false;
 
-            foreach ((NexusElement Element, FrameworkElement Made) in ShownElements)
+            foreach ((HiveElement Element, FrameworkElement Made) in ShownElements)
             {
-                if (Element.Kind == CommandCreateElement.NewLine) NewLine = true;
+                if (Element.Kind == ControlKind.NewLine) NewLine = true;
                 else if (Made != null)
                 {
                     if (Row != null && Made.Parent != Row && !NewLine) return true;
@@ -723,9 +741,9 @@ namespace RBX_Alt_Manager.UI
             return false;
         }
 
-        private FrameworkElement AppendElement(NexusElement Element)
+        private FrameworkElement AppendElement(HiveElement Element)
         {
-            if (Element.Kind == CommandCreateElement.NewLine)
+            if (Element.Kind == ControlKind.NewLine)
             {
                 ElementRow = null; // whatever comes next starts a new row
 
@@ -753,97 +771,92 @@ namespace RBX_Alt_Manager.UI
         }
 
         // Sizes come from scripts written for the old window, whose controls were smaller: they are treated as minimums so text is never clipped.
-        private FrameworkElement CreateElement(NexusElement Element)
+        private FrameworkElement CreateElement(HiveElement Element)
         {
             switch (Element.Kind)
             {
-                case CommandCreateElement.CreateButton:
+                case ControlKind.Button:
                     {
                         Button Made = new Button { Tag = Element, ContentTemplate = OptionTemplate(), MinWidth = Element.Width, MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
 
-                        Made.SetBinding(ContentControl.ContentProperty, Shown(Element, nameof(NexusElement.Text)));
+                        Made.SetBinding(ContentControl.ContentProperty, Shown(Element, nameof(HiveElement.Text)));
                         Made.Click += ElementButton_Click;
 
                         return Made;
                     }
 
-                case CommandCreateElement.CreateTextBox:
+                case ControlKind.TextBox:
                     {
                         TextBox Made = new TextBox { Width = Math.Max(40, Element.Width), MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
 
-                        // What is typed is written back to the element, which is where a script's GetText reads it from.
-                        Made.SetBinding(TextBox.TextProperty, new Binding(nameof(NexusElement.Typed)) { Source = Element, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+                        // At each change: this is where GetText reads it, and how the script hears of it
+                        Made.SetBinding(TextBox.TextProperty, new Binding(nameof(HiveElement.Typed)) { Source = Element, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
 
                         return Made;
                     }
 
-                case CommandCreateElement.CreateNumeric:
+                case ControlKind.NumberBox:
                     {
-                        NumberBox Made = new NumberBox { Tag = Element, Width = Math.Max(72, Element.Width), MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
+                        NumberBox Made = new NumberBox { Tag = Element, Width = Math.Max(72, Element.Width), MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center, Minimum = -ElementLimit, Maximum = ElementLimit, Decimals = Element.Decimals, Increment = Element.Increment };
 
-                        Made.Minimum = -ElementLimit;
-                        Made.Maximum = ElementLimit;
-                        Made.Decimals = Element.Decimals;
-                        Made.Increment = Element.Increment;
+                        if (decimal.TryParse(Element.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out decimal Start)) Made.Value = Start;
 
-                        if (decimal.TryParse(Element.Text, out decimal Start)) Made.Value = Start;
+                        Element.Text = Made.Text; // as the box writes it, or that would count as a change by the user
 
-                        Element.Text = Made.Text;
-
-                        Made.SetBinding(ScriptValueProperty, new Binding(nameof(NexusElement.Text)) { Source = Element, Mode = BindingMode.OneWay });
-                        Made.ValueChanged += ElementNumber_ValueChanged;
+                        Made.SetBinding(ScriptValueProperty, new Binding(nameof(HiveElement.Text)) { Source = Element, Mode = BindingMode.OneWay });
+                        Made.ValueChanged += ElementNumber_ValueChanged; // last: what is set above is not the user's doing
 
                         return Made;
                     }
 
-                case CommandCreateElement.CreateLabel:
+                case ControlKind.Label:
                     {
-                        TextBlock Made = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+                        TextBlock Made = new TextBlock { MinWidth = Element.Width, MinHeight = Element.Height, VerticalAlignment = VerticalAlignment.Center };
 
-                        Made.SetBinding(TextBlock.TextProperty, Shown(Element, nameof(NexusElement.Text)));
+                        Made.SetBinding(TextBlock.TextProperty, Shown(Element, nameof(HiveElement.Text)));
 
                         return Made;
                     }
 
-                case CommandCreateElement.CreateToggle:
+                case ControlKind.Toggle:
                     {
                         CheckBox Made = new CheckBox { MinWidth = Element.Width, VerticalAlignment = VerticalAlignment.Center };
 
                         // Text of its own: as plain content the _ in a username would be taken for a shortcut key and not shown
                         TextBlock Caption = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 340 };
 
-                        Caption.SetBinding(TextBlock.TextProperty, Shown(Element, nameof(NexusElement.Caption)));
+                        Caption.SetBinding(TextBlock.TextProperty, Shown(Element, nameof(HiveElement.Caption)));
                         Made.Content = Caption;
-                        Made.SetBinding(System.Windows.Automation.AutomationProperties.NameProperty, Shown(Element, nameof(NexusElement.Caption))); // for screen readers
-                        Made.SetBinding(CheckBox.IsCheckedProperty, new Binding(nameof(NexusElement.IsOn)) { Source = Element, Mode = BindingMode.TwoWay });
+                        Made.SetBinding(System.Windows.Automation.AutomationProperties.NameProperty, Shown(Element, nameof(HiveElement.Caption))); // for screen readers
+                        Made.SetBinding(CheckBox.IsCheckedProperty, new Binding(nameof(HiveElement.IsOn)) { Source = Element, Mode = BindingMode.TwoWay });
 
                         return Made;
                     }
 
-                case CommandCreateElement.CreateDropdown:
+                case ControlKind.Dropdown:
                     {
                         ComboBox Made = new ComboBox { MinWidth = Math.Max(120, Element.Width), MaxWidth = 340, ItemTemplate = OptionTemplate() };
 
-                        Made.SetBinding(ItemsControl.ItemsSourceProperty, new Binding(nameof(NexusElement.Options)) { Source = Element, Mode = BindingMode.OneWay });
-                        Made.SetBinding(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, new Binding(nameof(NexusElement.Picked)) { Source = Element, Mode = BindingMode.TwoWay });
+                        Made.SetBinding(ItemsControl.ItemsSourceProperty, new Binding(nameof(HiveElement.Options)) { Source = Element, Mode = BindingMode.OneWay });
+                        Made.SetBinding(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, new Binding(nameof(HiveElement.Picked)) { Source = Element, Mode = BindingMode.TwoWay });
 
                         return UnderCaption(Element, Made, false);
                     }
 
-                case CommandCreateElement.CreateSlider:
+                case ControlKind.Slider:
                     {
                         Slider Made = new Slider { Minimum = Element.Minimum, Maximum = Element.Maximum, SmallChange = Element.Step, LargeChange = Math.Max(Element.Step, (Element.Maximum - Element.Minimum) / 10), Width = Math.Max(160, Element.Width) };
 
-                        Made.SetBinding(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new Binding(nameof(NexusElement.Number)) { Source = Element, Mode = BindingMode.TwoWay });
+                        Made.SetBinding(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new Binding(nameof(HiveElement.Number)) { Source = Element, Mode = BindingMode.TwoWay });
 
                         return UnderCaption(Element, Made, true);
                     }
 
-                case CommandCreateElement.CreateProgress:
+                case ControlKind.Progress:
                     {
                         ProgressBar Made = new ProgressBar { Maximum = Element.Maximum, Width = Math.Max(160, Element.Width), Margin = new Thickness(0, 4, 0, 4) };
 
-                        Made.SetBinding(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new Binding(nameof(NexusElement.Number)) { Source = Element, Mode = BindingMode.OneWay });
+                        Made.SetBinding(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new Binding(nameof(HiveElement.Number)) { Source = Element, Mode = BindingMode.OneWay });
 
                         return UnderCaption(Element, Made, false);
                     }
@@ -873,19 +886,27 @@ namespace RBX_Alt_Manager.UI
         }
 
         // Plain text. Without it a _ in the text of a button would make the letter after it (or Enter) a key that presses it
-        private static DataTemplate OptionTemplate()
+        private static DataTemplate NameTemplate; // one for all of them: a template can be shared
+
+        private static DataTemplate OptionTemplate() => NameTemplate ??= MakeOptionTemplate();
+
+        private static DataTemplate MakeOptionTemplate()
         {
             FrameworkElementFactory Text = new FrameworkElementFactory(typeof(TextBlock));
 
             Text.SetBinding(TextBlock.TextProperty, new Binding { Converter = HideNamesConverter.Instance });
 
-            return new DataTemplate { VisualTree = Text };
+            DataTemplate Made = new DataTemplate { VisualTree = Text };
+
+            Made.Seal();
+
+            return Made;
         }
 
-        private static Binding Shown(NexusElement Element, string Property) => new Binding(Property) { Source = Element, Mode = BindingMode.OneWay, Converter = HideNamesConverter.Instance };
+        private static Binding Shown(HiveElement Element, string Property) => new Binding(Property) { Source = Element, Mode = BindingMode.OneWay, Converter = HideNamesConverter.Instance };
 
         // A control with its text above it, and the value at the right when that is not to be seen on the control itself
-        private static FrameworkElement UnderCaption(NexusElement Element, FrameworkElement Made, bool WithValue)
+        private static FrameworkElement UnderCaption(HiveElement Element, FrameworkElement Made, bool WithValue)
         {
             StackPanel Both = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             DockPanel Above = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
@@ -894,14 +915,14 @@ namespace RBX_Alt_Manager.UI
             {
                 TextBlock Value = new TextBlock { Margin = new Thickness(8, 0, 0, 0) };
 
-                Value.SetBinding(TextBlock.TextProperty, new Binding(nameof(NexusElement.Text)) { Source = Element, Mode = BindingMode.OneWay });
+                Value.SetBinding(TextBlock.TextProperty, new Binding(nameof(HiveElement.Text)) { Source = Element, Mode = BindingMode.OneWay });
                 DockPanel.SetDock(Value, Dock.Right);
                 Above.Children.Add(Value);
             }
 
             TextBlock Caption = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 340 };
 
-            Caption.SetBinding(TextBlock.TextProperty, Shown(Element, nameof(NexusElement.Caption)));
+            Caption.SetBinding(TextBlock.TextProperty, Shown(Element, nameof(HiveElement.Caption)));
             Above.Children.Add(Caption);
             Both.Children.Add(Above);
             Both.Children.Add(Made);
@@ -915,16 +936,17 @@ namespace RBX_Alt_Manager.UI
             if (Of is NumberBox Box && (string)e.NewValue != Box.Text && decimal.TryParse((string)e.NewValue, out decimal New)) Box.Value = Math.Clamp(New, Box.Minimum, Box.Maximum);
         }));
 
+        // To the ticked accounts, like a command
         private void ElementButton_Click(object sender, RoutedEventArgs e)
         {
-            if (((Button)sender).Tag is NexusElement Element) Send($"ButtonClicked:{Element.Name}");
+            if (((Button)sender).Tag is HiveElement Element) Send("ButtonClicked:" + Element.Id);
         }
 
         private void ElementNumber_ValueChanged(object sender, EventArgs e)
         {
             NumberBox Box = (NumberBox)sender;
 
-            if (Box.Tag is NexusElement Element) Element.Typed = Box.Text;
+            if (Box.Tag is HiveElement Element) Element.Typed = Box.Text;
         }
 
         #endregion
@@ -933,34 +955,31 @@ namespace RBX_Alt_Manager.UI
 
         private void LoadSettings()
         {
-            IniSection Settings = AccountManager.AccountControl;
+            SettingsGroup Saved = AccountManager.AccountControl;
 
             LoadingSettings = true;
 
-            SaveOutputBox.IsChecked = Settings.Get<bool>("SaveOutput");
-            ShowMessagesBox.IsChecked = Settings.Get<bool>("ShowAccountMessages");
-            ScriptNotifyBox.IsChecked = NexusServer.ScriptNotifications;
-            StartOnLaunchBox.IsChecked = Settings.Get<bool>("StartOnLaunch");
-            ExternalBox.IsChecked = Settings.Get<bool>("AllowExternalConnections");
-            InternetCheckBox.IsChecked = Settings.Get<bool>("InternetCheck");
-            UsePresenceBox.IsChecked = Settings.Get<bool>("UsePresence");
-            AutoMinimizeBox.IsChecked = Settings.Get<bool>("AutoMinimizeEnabled");
-            AutoCloseBox.IsChecked = Settings.Get<bool>("AutoCloseEnabled");
+            try
+            {
+                foreach (CheckBox Box in new[] { SaveOutputBox, ShowMessagesBox, StartOnLaunchBox, ExternalBox, InternetCheckBox, UsePresenceBox, AutoMinimizeBox, AutoCloseBox })
+                    Box.IsChecked = Saved.Get<bool>((string)Box.Tag);
 
-            JoinTimeoutBox.Value = NexusServer.JoinTimeoutSeconds;
-            LaunchRetriesBox.Value = NexusServer.LaunchRetries;
-            LockGraceBox.Value = NexusServer.LockGraceSeconds;
-            LaunchesPerMinuteBox.Value = NexusServer.LaunchesPerMinute;
+                ScriptNotifyBox.IsChecked = HiveServer.ScriptNotifications; // on until it is turned off
 
-            PortBox.Value = NexusServer.Port;
-            RelaunchDelayBox.Value = NexusServer.RelaunchDelay;
-            LauncherDelayBox.Value = NexusServer.LauncherDelay;
-            AutoMinimizeIntervalBox.Value = NexusServer.AutoMinimizeInterval;
-            AutoCloseIntervalBox.Value = NexusServer.AutoCloseInterval;
-            MaxInstancesBox.Value = NexusServer.MaxInstances;
-            AutoCloseTypeBox.SelectedIndex = NexusServer.AutoCloseType;
-
-            LoadingSettings = false;
+                // As the server uses them: within their limits
+                PortBox.Value = HiveServer.Port;
+                RelaunchDelayBox.Value = HiveServer.RelaunchDelay;
+                LauncherDelayBox.Value = HiveServer.LauncherDelay;
+                JoinTimeoutBox.Value = HiveServer.JoinTimeoutSeconds;
+                LaunchRetriesBox.Value = HiveServer.LaunchRetries;
+                LockGraceBox.Value = HiveServer.LockGraceSeconds;
+                LaunchesPerMinuteBox.Value = HiveServer.LaunchesPerMinute;
+                AutoMinimizeIntervalBox.Value = HiveServer.AutoMinimizeInterval;
+                AutoCloseIntervalBox.Value = HiveServer.AutoCloseInterval;
+                MaxInstancesBox.Value = HiveServer.MaxInstances;
+                AutoCloseTypeBox.SelectedIndex = HiveServer.AutoCloseType;
+            }
+            finally { LoadingSettings = false; }
         }
 
         // Every check box here carries its setting's name in Tag.
@@ -968,7 +987,7 @@ namespace RBX_Alt_Manager.UI
         {
             CheckBox Box = (CheckBox)sender;
 
-            NexusServer.Set((string)Box.Tag, Box.IsChecked == true ? "true" : "false");
+            HiveServer.Set((string)Box.Tag, Box.IsChecked == true ? "true" : "false");
 
             ShowStatus();
         }
@@ -980,7 +999,7 @@ namespace RBX_Alt_Manager.UI
 
             NumberBox Box = (NumberBox)sender;
 
-            NexusServer.Set((string)Box.Tag, ((int)Box.Value).ToString(CultureInfo.InvariantCulture));
+            HiveServer.Set((string)Box.Tag, ((int)Box.Value).ToString(CultureInfo.InvariantCulture));
 
             ShowStatus();
         }
@@ -989,12 +1008,12 @@ namespace RBX_Alt_Manager.UI
         {
             if (LoadingSettings || !IsInitialized || AutoCloseTypeBox.SelectedIndex < 0) return;
 
-            NexusServer.Set("AutoCloseType", AutoCloseTypeBox.SelectedIndex.ToString(CultureInfo.InvariantCulture));
+            HiveServer.Set("AutoCloseType", AutoCloseTypeBox.SelectedIndex.ToString(CultureInfo.InvariantCulture));
         }
 
-        private void MinimizeRoblox_Click(object sender, RoutedEventArgs e) => Task.Run(NexusServer.MinimizeRoblox);
+        private void MinimizeRoblox_Click(object sender, RoutedEventArgs e) => Task.Run(HiveServer.MinimizeRoblox);
 
-        private void CloseRoblox_Click(object sender, RoutedEventArgs e) => Task.Run(NexusServer.CloseRoblox);
+        private void CloseRoblox_Click(object sender, RoutedEventArgs e) => Task.Run(HiveServer.CloseRoblox);
 
         #endregion
 
@@ -1008,7 +1027,7 @@ namespace RBX_Alt_Manager.UI
             private string _Role, _State, _Holder, _Held, _Left, _Pc;
             private bool _IsOnline, _Locked;
 
-            public string Name { get; set; }
+            public string Who { get; set; }
             public string Pc { get => _Pc; set => Set(ref _Pc, value, nameof(Pc)); }
             public string Role { get => _Role; set => Set(ref _Role, value, nameof(Role)); }
             public string State { get => _State; set => Set(ref _State, value, nameof(State)); }
@@ -1052,7 +1071,8 @@ namespace RBX_Alt_Manager.UI
             {
                 Interlocked.Exchange(ref TeamPending, 0);
 
-                RefreshTeam();
+                if (Listening) SizeColumns(); // "In use by" may have to come or go
+                if (Tabs.SelectedItem == TeamworkTab) RefreshTeam(); // opening the tab does it too
             });
         }
 
@@ -1060,12 +1080,10 @@ namespace RBX_Alt_Manager.UI
         {
             if (!Listening) return;
 
-            NexusServer.HiveSnapshot(out List<HiveAccountInfo> Team, out List<HiveLineInfo> Waiting);
+            HiveServer.HiveSnapshot(out List<HiveAccountInfo> Team, out List<HiveLineInfo> Waiting);
 
             // Accounts: same order as the server's list, rows kept by name
-            for (int i = TeamRows.Count - 1; i >= 0; i--)
-                if (!Team.Exists(Each => Each.Name == TeamRows[i].Name))
-                    TeamRows.RemoveAt(i);
+            foreach (TeamRow Gone in TeamRows.Where(Row => !Team.Exists(Each => Each.Name == Row.Who)).ToList()) TeamRows.Remove(Gone);
 
             for (int i = 0; i < Team.Count; i++)
             {
@@ -1073,9 +1091,9 @@ namespace RBX_Alt_Manager.UI
                 int At = -1;
 
                 for (int j = 0; j < TeamRows.Count; j++)
-                    if (TeamRows[j].Name == Info.Name) { At = j; break; }
+                    if (TeamRows[j].Who == Info.Name) { At = j; break; }
 
-                if (At < 0) TeamRows.Insert(Math.Min(i, TeamRows.Count), new TeamRow { Name = Info.Name });
+                if (At < 0) TeamRows.Insert(Math.Min(i, TeamRows.Count), new TeamRow { Who = Info.Name });
                 else if (At != i && i < TeamRows.Count) TeamRows.Move(At, i);
 
                 TeamRow Row = TeamRows[Math.Min(i, TeamRows.Count - 1)];
@@ -1091,9 +1109,7 @@ namespace RBX_Alt_Manager.UI
             }
 
             // The line: rows kept by who is waiting and for which request
-            for (int i = LineRows.Count - 1; i >= 0; i--)
-                if (!Waiting.Exists(Each => Each.Owner == LineRows[i].Owner && Each.Ticket == LineRows[i].Ticket))
-                    LineRows.RemoveAt(i);
+            foreach (LineRow Gone in LineRows.Where(Row => !Waiting.Exists(Each => Each.Owner == Row.Owner && Each.Ticket == Row.Ticket)).ToList()) LineRows.Remove(Gone);
 
             for (int i = 0; i < Waiting.Count; i++)
             {
@@ -1128,8 +1144,8 @@ namespace RBX_Alt_Manager.UI
             TeamView.Visibility = TeamRows.Count == 0 ? Visibility.Hidden : Visibility.Visible; // the hint would be drawn over the header
             LineView.Visibility = LineRows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
-            (int Values, long Bytes) = NexusServer.Shared.Size;
-            (int Waiting, int Taken, int Later) Jobs = NexusServer.JobTotals();
+            (int Values, long Bytes) = HiveServer.Shared.Size;
+            (int Waiting, int Taken, int Later) Jobs = HiveServer.JobTotals();
             bool AnyJobs = Jobs.Waiting + Jobs.Taken + Jobs.Later > 0;
 
             SharedText.Text = Values == 0 ? "Shared memory: empty" : $"Shared memory: {Values:N0} value{(Values == 1 ? "" : "s")}, {Math.Max(1, Bytes / 1024):N0} KB";
@@ -1161,14 +1177,14 @@ namespace RBX_Alt_Manager.UI
         {
             if (MessageBox.Show("Forget every value in the shared memory? Scripts that are running lose what they keep there.", "Account Control", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
-            Task.Run(NexusServer.ClearShared);
+            Task.Run(HiveServer.ClearShared);
         }
 
         private void ClearJobs_Click(object sender, RoutedEventArgs e)
         {
             if (MessageBox.Show("Forget every job, also those that are being done?", "Account Control", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
-            Task.Run(() => NexusServer.ClearJobs());
+            Task.Run(() => HiveServer.ClearJobs());
         }
 
         private void TeamView_ContextMenuOpening(object sender, ContextMenuEventArgs e)
@@ -1182,9 +1198,9 @@ namespace RBX_Alt_Manager.UI
 
         private void TeamRelease_Click(object sender, RoutedEventArgs e)
         {
-            List<ControlledAccount> Picked = TeamView.SelectedItems.Cast<TeamRow>().Select(Each => NexusServer.FindInTeam(Each.Name)).Where(Each => Each != null).ToList();
+            List<ControlledAccount> Picked = TeamView.SelectedItems.Cast<TeamRow>().Select(Each => HiveServer.FindInTeam(Each.Who)).Where(Each => Each != null).ToList();
 
-            Task.Run(() => NexusServer.ForceRelease(Picked));
+            Task.Run(() => HiveServer.ForceRelease(Picked));
         }
 
         private void LineView_ContextMenuOpening(object sender, ContextMenuEventArgs e)
@@ -1196,10 +1212,7 @@ namespace RBX_Alt_Manager.UI
         {
             List<LineRow> Picked = LineView.SelectedItems.Cast<LineRow>().ToList();
 
-            Task.Run(() =>
-            {
-                foreach (LineRow Each in Picked) NexusServer.RemoveFromLine(Each.Owner, Each.Ticket);
-            });
+            Task.Run(() => Picked.ForEach(Each => HiveServer.RemoveFromLine(Each.Owner, Each.Ticket)));
         }
 
         private void Announce_Click(object sender, RoutedEventArgs e) => Announce();
@@ -1224,10 +1237,10 @@ namespace RBX_Alt_Manager.UI
 
             AnnounceState.Visibility = Visibility.Visible; // from now on there is something to say
 
-            if (!NexusServer.Running) { AnnounceState.Text = "Account Control is stopped, so nothing was sent."; return; }
+            if (!HiveServer.Running) { AnnounceState.Text = "Account Control is stopped, so nothing was sent."; return; }
             if (Ticked.Count == 0) { AnnounceState.Text = "No account is ticked, so nothing was sent. Tick accounts in the list on the left."; return; }
 
-            int Sent = NexusServer.Announce(Text, Ticked);
+            int Sent = HiveServer.Announce(Text, Ticked);
 
             AnnounceState.Text = Sent == 0 ? "None of the ticked accounts is connected, so nothing was sent."
                 : $"Sent to {Sent} of {Ticked.Count} ticked account{(Ticked.Count == 1 ? "" : "s")} at {DateTime.Now:HH:mm:ss}.";
@@ -1251,11 +1264,11 @@ namespace RBX_Alt_Manager.UI
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(Scroller.ScrollToEnd));
         }
 
-        private void ShowActivityHint() => ActivityHint.Visibility = NexusServer.Activity.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        private void ShowActivityHint() => ActivityHint.Visibility = HiveServer.Activity.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        private void ClearActivity_Click(object sender, RoutedEventArgs e) => NexusServer.Activity.Clear();
+        private void ClearActivity_Click(object sender, RoutedEventArgs e) => HiveServer.Activity.Clear();
 
-        private void CopyActivity_Click(object sender, RoutedEventArgs e) => Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, NexusServer.Activity)));
+        private void CopyActivity_Click(object sender, RoutedEventArgs e) => Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, HiveServer.Activity)));
 
         private void CopyActivityLines_Click(object sender, RoutedEventArgs e)
         {
@@ -1263,47 +1276,49 @@ namespace RBX_Alt_Manager.UI
 
             if (Picked.Count == 0) return;
 
-            Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, NexusServer.Activity.Where(Picked.Contains)))); // in the order shown, not the order clicked
+            Ui.Copy(HiddenNames.Hide(string.Join(Environment.NewLine, HiveServer.Activity.Where(Picked.Contains)))); // in the order shown, not the order clicked
         }
 
         #endregion
 
-        #region Nexus.lua and its guide
+        #region Hive.lua and its guide
 
-        private void NexusDownload_Click(object sender, RoutedEventArgs e)
+        // Hive.lua with this PC's port and key in it. The key lets a script in, so neither it nor the text of the file is ever logged.
+        private void HiveDownload_Click(object sender, RoutedEventArgs e)
         {
-            string Target = System.IO.Path.Combine(Program.DataFolder, "Nexus.lua");
-
-            if (!NexusServer.HasPassword)
+            if (!HiveServer.HasPassword)
             {
-                MessageBox.Show("Account Control is locked with the web server password. Set one (at least 6 characters) on the Settings page under Web server, then click \"Get Nexus.lua\" again.\n\nUntil then, every Roblox client is refused.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Set a web server password first, of at least 6 characters (Settings page, Developer tab, Local web server). Every Roblox client is refused until there is one.\n\nThen click \"Get Hive.lua\" again.", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
                 return;
             }
 
+            string Target = System.IO.Path.Combine(Program.DataFolder, "Hive.lua");
+
             try
             {
-                File.WriteAllText(Target, NexusServer.ScriptFile);
+                File.WriteAllText(Target, HiveServer.ScriptFile);
 
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{Target}\"") { UseShellExecute = false })?.Dispose();
+                using (Process.Start("explorer.exe", $"/select,\"{Target}\"")) { }
             }
             catch (Exception x)
             {
-                Program.Logger.Error($"Failed to save Nexus.lua: {x.Message}");
+                Program.Logger.Error($"Failed to save Hive.lua: {x.Message}");
 
-                MessageBox.Show($"Nexus.lua could not be saved to {Target}.\n\n{x.Message}", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show($"Hive.lua could not be saved to {Target}.\n\n{x.Message}", "Account Control", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
         // The guide that ships inside this version, as a page in the browser. It is written next to the app each time, so it is never out of date.
-        private void NexusDocs_Click(object sender, RoutedEventArgs e)
+        private void HiveDocs_Click(object sender, RoutedEventArgs e)
         {
-            string Target = System.IO.Path.Combine(Program.DataFolder, "NexusDocs.html");
+            string Target = System.IO.Path.Combine(Program.DataFolder, "HiveDocs.html");
 
             try
             {
-                File.WriteAllText(Target, NexusDocsPage.Build(Properties.Resources.NexusDocs), Encoding.UTF8);
+                File.WriteAllText(Target, HiveDocsPage.Build(Properties.Resources.HiveDocs), Encoding.UTF8);
 
-                Utilities.OpenUrl(Target);
+                Tools.OpenUrl(Target);
             }
             catch (Exception x)
             {

@@ -1,5 +1,5 @@
 # seed: team Scripts=1
-"""The saved scripts when a script asks for them in ways Nexus.lua never would: odd names, and nothing that changes them."""
+"""The saved scripts when a script asks for them in ways Hive.lua never would: odd names, and nothing that changes them."""
 import os
 
 from lib import *

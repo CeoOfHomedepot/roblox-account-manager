@@ -1,7 +1,7 @@
 using Newtonsoft.Json;
 using RBX_Alt_Manager;
 using RBX_Alt_Manager.Classes;
-using RBX_Alt_Manager.Nexus;
+using RBX_Alt_Manager.Hive;
 using RBX_Alt_Manager.UI;
 using RBX_Alt_Manager.UI.Theming;
 using System;
@@ -68,7 +68,7 @@ internal static class Runner
             AppTheme.Apply(Ours);
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
 
-            Script = new ControlledAccount(new Account { Username = "alpha", UserID = 1 });
+            Script = new ControlledAccount(new Account { Username = "alpha", RobloxId = 1 });
             Page = new ControlPage();
 
             Window Around = new Window { Content = Page, WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000, Top = 0, Width = 1100, Height = 700, ShowInTaskbar = false, ShowActivated = false };
@@ -115,20 +115,20 @@ internal static class Runner
     // What the script sends, handled the way it is for a connected client, and made at once
     private static void Send(string Name, object Payload = null)
     {
-        Script.HandleMessage(JsonConvert.SerializeObject(new { Name, Payload }));
-        MethodInfo AfterChanges = typeof(NexusServer).GetMethod("AfterChanges", Any);
+        Script.Receive(JsonConvert.SerializeObject(new { Name, Payload }));
+        MethodInfo AfterChanges = typeof(HiveServer).GetMethod("AfterChanges", Any);
         AfterChanges.Invoke(null, new object[AfterChanges.GetParameters().Length]);
         Pump();
     }
 
     private static void Set(string Name, string Value) => Send("Panel.Set", new { Name, Value });
-    private static NexusElement Element(string Name) => NexusServer.Elements.Single(Each => Each.Name == Name);
-    private static object Value(string Name) => typeof(NexusElement).GetProperty("Value", Any).GetValue(Element(Name));
+    private static HiveElement Element(string Name) => HiveServer.Elements.Single(Each => Each.Id == Name);
+    private static object Value(string Name) => typeof(HiveElement).GetProperty("Value", Any).GetValue(Element(Name));
 
     // Whether the user's change is on its way to the scripts. Reading it starts over.
     private static bool Told(string Name)
     {
-        FieldInfo Telling = typeof(NexusElement).GetField("Telling", Any);
+        FieldInfo Telling = typeof(HiveElement).GetField("Telling", Any);
         bool Was = (bool)Telling.GetValue(Element(Name));
 
         Telling.SetValue(Element(Name), false);
@@ -268,7 +268,7 @@ internal static class Runner
         string Make = JsonConvert.SerializeObject(new { Name = "Panel.Create", Payload = new { Kind = "CreateDropdown", Name = "Mine", Text = "Mine", Options = "[\"A\"]" } });
         PropertyInfo Behind = typeof(ControlledAccount).GetProperty("PanelIsBehind", Any); // the connection waits while this is so
         bool Stop = false;
-        Thread Flood = new Thread(() => { while (!Stop) if (Behind?.GetValue(Script) is true) Thread.Sleep(5); else { Script.HandleMessage(Take); Script.HandleMessage(Make); } }) { IsBackground = true };
+        Thread Flood = new Thread(() => { while (!Stop) if (Behind?.GetValue(Script) is true) Thread.Sleep(5); else { Script.Receive(Take); Script.Receive(Make); } }) { IsBackground = true };
         Stopwatch Time = Stopwatch.StartNew();
         long Longest = 0;
 
@@ -289,7 +289,7 @@ internal static class Runner
         Check("the window answers while a script floods it", Longest < 500, Longest + " ms");
     }
 
-    // What scripts listed with Nexus:Settings, set in the same tab. It types, so it fails when another window takes the keyboard meanwhile
+    // What scripts listed with Hive:Settings, set in the same tab. It types, so it fails when another window takes the keyboard meanwhile
     private static void Settings()
     {
         void Listed(string Json) // as if a script had just listed it
@@ -365,10 +365,10 @@ internal static class Runner
         }
 
         // The accounts change group: what counts for one of them is another value
-        FieldInfo Accounts = typeof(NexusServer).GetFields(Any).Single(Each => Each.Name == "Accounts");
-        Script.LinkedAccount.Group = "One";
+        FieldInfo Accounts = typeof(HiveServer).GetFields(Any).Single(Each => Each.Name == "Accounts");
+        Script.Listing.Group = "One";
         ((System.Collections.IList)Accounts.GetValue(null)).Add(Script);
-        ControlledAccount Other = new ControlledAccount(new Account { Username = "beta", UserID = 2, Group = "Two" }), Third = new ControlledAccount(new Account { Username = "gamma", UserID = 3, Group = "One" });
+        ControlledAccount Other = new ControlledAccount(new Account { Username = "beta", RobloxId = 2, Group = "Two" }), Third = new ControlledAccount(new Account { Username = "gamma", RobloxId = 3, Group = "One" });
         ((System.Collections.IList)Accounts.GetValue(null)).Add(Other);
         ((System.Collections.IList)Accounts.GetValue(null)).Add(Third);
         ScriptSettings.Set("Farm", ScriptSettings.OfGroup("Two"), "Says", "for Two");
@@ -377,13 +377,13 @@ internal static class Runner
         For.SelectedItem = For.Items.Cast<object>().Single(Each => Each.ToString() == Script.ShownName);
         Pump();
         Check("an account shows everyone's value", Box<TextBox>(1).Text == "half", Box<TextBox>(1).Text);
-        Script.LinkedAccount.Group = "Two";
+        Script.Listing.Group = "Two";
         Look();
         Check("and its new group's once it is in one", Box<TextBox>(1).Text == "for Two", Box<TextBox>(1).Text);
         For.SelectedIndex = 0;
         Pump();
 
-        (Script.LinkedAccount.Group, Other.LinkedAccount.Group, Third.LinkedAccount.Group) = ("1 Farm", "2 Farm", "3 Trade");
+        (Script.Listing.Group, Other.Listing.Group, Third.Listing.Group) = ("1 Farm", "2 Farm", "3 Trade");
         Look();
         Check("groups go by their full name where the short one is another's too", For.Items.Cast<object>().Take(4).Select(Each => Each.ToString()).SequenceEqual(new[] { "Every account", "Group 1 Farm", "Group 2 Farm", "Group Trade" }), string.Join(", ", For.Items.Cast<object>()));
 
@@ -406,8 +406,8 @@ internal static class Runner
 
     private static void TakingAway()
     {
-        foreach (string Name in NexusServer.Elements.Select(Each => Each.Name).ToArray()) Send("Panel.Remove", new { Name });
-        Check("all gone", Host.Children.Count == 0 && NexusServer.Elements.Count == 0, NexusServer.Elements.Count);
+        foreach (string Name in HiveServer.Elements.Select(Each => Each.Id).ToArray()) Send("Panel.Remove", new { Name });
+        Check("all gone", Host.Children.Count == 0 && HiveServer.Elements.Count == 0, HiveServer.Elements.Count);
 
         void Button(string Name) => Send("CreateButton", new { Name, Content = Name });
 
@@ -433,13 +433,13 @@ internal static class Runner
 
         for (int i = 0; i < 300; i++)
         {
-            foreach (string Each in new[] { "B", "F" }) Script.HandleMessage(JsonConvert.SerializeObject(new { Name = "Panel.Remove", Payload = new { Name = Each } }));
+            foreach (string Each in new[] { "B", "F" }) Script.Receive(JsonConvert.SerializeObject(new { Name = "Panel.Remove", Payload = new { Name = Each } }));
             Button("B"); Send("NewLine"); Button("F");
         }
-        Check("rows made again 300 times do not pile up", Rows() == "B / F" && NexusServer.Elements.Count < 6, NexusServer.Elements.Count + ": " + Rows());
+        Check("rows made again 300 times do not pile up", Rows() == "B / F" && HiveServer.Elements.Count < 6, HiveServer.Elements.Count + ": " + Rows());
 
-        NexusServer.RemoveElementsOf(Script);
+        HiveServer.RemoveElementsOf(Script);
         Pump();
-        Check("the script starts over: everything goes", Host.Children.Count == 0 && NexusServer.Elements.Count == 0, Rows());
+        Check("the script starts over: everything goes", Host.Children.Count == 0 && HiveServer.Elements.Count == 0, Rows());
     }
 }

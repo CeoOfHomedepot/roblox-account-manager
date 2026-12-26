@@ -11,7 +11,7 @@ task.delay = function(seconds, ...)
 end
 task.cancel = function(thread) running[thread] = nil return cancel(thread) end
 
-local jobs = Client('w1').Nexus.Jobs
+local jobs = Client('w1').Hive.Jobs
 
 for i = 1, 50 do jobs:Add('Work', i) end
 

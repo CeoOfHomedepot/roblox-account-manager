@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -11,6 +12,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using RBX_Alt_Manager.UI;
 
 namespace RBX_Alt_Manager.Classes
@@ -56,9 +58,10 @@ namespace RBX_Alt_Manager.Classes
 
         private sealed class Adoption
         {
-            public Process Process; // kept open, so Windows cannot give its process id to another program while it is remembered
+            public Process Process;
+            public SafeProcessHandle Hold; // keeps Windows from giving the process id to another program while it is remembered: Process only knows the number. Invalid when Windows refused it
             public string Tracker;
-            public long UserID;
+            public long AccountId;
             public DateTime At;              // when the launch was handed to it (local time)
             public DateTime NextWindowCheck; // UTC
             public DateTime NoWindowSince;   // UTC; MaxValue while it has a window
@@ -98,7 +101,7 @@ namespace RBX_Alt_Manager.Classes
         public static bool IsGameClient(int Pid, string CommandLine) => RobloxCommandLine.IsGameClient(CommandLine) || AdoptedTracker(Pid) != null;
 
         /// <summary>The account (user id) a background process plays as, or 0 when it is not known to be one's.</summary>
-        public static long AdoptedUser(int Pid) => Lookup(Pid)?.UserID ?? 0;
+        public static long AdoptedUser(int Pid) => Lookup(Pid)?.AccountId ?? 0;
 
         /// <summary>When a launch was handed to this background process (local time), or null when it is not playing as an account. Its own start time can be hours earlier.</summary>
         public static DateTime? AdoptedAt(int Pid) => Lookup(Pid)?.At;
@@ -147,6 +150,7 @@ namespace RBX_Alt_Manager.Classes
             {
                 Program.Logger.Info($"Roblox's background process {Pid} is no longer remembered as an account's ({Why})");
                 Gone.Process.Dispose();
+                Gone.Hold?.Dispose();
 
                 try { Released?.Invoke(Pid); } catch (Exception x) { Program.Logger.Error($"Background process handler failed: {x.Message}"); }
             }
@@ -402,25 +406,32 @@ namespace RBX_Alt_Manager.Classes
             return false;
         }
 
+        // Only what Roblox gives any program. Process.SafeHandle asks for full access
+        private const uint Synchronize = 0x00100000, QueryLimitedInformation = 0x1000;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern SafeProcessHandle OpenProcess(uint Access, bool InheritHandle, int ProcessId);
+
         private static bool Adopt(int Pid, DateTime StartTime, Account For)
         {
+            SafeProcessHandle Hold = OpenProcess(Synchronize | QueryLimitedInformation, false, Pid); // before the check, so what was checked is what is kept
             Process Kept = null;
 
             try
             {
                 Kept = Process.GetProcessById(Pid);
 
-                if (Kept.StartTime != StartTime) { Kept.Dispose(); return false; }
+                if (Kept.StartTime != StartTime) { Kept.Dispose(); Hold.Dispose(); return false; }
             }
-            catch (Exception x) when (x is ArgumentException || x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { Kept?.Dispose(); return false; }
+            catch (Exception x) when (x is ArgumentException || x is InvalidOperationException || x is System.ComponentModel.Win32Exception) { Kept?.Dispose(); Hold.Dispose(); return false; }
 
             lock (AdoptLock)
             {
-                if (Lookup(Pid) != null) { Kept.Dispose(); return false; }
+                if (Lookup(Pid) != null) { Kept.Dispose(); Hold.Dispose(); return false; }
 
                 Sweep();
 
-                Adoptions[Pid] = new Adoption { Process = Kept, Tracker = For.BrowserTrackerID, UserID = For.UserID, At = DateTime.Now, NoWindowSince = DateTime.MaxValue };
+                Adoptions[Pid] = new Adoption { Process = Kept, Hold = Hold, Tracker = For.TrackerId, AccountId = For.RobloxId, At = DateTime.Now, NoWindowSince = DateTime.MaxValue };
                 LastAdoption = DateTime.Now;
             }
 
@@ -481,7 +492,7 @@ namespace RBX_Alt_Manager.Classes
 
             if (Interlocked.Exchange(ref StuckShown, 1) == 1) return; // once, until a launch works or every Roblox is closed
 
-            AccountManager.Instance?.CancelLaunching(); // the accounts still waiting would crash the same way
+            AccountManager.Instance?.StopLaunching(); // the accounts still waiting would crash the same way
 
             Ui.Post(() =>
             {

@@ -19,7 +19,7 @@ using System.Threading.Tasks;
 using System.Windows.Input;
 
 /// <summary>Checks for ClientAlerts, LostGameDetector, Hotkeys and ClientMonitor. See run-tests.ps1.</summary>
-internal static class Runner
+internal static partial class Runner
 {
     private const BindingFlags Any = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
     private const string Token = "abcDEF_ghi-JKLmnopqrstuvwxyz0123456789";
@@ -66,6 +66,7 @@ internal static class Runner
             Keys();
             Panic();
             Watcher();
+            WatcherLog();
             Monitor();
 
             Check("the webhook is never in the log", !Log.GetEvents().Any(Each => Each.RenderedMessage.Contains(Token)));
@@ -103,7 +104,7 @@ internal static class Runner
         Check("saves a good one", (bool)Call("ClientAlerts", "SetWebhook", Hook) && Status.StartsWith("Connected"));
         Check("the file has it, encrypted", File.ReadAllText("RAMSettings.ini") is string Saved && Saved.Contains("Webhook") && !Saved.Contains(Token) && !Saved.Contains("123456789012345678"));
 
-        IniSection Reread = new IniFile("RAMSettings.ini").Section("Alerts");
+        SettingsGroup Reread = SettingsStore.Open("RAMSettings.ini").Group("Alerts");
         Check("it survives the ini file", Reread.Get("Webhook") == AccountManager.Alerts.Get("Webhook"));
 
         AccountManager.Alerts.Set("Webhook", "00FF00");
@@ -129,13 +130,13 @@ internal static class Runner
 
         int Count() { lock (Sent) return Sent.Count; }
         bool Idle() => !(bool)Field("ClientAlerts", "Sending");
-        Account Named = new Account { Username = "_under_*star*", UserID = 7, SecurityToken = "COOKIE" };
+        Account Named = new Account { Username = "_under_*star*", RobloxId = 7, SignInCookie = "COOKIE" };
 
         Call("ClientAlerts", "Crashed", Named, 0xC0000005);
         Call("ClientAlerts", "Crashed", null, 0xC0000005);
         Call("ClientAlerts", "SignedOut", Named);
         Call("ClientAlerts", "SignedOut", Named);
-        Call("ClientAlerts", "SignedOut", new Account { Username = "Gone", UserID = 9 }); // removed while its request ran: no cookie any more
+        Call("ClientAlerts", "SignedOut", new Account { Username = "Gone", RobloxId = 9 }); // removed while its request ran: no cookie any more
         Check("the sender ends by itself", Until(Idle));
         Check("alerts together are one message", Count() == 1);
         Check("names are escaped", Sent[0].Contains(@"\\_under\\_\\*star\\*"));
@@ -144,7 +145,7 @@ internal static class Runner
 
         AccountManager.State.HideUsernames = true;
         Sent.Clear();
-        Call("ClientAlerts", "Crashed", new Account { Username = "SecretName", UserID = 8 }, 0xC0000005);
+        Call("ClientAlerts", "Crashed", new Account { Username = "SecretName", RobloxId = 8 }, 0xC0000005);
         Until(() => Count() == 1 && Idle());
         Check("hidden usernames stay hidden", Sent.Count == 1 && !Sent[0].Contains("SecretName") && Sent[0].Contains("Se"));
         AccountManager.State.HideUsernames = false;
@@ -231,14 +232,14 @@ internal static class Runner
 
         Call("ClientAlerts", "SetWebhook", new object[] { null });
         Check("a picture nobody gets says why", Notify(Named, true) is var (NoHook, NoHookError, NoHookMore) && !NoHook && NoHookError.Contains("not set up") && NoHookMore.TryGetValue("ScreenshotError", out object NoHookPicture) && ((string)NoHookPicture).Contains("Discord"));
-        Check("removing it empties the setting", !AccountManager.Alerts.Exists("Webhook") && Status == "Not connected.");
+        Check("removing it empties the setting", !AccountManager.Alerts.Has("Webhook") && Status == "Not connected.");
         Call("ClientAlerts", "Crashed", Named, 0xC0000005);
         Check("nothing is collected without one", ((ICollection)Field("ClientAlerts", "Waiting")).Count == 0);
     }
 
-    private static Type Controlled => App.GetType("RBX_Alt_Manager.Nexus.ControlledAccount", true);
+    private static Type Controlled => App.GetType("RBX_Alt_Manager.Hive.ControlledAccount", true);
 
-    // Nexus:Notify as Account Control handles it, without a connection
+    // Hive:Notify as Account Control handles it, without a connection
     private static (bool Ok, string Error, Dictionary<string, object> More) Notify(Account Who, bool Screenshot, string Text = "hello")
     {
         (bool, string, Dictionary<string, object>) Answer = default;
@@ -260,7 +261,7 @@ internal static class Runner
         Check("500 characters arrive whole, also when each is escaped", Last().Contains(string.Concat(Enumerable.Repeat(@"\\*", 500))));
 
         SetField("HiddenNames", "On", true);
-        SetField("HiddenNames", "Known", new[] { new Account { Username = "SecretName", UserID = 8 } });
+        SetField("HiddenNames", "Known", new[] { new Account { Username = "SecretName", RobloxId = 8 } });
         Sent.Clear();
         Notify(Named, false, "SecretName died");
         Until(Idle);
@@ -412,9 +413,9 @@ internal static class Runner
         const string At = "2026-01-01T00:00:00.000Z,1.000000,9e08,6 ";
         const string Join = At + "[FLog::Output] ! Joining game '12345678-1234-1234-1234-123456789012' place 1 at 1.1.1.1", Gone = At + "[DFLog::NetworkClient] Client:Disconnect", Data = At + "[FLog::Network] Time to disconnect replication data: 0.7",
             Leave = At + "[FLog::SingleSurfaceApp] leaveUGCGameInternal";
-        Type Class = T("RobloxProcess");
+        Type Class = T("WatchedClient");
 
-        System.Timers.Timer Reads = (System.Timers.Timer)T("RobloxWatcher").GetProperty("ReadTimer", Any).GetValue(null);
+        System.Timers.Timer Reads = (System.Timers.Timer)T("ClientWatcher").GetProperty("ReadTimer", Any).GetValue(null);
         Reads.Interval = 250;
         Reads.Enabled = true; // nothing listens: the reads are called below
 
@@ -430,24 +431,24 @@ internal static class Runner
 
             object Client = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(Class);
             void Set(string Name, object Value) => Class.GetField(Name, Any).SetValue(Client, Value);
-            Set("RbxProcess", Process.GetProcessById(Stand.Id));
+            Set("Client", Process.GetProcessById(Stand.Id));
             Set("Reading", new object());
             Set("LostGame", Activator.CreateInstance(T("LostGameDetector"), true));
-            Set("DisconnectedTime", DateTime.Now.AddSeconds(90));
+            Set("OutSince", DateTime.UtcNow.AddSeconds(90));
             using FileStream Stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            Set("LogStream", Stream);
+            Set("Log", Stream);
 
             void Call(string Name, params object[] Args) => Class.GetMethod(Name, Any).Invoke(Client, Args);
-            if (ReadIt) Call("ReadLogFile", null, EventArgs.Empty);
+            if (ReadIt) Call("ReadNews");
             Call("CheckConnection");
             bool Early = Stand.HasExited;
             Thread.Sleep(1300);
             object Detector = Class.GetField("LostGame", Any).GetValue(Client);
             FieldInfo LostAt = Detector.GetType().GetField("LostAt", Any);
             if (Backdate && LostAt.GetValue(Detector) is DateTime Since) LostAt.SetValue(Detector, Since.AddSeconds(-40)); // instead of waiting that long
-            if (!ReadIt) Set("DisconnectedTime", DateTime.Now.AddSeconds(-500));
+            if (!ReadIt) Set("OutSince", DateTime.UtcNow.AddSeconds(-500));
             Call("CheckConnection");
-            Watched = !(bool)Class.GetField("Killed", Any).GetValue(Client) && !(bool)Class.GetField("StreamDisposed", Any).GetValue(Client) && LostAt.GetValue(Detector) == null;
+            Watched = !(bool)Class.GetField("Killed", Any).GetValue(Client) && !(bool)Class.GetField("LogClosed", Any).GetValue(Client) && LostAt.GetValue(Detector) == null;
             bool Closed = Stand.WaitForExit(500);
             if (!Closed) { Stand.Kill(true); Stand.WaitForExit(); }
 
@@ -508,7 +509,7 @@ internal static class Runner
             object Handle = Call("ClientMonitor", "OpenProcess", 0x101000u, false, Stand.Id);
             object Each = Activator.CreateInstance(Game, true);
             Game.GetField("Handle", Any).SetValue(Each, Handle);
-            Game.GetField("Owner", Any).SetValue(Each, new Account { Username = "Tester", UserID = 9 });
+            Game.GetField("Owner", Any).SetValue(Each, new Account { Username = "Tester", RobloxId = 9 });
             Games[Stand.Id] = Each;
 
             Call("ClientMonitor", "NoticeEnded");

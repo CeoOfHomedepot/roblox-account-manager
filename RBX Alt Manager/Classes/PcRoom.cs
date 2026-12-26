@@ -26,9 +26,10 @@ namespace RBX_Alt_Manager.Classes
         internal static string ThisPc() { try { return $"{Environment.ProcessorCount} cores, {PcCheck.Pc.Memory().TotalRam} MB"; } catch (System.ComponentModel.Win32Exception) { return "unknown"; } }
     }
 
+    /// <summary>The accounts with one preset, and how many more of that kind would fit.</summary>
     public sealed class RoomKind
     {
-        public string Name;
+        public string Preset;
         public int Accounts, Running, More, Most;
     }
 
@@ -166,8 +167,8 @@ namespace RBX_Alt_Manager.Classes
 
                 if (After == TimeSpan.Zero || !Before.TryGetValue(Each.Pid, out TimeSpan Start)) continue; // closed or opened meanwhile
 
-                PerformanceSettings Settings = SettingsOf(Each.UserID);
-                RobloxCost Usual = TypicalOf(Each.UserID), Used = new RobloxCost
+                PerformanceSettings Settings = SettingsOf(Each.AccountId);
+                RobloxCost Usual = TypicalOf(Each.AccountId), Used = new RobloxCost
                 {
                     Processor = Math.Max(0, (After - Start).TotalMilliseconds / Ms / Cores * 100), Reserved = Each.CommittedMB, Ram = Math.Max(Each.RamMB, Each.PeakRamMB),
                     Video = CardKnown ? Card.MemoryBy.GetValueOrDefault(Each.Pid) : 0
@@ -177,7 +178,7 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Each.AgeSeconds < OldEnoughSeconds || Each.Unmatched || !Each.AsSet) continue;
 
-                string Key = KeyOf(Each.UserID);
+                string Key = KeyOf(Each.AccountId);
 
                 if (!BySettings.TryGetValue(Key, out List<RobloxCost> Alike)) BySettings[Key] = Alike = new List<RobloxCost>();
 
@@ -219,24 +220,24 @@ namespace RBX_Alt_Manager.Classes
                 Video = VideoTotal > 0 && CardKnown ? VideoTotal * 0.92 - Card.MemoryUsed : null
             };
 
-            HashSet<long> Running = Open.Where(Each => !Each.Unmatched).Select(Each => Each.UserID).ToHashSet();
+            HashSet<long> Running = Open.Where(Each => !Each.Unmatched).Select(Each => Each.AccountId).ToHashSet();
             List<Account> Accounts;
 
-            try { Accounts = AccountManager.AccountsList?.Where(Each => Each != null && !Each.NeedsLogin).ToList() ?? new List<Account>(); }
+            try { Accounts = AccountManager.ListedAccounts?.Where(Each => Each != null && !Each.NeedsLogin).ToList() ?? new List<Account>(); }
             catch (InvalidOperationException) { Accounts = new List<Account>(); } // the list changed while it was read
 
-            List<Account> Left = Accounts.Where(Each => !Running.Contains(Each.UserID)).ToList();
-            List<Account> Next = Left.Count > 0 ? Left : Accounts.Where(Each => Store?.GetPreset(Each.UserID) != PerformancePreset.Main).ToList(); // there is one main account, so any that comes on top is not like it
-            RobloxCost One = Average((Next.Count > 0 ? Next : Accounts).Select(Each => CostOf(Each.UserID)).DefaultIfEmpty(CostOf(0)).ToList());
+            List<Account> Left = Accounts.Where(Each => !Running.Contains(Each.RobloxId)).ToList();
+            List<Account> Next = Left.Count > 0 ? Left : Accounts.Where(Each => Store?.GetPreset(Each.RobloxId) != PerformancePreset.Main).ToList(); // there is one main account, so any that comes on top is not like it
+            RobloxCost One = Average((Next.Count > 0 ? Next : Accounts).Select(Each => CostOf(Each.RobloxId)).DefaultIfEmpty(CostOf(0)).ToList());
             (int More, int Most, string Limit) = Count(Free, One);
 
             RoomEstimate Answer = new RoomEstimate { Running = Open.Count, Left = Left.Count, More = More, Most = Most, Limit = Limit, Measured = Measured, Learned = By != null, Each = One, Processor = Busy, FreeRam = Memory.FreeRam, RoomToReserve = Math.Max(0, Free.Reserved) };
 
-            foreach (IGrouping<PerformancePreset, Account> Kind in Accounts.GroupBy(Each => Store?.GetPreset(Each.UserID) ?? PerformancePreset.Off).OrderBy(Each => Each.Key))
+            foreach (IGrouping<PerformancePreset, Account> Kind in Accounts.GroupBy(Each => Store?.GetPreset(Each.RobloxId) ?? PerformancePreset.Off).OrderBy(Each => Each.Key))
             {
-                (int KindMore, int KindMost, _) = Count(Free, Average(Kind.Select(Each => CostOf(Each.UserID)).ToList()));
+                (int KindMore, int KindMost, _) = Count(Free, Average(Kind.Select(Each => CostOf(Each.RobloxId)).ToList()));
 
-                Answer.Kinds.Add(new RoomKind { Name = Kind.Key == PerformancePreset.Off ? "Performance Mode off" : PerformancePresets.Name(Kind.Key), Accounts = Kind.Count(), Running = Kind.Count(Each => Running.Contains(Each.UserID)), More = KindMore, Most = KindMost });
+                Answer.Kinds.Add(new RoomKind { Preset = Kind.Key == PerformancePreset.Off ? "Performance Mode off" : PerformancePresets.Name(Kind.Key), Accounts = Kind.Count(), Running = Kind.Count(Each => Running.Contains(Each.RobloxId)), More = KindMore, Most = KindMost });
             }
 
             return Answer;
@@ -260,12 +261,12 @@ namespace RBX_Alt_Manager.Classes
 
             double Free = RoomToReserve(PcCheck.Pc.Memory());
             RoomTuning By = Learned;
-            List<double> Costs(IEnumerable<Account> Of) => Of.Select(Each => Tuned(TypicalOf(Each.UserID), By, SettingsOf(Each.UserID)).Reserved).ToList();
+            List<double> Costs(IEnumerable<Account> Of) => Of.Select(Each => Tuned(TypicalOf(Each.RobloxId), By, SettingsOf(Each.RobloxId)).Reserved).ToList();
 
             if (HowMany(Free, Costs(Launching)) == null) return null; // nearly always, and then nothing more is looked up
 
-            HashSet<string> Open = RobloxClients.OpenShared().Select(Each => RobloxBackground.TrackerOf(Each.Id, Utilities.ReadCommandLine(Each.Id))).Where(Each => !string.IsNullOrEmpty(Each)).ToHashSet();
-            List<Account> New = Launching.Where(Each => string.IsNullOrEmpty(Each.BrowserTrackerID) || !Open.Contains(Each.BrowserTrackerID)).ToList();
+            HashSet<string> Open = RobloxClients.OpenShared().Select(Each => RobloxBackground.TrackerOf(Each.Id, ProcessReader.ReadCommandLine(Each.Id))).Where(Each => !string.IsNullOrEmpty(Each)).ToHashSet();
+            List<Account> New = Launching.Where(Each => string.IsNullOrEmpty(Each.TrackerId) || !Open.Contains(Each.TrackerId)).ToList();
 
             return HowMany(Free, Costs(New)) is int Fit ? (Fit, New.Count) : null;
         }

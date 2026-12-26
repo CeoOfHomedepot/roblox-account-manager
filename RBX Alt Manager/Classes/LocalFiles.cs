@@ -8,7 +8,7 @@ namespace RBX_Alt_Manager.Classes
     /// Where the app keeps files it runs or trusts, and checks for files it did not make itself.
     ///
     /// The app's own folder is often Downloads, where any website can drop a file without asking. So programs and
-    /// settings that can run code (handle.exe, BrowserConfig.json) live in %LOCALAPPDATA%\Roblox Account Manager
+    /// settings that can run code (BrowserConfig.json) live in %LOCALAPPDATA%\Roblox Account Manager
     /// instead, which browsers never download into.
     /// </summary>
     internal static class LocalFiles
@@ -29,10 +29,13 @@ namespace RBX_Alt_Manager.Classes
         /// Whether the file carries the "came from the internet" mark (the Zone.Identifier stream) that browsers and mail
         /// programs add to what they save. Nothing the app writes itself has it.
         /// </summary>
-        public static bool CameFromInternet(string Path)
+        public static bool CameFromInternet(string Path) => File.Exists(Path + ":Zone.Identifier");
+
+        /// <summary>The answer of something that may fail in any way, where failing means no.</summary>
+        internal static bool Succeeds(Func<bool> Step)
         {
-            try { return File.Exists(Path + ":Zone.Identifier"); }
-            catch { return false; }
+            try { return Step(); }
+            catch (Exception) { return false; }
         }
 
         public static string Sha256Of(string Path)

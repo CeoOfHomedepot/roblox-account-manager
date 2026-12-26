@@ -1,5 +1,5 @@
 # seed: team
-"""Nexus:SetStat over the wire: what is refused, and the limits. What is shown is checked by looking (shot.ps1)."""
+"""Hive:SetStat over the wire: what is refused, and the limits. What is shown is checked by looking (shot.ps1)."""
 import json
 
 from lib import *

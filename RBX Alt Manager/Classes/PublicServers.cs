@@ -1,6 +1,7 @@
 using Newtonsoft.Json;
 using RestSharp;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -13,7 +14,7 @@ namespace RBX_Alt_Manager.Classes
     /// </summary>
     public sealed class ServerQuery
     {
-        public long PlaceId;
+        public required long PlaceId { get; init; }
 
         /// <summary>Lists servers/VIP (private servers this account can see) instead of servers/public.</summary>
         public bool Private;
@@ -26,7 +27,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Servers per page: Roblox takes 10, 25, 50 or 100 (25 for private servers).</summary>
         public int Limit = 100;
 
-        /// <summary>The most pages <see cref="PublicServers.ForEachPage(ServerQuery, Func{ServersInfo, Task{bool}}, CancellationToken)"/> asks for.</summary>
+        /// <summary>The most pages <see cref="PublicServers.ForEachPage(ServerQuery, Func{ServerPage, Task{bool}}, CancellationToken)"/> asks for.</summary>
         public int MaxPages = int.MaxValue;
 
         /// <summary>Sends the requests signed in as this account (allowed far more often, and needed for private servers). Null asks anonymously.</summary>
@@ -54,8 +55,8 @@ namespace RBX_Alt_Manager.Classes
     /// </summary>
     public static class PublicServers
     {
-        /// <summary>True when there is no page after this cursor. "_" is what <see cref="ServersInfo"/> holds when Roblox sent no cursor at all.</summary>
-        public static bool IsLastPage(string Cursor) => string.IsNullOrEmpty(Cursor) || Cursor == "_";
+        /// <summary>True when no page comes after the one that gave this cursor.</summary>
+        public static bool IsLastPage(string Cursor) => string.IsNullOrEmpty(Cursor);
 
         public static string PathFor(ServerQuery Query, string Cursor = null)
         {
@@ -79,13 +80,21 @@ namespace RBX_Alt_Manager.Classes
 
         private static string Describe(RestResponse Response) => Response.StatusCode == 0 ? Response.ErrorMessage ?? "no connection" : $"{(int)Response.StatusCode} {Response.StatusDescription}";
 
-        private static (ServersInfo Page, string Error) Parsed(ServersInfo Page) => Page?.data == null ? (null, "Roblox sent no server list") : (Page, null);
+        /// <summary>The page in an answer, or why there is none.</summary>
+        private static (ServerPage Page, string Error) ReadPage(RestResponse Response)
+        {
+            if (Response.StatusCode is not HttpStatusCode.OK) return (null, Describe(Response));
+
+            ServerPage Page = JsonConvert.DeserializeObject<ServerPage>(Response.Content ?? string.Empty);
+
+            return Page?.Servers == null ? (null, "Roblox sent no server list") : (Page, null);
+        }
 
         /// <summary>
         /// One page of servers, waiting out Roblox's request limit as often as <see cref="ServerQuery.RateLimitAttempts"/> allows.
         /// Page is null when Roblox refused or sent nothing, and Error then says why. Cancelling throws <see cref="OperationCanceledException"/>.
         /// </summary>
-        public static async Task<(ServersInfo Page, string Error)> FetchPageAsync(ServerQuery Query, string Cursor, CancellationToken Token = default)
+        public static async Task<(ServerPage Page, string Error)> FetchPageAsync(ServerQuery Query, string Cursor, CancellationToken Token = default)
         {
             RestClient Client = Query.Client ?? ServerList.GamesClient;
 
@@ -97,73 +106,69 @@ namespace RBX_Alt_Manager.Classes
 
                 Token.ThrowIfCancellationRequested();
 
-                if (Response.StatusCode == HttpStatusCode.OK)
-                {
-                    string Json = Response.Content;
-
-                    if (string.IsNullOrEmpty(Json)) return (null, "Roblox sent no server list");
-
-                    return Parsed(await Task.Run(() => JsonConvert.DeserializeObject<ServersInfo>(Json), Token));
-                }
-
-                if ((int)Response.StatusCode != 429) return (null, Describe(Response));
+                if (Response.StatusCode != HttpStatusCode.TooManyRequests) return await Task.Run(() => ReadPage(Response), Token); // away from the interface thread: a page can be large
 
                 if (Attempt >= Query.RateLimitAttempts) return (null, Query.RateLimitAttempts > 1 ? "Roblox kept limiting requests" : Describe(Response));
 
                 string RetryAfter = Response.Headers?.FirstOrDefault(Header => string.Equals(Header.Name, "Retry-After", StringComparison.OrdinalIgnoreCase))?.Value?.ToString();
                 int Wait = int.TryParse(RetryAfter, out int Seconds) ? Math.Max(1, Math.Min(Seconds, 60)) : 5;
 
+                using PeriodicTimer Second = new PeriodicTimer(TimeSpan.FromSeconds(1));
+
                 for (int Left = Wait; Left > 0; Left--)
                 {
                     Query.RateLimitWait?.Invoke(Left);
 
-                    await Task.Delay(1000, Token);
+                    await Second.WaitForNextTickAsync(Token);
                 }
             }
         }
 
         /// <summary>The first page, for callers that cannot wait asynchronously. Gives up on a 429.</summary>
-        public static (ServersInfo Page, string Error) FetchPage(ServerQuery Query, string Cursor = null)
+        public static (ServerPage Page, string Error) FetchPage(ServerQuery Query, string Cursor = null)
         {
             RestClient Client = Query.Client ?? ServerList.GamesClient;
 
             if (Client == null) return (null, "not connected to Roblox yet");
 
-            RestResponse Response = Client.Execute(Build(Query, Cursor));
-
-            if (Response.StatusCode != HttpStatusCode.OK) return (null, Describe(Response));
-            if (string.IsNullOrEmpty(Response.Content)) return (null, "Roblox sent no server list");
-
-            return Parsed(JsonConvert.DeserializeObject<ServersInfo>(Response.Content));
+            return ReadPage(Client.Execute(Build(Query, Cursor)));
         }
 
         /// <summary>
         /// Walks the pages, handing each to OnPage until it returns false, the last page is reached or <see cref="ServerQuery.MaxPages"/> were read.
+        /// Also stops when Roblox points back to a page it gave before, which would go round forever.
         /// Returns null when it stopped normally, or why a page could not be read.
         /// </summary>
-        public static async Task<string> ForEachPage(ServerQuery Query, Func<ServersInfo, Task<bool>> OnPage, CancellationToken Token = default)
+        public static async Task<string> ForEachPage(ServerQuery Query, Func<ServerPage, Task<bool>> OnPage, CancellationToken Token = default)
         {
             string Cursor = null;
+            HashSet<string> Seen = new HashSet<string>();
 
             for (int Read = 0; Read < Query.MaxPages; Read++)
             {
                 if (Read > 0 && Query.PageDelay > TimeSpan.Zero) await Task.Delay(Query.PageDelay, Token);
 
-                (ServersInfo Page, string Error) = await FetchPageAsync(Query, Cursor, Token);
+                (ServerPage Page, string Error) = await FetchPageAsync(Query, Cursor, Token);
 
                 if (Page == null) return Error;
 
                 if (!await OnPage(Page)) return null;
 
-                Cursor = Page.nextPageCursor;
+                Cursor = Page.Next;
 
                 if (IsLastPage(Cursor)) return null;
+
+                if (!Seen.Add(Cursor))
+                {
+                    Program.Logger.Warn($"Stopped listing the servers of {Query.PlaceId} after {Read + 1} pages: Roblox pointed back to an earlier one");
+                    return null;
+                }
             }
 
             return null;
         }
 
-        /// <inheritdoc cref="ForEachPage(ServerQuery, Func{ServersInfo, Task{bool}}, CancellationToken)"/>
-        public static Task<string> ForEachPage(ServerQuery Query, Func<ServersInfo, bool> OnPage, CancellationToken Token = default) => ForEachPage(Query, Page => Task.FromResult(OnPage(Page)), Token);
+        /// <inheritdoc cref="ForEachPage(ServerQuery, Func{ServerPage, Task{bool}}, CancellationToken)"/>
+        public static Task<string> ForEachPage(ServerQuery Query, Func<ServerPage, bool> OnPage, CancellationToken Token = default) => ForEachPage(Query, Page => Task.FromResult(OnPage(Page)), Token);
     }
 }

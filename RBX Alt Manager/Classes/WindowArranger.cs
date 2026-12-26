@@ -38,7 +38,7 @@ namespace RBX_Alt_Manager.Classes
         private static DateTime WatchUntil = DateTime.MinValue;
         private static int Watching;
 
-        private static IniSection General => AccountManager.General;
+        private static SettingsGroup General => AccountManager.General;
 
         public static WindowLayoutMode Mode => Enum.TryParse(General?.Get(Mode_Key), true, out WindowLayoutMode Parsed) ? Parsed : WindowLayoutMode.Off;
         public static bool Enabled => Mode != WindowLayoutMode.Off;
@@ -52,11 +52,11 @@ namespace RBX_Alt_Manager.Classes
         public static int ScreenNumber => Setting(Screen_Key, 1, 1, 16);
 
         /// <summary>The screens in the order they are numbered in settings: the main screen first, then left to right.</summary>
-        public static List<RECT> Screens()
+        internal static List<Win32.Area> Screens()
         {
-            List<(RECT Work, bool Primary)> Found = new List<(RECT, bool)>();
+            List<(Win32.Area Work, bool Primary)> Found = new List<(Win32.Area, bool)>();
 
-            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr Monitor, IntPtr Dc, ref RECT Bounds, IntPtr Data) =>
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr Monitor, IntPtr Dc, ref Win32.Area Bounds, IntPtr Data) =>
             {
                 MONITORINFO Info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
 
@@ -68,11 +68,11 @@ namespace RBX_Alt_Manager.Classes
             return Found.OrderByDescending(Screen => Screen.Primary).ThenBy(Screen => Screen.Work.Left).ThenBy(Screen => Screen.Work.Top).Select(Screen => Screen.Work).ToList();
         }
 
-        private static RECT ChosenScreen()
+        private static Win32.Area ChosenScreen()
         {
-            List<RECT> All = Screens();
+            List<Win32.Area> All = Screens();
 
-            if (All.Count == 0) return new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+            if (All.Count == 0) return new Win32.Area { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
 
             return All[Math.Min(ScreenNumber, All.Count) - 1];
         }
@@ -199,9 +199,9 @@ namespace RBX_Alt_Manager.Classes
         }
 
         /// <summary>Where spot <paramref name="Index"/> of <paramref name="Count"/> is, in screen coordinates.</summary>
-        public static RECT SpotFor(int Index, int Count, RECT Screen)
+        internal static Win32.Area SpotFor(int Index, int Count, Win32.Area Screen)
         {
-            int ScreenWidth = Screen.Right - Screen.Left, ScreenHeight = Screen.Bottom - Screen.Top;
+            int ScreenWidth = Screen.Width, ScreenHeight = Screen.Height;
             int Spacing = Gap;
             int Columns, Rows, Width, Height;
 
@@ -241,14 +241,14 @@ namespace RBX_Alt_Manager.Classes
             int Left = Screen.Left + (Spot % Columns) * (Width + Spacing) + Shift;
             int Top = Screen.Top + (Spot / Columns) * (Height + Spacing) + Shift;
 
-            return new RECT { Left = Left, Top = Top, Right = Left + Width, Bottom = Top + Height };
+            return new Win32.Area { Left = Left, Top = Top, Right = Left + Width, Bottom = Top + Height };
         }
 
         private static void Apply(IntPtr Window, int Index, int Count)
         {
             try
             {
-                RECT Target = SpotFor(Index, Count, ChosenScreen());
+                Win32.Area Target = SpotFor(Index, Count, ChosenScreen());
 
                 // A minimized window (Performance Mode) keeps being minimized and opens in its spot when restored.
                 SetBounds(Window, Target.Left, Target.Top, Target.Right - Target.Left, Target.Bottom - Target.Top, MatchVisibleEdges: true);
@@ -269,18 +269,18 @@ namespace RBX_Alt_Manager.Classes
 
             FrameThrottle.LetRun(Window, 2); // some of what follows waits for it
 
-            if (IsIconic(Window))
+            if (Win32.IsMinimized(Window))
             {
                 // The restored rectangle is in workspace coordinates, which start at the main screen's work area.
                 WINDOWPLACEMENT Placement = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
 
                 if (!GetWindowPlacement(Window, ref Placement)) return;
 
-                RECT Origin = Left != null || Top != null ? Screens().FirstOrDefault() : default;
+                Win32.Area Origin = Left != null || Top != null ? Screens().FirstOrDefault() : default;
                 int X = Left != null ? Left.Value - Origin.Left : Placement.rcNormalPosition.Left;
                 int Y = Top != null ? Top.Value - Origin.Top : Placement.rcNormalPosition.Top;
 
-                Placement.rcNormalPosition = new RECT { Left = X, Top = Y, Right = X + Width, Bottom = Y + Height };
+                Placement.rcNormalPosition = new Win32.Area { Left = X, Top = Y, Right = X + Width, Bottom = Y + Height };
                 Placement.flags &= ~WPF_RESTORETOMAXIMIZED; // restore to this size, not maximized
                 Placement.showCmd = SW_SHOWMINNOACTIVE;
 
@@ -306,9 +306,9 @@ namespace RBX_Alt_Manager.Classes
                 return;
             }
 
-            RECT Target = new RECT { Left = Left.Value, Top = Top.Value, Right = Left.Value + Width, Bottom = Top.Value + Height };
+            Win32.Area Target = new Win32.Area { Left = Left.Value, Top = Top.Value, Right = Left.Value + Width, Bottom = Top.Value + Height };
 
-            if (MatchVisibleEdges && GetWindowRect(Window, out RECT Outer) && DwmGetWindowAttribute(Window, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT Visible, Marshal.SizeOf<RECT>()) == 0)
+            if (MatchVisibleEdges && Win32.PlaceOf(Window, out Win32.Area Outer) && DwmGetWindowAttribute(Window, DWMWA_EXTENDED_FRAME_BOUNDS, out Win32.Area Visible, Marshal.SizeOf<Win32.Area>()) == 0)
             {
                 Target.Left -= Visible.Left - Outer.Left;
                 Target.Top -= Visible.Top - Outer.Top;
@@ -316,7 +316,7 @@ namespace RBX_Alt_Manager.Classes
                 Target.Bottom += Outer.Bottom - Visible.Bottom;
             }
 
-            SetWindowPos(Window, IntPtr.Zero, Target.Left, Target.Top, Target.Right - Target.Left, Target.Bottom - Target.Top, Flags);
+            SetWindowPos(Window, IntPtr.Zero, Target.Left, Target.Top, Target.Width, Target.Height, Flags);
         }
 
         /// <summary>Open Roblox windows, oldest process first.</summary>
@@ -326,19 +326,13 @@ namespace RBX_Alt_Manager.Classes
 
         #region Win32
 
-        [StructLayout(LayoutKind.Sequential)]
-        public struct RECT { public int Left, Top, Right, Bottom; }
-
-        [StructLayout(LayoutKind.Sequential)]
         private struct POINT { public int X, Y; }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct WINDOWPLACEMENT { public int length, flags, showCmd; public POINT ptMinPosition, ptMaxPosition; public RECT rcNormalPosition; }
+        private struct WINDOWPLACEMENT { public int length, flags, showCmd; public POINT ptMinPosition, ptMaxPosition; public Win32.Area rcNormalPosition; }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+        private struct MONITORINFO { public int cbSize; public Win32.Area rcMonitor, rcWork; public uint dwFlags; }
 
-        private delegate bool MonitorEnumProc(IntPtr Monitor, IntPtr Dc, ref RECT Bounds, IntPtr Data);
+        private delegate bool MonitorEnumProc(IntPtr Monitor, IntPtr Dc, ref Win32.Area Bounds, IntPtr Data);
 
         private const uint MONITORINFOF_PRIMARY = 1;
         private const int SW_SHOWNOACTIVATE = 4, SW_SHOWMINNOACTIVE = 7;
@@ -350,15 +344,13 @@ namespace RBX_Alt_Manager.Classes
         [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr Monitor, ref MONITORINFO Info);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr Window);
-        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr Window);
         [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr Window, int Command);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr Window, int Command);
-        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr Window, out RECT Rect);
         [DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr Window, ref WINDOWPLACEMENT Placement);
         [DllImport("user32.dll")] private static extern bool SetWindowPlacement(IntPtr Window, ref WINDOWPLACEMENT Placement);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr Window, IntPtr After, int X, int Y, int Width, int Height, uint Flags);
-        [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr Window, int Attribute, out RECT Value, int Size);
+        [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr Window, int Attribute, out Win32.Area Value, int Size);
 
         #endregion
     }
