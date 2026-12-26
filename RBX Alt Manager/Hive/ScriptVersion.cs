@@ -24,6 +24,7 @@ namespace RBX_Alt_Manager.Hive
 
         /// <summary>The whole file for the autoexec folder: this PC's port and key, the part that gets the newest script, and today's script.</summary>
         internal static string ScriptFile =>
+            "--!nocheck\n--!nolint\n" + // the script editors of executors list warnings that look like errors; these only count above all code
             "-- Hive.lua for Roblox Account Manager. Saved by \"Get Hive.lua\"; keep it private, the key below lets a script control your accounts.\n" +
             "-- It updates itself: each time it runs it gets the newest script from the account manager on your PC, never from the internet.\n" +
             "-- So don't change or add anything below: it would stop running at the next update. Put your own scripts in a file of their own.\n" +
