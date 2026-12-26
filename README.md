@@ -240,9 +240,11 @@ The exe is in the `publish` folder. A build you make yourself can check for upda
 
 ## License and credits
 
-The app is free software under the [GNU General Public License v3.0](LICENSE).
+The app is free to download and use, but it is not open source. The code is public to read, all rights reserved: see [LICENSE](LICENSE).
 
-It is based on [ic3w0lf22/Roblox-Account-Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) 3.7.2.
+Versions up to 4.3.18 were released under the GNU General Public License v3.0, and those versions stay under it.
+
+The project began as a fork of [ic3w0lf22/Roblox-Account-Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) 3.7.2. Its code has since been written new.
 
 It uses these libraries: AvalonEdit, log4net, Microsoft WebView2, MoonSharp, Newtonsoft.Json, RestSharp, Sodium.Core and System.Management.
 

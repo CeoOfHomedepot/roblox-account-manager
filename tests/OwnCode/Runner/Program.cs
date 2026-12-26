@@ -845,6 +845,6 @@ internal static partial class Runner
         Check("a log line: " + Lines[0], Lines.Length == 2 && System.Text.RegularExpressions.Regex.IsMatch(Lines[0], @"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} \[.+\] INFO  Account Manager - hello é$"));
 
         FileVersionInfo Info = FileVersionInfo.GetVersionInfo(App.Location);
-        Check("credits", Info.LegalCopyright == "Copyright © ic3w0lf 2020-2024, CeoOfHomedepot 2026" && Info.ProductName == "Flam's Account Manager" && Info.FileDescription == "Flam's Account Manager" && Info.Comments == "Based on Roblox Account Manager by ic3w0lf");
+        Check("credits", Info.LegalCopyright == "Copyright © CeoOfHomedepot 2026" && Info.ProductName == "Flam's Account Manager" && Info.FileDescription == "Flam's Account Manager" && Info.Comments == "Launch and manage several Roblox accounts");
     }
 }

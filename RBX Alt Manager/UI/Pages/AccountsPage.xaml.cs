@@ -1634,7 +1634,7 @@ namespace RBX_Alt_Manager.UI
             "Groups", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void About_Click(object sender, RoutedEventArgs e) =>
-            MessageBox.Show("Flam's Account Manager, based on Roblox Account Manager by ic3w0lf, under the GNU GPLv3 license.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Flam's Account Manager. Copyright © CeoOfHomedepot 2026. Free to use, all rights reserved.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void CheckHealth_Click(object sender, RoutedEventArgs e)
         {
