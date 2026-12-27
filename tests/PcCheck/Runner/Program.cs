@@ -564,7 +564,6 @@ internal static class Runner
         Check("a processor cap holds, also after measuring", Cost(With(S => { S.CpuCapEnabled = true; S.CpuCapPercent = 1; }), null, new RoomTuning { Processor = 4 }).Processor <= 1);
         Check("lower graphics take less memory", Cost(With(S => S.LowGraphicsOnLaunch = true)).Ram < Off.Ram);
         Check("freeing memory takes less RAM but reserves as much", Cost(With(S => S.TrimRam = true)).Ram < Off.Ram && Cost(With(S => S.TrimRam = true)).Reserved == Off.Reserved);
-        Check("a memory limit holds", Cost(With(S => { S.HardRamLimit = true; S.HardRamLimitMB = 1000; })).Reserved == 1000);
         Check("sharing cores counts on those cores", Cost(With(S => { S.LimitCores = true; S.CoreMask = All; })).Shared > 0 && Off.Shared == 0);
         Check("cores picked by hand don't count on the background ones", Cost(Shares = With(S => { S.LimitCores = true; S.CoreMask = 0xF; })).Shared == 0 && Cost(Shares).Processor <= 25);
         Check("measured numbers move the estimate", Math.Abs(Cost(null, null, new RoomTuning { Ram = 2 }).Ram - 2 * Off.Ram) < 1);

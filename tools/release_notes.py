@@ -1,6 +1,6 @@
 """Writes a release's notes (what the app's update log shows) from the commits in it. Used by .github/workflows/release.yml.
 
-    python tools/release_notes.py [<tag of the release before>]
+    python tools/release_notes.py [<tag of the release before> [<other commits whose changes are out already>...]]
 
 A commit says what it changed in its body, one line each, and its title starts with the feature:
 
@@ -173,9 +173,9 @@ def notes(messages):
     return "\n\n".join(parts) + "\n"
 
 
-def commits(previous):
+def commits(previous, *others):
     # Without a release before this one the whole history is not news, so only the newest change is listed
-    which = ["--reverse", f"{previous}..HEAD"] if previous else ["-1"]
+    which = ["--reverse", "HEAD", "--not", previous, *others] if previous else ["-1"]
     out = subprocess.run(["git", "log", "--no-merges", "-z", "--format=%B", *which], check=True, stdout=subprocess.PIPE).stdout
 
     return [message for message in out.decode("utf-8", "replace").split("\0") if message.strip()]
@@ -183,4 +183,4 @@ def commits(previous):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    sys.stdout.write(notes(commits(sys.argv[1] if len(sys.argv) > 1 else "")))
+    sys.stdout.write(notes(commits(*(sys.argv[1:] or [""]))))

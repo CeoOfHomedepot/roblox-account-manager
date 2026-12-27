@@ -43,6 +43,16 @@ namespace RBX_Alt_Manager.UI
             Dialog.ShowDialog();
         }
 
+        private void Reset_Click(object sender, RoutedEventArgs e)
+        {
+            if (!MessageBox.Ask("The playtime of every account starts again from zero, and older copies of it in the app's folder are deleted. Backups keep theirs. This cannot be undone.", "Playtime", "Reset all playtime?", "Reset", "Cancel", MessageBoxIcon.Warning)) return;
+
+            if (!Playtime.Reset())
+                MessageBox.Show(Playtime.Problem ?? "Not everything could be reset: Playtime.json or an older copy of it could not be changed. Another program may be using it.", "Playtime", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+            Close();
+        }
+
         private PlaytimeDialog()
         {
             InitializeComponent();

@@ -429,6 +429,48 @@ namespace RBX_Alt_Manager.Hive
             Save();
         }
 
+        /// <summary>A group is about to be renamed: what was set for it is there under its new name as well. What was left there from a group that is gone goes.</summary>
+        internal static void CopyGroup(string Old, string New)
+        {
+            bool Any = false;
+
+            lock (Sync)
+            {
+                foreach (Script Each in All().Values)
+                {
+                    Any |= Each.Values.Remove(OfGroup(New));
+
+                    if (!Each.Values.TryGetValue(OfGroup(Old), out Dictionary<string, JToken> Set)) continue;
+
+                    Each.Values[OfGroup(New)] = new Dictionary<string, JToken>(Set);
+                    Any = true;
+                }
+
+                if (!Any) return;
+
+                Version++;
+            }
+
+            Save();
+        }
+
+        /// <summary>Forgets what was set for a group that was renamed.</summary>
+        internal static void ForgetGroup(string Name)
+        {
+            bool Any = false;
+
+            lock (Sync)
+            {
+                foreach (Script Each in All().Values) Any |= Each.Values.Remove(OfGroup(Name));
+
+                if (!Any) return;
+
+                Version++;
+            }
+
+            Save();
+        }
+
         /// <summary>Forgets what was set for these accounts alone: they were removed from the app for good. Keys as <see cref="HiveServer.StateKey"/> makes them.</summary>
         internal static void ForgetAccounts(IEnumerable<string> Keys)
         {

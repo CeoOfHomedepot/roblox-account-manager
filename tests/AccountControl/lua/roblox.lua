@@ -56,6 +56,26 @@ math.round = function(v) return math.floor(v + 0.5) end
 typeof = type
 os.clock = _now
 
+local function moment(unix)
+	if not (unix >= -17987443200 and unix <= 253402300799) then error('out of range') end
+	return { UnixTimestamp = unix, ToLocalTime = function() return _shown(unix, true) end, ToUniversalTime = function() return _shown(unix, false) end }
+end
+
+local function dated(islocal)
+	return function(year, month, day, hour, minute, second) return moment(_unix(year or 1970, month or 1, day or 1, hour or 0, minute or 0, second or 0, islocal)) end
+end
+
+DateTime = { now = function() return moment(_utcnow()) end, fromUnixTimestamp = moment, fromLocalTime = dated(true), fromUniversalTime = dated(false) }
+
+-- The interpreter's own shows UTC, Roblox's the time of the PC
+local date = os.date
+os.date = function(format, unix)
+	unix = math.floor(unix or _utcnow())
+	if format:sub(1, 1) == '!' then return date(format, unix) end
+	local there = _shown(unix, true)
+	return date(format, _unix(there.Year, there.Month, there.Day, there.Hour, there.Minute, there.Second, false))
+end
+
 local sockets = {}
 
 local function signal()

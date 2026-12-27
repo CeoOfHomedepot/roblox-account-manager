@@ -1,0 +1,60 @@
+<UserControl x:Class="RBX_Alt_Manager.UI.WelcomeCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:RBX_Alt_Manager.UI">
+    <!-- The welcome beside the account list, once there is an account (see Classes/Welcome.cs) -->
+    <Border Style="{StaticResource Card}" BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" Padding="16,12,12,14">
+        <Grid>
+            <StackPanel x:Name="StepsPanel">
+                <DockPanel Margin="0,0,0,10">
+                    <Button x:Name="SkipButton" DockPanel.Dock="Right" Content="Skip" Padding="10,3" Click="Close_Click" ToolTip="Hide these steps. They do not come back." />
+                    <TextBlock Text="Getting started" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <DockPanel Margin="0,0,0,8">
+                    <ui:StepBadge x:Name="AddBadge" DockPanel.Dock="Left" Number="1" Margin="0,0,10,0" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="AddTitle" Text="Add an account" />
+                        <TextBlock x:Name="AddHint" Style="{StaticResource Hint}" Margin="0,2,4,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <DockPanel Margin="0,0,0,8">
+                    <ui:StepBadge x:Name="GameBadge" DockPanel.Dock="Left" Number="2" Margin="0,0,10,0" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="GameTitle" Text="Choose a game" />
+                        <StackPanel x:Name="GameHint">
+                            <TextBlock Text="Copy a game's link from roblox.com and paste it into the Game box below." Style="{StaticResource Hint}" Margin="0,2,4,8" />
+                            <Button x:Name="PopularButton" Content="Pick a popular game" Click="Popular_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                </DockPanel>
+
+                <DockPanel>
+                    <ui:StepBadge x:Name="JoinBadge" DockPanel.Dock="Left" Number="3" Margin="0,0,10,0" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="JoinTitle" Text="Press Join" />
+                        <TextBlock x:Name="JoinHint" Style="{StaticResource Hint}" Margin="0,2,4,0" />
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+
+            <StackPanel x:Name="DonePanel" Visibility="Collapsed">
+                <DockPanel Margin="0,0,0,6">
+                    <ui:StepBadge x:Name="DoneBadge" DockPanel.Dock="Left" Margin="0,0,10,0" />
+                    <TextBlock Text="You're all set" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                </DockPanel>
+                <TextBlock Text="To play several accounts at once, hold Ctrl and click each one in the list, then press Launch." Style="{StaticResource Hint}" Margin="0,0,4,12" />
+                <Grid Margin="0,0,4,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="AnotherButton" Content="Add another account" Style="{StaticResource WideButton}" Click="Another_Click" />
+                    <Button x:Name="DoneButton" Grid.Column="2" Content="Done" Style="{StaticResource AccentButton}" MinWidth="76" Click="Close_Click" />
+                </Grid>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

@@ -93,7 +93,6 @@ namespace RBX_Alt_Manager.Classes
         {
             if (Settings == null) return Cost;
 
-            if (Settings.HardRamLimit) Cost.Reserved = Math.Min(Cost.Reserved, Settings.HardRamLimitMB);
             if (Settings.RestartOnHighRam) Cost.Reserved = Math.Min(Cost.Reserved, Settings.RestartRamMB);
             if (Settings.CpuCapEnabled) Cost.Processor = Math.Min(Cost.Processor, Settings.CpuCapPercent);
 

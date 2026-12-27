@@ -26,7 +26,7 @@ A Windows app for people who play several Roblox accounts. Your accounts sit in 
 2. Press **Add account** and sign in to Roblox as usual. Do this once for each account.
 3. Select the accounts you want, paste a game link into the **Game** box and press **Join**.
 
-That is all you need to play. The rest of this page is for when you want more.
+The app shows you these steps the first time you open it. That is all you need to play. The rest of this page is for when you want more.
 
 ## Is it safe?
 
@@ -85,7 +85,8 @@ It says that verification succeeded if the file is real. If it finds no matching
 ### Look after your accounts
 
 - **Add accounts** by signing in, or in bulk from a list of `user:pass` lines, from cookies, or from an earlier export. The small arrow beside **Add account** has these choices.
-- **Give each one an alias and a description**, and sort accounts into groups. You can drag accounts into a group and click a group's name to collapse it.
+- **Give each one an alias and a description**, and sort accounts into groups. You can drag accounts into a group and click a group's name to collapse it. Right-click the name to rename the group.
+- **Make your own tabs** with the **+** above the list, up to 10. Right-click accounts or a group and choose **Move to Tab**. Drag tabs to reorder them, right-click one to rename it, and fold them away with the arrow.
 - **See them as cards or as a table**, and search with Ctrl+F. Ctrl+K searches everything: accounts, presets, games, pages and settings.
 - **Hide accounts or whole groups** when you share your screen. Right-click and choose **Hide**; they move to the **Hidden** tab. The Performance page still lists them. **Hide usernames** covers the names in the list.
 - **Check that accounts still work.** Right-click and choose **Check Health / Sign In**. The app tests the sign-in, looks for a ban or warning, and can test joining a game without opening Roblox.
@@ -103,7 +104,7 @@ If you remove an account by mistake, **Undo** is there for about ten seconds.
 - **Favorites** keep games you play often. One click launches the selected accounts into one.
 - **Presets** keep a set of accounts with a game and server. Right-click a preset and choose **Schedule** to launch it at a set time, and close it again later if you like. The app must be open and the PC awake.
 - **Large groups** can start in batches with a pause between them, so your PC can keep up.
-- **Arrange the windows** in a grid, or fit them all on one screen, and show each account's name in its window title.
+- **Arrange the windows** in a grid, fit them all on one screen, or put each back where it was, and show each account's name in its window title.
 
 Batches, launch delays and window options are under **Settings > Launching**.
 
@@ -125,9 +126,9 @@ The **Servers** page has five tabs:
 
 ### Keep accounts in the game
 
-- **Rejoin after a crash.** Right-click an account, then **More > Rejoin if Roblox Crashes**. It goes back to the same server, or to another one of that game. It tries at most three times in 15 minutes, and never after you close Roblox yourself. The account must have been launched from the app.
+- **Rejoin after a crash.** Right-click an account, then **Rejoin if Roblox Crashes**. It goes back to the same server, or to another one of that game. It tries at most three times in 15 minutes, and never after you close Roblox yourself. The account must have been launched from the app.
 - **Anti-AFK** stops Roblox from disconnecting accounts that sit idle for 20 minutes. It is off until you turn it on under **Settings > Launching**. To do its work it briefly focuses each Roblox window and presses a key, and it waits until you leave the keyboard and mouse alone for a moment.
-- **The Roblox Watcher** can close clients that lost their connection, fell back to the home screen or look frozen, and can rejoin after a lost connection. Turn on **Show advanced settings** under **Settings > General** to see its tab.
+- **The Roblox Watcher** can close clients that lost their connection, fell back to the home screen or look frozen, and can rejoin after a lost connection. It is off until you turn it on under **Settings > Watcher**.
 - **Keep the PC awake** while an account is in a game, also under **Settings > General**.
 
 ### Make it run smoother
@@ -229,7 +230,7 @@ Paste its link into the **Game** or **Job ID** box, or press **Paste link**, the
 | Purple | In Roblox Studio |
 | Yellow, turning red | Not used for more than 20 days. Its sign-in can expire if you leave it |
 
-You can turn off both kinds under **Settings > General**.
+Choose which of them you see under **Settings > General > Status dots**.
 
 ### The app says my account file could not be loaded. What now?
 

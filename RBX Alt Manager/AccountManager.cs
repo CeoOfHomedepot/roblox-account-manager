@@ -55,6 +55,7 @@ namespace RBX_Alt_Manager
         /// <summary>Accounts launched without a job id each go to a server picked at random.</summary>
         public static bool ShuffleJobID;
 
+        public const string DefaultRegionFormat = "<city>, <countryCode>";
         public const string DefaultRegionLookup = "https://ipwho.is/<ip>";
 
         /// <summary>RAMSettings.ini. The sections below are parts of it, see <see cref="LoadSettings"/>.</summary>
@@ -100,7 +101,7 @@ namespace RBX_Alt_Manager
         /// <summary>Whether the Account Control page is in the sidebar (see <see cref="UI.MainWindow.SetAccountControlShown"/>).</summary>
         public const string ShowAccountControlKey = "ShowAccountControl";
 
-        /// <summary>Whether Settings shows its Watcher and Developer tabs (see SettingsPage.ShowAdvancedTabs).</summary>
+        /// <summary>Whether Settings shows its Developer tab and the settings few people need (see SettingsPage.ShowWhatApplies).</summary>
         public const string ShowAdvancedSettingsKey = "ShowAdvancedSettings";
 
         private const string SettingsPath = "RAMSettings.ini";
@@ -186,7 +187,8 @@ namespace RBX_Alt_Manager
 
             // These mean nothing to somebody new, but nobody may lose a page they already use
             Switch(ShowAccountControlKey, UsedAccountControl, "Show the Account Control page in the sidebar");
-            Switch(ShowAdvancedSettingsKey, UsedBefore, "Show the Watcher and Developer tabs in Settings");
+            Switch(ShowAdvancedSettingsKey, UsedBefore, "Show the Developer tab and the advanced settings in Settings");
+            Switch(Welcome.SettingKey, Welcome.FirstSetting(UsedBefore), "Show somebody new the first steps, until a game has been launched or they are skipped");
 
             Switch("EnableMultiRbx", true, "Let more than one Roblox window be open at the same time"); // it is why people get the app
             Number("LaunchBatchSize", 0); // 0 or 1: no batches
@@ -196,11 +198,9 @@ namespace RBX_Alt_Manager
 
             // The comment is written every time: older versions saved one that points to another website
             const string RegionFormat = "ServerRegionFormat";
-            General.Set(RegionFormat, General.Get(RegionFormat) is string Format && !string.IsNullOrWhiteSpace(Format) ? Format : "<city>, <countryCode>", "Visit https://ipwho.is to see available format options");
+            General.Set(RegionFormat, General.Get(RegionFormat) is string Format && !string.IsNullOrWhiteSpace(Format) ? Format : DefaultRegionFormat, "Visit https://ipwho.is to see available format options");
 
-            Number("MaxRecentGames", 8);
             Switch("CacheWarning", true);
-            Number("CacheWarningMB", 2048);
             Switch("ShuffleChoosesLowestServer", false);
             Number("ShufflePageCount", 5);
 
@@ -227,9 +227,6 @@ namespace RBX_Alt_Manager
             Number(AntiAfk.MinutesKey, AntiAfk.DefaultMinutes);
             Add(AntiAfk.KeyKey, nameof(AntiAfk.NudgeKey.Camera), "Camera (turn the camera a little and back) or Jump");
             Switch(AntiAfk.UseScriptKey, true, "Accounts connected to Account Control keep themselves awake from inside the game");
-            Number("PresenceUpdateRate", 5);
-            Switch("TrimMemoryWhenIdle", true, "Release memory back to Windows while the account manager is in the background");
-            Switch("BrowserLowMemory", true, "Run browser windows without GPU acceleration, which uses roughly 20% less memory");
             Switch("HardwareRendering", false, "Draw the interface with the graphics card: smoother, but uses roughly 25 MB more memory");
             Add("Theme", "Dark", "Dark, Light or System (follow Windows)");
             Add(GifPlayer.SettingKey, GifPlayer.InUse, "When GIFs in themes and widgets move: InUse (while the account manager is the window in use), Always or Never");
@@ -275,6 +272,8 @@ namespace RBX_Alt_Manager
             WatcherControl.Start();
 
             if (!LoadAccounts()) return false; // also without an account file: there may be a backup of it
+
+            Welcome.AccountsLoaded();
 
             ShuffleJobID = General.Get<bool>("ShuffleJobId");
 
@@ -402,11 +401,10 @@ namespace RBX_Alt_Manager
                 try { Taken = UpdateMultiRoblox(); }
                 catch (Exception x) { Program.Logger.Error($"Multi Roblox could not be set up: {x}"); return; }
 
-                if (!Taken && !General.Get<bool>("HideRbxAlert"))
-                    Ui.Post(() => MessageBox.Show(MultiRobloxBlocked, MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning));
+                if (!Taken) Ui.Post(Questions.TellMultiRobloxBlocked);
             });
 
-            if (General.Get<bool>("TrimMemoryWhenIdle")) MemoryTrimmer.Start();
+            MemoryTrimmer.Start();
 
             Hotkeys.Start();
             ClientMonitor.Start();
@@ -543,7 +541,11 @@ namespace RBX_Alt_Manager
                 Kept = ListedAccounts.Find(Each => Each.RobloxId == Fresh.RobloxId)
                     ?? ListedAccounts.Find(Each => Each.RobloxId <= 0 && Each.NeedsLogin && string.Equals(Each.Username, Fresh.Username, StringComparison.OrdinalIgnoreCase)); // imported by name
 
-                if (Kept == null) ListedAccounts.Add(Fresh);
+                if (Kept == null)
+                {
+                    Fresh.Group = UI.AccountGroups.Find(Fresh.Group) ?? Fresh.Group; // the default group may have a number in front
+                    ListedAccounts.Add(Fresh);
+                }
             }
 
             if (Kept != null) TakeSignIn(Kept, Fresh);
@@ -579,8 +581,13 @@ namespace RBX_Alt_Manager
         /// <summary>Adds accounts transferred from another account manager. Those without a cookie stay in the list as "sign in needed" until their owner signs in.</summary>
         public static void AddImported(List<Account> Imported)
         {
+            UI.Ui.Invoke(UI.AccountTabs.ForgetGone); // a group that comes back with them is a new one
+
             lock (ListLock)
+            {
+                UI.AccountGroups.Unify(Imported);
                 ListedAccounts.AddRange(Imported);
+            }
 
             RaiseAccountsChanged();
             RequestSave(true, true);
@@ -728,6 +735,8 @@ namespace RBX_Alt_Manager
             List<Account> New = new List<Account>();
             Account[] Listed = AccountsSnapshot();
 
+            UI.Ui.Invoke(UI.AccountTabs.ForgetGone);
+
             Updated = 0;
             Shortened = new List<string>();
             Skipped = Entries.Count(Each => Each is not JObject);
@@ -763,7 +772,7 @@ namespace RBX_Alt_Manager
                     if (Existing.RobloxId <= 0 && UserId > 0) { Existing.RobloxId = UserId; Changed = true; }
                     if (string.IsNullOrEmpty(Existing.Alias) && Alias.Length > 0) { Existing.ImportTexts(Alias, null, Shortened); Changed = true; }
                     if (string.IsNullOrEmpty(Existing.Description) && Description.Length > 0) { Existing.ImportTexts(null, Description, Shortened); Changed = true; }
-                    if ((string.IsNullOrEmpty(Existing.Group) || Existing.Group == "Default") && !string.IsNullOrEmpty(Group) && Group != "Default") { Existing.Group = Group; Changed = true; }
+                    if ((string.IsNullOrEmpty(Existing.Group) || Existing.Group == "Default") && !string.IsNullOrEmpty(Group) && Group != "Default") { Existing.Group = UI.AccountGroups.Find(Group) ?? Group; Changed = true; }
 
                     if (Changed)
                     {
@@ -929,6 +938,8 @@ namespace RBX_Alt_Manager
 
             if (WhyStopped(Asked) != null) return; // or it would end what was launched since, and start nothing itself
 
+            State.AddRecentFollow(Name);
+
             foreach (Account Each in Following) Each.LaunchedByUserAt = DateTime.UtcNow;
 
             _ = Task.Run(() => RunLaunch(Following, UserId, string.Empty, true, false, false, Name, Asked));
@@ -970,7 +981,7 @@ namespace RBX_Alt_Manager
             return string.IsNullOrEmpty(Text) ? null : RecentGamesNewestFirst().FirstOrDefault(Each => RecentGameLabel(Each) == Text);
         }
 
-        private static int MostRecentGames => Math.Max(1, General.Get("MaxRecentGames", 8));
+        private const int MostRecentGames = 8;
 
         private static void TrimRecentGames() // under LatestGames' lock
         {
@@ -1128,6 +1139,26 @@ namespace RBX_Alt_Manager
             set { value ??= string.Empty; if (_FollowUser == value) return; _FollowUser = value; Changed(nameof(FollowUser)); }
         }
 
+        private const string RecentFollowsKey = "RecentFollows";
+        private const int MostRecentFollows = 8;
+
+        /// <summary>The users that were followed last, newest first.</summary>
+        public IReadOnlyList<string> RecentFollows { get; private set; } = Array.Empty<string>();
+
+        /// <summary>Makes a user the newest of the followed ones. The oldest makes room when there are too many.</summary>
+        internal void AddRecentFollow(string Name)
+        {
+            RecentFollows = TidyFollows(RecentFollows.Prepend(Name));
+
+            AccountManager.General.Set(RecentFollowsKey, string.Join(",", RecentFollows)); // a Roblox name has no comma
+            AccountManager.SaveSettings();
+
+            Changed(nameof(RecentFollows));
+        }
+
+        private static string[] TidyFollows(IEnumerable<string> Names) =>
+            Names.Select(Each => Each.Trim()).Where(Each => Each.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(MostRecentFollows).ToArray();
+
         /// <summary>The name of the place in <see cref="PlaceId"/>, once it has been looked up.</summary>
         public string PlaceName
         {
@@ -1148,6 +1179,21 @@ namespace RBX_Alt_Manager
                 AccountManager.SaveSettings();
 
                 Changed(nameof(ShuffleJobId));
+            }
+        }
+
+        /// <summary>With shuffle on: the server with the fewest players instead of a random one.</summary>
+        public bool EmptiestServer
+        {
+            get => AccountManager.General != null && AccountManager.General.Get<bool>("ShuffleChoosesLowestServer");
+            set
+            {
+                if (EmptiestServer == value) return;
+
+                AccountManager.General.Set("ShuffleChoosesLowestServer", value ? "true" : "false");
+                AccountManager.SaveSettings();
+
+                Changed(nameof(EmptiestServer));
             }
         }
 
@@ -1208,6 +1254,8 @@ namespace RBX_Alt_Manager
 
             PlaceId = Kept("SavedPlaceId");
             FollowUser = Kept("SavedFollowUser");
+            RecentFollows = TidyFollows(Kept(RecentFollowsKey).Split(','));
+            Changed(nameof(RecentFollows));
         }
 
         // Looks the place's name up a moment after typing stops, so a burst of keystrokes makes one request.

@@ -14,7 +14,8 @@ namespace RBX_Alt_Manager.Classes
     /// <summary>
     /// The live FPS limit: holds a running Roblox near a frame rate that can change at any moment, with no restart.
     /// Roblox only reads its own FPS cap while starting, so this works from the outside: each frame period the process runs
-    /// for about one frame and is paused for the rest. At 5 FPS that is about 12 ms running and 188 ms paused.
+    /// for about one frame and is paused for the rest. At 5 FPS that is about 10 ms running and 190 ms paused.
+    /// A run can also draw no frame or two, so the frames drawn are counted (<see cref="FrameCounter"/>) and the next run comes sooner or later.
     ///
     /// It is not an official Roblox feature, and how Roblox takes being paused is not known. If Windows refuses to pause a
     /// Roblox, that is the end of it for that one: nothing is tried to get around it.
@@ -48,7 +49,7 @@ namespace RBX_Alt_Manager.Classes
             /// <summary>Shortest time to run, so a frame has time to finish on a busy PC.</summary>
             private const double MinRunMs = 8;
 
-            /// <summary>How much of one of its own frames it runs. A full one fits two: one at once (it is late after the pause) and the next as the time ends.</summary>
+            /// <summary>How much of one of its own frames it runs. A full one can fit two: one at once (it is late after the pause) and the next as the time ends. Real Roblox mostly draws one even in 8 ms at 144 FPS.</summary>
             private const double RunShare = 0.7;
 
             /// <summary>Longest time from one run to the next: the connection to the game has to survive it.</summary>
@@ -60,6 +61,8 @@ namespace RBX_Alt_Manager.Classes
             public long Next = Never; // when to look at it again
             public bool Paused;
             private long Resume;     // when the pause of this period ends
+            private bool Counted;    // its frames are known, see RunNow
+            private long One, Due;   // from one frame to the next at the limit; when the next frame is due by the frames drawn so far
 
             /// <param name="Own">The frame rate it runs at by itself.</param>
             public void Set(int Fps, int Own)
@@ -67,11 +70,12 @@ namespace RBX_Alt_Manager.Classes
                 if (Fps >= Own) { Run = Period = 0; return; }
 
                 double RunMs = Math.Max(MinRunMs, RunShare * 1000 / Own);
-                int Frames = 1 + (int)(RunMs * Own / 1000); // above about 125 FPS more than one fits the shortest run, so it then runs less often
+                int Frames = Math.Max(1, (int)Math.Round(RunMs * Own / 1000)); // about how many the shortest run fits, for a client whose frames can't be counted
                 double PeriodMs = Math.Min(MaxPeriodMs, 1000.0 * Frames / Fps);
 
                 Run = (long)(Math.Min(RunMs, PeriodMs * 0.9) * Millisecond);
                 Period = (long)(PeriodMs * Millisecond);
+                One = (long)(1000.0 / Fps * Millisecond);
             }
 
             /// <param name="Phase">0 to 1: how much of the first pause is made, so clients don't all run at the same moment.</param>
@@ -82,19 +86,44 @@ namespace RBX_Alt_Manager.Classes
                 Resume = Now + Run + (long)((Period - Run) * Phase);
             }
 
-            public void Pausing(long Now)
+            /// <param name="Drawn">The frames it drew in this run, or <see cref="FrameCounter.Unknown"/>.</param>
+            public void Pausing(long Now, int Drawn)
             {
-                if (Resume < Now + Millisecond) Resume = Now + Period - Run; // it was let run in between, or this comes far too late
+                long Run = RunNow;
+
+                Counted = Drawn != FrameCounter.Unknown;
+
+                if (Drawn != FrameCounter.Unknown)
+                {
+                    // At most one frame is made up for, so a client that was too slow for a while doesn't rush afterwards. And no pause is much longer
+                    // than by time alone, so where Windows counts something else than frames, it still gets at least two thirds of the runs
+                    long Longest = Math.Min((long)(MaxPeriodMs * Millisecond), Period * 3 / 2) - Run;
+
+                    Due = Math.Min(Math.Max(Due, Now - One) + Drawn * One, Now + 3 * One);
+                    Resume = Math.Min(Math.Max(Due, Now + Math.Min(Run, Math.Max(Millisecond, One - Run))), Now + Longest);
+                }
+                else
+                {
+                    if (Resume < Now + Millisecond) Resume = Now + Period - Run; // it was let run in between, or this comes far too late
+
+                    Due = Resume;
+                }
 
                 Paused = true;
                 Next = Resume;
             }
 
+            /// <summary>
+            /// A longer run lets a client with a low cap of its own catch up, and draw more than one frame. The shortest is only used where there is
+            /// time for a second one before the next frame is due (limits to about 30), for a frame that takes longer.
+            /// </summary>
+            private long RunNow => Counted && One >= 4 * MinRunMs * Millisecond ? Math.Min(Run, (long)(MinRunMs * Millisecond)) : Run;
+
             /// <summary>Always leaves it its full run, however late this comes (a busy PC, or one that slept).</summary>
             public void Resuming(long Now)
             {
                 Paused = false;
-                Next = Now + Run;
+                Next = Now + RunNow;
                 Resume += Period; // from when it was due, so small delays don't add up
 
                 if (Resume < Next + Millisecond) Resume = Now + Period;
@@ -115,6 +144,9 @@ namespace RBX_Alt_Manager.Classes
             public long RunUntil;        // Stopwatch ticks, see LetRun
             public string Error;         // Windows refused: not tried again for this process
             public readonly Cycle Cycle = new Cycle();
+            public FrameCounter Counter;
+            public bool Uncounted;       // counting failed: by time from now on
+            public bool Freed;           // it ran at full speed since the last pause, so what it drew says nothing about a run
         }
 
         private static readonly object Gate = new object(); // everything below
@@ -142,6 +174,8 @@ namespace RBX_Alt_Manager.Classes
             return false;
         }
 
+        private static string OnlyCopyName = "{93b3858f-3dac-4dc0-99cb-0476efc5adce}-livefps"; // the tests take another, so they and the app the user has open leave each other alone
+
         /// <summary>
         /// Two copies of the app (a test build next to the real one) must not limit at the same time: a Roblox only runs while neither pauses it,
         /// and their short runs hardly ever fall together. So the name is the same in every build,
@@ -151,7 +185,7 @@ namespace RBX_Alt_Manager.Classes
         {
             try
             {
-                OnlyCopy = new EventWaitHandle(false, EventResetMode.ManualReset, "{93b3858f-3dac-4dc0-99cb-0476efc5adce}-livefps", out bool First);
+                OnlyCopy = new EventWaitHandle(false, EventResetMode.ManualReset, OnlyCopyName, out bool First);
 
                 if (First) return true;
 
@@ -212,6 +246,7 @@ namespace RBX_Alt_Manager.Classes
 
                 Resume(Wanted);
                 Wanted.Cycle.Set(Fps, Own);
+                Wanted.Freed = true;
 
                 if (Lifted) Wanted.Cycle.Next = Cycle.Never;
                 else Wanted.Cycle.Start(Stopwatch.GetTimestamp(), Started++ * 0.618 % 1); // spreads any number of them evenly
@@ -279,6 +314,7 @@ namespace RBX_Alt_Manager.Classes
 
                     Resume(Of);
                     Of.Cycle.Next = Of.RunUntil;
+                    Of.Freed = true;
                 }
             }
             finally { Monitor.Exit(Gate); }
@@ -362,10 +398,29 @@ namespace RBX_Alt_Manager.Classes
         private static void Step(Client Of, long Now)
         {
             if (Of.Cycle.Paused) { Resume(Of); Of.Cycle.Resuming(Now); }
-            else if (Of.RunUntil > Now) Of.Cycle.Next = Of.RunUntil;
-            else if (!Of.WhileFocused && IsInFront(Of) && !PerformanceLimiter.IsMinimized(Of.Window)) Of.Cycle.Next = Now + LookAgain; // clicked just now: Performance Mode's next pass lifts it
-            else if (Suspend(Of)) Of.Cycle.Pausing(Now);
+            else if (Of.RunUntil > Now) { Of.Cycle.Next = Of.RunUntil; Of.Freed = true; }
+            else if (!Of.WhileFocused && IsInFront(Of) && !PerformanceLimiter.IsMinimized(Of.Window)) { Of.Cycle.Next = Now + LookAgain; Of.Freed = true; } // clicked just now: Performance Mode's next pass lifts it
+            else if (Suspend(Of))
+            {
+                Of.Cycle.Paused = true; // first of all: whatever goes wrong below, it gets resumed
+                Of.Cycle.Pausing(Now, DrawnBy(Of));
+                Of.Freed = false;
+            }
             else { Of.Cycle.Next = Cycle.Never; Of.Error = Refusal; } // or it has just closed
+        }
+
+        private static int DrawnBy(Client Of)
+        {
+            if (Of.Uncounted) return FrameCounter.Unknown;
+
+            try { return (Of.Counter ??= FrameCounter.Of(Of.Pid)).Drawn(Of.Freed); }
+            catch (Exception x)
+            {
+                Of.Uncounted = true;
+                Program.Logger.Warn($"The live FPS limit can't count frames, so it goes by time: {x.Message}");
+
+                return FrameCounter.Unknown;
+            }
         }
 
         private static bool IsInFront(Client Of)
@@ -411,6 +466,7 @@ namespace RBX_Alt_Manager.Classes
         private static void Release(Client Of)
         {
             Resume(Of);
+            Of.Counter?.Dispose();
             Of.Pause?.Dispose();
             Of.Handle.Dispose();
         }

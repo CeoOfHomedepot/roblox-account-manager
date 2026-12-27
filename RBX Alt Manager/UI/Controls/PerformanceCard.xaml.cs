@@ -271,7 +271,7 @@ namespace RBX_Alt_Manager.UI
             Extra = null;
 
             Detail = Preset == PerformancePreset.Off
-                ? "Once turned on it would use:\n" + string.Join("\n", PerformancePresets.Details(Store.GetSettings(Target.RobloxId)))
+                ? "Once turned on it would use:\n" + string.Join("\n", PerformancePresets.Details(Store.GetSettingsWhenOn(Target.RobloxId)))
                 : string.Join("\n", PerformancePresets.Details(Settings));
 
             if (Automatic) Extra = $"On Background because {PerformanceActions.DisplayName(Target)} has no preset of its own and another account is marked as main. Pick a preset to change that.";

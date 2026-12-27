@@ -32,6 +32,7 @@ Check("GetAccount", GetAccount(Main.Username).UserId == Main.UserId)
 Check("GetAccounts with Exclude", #GetAccounts({ Group = Group, Exclude = Main.Username }) == #GetAccounts({ Group = Group }) - 1)
 Check("AddToAccountControl, one that is in it", AddToAccountControl(Main) == 0)
 Check("SetAlias, to what it is", SetAlias(Main, Main.Alias or "") == 1)
+Check("Time", math.abs(Time().Unix - os.time()) <= 2 and tostring(Time({ Year = 2027, Month = 1, Day = 31 }):Add({ Months = 1 })) == "2027-02-28 00:00:00", Time())
 Check("IsConnected and IsReady before the launch", not IsConnected(Main) and not IsReady(Main))
 
 local Settings = "{ Manager = true, Teleport = true, Relaunch = true, Click = 90"

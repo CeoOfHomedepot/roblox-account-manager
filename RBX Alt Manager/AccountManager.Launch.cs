@@ -386,7 +386,7 @@ namespace RBX_Alt_Manager
         /// <summary>
         /// Closes what was already on its way when the panic stop was used: a Roblox still being started, or the game that
         /// Roblox's installer opens once its update is done (the installer itself is left alone, or Roblox could end up broken).
-        /// Ends 10 seconds after the last panic stop, or after such an installer has gone, or when the user launches something.
+        /// Ends 10 seconds after the last panic stop, or after such an installer is done, or when the user launches something.
         /// Only installers that were running at the panic stop count: one started later was started by the user.
         /// </summary>
         private static async Task SweepAfterPanic()
@@ -409,7 +409,7 @@ namespace RBX_Alt_Manager
                 {
                     KillRoblox();
 
-                    if (Updating.Length > 0 && InstallerIds().Any(Updating.Contains))
+                    if (Updating.Length > 0 && RobloxInstaller.IsWorking(Updating))
                         lock (PanicLock)
                             if (DateTime.UtcNow < PanicAt.AddMinutes(15)) SweepUntil = DateTime.UtcNow.AddSeconds(10);
                 }
@@ -698,18 +698,21 @@ namespace RBX_Alt_Manager
         /// Waits while Roblox's own installer is running. When a new Roblox version is out, the first account's Roblox
         /// hands its launch to RobloxPlayerInstaller and closes, which let the next account go at once; its Roblox then
         /// started a second installer, which stopped with "another RobloxPlayerInstaller is running" and that account
-        /// never joined. The installer starts the waiting account's game itself once it is done.
+        /// never joined. The installer starts the waiting account's game itself once it is done. One that is done but stays
+        /// open is not waited for, see <see cref="RobloxInstaller"/>.
         /// </summary>
         private async Task WaitForRobloxUpdate(CancellationTokenSource Token, int Index, int Count)
         {
             if (!RobloxIsUpdating()) return;
+
+            if (!RobloxInstaller.IsWorking()) { await RobloxInstaller.CloseFinished(); return; } // left open since an earlier update
 
             Program.Logger.Info("Roblox is updating: waiting for its installer to finish before starting the next account");
 
             System.Diagnostics.Stopwatch Waited = System.Diagnostics.Stopwatch.StartNew();
             string Where = Count == 1 ? string.Empty : $"{Index} of {Count} started  ·  ";
 
-            while (!Token.IsCancellationRequested && Waited.Elapsed < LongestRobloxUpdate && RobloxIsUpdating())
+            while (!Token.IsCancellationRequested && Waited.Elapsed < LongestRobloxUpdate && RobloxInstaller.IsWorking())
             {
                 Progress.Report(Token, Index, $"{Where}Roblox is updating, the next account starts once it is done ({(int)Waited.Elapsed.TotalSeconds}s)");
 
@@ -717,8 +720,11 @@ namespace RBX_Alt_Manager
             }
 
             if (Waited.Elapsed >= LongestRobloxUpdate) Program.Logger.Warn($"Roblox's installer was still running after {LongestRobloxUpdate.TotalMinutes} minutes; launching anyway");
-            else
+            else if (!Token.IsCancellationRequested)
+            {
+                await RobloxInstaller.CloseFinished();
                 await Task.Delay(MinimumJoinGap); // the updated Roblox is starting the game it was asked for; let it get going first
+            }
         }
 
         internal static bool RobloxIsUpdating()

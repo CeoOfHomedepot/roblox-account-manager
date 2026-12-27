@@ -828,6 +828,40 @@ namespace RBX_Alt_Manager.Classes
 
         #region The update log
 
+#if DEBUG
+        private static string TestNotes = null; // tests only, with TestVersion
+#endif
+
+        private static readonly Lazy<string> OwnNotes = new Lazy<string>(() =>
+        {
+            using Stream Notes = typeof(Updater).Assembly.GetManifestResourceStream("EarlyNotes.md");
+
+            if (Notes == null) return null;
+
+            using StreamReader Reader = new StreamReader(Notes);
+
+            return Reader.ReadToEnd();
+        });
+
+        /// <summary>
+        /// This early version's entry in the update log: everything it adds to the public version it was made after. Null on a
+        /// public version, and as soon as early access is over. The notes are inside the early version itself and are never
+        /// saved with the others (<see cref="LogCachePath"/>), so nothing of them stays behind in the public version.
+        /// </summary>
+        public static ReleaseInfo EarlyLogEntry
+        {
+            get
+            {
+                if (!IsEarlyBuild || GoingBack || !EarlyAccess.HasAccess) return null; // the last one is also known after a restart
+
+                string Notes = OwnNotes.Value;
+#if DEBUG
+                Notes = TestNotes ?? Notes;
+#endif
+                return string.IsNullOrWhiteSpace(Notes) ? null : new ReleaseInfo { Version = CurrentVersion, IsEarly = true, Notes = Notes };
+            }
+        }
+
         private static string LogCachePath => Path.Combine(Program.DataFolder, "UpdateLog.json");
         private static readonly SemaphoreSlim LogLock = new SemaphoreSlim(1, 1);
 

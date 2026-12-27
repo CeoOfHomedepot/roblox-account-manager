@@ -81,9 +81,6 @@ namespace RBX_Alt_Manager.Classes
         public bool TrimRam = true;
         public int TrimIntervalSeconds = 45;
 
-        public bool HardRamLimit;
-        public int HardRamLimitMB = 3072;
-
         public bool RestartOnHighRam;
         public int RestartRamMB = 2500;
 
@@ -140,7 +137,6 @@ namespace RBX_Alt_Manager.Classes
             ApplyDelaySeconds = Clamp(ApplyDelaySeconds, 0, 600);
             CpuCapPercent = Clamp(CpuCapPercent, 1, 100);
             TrimIntervalSeconds = Clamp(TrimIntervalSeconds, 5, 3600);
-            HardRamLimitMB = Clamp(HardRamLimitMB, 512, 65536);
             RestartRamMB = Clamp(RestartRamMB, 300, 65536);
             WindowWidth = Clamp(WindowWidth, 160, 7680);
             WindowHeight = Clamp(WindowHeight, 120, 4320);
@@ -168,7 +164,6 @@ namespace RBX_Alt_Manager.Classes
             Paused.LowMemoryPriority = false;
             Paused.LowIoPriority = false;
             Paused.TrimRam = false;
-            Paused.HardRamLimit = false;
 
             return Paused;
         }
@@ -182,6 +177,8 @@ namespace RBX_Alt_Manager.Classes
         public bool Enabled;
         /// <summary>The preset chosen for this account by hand. Null means "automatic": Main for the main account, Background for the others while there is a main account.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public PerformancePreset? Preset;
+        /// <summary>The preset chosen by hand that unticking the account took off, so ticking it again brings it back. Null while there is none.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public PerformancePreset? BeforeOff;
         /// <summary>The values behind the Custom preset. Null means "use the default settings".</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public PerformanceSettings Custom;
         /// <summary>The live FPS limit (see FrameThrottle), or null for none. Apart from the presets, so it works with any of them and with Performance Mode off.</summary>
@@ -288,6 +285,7 @@ namespace RBX_Alt_Manager.Classes
                 if (Entry.LiveFps is int LiveFps) Entry.LiveFps = LiveFps < FrameThrottle.MinFps ? null : Math.Min(LiveFps, FrameThrottle.MaxFps); // a damaged number must not become the harshest limit
 
                 if (Entry.Preset != null && !Enum.IsDefined(typeof(PerformancePreset), Entry.Preset.Value)) Entry.Preset = null;
+                if (Entry.BeforeOff != null && (Entry.BeforeOff == PerformancePreset.Off || !Enum.IsDefined(typeof(PerformancePreset), Entry.BeforeOff.Value))) Entry.BeforeOff = null;
             }
 
             // The start delay used to default to 20 seconds. Settings still on that are moved to the new default once;
@@ -433,14 +431,36 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
-        /// <summary>The values to start from when editing an account by hand: its own, or else the ones it is using now.</summary>
+        /// <summary>The preset the account uses now or, while it is off, the one ticking it would give it.</summary>
+        public PerformancePreset GetPresetWhenOn(long UserID)
+        {
+            lock (this)
+            {
+                PerformancePreset Now = GetPreset(UserID);
+
+                if (Now != PerformancePreset.Off) return Now;
+
+                Accounts.TryGetValue(UserID, out AccountPerformance Entry);
+
+                if (Entry?.BeforeOff != null) return Entry.BeforeOff.Value;
+                if (MainUserID == UserID) return PerformancePreset.Main;
+                if (MainUserID != null) return PerformancePreset.Background;
+
+                return Entry?.Custom != null ? PerformancePreset.Custom : PerformancePreset.Default;
+            }
+        }
+
+        /// <summary>The settings behind <see cref="GetPresetWhenOn"/>. Never null.</summary>
+        public PerformanceSettings GetSettingsWhenOn(long UserID) { lock (this) return SettingsOf(UserID, GetPresetWhenOn(UserID), true); }
+
+        /// <summary>The values to start from when editing an account by hand: its own, or else the ones it is using now (or would, once on).</summary>
         public PerformanceSettings GetSettings(long UserID)
         {
             lock (this)
             {
                 if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry?.Custom != null) return Entry.Custom;
 
-                return GetEffective(UserID) ?? Default;
+                return GetSettingsWhenOn(UserID);
             }
         }
 
@@ -448,17 +468,17 @@ namespace RBX_Alt_Manager.Classes
         /// <param name="ReserveCores">False lets the Main preset use every core, for while no background account is running.</param>
         public PerformanceSettings GetEffective(long UserID, bool ReserveCores = true)
         {
-            lock (this)
-            {
-                PerformancePreset Preset = GetPreset(UserID);
+            lock (this) return SettingsOf(UserID, GetPreset(UserID), ReserveCores);
+        }
 
-                switch (Preset)
-                {
-                    case PerformancePreset.Off: return null;
-                    case PerformancePreset.Default: return Default;
-                    case PerformancePreset.Custom: return Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry?.Custom != null ? Entry.Custom : Default;
-                    default: return PerformancePresets.Build(Preset, MainCoreShare, ReserveCores);
-                }
+        private PerformanceSettings SettingsOf(long UserID, PerformancePreset Preset, bool ReserveCores)
+        {
+            switch (Preset)
+            {
+                case PerformancePreset.Off: return null;
+                case PerformancePreset.Default: return Default;
+                case PerformancePreset.Custom: return Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry?.Custom != null ? Entry.Custom : Default;
+                default: return PerformancePresets.Build(Preset, MainCoreShare, ReserveCores);
             }
         }
 
@@ -472,11 +492,11 @@ namespace RBX_Alt_Manager.Classes
 
         private void Tidy(long UserID)
         {
-            if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && (Entry == null || (!Entry.Enabled && Entry.Custom == null && Entry.Preset == null && Entry.LiveFps == null)))
+            if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && (Entry == null || (!Entry.Enabled && Entry.Custom == null && Entry.Preset == null && Entry.BeforeOff == null && Entry.LiveFps == null)))
                 Accounts.Remove(UserID);
         }
 
-        /// <summary>The tick box: on gives the account limits again (its automatic preset, or the default settings), off removes them all.</summary>
+        /// <summary>The tick box: off removes all the account's limits, on gives it back the preset it had (or its automatic one, or the default settings).</summary>
         public void SetEnabled(long UserID, bool Enabled)
         {
             lock (this)
@@ -485,12 +505,16 @@ namespace RBX_Alt_Manager.Classes
 
                 if (Enabled)
                 {
-                    if (Entry.Preset == PerformancePreset.Off) Entry.Preset = null;
+                    if (GetPreset(UserID) == PerformancePreset.Off && (Entry.Preset = Entry.BeforeOff) != null) Entry.Enabled = true; // so "back to automatic" later doesn't turn it off
+
+                    Entry.BeforeOff = null;
 
                     if (GetPreset(UserID) == PerformancePreset.Off) Entry.Enabled = true;
                 }
                 else
                 {
+                    if (GetPreset(UserID) != PerformancePreset.Off) Entry.BeforeOff = Entry.Preset; // unticked twice, it is still known
+
                     Entry.Enabled = false;
                     Entry.Preset = null;
 
@@ -509,6 +533,7 @@ namespace RBX_Alt_Manager.Classes
                 AccountPerformance Entry = EntryFor(UserID);
 
                 Entry.Preset = Preset;
+                Entry.BeforeOff = null;
 
                 if (Preset == PerformancePreset.Custom && Entry.Custom == null) Entry.Custom = Default.Clone();
                 if (Preset == PerformancePreset.Default) Entry.Enabled = true;
@@ -529,7 +554,14 @@ namespace RBX_Alt_Manager.Classes
                 {
                     MainUserID = UserID;
 
-                    if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry != null) Entry.Preset = null; // so it takes the Main preset
+                    if (Accounts.TryGetValue(UserID, out AccountPerformance Entry) && Entry != null) Entry.Preset = Entry.BeforeOff = null; // so it takes the Main preset
+
+                    // Nor may ticking an account that is off bring a second one back to Main
+                    foreach (KeyValuePair<long, AccountPerformance> Other in Accounts.Where(Each => Each.Value?.BeforeOff == PerformancePreset.Main).ToList())
+                    {
+                        Other.Value.BeforeOff = null;
+                        Tidy(Other.Key);
+                    }
 
                     foreach (KeyValuePair<long, AccountPerformance> Other in Accounts.Where(Each => Each.Key != UserID && Each.Value?.Preset == PerformancePreset.Main).ToList())
                     {
@@ -554,6 +586,7 @@ namespace RBX_Alt_Manager.Classes
                 Entry.Custom = Custom;
 
                 if (Custom == null && Entry.Preset == PerformancePreset.Custom) Entry.Preset = null;
+                if (Custom == null && Entry.BeforeOff == PerformancePreset.Custom) Entry.BeforeOff = null;
 
                 Tidy(UserID);
             }

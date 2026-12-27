@@ -453,14 +453,14 @@ internal static partial class Runner
                 ((IDictionary)Background.GetField("Adoptions", Any).GetValue(null))[Stand.Id] = Playing;
 
                 if (Discord) { Set(T("ClientAlerts"), "Target", new Uri("https://discord.com/x")); Set(T("ClientAlerts"), "OnClosed", true); Set(T("ClientAlerts"), "Sending", true); } // "sending": they only pile up
-                Set(Look, "CloseIfMemoryLow", true); Set(Look, "LeastMemoryMB", 100000); Set(Look, "CloseIfWindowTitle", true);
+                Set(Look, "CloseIfMemoryLow", true); Set(Look, "LeastMemoryMB", 100000);
                 Set(T("RobloxClients"), "CheckedAt", long.MinValue / 2); // list again now
                 Call(Look, "LookAtAll");
                 Pump(60);
 
                 int Held = Recent.Values.Cast<object>().Sum(Each => (int)Each.GetType().GetField("Held").GetValue(Each));
                 string Said = Taken();
-                Check($"low on memory and a wrong title: closed and told once ({Held} more): {Said}", Stand.WaitForExit(2000) && Held == 0 && Said.StartsWith("Closed by the Roblox Watcher: Alpha_real: Low Memory (") && !Said.Contains(" | "));
+                Check($"low on memory: closed and told once ({Held} more): {Said}", Stand.WaitForExit(2000) && Held == 0 && Said.StartsWith("Closed by the Roblox Watcher: Alpha_real: Low Memory (") && !Said.Contains(" | "));
 
                 if (!Discord) continue;
 
@@ -470,7 +470,7 @@ internal static partial class Runner
             }
             finally
             {
-                Set(Look, "CloseIfMemoryLow", false); Set(Look, "CloseIfWindowTitle", false);
+                Set(Look, "CloseIfMemoryLow", false);
                 Set(T("ClientAlerts"), "OnClosed", false); Set(T("ClientAlerts"), "Target", null); Set(T("ClientAlerts"), "Sending", false);
                 if (!Stand.HasExited) Stand.Kill(true);
                 Stand.WaitForExit(2000);

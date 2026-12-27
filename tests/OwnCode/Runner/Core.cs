@@ -137,8 +137,10 @@ AccountJoinDelay=8
 AsyncJoin=false
 # Show the Account Control page in the sidebar
 ShowAccountControl=false
-# Show the Watcher and Developer tabs in Settings
+# Show the Developer tab and the advanced settings in Settings
 ShowAdvancedSettings=false
+# Show somebody new the first steps, until a game has been launched or they are skipped
+ShowWelcome=true
 # Let more than one Roblox window be open at the same time
 EnableMultiRbx=true
 LaunchBatchSize=0
@@ -147,9 +149,7 @@ DisableAgingAlert=false
 SavePasswords=true
 # Visit https://ipwho.is to see available format options
 ServerRegionFormat=<city>, <countryCode>
-MaxRecentGames=8
 CacheWarning=true
-CacheWarningMB=2048
 ShuffleChoosesLowestServer=false
 ShufflePageCount=5
 # Browser windows use the first working proxy listed in proxies.txt next to the app
@@ -180,11 +180,6 @@ AntiAfkMinutes=10
 AntiAfkKey=Camera
 # Accounts connected to Account Control keep themselves awake from inside the game
 AntiAfkUseScript=true
-PresenceUpdateRate=5
-# Release memory back to Windows while the account manager is in the background
-TrimMemoryWhenIdle=true
-# Run browser windows without GPU acceleration, which uses roughly 20% less memory
-BrowserLowMemory=true
 # Draw the interface with the graphics card: smoother, but uses roughly 25 MB more memory
 HardwareRendering=false
 # Dark, Light or System (follow Windows)
@@ -234,7 +229,7 @@ CountMeAsUser=true
         Changed.Group("Mine").Set("a", "b"); Changed.Group("General").Set("Own", "c");
         Changed.SaveAs(Path_);
         AccountManager.LoadSettings();
-        Check($"an existing file keeps every value ({Names.Length}): " + string.Join(",", Names.Where(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) != "mine")), Names.Length == 61 && Names.All(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) == "mine") && AccountManager.AppSettings.Group("Mine").Get("a") == "b" && AccountManager.General.Get("Own") == "c");
+        Check($"an existing file keeps every value ({Names.Length}): " + string.Join(",", Names.Where(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) != "mine")), Names.Length == 57 && Names.All(Each => AccountManager.AppSettings.Group(Each.Split('|')[0]).Get(Each.Split('|')[1]) == "mine") && AccountManager.AppSettings.Group("Mine").Get("a") == "b" && AccountManager.General.Get("Own") == "c");
 
         File.WriteAllText(Path_, "[General]\r\n# Visit http://ip-api.com/ to see available format options\r\nServerRegionFormat=<x>\r\nIPApiLink=http://ip-api.com/json/<ip>\r\n");
         AccountManager.LoadSettings();
@@ -284,9 +279,6 @@ CountMeAsUser=true
 
             for (int i = 10; i < 20; i++) Add(Known(i, "n"));
             Check("at most 8: " + Now(), Now() == "12n,13n,14n,15n,16n,17n,18n,19n" && Saved() == Now());
-            AccountManager.General.Set("MaxRecentGames", "0"); Add(Known(5, "last"));
-            Check("at least one", Now() == "5last");
-            AccountManager.General.Set("MaxRecentGames", "8");
 
             Load("[{\"Details\":{\"placeId\":1,");
             Check("damaged: none, and the file stays", Now() == "" && File.ReadAllText(Path_).EndsWith("1,"));

@@ -30,6 +30,25 @@ internal static class Program
         Lua.Options.DebugPrint = Console.WriteLine;
 
         Lua.Globals["_now"] = (Func<double>)(() => Clock.Elapsed.TotalSeconds);
+        Lua.Globals["_shown"] = (Func<double, bool, DynValue>)((Unix, IsLocal) => // DateTime:ToLocalTime and ToUniversalTime
+        {
+            DateTimeOffset When = DateTimeOffset.FromUnixTimeSeconds((long)Unix);
+            DateTime Shown = IsLocal ? When.LocalDateTime : When.UtcDateTime;
+
+            if (Shown.Year < 1400) throw new ScriptRuntimeException("out of range");
+
+            return DynValue.NewTable(new Table(Lua) { ["Year"] = Shown.Year, ["Month"] = Shown.Month, ["Day"] = Shown.Day, ["Hour"] = Shown.Hour, ["Minute"] = Shown.Minute, ["Second"] = Shown.Second, ["Millisecond"] = 0 });
+        });
+        Lua.Globals["_unix"] = (Func<double, double, double, double, double, double, bool, double>)((Year, Month, Day, Hour, Minute, Second, IsLocal) =>
+        {
+            if (!(Year >= 1400 && Year <= 9999 && Month >= 1 && Month <= 12 && Day >= 1 && Day <= DateTime.DaysInMonth((int)Year, (int)Month))) throw new ScriptRuntimeException("invalid date");
+
+            DateTime Shown = new DateTime((int)Year, (int)Month, (int)Day).AddHours(Hour).AddMinutes(Minute).AddSeconds(Second);
+
+            // As Roblox does it: fromLocalTime goes by winter time all year (devforum.roblox.com/t/3548279), ToLocalTime is right
+            return (Shown - DateTime.UnixEpoch - (IsLocal ? TimeZoneInfo.Local.BaseUtcOffset : TimeSpan.Zero)).Ticks / TimeSpan.TicksPerSecond;
+        });
+        Lua.Globals["_utcnow"] = (Func<double>)(() => DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         Lua.Globals["_port"] = Arguments[3];
         Lua.Globals["_key"] = Arguments[4];
         Lua.Globals["_source"] = File.ReadAllText(Arguments[0]);

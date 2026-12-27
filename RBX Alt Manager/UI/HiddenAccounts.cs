@@ -99,6 +99,23 @@ namespace RBX_Alt_Manager.UI
             if (Any) Commit(false);
         }
 
+        /// <summary>For <see cref="AccountGroups.Rename"/>, once the accounts have the new name: the group stays hidden, or shown.</summary>
+        internal static void GroupRenamed(string Old, string New)
+        {
+            bool Stale = Load().Remove(New); // left from a group that is gone
+
+            if (Load().Remove(Old)) Load().Add(New);
+            else if (!Stale) return;
+
+            Save();
+        }
+
+        /// <summary>Forgets groups that no longer exist, before the user makes one that may have the name of one. Not for accounts that are imported: what was hidden must not turn up again with them.</summary>
+        internal static void ForgetGone()
+        {
+            if (Trim()) Save();
+        }
+
         // Accounts just removed too: an undo puts them back on the tab they were on
         private static IEnumerable<Account> Snapshot() => AccountManager.AccountsAndRemoved().Where(Row => Row != null);
 
@@ -131,15 +148,20 @@ namespace RBX_Alt_Manager.UI
             return Groups = Read;
         }
 
+        // So a group made later under an old name does not start out hidden. True if there was one to forget.
+        private static bool Trim()
+        {
+            HashSet<string> Existing = new HashSet<string>(Snapshot().Select(GroupOf), StringComparer.Ordinal);
+
+            return Existing.Count > 0 && Load().RemoveWhere(Name => !Existing.Contains(Name)) > 0;
+        }
+
         // Written straight away, so a group is still hidden however the app is closed.
         private static void Save()
         {
             if (AccountManager.General == null) return;
 
-            // Forget groups that no longer exist, so a group made later under an old name does not start out hidden.
-            HashSet<string> Existing = new HashSet<string>(Snapshot().Select(GroupOf), StringComparer.Ordinal);
-
-            if (Existing.Count > 0) Load().IntersectWith(Existing);
+            Trim();
 
             AccountManager.General.Set(Setting, Load().Count == 0 ? null : JsonConvert.SerializeObject(Load().OrderBy(Name => Name, StringComparer.Ordinal), Formatting.None));
             AccountManager.SaveSettings();

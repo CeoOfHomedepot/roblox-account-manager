@@ -781,15 +781,6 @@ internal static partial class Runner
 
                 void Leave(System.Windows.Controls.TextBox From) => From.RaiseEvent(new System.Windows.Input.KeyboardFocusChangedEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, 0, From, null) { RoutedEvent = System.Windows.Input.Keyboard.LostKeyboardFocusEvent });
 
-                AccountManager.Watcher.Set("ExpectedWindowTitle", "A title");
-                string Title() => (string)App.GetType("RBX_Alt_Manager.Classes.ClientWatcher", true).GetField("RightTitle", Any).GetValue(null);
-                string Was = Title();
-                System.Windows.Controls.TextBox Expected = Box("BuildWatcher", "A title");
-                Expected.Text = "A tit";
-                bool Waits = Title() == Was && AccountManager.Watcher.Get("ExpectedWindowTitle") == "A title";
-                Leave(Expected);
-                Check("the window title counts once its box is left", Waits && Title() == "A tit" && AccountManager.Watcher.Get("ExpectedWindowTitle") == "A tit");
-
                 AccountManager.WebServer.Set("Password", "before"); // as an older version saved it
                 System.Windows.Controls.TextBox Password = Box("BuildDeveloper", "before");
                 Password.Text = " my pass ";
@@ -821,9 +812,6 @@ internal static partial class Runner
         Check("Windows' DLLs come from System32 only", App.GetCustomAttribute<System.Runtime.InteropServices.DefaultDllImportSearchPathsAttribute>()?.Paths == System.Runtime.InteropServices.DllImportSearchPath.System32);
         string[] Imported = App.GetTypes().SelectMany(Each => Each.GetMethods(Any | BindingFlags.DeclaredOnly)).Select(Each => Each.GetCustomAttribute<System.Runtime.InteropServices.DllImportAttribute>()?.Value).Where(Each => Each != null).Distinct().ToArray();
         Check("and are all there: " + string.Join(", ", Imported), Imported.Length > 5 && Imported.All(Each => File.Exists(Path.Combine(Environment.SystemDirectory, Each))));
-
-        AccountManager.Watcher.Set("ScanInterval", "2147483647"); AccountManager.Watcher.Set("ReadInterval", "-5");
-        Check("damaged watcher times", (int)T("WatcherControl").GetProperty("ScanIntervalSeconds").GetValue(null) == 600 && (int)T("WatcherControl").GetProperty("ReadIntervalMs").GetValue(null) == 50);
 
         int MemoryLow(string Saved) { AccountManager.Watcher.Set("MemoryLowValue", Saved); return (int)T("WatcherControl").GetProperty("MemoryLowMB").GetValue(null); }
         Check("damaged low memory limit", MemoryLow("2147483647") == 1000 && MemoryLow("-5") == 20 && MemoryLow("x") == 200 && MemoryLow("") == 200 && MemoryLow("300") == 300);

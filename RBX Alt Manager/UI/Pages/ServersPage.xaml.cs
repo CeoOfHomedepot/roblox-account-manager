@@ -85,6 +85,7 @@ namespace RBX_Alt_Manager.UI
 
             CancelTileWork();
             ForgetPictures.Start();
+            PickingGame = false;
         }
 
         private bool FavoritesOpen => Tabs != null && ReferenceEquals(Tabs.SelectedItem, TabFavorites);
@@ -537,7 +538,7 @@ namespace RBX_Alt_Manager.UI
         /// <summary>What every server of one lookup needs. Main is the game's main place when the servers are in another place of it, else 0.</summary>
         private sealed record RegionLookup(Account Viewer, long PlaceId, long Main, CancellationToken Token)
         {
-            public readonly string Address = Setting("IPApiLink", AccountManager.DefaultRegionLookup), Format = Setting("ServerRegionFormat", "<city>, <countryCode>");
+            public readonly string Address = Setting("IPApiLink", AccountManager.DefaultRegionLookup), Format = Setting("ServerRegionFormat", AccountManager.DefaultRegionFormat);
 
             private static string Setting(string Name, string Otherwise) => AccountManager.General.Get(Name) is string Saved && !string.IsNullOrWhiteSpace(Saved) ? Saved : Otherwise;
         }

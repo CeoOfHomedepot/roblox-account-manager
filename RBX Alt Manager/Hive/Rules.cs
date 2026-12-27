@@ -154,6 +154,43 @@ namespace RBX_Alt_Manager.Hive
             Save();
         }
 
+        /// <summary>
+        /// A group is about to get a name that no other has. Rules left there from a group that is gone are switched off: they
+        /// were not made for these accounts, and may close their Roblox.
+        /// </summary>
+        internal static void SwitchOffLeftFor(string Group)
+        {
+            lock (Sync)
+            {
+                List<Rule> Left = All().FindAll(Each => Each.On && Each.For == ScriptSettings.OfGroup(Group));
+
+                if (Left.Count == 0) return;
+
+                foreach (Rule Each in Left)
+                {
+                    Each.On = false;
+                    Each.States.Clear();
+                }
+            }
+
+            Save();
+        }
+
+        /// <summary>The rules for a group that was renamed go on for it.</summary>
+        internal static void GroupRenamed(string Old, string New)
+        {
+            lock (Sync)
+            {
+                List<Rule> Its = All().FindAll(Each => Each.For == ScriptSettings.OfGroup(Old));
+
+                if (Its.Count == 0) return;
+
+                foreach (Rule Each in Its) Each.For = ScriptSettings.OfGroup(New);
+            }
+
+            Save();
+        }
+
         private static void Save() // trying again after a failure comes from another thread
         {
             lock (SaveSync)

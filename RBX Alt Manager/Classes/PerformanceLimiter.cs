@@ -100,19 +100,7 @@ namespace RBX_Alt_Manager.Classes
 
             bool WantCap = Settings.CpuCapEnabled && Settings.CpuCapPercent < 100;
 
-            if (WantCap || Settings.HardRamLimit || InJob)
-            {
-                if (!EnsureJob())
-                {
-                    if (WantCap) Failed.Add("CPU cap");
-                    if (Settings.HardRamLimit) Failed.Add("RAM limit");
-                }
-                else
-                {
-                    if (!SetJobCpuCap(WantCap ? Settings.CpuCapPercent : 0) && WantCap) Failed.Add("CPU cap");
-                    if (!SetJobMemoryLimit(Settings.HardRamLimit ? Settings.HardRamLimitMB : 0) && Settings.HardRamLimit) Failed.Add("RAM limit");
-                }
-            }
+            if ((WantCap || InJob) && !(EnsureJob() && SetJobCpuCap(WantCap ? Settings.CpuCapPercent : 0)) && WantCap) Failed.Add("CPU cap");
 
             return Failed;
         }
@@ -136,7 +124,6 @@ namespace RBX_Alt_Manager.Classes
             {
                 // A process can never leave a job, so the job stays and its limits are switched off instead.
                 SetJobCpuCap(0);
-                SetJobMemoryLimit(0);
             }
         }
 
@@ -233,20 +220,6 @@ namespace RBX_Alt_Manager.Classes
             return SetInformationJobObject(Job, JobObjectCpuRateControlInformation, ref Info, (uint)Marshal.SizeOf<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>());
         }
 
-        /// <param name="LimitMB">Committed memory allowed; 0 removes the limit.</param>
-        private bool SetJobMemoryLimit(int LimitMB)
-        {
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION Info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-
-            if (LimitMB > 0)
-            {
-                Info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-                Info.ProcessMemoryLimit = new UIntPtr((ulong)LimitMB * 1024UL * 1024UL);
-            }
-
-            return SetInformationJobObject(Job, JobObjectExtendedLimitInformation, ref Info, (uint)Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>());
-        }
-
         public void Dispose()
         {
             LimitGuard.Drop(Pid);
@@ -265,6 +238,15 @@ namespace RBX_Alt_Manager.Classes
 
             // A focused window has to hand focus to the next one, otherwise it stays "in use" while minimized.
             ShowWindowAsync(Window, Window == Win32.WindowInFront() ? SW_MINIMIZE : SW_SHOWMINNOACTIVE);
+        }
+
+        /// <summary>Opens a minimized window again behind the others, without taking the focus.</summary>
+        public static void ReopenWindow(IntPtr Window)
+        {
+            if (!IsMinimized(Window)) return;
+
+            ShowWindowAsync(Window, SW_SHOWNOACTIVATE);
+            SetWindowPos(Window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
         }
 
         /// <summary>
@@ -296,7 +278,7 @@ namespace RBX_Alt_Manager.Classes
                 WindowArranger.SetBounds(Window, null, null, Width, Height);
         }
 
-        private static Win32.Area WorkArea(IntPtr Window)
+        internal static Win32.Area WorkArea(IntPtr Window)
         {
             MONITORINFO Info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
 
@@ -330,13 +312,14 @@ namespace RBX_Alt_Manager.Classes
 
         private const int GPU_PRIORITY_NORMAL = 2;        // D3DKMT_SCHEDULINGPRIORITYCLASS
 
-        private const int JobObjectExtendedLimitInformation = 9;
         private const int JobObjectCpuRateControlInformation = 15;
 
-        private const uint JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100;
         private const uint JOB_OBJECT_CPU_RATE_CONTROL_ENABLE = 0x1;
         private const uint JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP = 0x4;
 
+        private const int SW_SHOWNOACTIVATE = 4;
+        private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200, SWP_ASYNCWINDOWPOS = 0x4000;
+        private static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
         private const int SW_MINIMIZE = 6;
         private const int SW_SHOWMINNOACTIVE = 7;
 
@@ -363,39 +346,6 @@ namespace RBX_Alt_Manager.Classes
         {
             public uint ControlFlags;
             public uint CpuRate;
-        }
-
-        private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
-        {
-            public long PerProcessUserTimeLimit;
-            public long PerJobUserTimeLimit;
-            public uint LimitFlags;
-            public UIntPtr MinimumWorkingSetSize;
-            public UIntPtr MaximumWorkingSetSize;
-            public uint ActiveProcessLimit;
-            public UIntPtr Affinity;
-            public uint PriorityClass;
-            public uint SchedulingClass;
-        }
-
-        private struct IO_COUNTERS
-        {
-            public ulong ReadOperationCount;
-            public ulong WriteOperationCount;
-            public ulong OtherOperationCount;
-            public ulong ReadTransferCount;
-            public ulong WriteTransferCount;
-            public ulong OtherTransferCount;
-        }
-
-        private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-        {
-            public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
-            public IO_COUNTERS IoInfo;
-            public UIntPtr ProcessMemoryLimit;
-            public UIntPtr JobMemoryLimit;
-            public UIntPtr PeakProcessMemoryUsed;
-            public UIntPtr PeakJobMemoryUsed;
         }
 
         private const uint DUPLICATE_SAME_ACCESS = 2;
@@ -436,9 +386,6 @@ namespace RBX_Alt_Manager.Classes
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetInformationJobObject(IntPtr Job, int Class, ref JOBOBJECT_CPU_RATE_CONTROL_INFORMATION Info, uint Size);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetInformationJobObject(IntPtr Job, int Class, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION Info, uint Size);
-
         [DllImport("ntdll.dll")]
         private static extern int NtSetInformationProcess(IntPtr Process, int Class, ref int Info, int Size);
 
@@ -447,6 +394,9 @@ namespace RBX_Alt_Manager.Classes
 
         [DllImport("user32.dll")]
         private static extern bool ShowWindowAsync(IntPtr Window, int Command);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr Window, IntPtr After, int X, int Y, int Width, int Height, uint Flags);
 
         [DllImport("user32.dll")]
         private static extern IntPtr MonitorFromWindow(IntPtr Window, uint Flags);

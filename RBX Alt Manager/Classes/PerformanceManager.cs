@@ -99,6 +99,10 @@ namespace RBX_Alt_Manager.Classes
             public List<string> Failed = new List<string>();
             public DateTime NextGpuRetry;
             public string WindowSignature;
+            public bool KeptMinimized;      // the settings last put on its window ask for it to be minimized
+            public PerformanceWindowSize SizedTo; // the last size settings gave its window
+            public int OpenLooks, OpenTries; // see OpenAgain: how often it still has to be seen open, and how often it was opened
+            public bool GrowOnOpen;         // it is given a usable size when it is opened again
             public bool GrownForFocus;      // its smallest window was given a usable size while it was in use
             public bool UnfocusedSinceSized; // it was out of focus at least once after its window was sized (a new window starts in front)
             public DateTime LastTrim = DateTime.UtcNow;
@@ -875,6 +879,8 @@ namespace RBX_Alt_Manager.Classes
             bool InUse = !WhileFocused && InFront(Running, Focused) && !PerformanceLimiter.IsMinimized(Running.Window);
             string Refused;
 
+            FrameCounter.ListCards(); // before the lock
+
             lock (Sync) // Restart takes the limit off on another thread: not put back on after that
             {
                 if (Running.Restarting || !Instances.ContainsKey(Running.Pid)) return;
@@ -906,6 +912,8 @@ namespace RBX_Alt_Manager.Classes
             if (Wanted == null)
             {
                 RemoveLimits(Running);
+                if (Running.KeptMinimized) StopMinimizing(Running, PerformanceWindowSize.Unchanged);
+                OpenAgain(Running);
                 Running.WindowSignature = null;
                 Running.Status = "Off";
 
@@ -940,11 +948,7 @@ namespace RBX_Alt_Manager.Classes
 
             if (IsLifted(Running.Pid, Now))
             {
-                PerformanceSettings Free = Wanted.WhilePaused();
-
-                Free.HardRamLimit = Wanted.HardRamLimit; // stays: given back to a game that has grown past it meanwhile, it would crash it
-
-                if (Free.HardRamLimit) ApplyIfChanged(Running, Free, "lifted:" + Free.Signature(), Now); else RemoveLimits(Running);
+                RemoveLimits(Running);
 
                 Running.HeldBack = false;
                 Running.ForNow = true;
@@ -959,6 +963,8 @@ namespace RBX_Alt_Manager.Classes
             if (Tuned) { Wanted = AutoTune.Tighten(Wanted, TuneStep, Environment.ProcessorCount); Running.ForNow = true; }
 
             bool WindowJustSet = ApplyWindowMode(Running, Wanted);
+
+            OpenAgain(Running);
 
             if (!WindowJustSet && Running.Window != IntPtr.Zero && !InFront(Running, Focused)) Running.UnfocusedSinceSized = true;
 
@@ -1183,6 +1189,44 @@ namespace RBX_Alt_Manager.Classes
             Program.Logger.Info($"Performance Mode limits removed from {Running.Pid}");
         }
 
+        /// <summary>Its settings no longer ask for a minimized window: <see cref="OpenAgain"/> opens it, in this pass and the next ones.</summary>
+        /// <param name="Size">The size the settings it gets now ask for.</param>
+        private static void StopMinimizing(Instance Running, PerformanceWindowSize Size)
+        {
+            Running.KeptMinimized = false;
+            Running.OpenLooks = 2;
+            Running.OpenTries = 0;
+            // It would open at the smallest size, too small to play in
+            Running.GrowOnOpen = Size == PerformanceWindowSize.Unchanged && Running.SizedTo == PerformanceWindowSize.Smallest && !Running.GrownForFocus;
+        }
+
+        /// <summary>
+        /// Opens a window that earlier settings kept minimized, behind the others. Done once it was seen open in two passes in a row: a
+        /// Roblox that is still loading minimizes itself late, and a picture or Anti-AFK opens a minimized window only for a moment.
+        /// </summary>
+        private static void OpenAgain(Instance Running)
+        {
+            if (Running.OpenLooks == 0 || Running.Window == IntPtr.Zero) return;
+
+            if (!PerformanceLimiter.IsMinimized(Running.Window)) { Running.OpenLooks--; return; }
+
+            if (!Monitor.TryEnter(WindowCapture.WindowGate)) return; // in use for a picture or Anti-AFK, which puts it back first
+
+            try
+            {
+                Running.OpenLooks = ++Running.OpenTries < 10 ? 2 : 0; // one that will not open is left alone in the end
+
+                if (Running.GrowOnOpen && !WindowArranger.Enabled)
+                {
+                    PerformanceLimiter.ResizeWindow(Running.Window, PerformanceWindowSize.Medium, 0, 0);
+                    Running.SizedTo = PerformanceWindowSize.Medium;
+                }
+
+                PerformanceLimiter.ReopenWindow(Running.Window);
+            }
+            finally { Monitor.Exit(WindowCapture.WindowGate); }
+        }
+
         /// <returns>True when the window was changed in this pass.</returns>
         private static bool ApplyWindowMode(Instance Running, PerformanceSettings Wanted)
         {
@@ -1193,16 +1237,28 @@ namespace RBX_Alt_Manager.Classes
             if (Running.WindowSignature == Signature) return false; // done once, so the player can still restore or resize the window
 
             Running.WindowSignature = Signature;
-            Running.GrownForFocus = false;
             Running.UnfocusedSinceSized = false;
 
             // Sized first, so a window that is also minimized opens at that size when restored.
             // With a window layout on, the layout decides each window's size and place.
             if (!WindowArranger.Enabled)
+            {
                 PerformanceLimiter.ResizeWindow(Running.Window, Wanted.WindowSize, Wanted.WindowWidth, Wanted.WindowHeight);
 
+                if (Wanted.WindowSize != PerformanceWindowSize.Unchanged) Running.SizedTo = Wanted.WindowSize;
+            }
+
+            // Minimized for the settings it had, it draws nothing: with settings that don't ask for that it has to open again.
             if (Wanted.MinimizeWindow)
+            {
                 PerformanceLimiter.MinimizeWindow(Running.Window);
+                Running.OpenLooks = 0;
+            }
+            else if (Running.KeptMinimized)
+                StopMinimizing(Running, Wanted.WindowSize);
+
+            Running.KeptMinimized = Wanted.MinimizeWindow;
+            Running.GrownForFocus = false;
 
             return true;
         }

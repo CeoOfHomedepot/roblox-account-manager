@@ -2,6 +2,7 @@ using RBX_Alt_Manager.Classes;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -55,10 +56,33 @@ namespace RBX_Alt_Manager.UI
 
             MaxHeight = Math.Max(360, SystemParameters.WorkArea.Height - 24); // the cards scroll on a small screen
 
-            DimWhenDisabled(CapNumber, TrimNumber, RestartNumber, HardNumber, FpsNumber, CoresButton, SizeRow, TextureQualityBox);
+            DimWhenDisabled(CapNumber, TrimNumber, RestartNumber, FpsNumber, CoresButton, SizeRow, TextureQualityBox);
 
             Fill(Initial ?? new PerformanceSettings());
+
+            Loaded += (s, e) => { (double Above, double Below) = Screen(); MaxHeight = Math.Max(360, Below - Above - 24); }; // the screen it opened on can be a smaller one
+
+            SizeChanged += (s, e) =>
+            {
+                if (!IsLoaded) return;
+
+                // Stays in the middle when the options fold out, but never with its buttons or heading past the edge of the screen
+                (double Above, double Below) = Screen();
+                Top = Math.Max(Above, Math.Min(Top - (e.NewSize.Height - e.PreviousSize.Height) / 2, Below - e.NewSize.Height));
+            };
         }
+
+        /// <summary>The top and bottom of what can be used of the screen this window is on, in the window's own units.</summary>
+        private (double Above, double Below) Screen()
+        {
+            Win32.Area Free = PerformanceLimiter.WorkArea(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+            double Scale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleY;
+
+            return (Free.Top / Scale, Free.Bottom / Scale);
+        }
+
+        /// <summary>The cores to show as chosen: the saved ones, also while the limit is off, so turning it on again brings them back. All of them when none of this PC's were ever chosen.</summary>
+        internal static ulong StartingCores(ulong Saved, ulong All) => (Saved & All) == 0 ? All : Saved & All;
 
         private ulong AllCores => CoreCount >= 64 ? ulong.MaxValue : (1UL << CoreCount) - 1;
 
@@ -73,7 +97,7 @@ namespace RBX_Alt_Manager.UI
             PowerBox.SelectedIndex = Source.EfficiencyMode ? 1 : Source.FullSpeed ? 2 : 0;
             CoresBox.IsChecked = Source.LimitCores;
 
-            CoreMask = (Source.LimitCores ? Source.CoreMask : ulong.MaxValue) & AllCores;
+            CoreMask = StartingCores(Source.CoreMask, AllCores);
             ShowCores();
 
             TrimBox.IsChecked = Source.TrimRam;
@@ -81,8 +105,6 @@ namespace RBX_Alt_Manager.UI
             MemoryPriorityBox.IsChecked = Source.LowMemoryPriority;
             RestartBox.IsChecked = Source.RestartOnHighRam;
             RestartNumber.Value = Source.RestartRamMB;
-            HardBox.IsChecked = Source.HardRamLimit;
-            HardNumber.Value = Source.HardRamLimitMB;
 
             DiskBox.IsChecked = Source.LowIoPriority;
             GpuBox.SelectedIndex = Math.Max(0, Math.Min(3, (int)Source.GpuPriority - 1));
@@ -106,6 +128,28 @@ namespace RBX_Alt_Manager.UI
 
             PauseBox.IsChecked = Source.PauseWhileFocused;
             DelayNumber.Value = Source.ApplyDelaySeconds;
+
+            CountMore(Source);
+        }
+
+        private void MoreToggle_Click(object sender, RoutedEventArgs e) => CountMore(Read());
+
+        /// <summary>Says how many of the folded options differ from the recommended values, so none of them does something unseen.</summary>
+        private void CountMore(PerformanceSettings Now)
+        {
+            PerformanceSettings Usual = new PerformanceSettings();
+
+            int Changed = new[]
+            {
+                Now.Priority != Usual.Priority, Now.EfficiencyMode != Usual.EfficiencyMode || Now.FullSpeed != Usual.FullSpeed, Now.LimitCores != Usual.LimitCores,
+                Now.LowMemoryPriority != Usual.LowMemoryPriority, Now.RestartOnHighRam != Usual.RestartOnHighRam,
+                Now.LowIoPriority != Usual.LowIoPriority, Now.GpuPriority != Usual.GpuPriority, Now.PauseWhileFocused != Usual.PauseWhileFocused, Now.ApplyDelaySeconds != Usual.ApplyDelaySeconds,
+                Now.WindowSize != Usual.WindowSize,
+                Now.DisableAntiAliasing != Usual.DisableAntiAliasing, Now.LowerTextureQuality != Usual.LowerTextureQuality || (Now.LowerTextureQuality && Now.TextureQuality != Usual.TextureQuality), Now.RemoveGrass != Usual.RemoveGrass,
+                Now.PauseLightingUpdates != Usual.PauseLightingUpdates, Now.GraphicsApi != Usual.GraphicsApi
+            }.Count(Each => Each);
+
+            MoreToggle.Content = Changed == 0 ? "More options" : $"More options ({Changed} changed from the recommended values)";
         }
 
         private PerformanceSettings Read()
@@ -124,8 +168,6 @@ namespace RBX_Alt_Manager.UI
                 LowMemoryPriority = MemoryPriorityBox.IsChecked == true,
                 RestartOnHighRam = RestartBox.IsChecked == true,
                 RestartRamMB = (int)RestartNumber.Value,
-                HardRamLimit = HardBox.IsChecked == true,
-                HardRamLimitMB = (int)HardNumber.Value,
                 LowIoPriority = DiskBox.IsChecked == true,
                 GpuPriority = (GpuPriorityLevel)(Math.Max(0, GpuBox.SelectedIndex) + 1),
                 MinimizeWindow = MinimizeBox.IsChecked == true,

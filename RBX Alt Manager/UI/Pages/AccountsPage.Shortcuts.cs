@@ -100,7 +100,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (!AccountManager.AccountsSnapshot().Contains(Row)) return; // removed since: the search and filter stay as they are
 
-            (HiddenAccounts.IsHidden(Row) ? HiddenTab : AccountsTab).IsChecked = true;
+            TabOf(Row).IsChecked = true;
 
             // The list may have changed while another page was open. Only what is missing: the page sorts itself again as it loads
             if (ReferenceEquals(AccountManager.ListedAccounts, ViewSource)) ApplyViewSettings();

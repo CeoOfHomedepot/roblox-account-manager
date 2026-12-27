@@ -1,6 +1,7 @@
 <#
 Tests for the FastFlags Performance Mode writes for a launch (RBX Alt Manager\Classes\ClientFlags.cs), and for the FPS cap and
-graphics quality it writes into Roblox's own settings (RobloxGraphicsSettings.cs).
+graphics quality it writes into Roblox's own settings (RobloxGraphicsSettings.cs). Also for an account's preset across unticking it,
+its window after the Background preset, and a finished Roblox installer that stays open (RobloxInstaller.cs), with small stand-in windows.
 
   .\run-tests.ps1            build and run
   .\run-tests.ps1 -NoBuild   skip the builds

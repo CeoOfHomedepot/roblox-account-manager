@@ -273,7 +273,6 @@ namespace RBX_Alt_Manager.Classes
             };
 
             if (Settings.TrimRam) Lines.Add($"Frees unused memory every {Settings.TrimIntervalSeconds}s");
-            if (Settings.HardRamLimit) Lines.Add($"Memory limit: {Settings.HardRamLimitMB:N0} MB");
             if (Settings.RestartOnHighRam) Lines.Add($"Restarts above {Settings.RestartRamMB:N0} MB");
             if (Settings.PauseWhileFocused) Lines.Add("Limits lifted while its window is in use");
             if (Settings.ApplyDelaySeconds > 0) Lines.Add($"Limits start {Settings.ApplyDelaySeconds}s after launch");

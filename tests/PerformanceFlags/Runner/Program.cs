@@ -18,6 +18,8 @@ internal static partial class Runner
 
     private static int Main(string[] Args)
     {
+        if (Args[0] == "--installer") return StandIn();
+
         string AppDir = Path.GetFullPath(Args[0]);
 
         AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
@@ -29,7 +31,7 @@ internal static partial class Runner
         Work = Directory.CreateTempSubdirectory("ram-flags-").FullName;
         Environment.CurrentDirectory = Work; // the store saves here
 
-        try { Run(); FpsFlag(); FpsCap(); }
+        try { Run(); FpsFlag(); FpsCap(); Presets(); Windows(); Installer(); }
         finally { Environment.CurrentDirectory = Path.GetTempPath(); Directory.Delete(Work, true); }
 
         Console.WriteLine($"{Passed} passed, {Failed} failed");

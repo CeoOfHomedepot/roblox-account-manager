@@ -55,28 +55,6 @@ internal static partial class Runner
 
         try
         {
-            // The title rule by itself: the stand-ins have no window
-            bool Wrong(string Title, IntPtr Window) => (bool)Call(Look, "IsWrongTitle", Window, Title);
-            Check("a wrong title", Wrong("Error", new IntPtr(-1)) && Wrong("", new IntPtr(-1)) && !Wrong("Roblox", new IntPtr(-1)));
-            Check("not without a window", !Wrong("Error", IntPtr.Zero));
-            Set(Look, "RightTitle", " Roblox ");
-            Check("a blank around it does not count", !Wrong("Roblox", new IntPtr(-1)) && Wrong("Error", new IntPtr(-1)));
-            Set(Look, "RightTitle", " ");
-            Check("nor without a title to compare with", !Wrong("Error", new IntPtr(-1)));
-            Set(Look, "RightTitle", "Roblox");
-            Set(Look, "CloseIfWindowTitle", true);
-            Check("a client that has no window yet: stays", !Closes(Game, 60, NoWindow));
-            using (Process Mine = Process.GetCurrentProcess())
-            {
-                object Before = Look.GetField("TitleCountsFrom", Any).GetValue(null);
-                Set(Look, "TitleCountsFrom", 0L);
-                bool Counts = Call(Look, "BrokenRule", Mine, Mine.Id, NoWindow) != null;
-                Set(Look, "TitleCountsFrom", long.MaxValue);
-                Check("a title that was just changed in Settings does not count yet", Counts && Call(Look, "BrokenRule", Mine, Mine.Id, NoWindow) == null);
-                Set(Look, "TitleCountsFrom", Before);
-            }
-            Set(Look, "CloseIfWindowTitle", false);
-
             Set(Look, "CloseIfMemoryLow", true); Set(Look, "LeastMemoryMB", 100000);
             Check("not the one in front", !Closes(Game, 60, new IntPtr(12345678), new IntPtr(12345678)));
             Check("one without a window, with the PC locked and nothing in front: closed", Closes(Game, 60, IntPtr.Zero));
@@ -92,6 +70,6 @@ internal static partial class Runner
             Check("rules off: stays", !Closes(Game, 60, NoWindow));
             Taken();
         }
-        finally { Set(Look, "CloseIfWindowTitle", false); Set(Look, "CloseIfMemoryLow", false); Set(Look, "LeastMemoryMB", 200); Set(Look, "RightTitle", "Roblox"); }
+        finally { Set(Look, "CloseIfMemoryLow", false); Set(Look, "LeastMemoryMB", 200); }
     }
 }

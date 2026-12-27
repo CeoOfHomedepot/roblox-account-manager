@@ -211,6 +211,35 @@
         </Setter>
     </Style>
 
+    <!-- A line that opens and folds up the options under it that few people need. -->
+    <Style x:Key="MoreToggle" TargetType="ToggleButton">
+        <Setter Property="Content" Value="More options" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Back" Background="Transparent" CornerRadius="{DynamicResource Ram.Control.CornerRadius}" Padding="6,4">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="Arrow" Style="{StaticResource Glyph}" Text="&#xE76C;" FontSize="10" Width="12" Margin="0,1,6,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <ContentPresenter RecognizesAccessKey="False" />
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Arrow" Property="Text" Value="&#xE70D;" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.List.Hover}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!--
         One choice in a small set of buttons where exactly one is on (put several in one panel).
         The chosen one gets a tick as well as the accent outline, so it never depends on colour alone.

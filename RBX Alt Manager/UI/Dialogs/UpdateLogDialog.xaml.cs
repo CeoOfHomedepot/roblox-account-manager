@@ -14,6 +14,8 @@ namespace RBX_Alt_Manager.UI
     public partial class UpdateLogDialog : Window
     {
         private bool Loading;
+        private UpdateLog Shown; // what the cards were made from
+        private bool EarlyShown; // with the early version's own card
 
         /// <summary>Opens the update log on top of the window in use.</summary>
         public static void Open()
@@ -34,7 +36,8 @@ namespace RBX_Alt_Manager.UI
             Icon = Ui.AppIcon;
 
             Updater.Changed += OnUpdaterChanged;
-            Closed += (s, e) => Updater.Changed -= OnUpdaterChanged;
+            EarlyAccess.Changed += OnUpdaterChanged;
+            Closed += (s, e) => { Updater.Changed -= OnUpdaterChanged; EarlyAccess.Changed -= OnUpdaterChanged; };
 
             Loaded += async (s, e) =>
             {
@@ -46,7 +49,12 @@ namespace RBX_Alt_Manager.UI
             };
         }
 
-        private void OnUpdaterChanged() => Ui.Post(ShowState);
+        private void OnUpdaterChanged() => Ui.Post(() =>
+        {
+            ShowState();
+
+            if (Shown != null && EarlyShown != (Updater.EarlyLogEntry != null)) ShowEntries(); // early access ended, or came back
+        });
 
         // The line under the title and the buttons along the bottom follow the updater.
         private void ShowState()
@@ -70,31 +78,41 @@ namespace RBX_Alt_Manager.UI
 
             try
             {
-                UpdateLog Log = await Updater.GetLogAsync();
+                Shown = await Updater.GetLogAsync();
 
-                Entries.Children.Clear();
-
-                foreach (ReleaseInfo Release in Log.Releases)
-                    Entries.Children.Add(Entry(Release));
-
-                if (Log.Releases.Count == 0)
-                {
-                    Placeholder.Text = Log.Problem ?? "No updates have been published yet.";
-                    Placeholder.Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    Placeholder.Visibility = Visibility.Collapsed;
-
-                    if (Log.Problem != null) // showing the saved copy
-                        Entries.Children.Insert(0, new TextBlock { Text = Log.Problem + " This is the copy saved last time.", Style = Shared("Hint"), Margin = new Thickness(2, 0, 0, 10) });
-                }
+                ShowEntries();
             }
             finally
             {
                 Loading = false;
                 ShowState();
             }
+        }
+
+        private void ShowEntries()
+        {
+            List<ReleaseInfo> Releases = new List<ReleaseInfo>(Shown.Releases); // a copy: the updater saves its own list
+            ReleaseInfo Early = Updater.EarlyLogEntry;
+
+            EarlyShown = Early != null;
+
+            if (EarlyShown) // above the public version it was made after, below a newer one
+            {
+                int Older = Releases.FindIndex(Each => Each.Version < Early.Version);
+
+                Releases.Insert(Older < 0 ? Releases.Count : Older, Early);
+            }
+
+            Entries.Children.Clear();
+
+            foreach (ReleaseInfo Release in Releases)
+                Entries.Children.Add(Entry(Release));
+
+            Placeholder.Text = Shown.Problem ?? "No updates have been published yet.";
+            Placeholder.Visibility = Releases.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            if (Releases.Count > 0 && Shown.Problem != null)
+                Entries.Children.Insert(0, new TextBlock { Text = Shown.Problem + (Shown.Releases.Count > 0 ? " This is the copy saved last time." : string.Empty), Style = Shared("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 10) });
         }
 
         private async void Check_Click(object sender, RoutedEventArgs e)
@@ -135,7 +153,7 @@ namespace RBX_Alt_Manager.UI
                 Heading.Children.Add(Badge);
             }
 
-            Heading.Children.Add(new TextBlock { Text = "Version " + Updater.Display(Release.Version), Style = Shared("BodyStrongTextBlockStyle") });
+            Heading.Children.Add(new TextBlock { Text = (Release.IsEarly ? "Early version " : "Version ") + Updater.Display(Release.Version), Style = Shared("BodyStrongTextBlockStyle") });
             Body.Children.Add(Heading);
 
             List<NoteGroup> Groups = ReleaseNotes.Parse(Release.Notes);

@@ -2,6 +2,7 @@
 using RBX_Alt_Manager.Classes;
 using RBX_Alt_Manager.UI.Theming;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -39,7 +40,7 @@ namespace RBX_Alt_Manager.UI
                 foreach (TabItem Tab in Tabs.Items)
                     if (string.Equals(Tab.Tag as string, Arguments[Flag + 1], StringComparison.OrdinalIgnoreCase))
                     {
-                        // Asking for a hidden tab by name means it is wanted: the advanced tabs are shown from then on.
+                        // Asking for a hidden tab by name means it is wanted: the advanced settings are shown from then on.
                         if (!TabShown(Tab.Tag as string))
                         {
                             General.Set(AccountManager.ShowAdvancedSettingsKey, "true");
@@ -49,25 +50,45 @@ namespace RBX_Alt_Manager.UI
                         Tabs.SelectedItem = Tab;
                     }
 
-            ShowAdvancedTabs();
+            ShowWhatApplies();
             BuildSelected();
 
+            IsVisibleChanged += (s, e) => { if (IsVisible) ShowWhatApplies(); }; // an answer that can be reset, or a second screen, can have come since
+
             // Here rather than with the General tab's switch, which may never be built: the page is made once and kept.
-            if (MainWindow.Instance != null) MainWindow.Instance.AccountControlShownChanged += Shown => ShowAdvancedTabs();
-            Hive.HiveServer.RunningChanged += () => Ui.Post(ShowAdvancedTabs);
+            if (MainWindow.Instance != null) MainWindow.Instance.AccountControlShownChanged += Shown => ShowWhatApplies();
+            Hive.HiveServer.RunningChanged += () => Ui.Post(ShowWhatApplies);
         }
 
         // The Developer tab holds the web server password that Account Control needs (so it is there while Account Control is
         // shown or running).
-        internal static bool TabShown(string Tab) =>
-            (Tab != "Watcher" && Tab != "Developer") || General.Get<bool>(AccountManager.ShowAdvancedSettingsKey)
-            || (Tab == "Developer" && (General.Get<bool>(AccountManager.ShowAccountControlKey) || Hive.HiveServer.Running));
+        internal static bool TabShown(string Tab) => Tab != "Developer" || AdvancedShown || AccountControlUsed;
 
-        /// <summary>Shows or hides the Watcher and Developer tabs. A new install starts without them, to keep Settings short.</summary>
-        private void ShowAdvancedTabs()
+        // A new install starts without them, to keep Settings short
+        private static bool AdvancedShown => General.Get<bool>(AccountManager.ShowAdvancedSettingsKey);
+        private static bool AccountControlUsed => General.Get<bool>(AccountManager.ShowAccountControlKey) || Hive.HiveServer.Running;
+
+        /// <summary>
+        /// For a setting few people need: with the advanced settings, and for whoever has changed it, so nothing works unseen.
+        /// Once shown it stays until the app is restarted, or it would go away under the mouse when it is set back.
+        /// </summary>
+        private static Func<bool> AdvancedOr(Func<bool> Changed)
         {
-            foreach (TabItem Tab in Tabs.Items)
-                Tab.Visibility = TabShown(Tab.Tag as string) ? Visibility.Visible : Visibility.Collapsed;
+            bool Was = false;
+
+            return () => (Was |= Changed()) || AdvancedShown;
+        }
+
+        private List<Action> Applying; // each shows or hides one row or card
+
+        /// <summary>Shows what can do something now and hides the rest: the Developer tab, and what was added with ShowWhen and ShowCardWhen. Called after every change here.</summary>
+        private void ShowWhatApplies()
+        {
+            if (Tabs != null)
+                foreach (TabItem Tab in Tabs.Items)
+                    Tab.Visibility = TabShown(Tab.Tag as string) ? Visibility.Visible : Visibility.Collapsed;
+
+            Applying?.ForEach(Each => Each());
         }
 
         /// <summary>Opens a tab, scrolled to one of its cards if its title is given.</summary>
@@ -122,10 +143,20 @@ namespace RBX_Alt_Manager.UI
         {
             StackPanel Look = Section(Body, "Account list", "Themes, colours, fonts and background pictures are on the Appearance tab.");
 
-            Toggle(Look, "Show account presence", "A dot next to each account shows whether it is online, in a game or in Studio.", General, "ShowPresence", On => AccountManager.RaiseAccountsChanged());
-            Number(Look, "Presence refresh (minutes)", "How often presence is checked for the accounts on screen.", General, "PresenceUpdateRate", 1, 9999, 5);
-            Toggle(Look, "Hide the aging alert", "The yellow and red dots on accounts that have not been used for 20 days or more.", General, "DisableAgingAlert", On => AccountManager.RaiseAccountsChanged());
-            Toggle(Look, "Do not load images", "Game and avatar pictures are not downloaded, which uses less memory.", General, "DisableImages");
+            const string Presence = "ShowPresence", NoAging = "DisableAgingAlert"; // the two kinds of dot, each on or off
+
+            ComboBox Dots = new ComboBox { Width = 190, ItemsSource = new[] { "Online and unused", "Only online", "Only unused", "Off" }, SelectedIndex = (General.Get<bool>(Presence) ? 0 : 2) + (General.Get<bool>(NoAging) ? 1 : 0) };
+
+            Dots.SelectionChanged += (s, e) =>
+            {
+                General.Set(Presence, Dots.SelectedIndex < 2 ? "true" : "false");
+                General.Set(NoAging, Dots.SelectedIndex % 2 == 1 ? "true" : "false");
+                AccountManager.SaveSettings();
+                AccountManager.RaiseAccountsChanged();
+            };
+            Row(Look, "Status dots", "Next to each account. Online: whether it is online, in a game or in Studio. Unused: yellow or red once it has not been used for 20 days or more.", Dots);
+
+            ShowWhen(Toggle(Look, "Do not load images", "Game and avatar pictures are not downloaded, which uses less memory.", General, "DisableImages"), AdvancedOr(() => General.Get<bool>("DisableImages")));
 
             StackPanel Accounts = Section(Body, "Accounts");
 
@@ -143,19 +174,7 @@ namespace RBX_Alt_Manager.UI
             Toggle(Accounts, "Refresh cookies automatically", "Keeps accounts signed in: every few days each account asks Roblox for a fresh sign-in cookie, without signing it out anywhere else. If Roblox ever stops offering this, accounts unused for 20 days are refreshed the old way, which signs them out of their other sessions. New cookies Roblox sends are always saved, with this on or off, so a cookie you copied or exported earlier may stop working after a while.", General, "AutoCookieRefresh",
                 On => AccountManager.Instance.SetCookieRefresh(On));
 
-            Toggle(Accounts, "Count playtime", "How long each account has a game open that was launched from this app. To see it, right-click an account, More, Playtime. Kept only on this PC and in backups, also the automatic ones. Turning this off keeps what was counted.", General, Playtime.SettingKey, On => Playtime.SettingChanged());
-
-            Button ResetPlaytime = new Button { Content = "Reset..." };
-            ResetPlaytime.Click += (s, e) =>
-            {
-                if (MessageBox.Ask("The playtime of every account starts again from zero, and older copies of it in the app's folder are deleted. Backups keep theirs. This cannot be undone.", "Playtime", "Reset all playtime?", "Reset", "Cancel", MessageBoxIcon.Warning) && !Playtime.Reset())
-                    MessageBox.Show(Playtime.Problem ?? "Not everything could be reset: Playtime.json or an older copy of it could not be changed. Another program may be using it.", "Playtime", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            };
-            Row(Accounts, "Reset playtime", "Deletes what was counted for every account.", ResetPlaytime);
-
-            Button Import = new Button { Content = "Transfer..." };
-            Import.Click += async (s, e) => await LegacyImport.Run();
-            Row(Accounts, "Transfer from the original Roblox Account Manager", "Copies every account with its cookie, so they are signed in straight away, along with aliases, descriptions, groups and saved passwords.", Import);
+            Toggle(Accounts, "Count playtime", "How long each account has a game open that was launched from this app. To see it or start again from zero, right-click an account, More, Playtime. Kept only on this PC and in backups, also the automatic ones. Turning this off keeps what was counted.", General, Playtime.SettingKey, On => Playtime.SettingChanged());
 
             BuildBackups(Section(Body, "Backup", "One file with your accounts, settings, themes and scripts that only opens with a password you choose, on this PC or another."));
 
@@ -163,44 +182,27 @@ namespace RBX_Alt_Manager.UI
 
             CheckBox Startup = Switch(StartsWithWindows()), CloseToTray = null, StartHidden = null, Notify = null;
 
-            void ShowTrayRows() // only the ones that can do something
-            {
-                bool Icon = General.Get<bool>(TrayIcon.ShowKey);
+            bool Icon() => General.Get<bool>(TrayIcon.ShowKey);
 
-                ShowRow(CloseToTray, Icon);
-                ShowRow(Notify, Icon);
-                ShowRow(StartHidden, Icon && Startup.IsChecked == true);
-            }
-
-            Toggle(App, "Show an icon next to the clock", "Click it to open the app. Right-click it to launch a preset, show a Roblox window, close all Roblox or exit.", General, TrayIcon.ShowKey, On => { TrayIcon.Apply(); ShowTrayRows(); });
+            Toggle(App, "Show an icon next to the clock", "Click it to open the app. Right-click it to launch a preset, show a Roblox window, close all Roblox or exit.", General, TrayIcon.ShowKey, On => TrayIcon.Apply());
             CloseToTray = Toggle(App, "Keep running when the window is closed", "Closing the window only hides it. To quit, right-click the icon next to the clock and choose Exit.", General, TrayIcon.CloseToTrayKey);
             Notify = Toggle(App, "Windows notifications", "While you are not looking at the app: a launch finished or failed, an update is ready, or an account was rejoined, relaunched or closed by the Watcher.", General, Notifier.SettingKey);
 
-            Startup.Click += (s, e) => { Startup.IsChecked = SetStartsWithWindows(Startup.IsChecked == true); ShowTrayRows(); };
+            Startup.Click += (s, e) => { Startup.IsChecked = SetStartsWithWindows(Startup.IsChecked == true); ShowWhatApplies(); };
             Row(App, "Run when Windows starts", null, Startup);
             StartHidden = Toggle(App, "Start without opening the window", "When Windows starts the app, only its icon next to the clock shows.", General, TrayIcon.StartHiddenKey);
 
-            ShowTrayRows();
+            ShowWhen(CloseToTray, Icon);
+            ShowWhen(Notify, Icon);
+            ShowWhen(StartHidden, () => Icon() && Startup.IsChecked == true);
 
             Toggle(App, "Keep the PC awake while Roblox is open", "Stops Windows from going to sleep by itself while an account is in a game. The screen can still turn off, and closing a laptop's lid or choosing Sleep still works.", General, ClientMonitor.KeepAwakeKey, On => ClientMonitor.LoadSetting());
 
             if (UserCount.Available)
                 Toggle(App, "Count me in the number of people using the app", "Every few minutes the app tells our server a random number made for this alone, and its version. Nothing about you, this PC or your accounts is sent. Turning this off stops it and forgets the number.", General, UserCount.SettingKey, On => UserCount.SettingChanged());
 
-            BuildRobloxFiles(Section(Body, "Roblox files"));
+            ShowWhen(Toggle(App, "Draw the interface with the graphics card", "Smoother scrolling and animation, but uses roughly 25 MB more memory. Takes effect the next time the app starts.", General, "HardwareRendering"), AdvancedOr(() => General.Get<bool>("HardwareRendering")));
 
-            StackPanel Advanced = Section(Body, "Advanced", "Extra pages and settings for people who run scripts or want more control. You don't need them to play.");
-
-            Toggle(Advanced, "Show advanced settings", "Adds the Watcher tab (closes Roblox when it gets stuck, disconnects or runs out of memory) and the Developer tab (a local web server for scripts) to Settings. The Developer tab also shows while Account Control is in use.",
-                General, AccountManager.ShowAdvancedSettingsKey, On => ShowAdvancedTabs());
-
-            CheckBox ShowControl = Toggle(Advanced, "Show Account Control", "Adds the Account Control page to the sidebar. It is for scripts that run in your games and make accounts work together; you don't need it to play.",
-                General, AccountManager.ShowAccountControlKey, On => MainWindow.Instance?.SetAccountControlShown(On));
-            if (MainWindow.Instance != null) MainWindow.Instance.AccountControlShownChanged += Shown => ShowControl.IsChecked = Shown;
-
-            Toggle(App, "Release memory while in the background", "Hands unused memory back to Windows shortly after you switch to another program.", General, "TrimMemoryWhenIdle",
-                On => { if (On) MemoryTrimmer.Start(); else MemoryTrimmer.Stop(); });
-            Toggle(App, "Draw the interface with the graphics card", "Smoother scrolling and animation, but uses roughly 25 MB more memory. Takes effect the next time the app starts.", General, "HardwareRendering");
             Button ResetPrompts = new Button { Content = "Reset" };
             ResetPrompts.Click += (s, e) =>
             {
@@ -210,8 +212,18 @@ namespace RBX_Alt_Manager.UI
                     "Reset answers", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
             Row(App, "Reset \"Don't show again\" answers", "Questions you answered with \"Don't show this again\" ticked, such as whether to close every Roblox window, are asked again.", ResetPrompts);
+            ShowWhen(ResetPrompts, AdvancedOr(() => Questions.AnyAnswers));
 
-            Toggle(App, "Low-memory browser windows", "Browser windows run without GPU acceleration, which uses roughly 20% less memory. Takes effect the next time the app starts.", General, "BrowserLowMemory");
+            BuildRobloxFiles(Section(Body, "Roblox files"));
+
+            StackPanel Advanced = Section(Body, "Advanced", "Extra pages and settings for people who run scripts or want more control. You don't need them to play.");
+
+            Toggle(Advanced, "Show advanced settings", "Adds the Developer tab (a local web server for scripts), and settings on the General and Launching tabs that few people need. The Developer tab also shows while Account Control is in use.",
+                General, AccountManager.ShowAdvancedSettingsKey);
+
+            CheckBox ShowControl = Toggle(Advanced, "Show Account Control", "Adds the Account Control page to the sidebar. It is for scripts that run in your games and make accounts work together; you don't need it to play.",
+                General, AccountManager.ShowAccountControlKey, On => MainWindow.Instance?.SetAccountControlShown(On));
+            if (MainWindow.Instance != null) MainWindow.Instance.AccountControlShownChanged += Shown => ShowControl.IsChecked = Shown;
 
             BuildUpdates(Section(Body, "Updates"));
 
@@ -364,9 +376,14 @@ namespace RBX_Alt_Manager.UI
                 On => Updater.SetAutomatic(On));
 
             // The update log is opened from the sidebar's "Update log" entry, which is always on screen.
-            Button Check = new Button();
+            Button Check = new Button(), About = new Button { Content = "About", Margin = new Thickness(0, 0, 8, 0) };
+            StackPanel Buttons = new StackPanel { Orientation = Orientation.Horizontal };
 
-            TextBlock State = Row(Updates, $"Version {Updater.Display(Updater.CurrentVersion)}" + (Updater.IsEarlyBuild ? " (early version)" : string.Empty), string.Empty, Check);
+            Buttons.Children.Add(About);
+            Buttons.Children.Add(Check);
+            About.Click += (s, e) => MessageBox.Show("Flam's Account Manager. Copyright © CeoOfHomedepot 2026. Free to use, all rights reserved.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            TextBlock State = Row(Updates, $"Version {Updater.Display(Updater.CurrentVersion)}" + (Updater.IsEarlyBuild ? " (early version)" : string.Empty), string.Empty, Buttons);
 
             // The button is whatever the next step is: look for an update, install the one that was found, or restart into the one that is ready.
             void Show()
@@ -738,43 +755,44 @@ namespace RBX_Alt_Manager.UI
 
                 if (!Works) MessageBox.Show(AccountManager.MultiRobloxBlocked, MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             });
-            Toggle(Launch, "Hide the multi Roblox alert", "Do not warn at start-up when Multi Roblox could not be turned on.", General, "HideRbxAlert");
 
-            NumberBox Delay = null;
+            const string UntilOpen = "AsyncJoin";
 
-            Toggle(Launch, "Async launching", "When several accounts are launched, always wait until each one has opened before starting the next, however long that takes.", General, "AsyncJoin",
-                On => Delay.IsEnabled = !On);
-            Delay = Number(Launch, "Launch delay (seconds)", "The longest wait between accounts when async launching is off. The next account starts as soon as the last one's Roblox window opens (at least 2 seconds apart).", General, "AccountJoinDelay", 0, 60, 8);
-            Delay.IsEnabled = !General.Get<bool>("AsyncJoin");
+            NumberBox Delay = NumberFor(General, "AccountJoinDelay", 0, 60, 8);
+            ComboBox Wait = new ComboBox { Width = 170, Margin = new Thickness(8, 0, 0, 0), ItemsSource = new[] { "seconds at most", "Until it has opened" }, SelectedIndex = General.Get<bool>(UntilOpen) ? 1 : 0 };
+            StackPanel Between = new StackPanel { Orientation = Orientation.Horizontal };
 
-            NumberBox BatchPause = null;
+            Wait.SelectionChanged += (s, e) =>
+            {
+                General.Set(UntilOpen, Wait.SelectedIndex == 1 ? "true" : "false");
+                AccountManager.SaveSettings();
+            };
+            Between.Children.Add(Delay);
+            Between.Children.Add(Wait);
+            Row(Launch, "Wait between accounts", "When several accounts are launched, the next one starts as soon as the last one's Roblox window has opened, at least 2 seconds later. This is how long to wait for that window: up to this many seconds, or however long it takes. The seconds are also the pause before launches by scripts, schedules and auto rejoin.", Between);
 
-            Number(Launch, "Launch in batches of", "When several accounts are launched, start this many, then pause so they can load before the next batch starts. 0 or 1 launches them all without a pause. With \"same server\" on, a long batched launch gives others time to fill that server.", General, "LaunchBatchSize", 0, 50, 0,
-                Size => BatchPause.IsEnabled = Size >= 2);
-            BatchPause = Number(Launch, "Pause between batches (seconds)", "How long each batch gets to load, counted from when its last account has started (and, with a launch delay, its Roblox window has opened).", General, "LaunchBatchPause", 5, 600, 30);
-            BatchPause.IsEnabled = AccountManager.LaunchBatchSize >= 2;
+            Number(Launch, "Launch in batches of", "When several accounts are launched, start this many, then pause so they can load before the next batch starts. 0 or 1 launches them all without a pause. With \"same server\" on, a long batched launch gives others time to fill that server.", General, "LaunchBatchSize", 0, 50, 0);
+            NumberBox BatchPause = Number(Launch, "Pause between batches (seconds)", "How long each batch gets to load, counted from when its last account has started (and, with a wait between accounts, its Roblox window has opened).", General, "LaunchBatchPause", 5, 600, 30);
+            ShowWhen(BatchPause, () => AccountManager.LaunchBatchSize >= 2);
 
             Toggle(Launch, "Name Roblox windows after their account", "Each Roblox window and its taskbar button show which account it is, for example \"Roblox - Main (Username)\". Turn this off if a macro or other tool can't find your Roblox window.", General, WindowNames.SettingKey,
                 On => { WindowNames.LoadSetting(); PerformanceManager.Wake(); });
 
             Toggle(Launch, "Close the account's old client first", "Launching an account that is already in a game closes its running Roblox client before the new one opens.", General, "AutoCloseLastProcess");
 
-            Toggle(Launch, "Keep Roblox from running in the background", "Roblox can keep running next to the clock after its window closes, and start when Windows starts. It then takes over the next launch, so the manager can lose track of which window is which account. With this on, Roblox's own \"run in the background\" and \"start with Windows\" options are turned off whenever an account is launched, and a hidden Roblox left running is closed first when no other Roblox is open. Turning this off doesn't turn Roblox's options back on: change them in Roblox's own settings.", General, RobloxBackground.SettingKey);
-
-            BuildVersions(Section(Body, "Roblox versions", "The versions of Roblox on this PC. Roblox leaves old ones behind when it updates, about 500 MB each."));
-
             BuildWindowLayout(Section(Body, "Window layout", "Where each account's Roblox window goes when it opens."));
 
             BuildAntiAfk(Section(Body, "Anti-AFK", "Roblox disconnects a player after 20 minutes without input. This keeps every open Roblox window in the game while you are away or using other programs."));
 
-            StackPanel Servers = Section(Body, "Servers");
+            BuildVersions(Section(Body, "Roblox versions", "The versions of Roblox on this PC. Roblox leaves old ones behind when it updates, about 500 MB each."));
 
-            Toggle(Servers, "Shuffle chooses the lowest server", "With shuffle on, join the emptiest server instead of a random one.", General, "ShuffleChoosesLowestServer");
-            Text(Servers, "Region format", "How a server's region is written in the Servers list. Fields such as <city> and <countryCode> come from ipwho.is, which is asked over https where each game server is.", General, "ServerRegionFormat", 220,
+            StackPanel Client = Section(Body, "Advanced");
+
+            ShowCardWhen(Client, AdvancedOr(() => !General.Get<bool>(RobloxBackground.SettingKey) || General.Has("CustomClientSettings") || General.Get("ServerRegionFormat") != AccountManager.DefaultRegionFormat));
+
+            Toggle(Client, "Keep Roblox from running in the background", "Roblox can keep running next to the clock after its window closes, and start when Windows starts. It then takes over the next launch, so the manager can lose track of which window is which account. With this on, Roblox's own \"run in the background\" and \"start with Windows\" options are turned off whenever an account is launched, and a hidden Roblox left running is closed first when no other Roblox is open. Turning this off doesn't turn Roblox's options back on: change them in Roblox's own settings.", General, RobloxBackground.SettingKey);
+            Text(Client, "Region format", "How a server's region is written in the Servers list. Fields such as <city> and <countryCode> come from ipwho.is, which is asked over https where each game server is.", General, "ServerRegionFormat", 220,
                 Comment: "Visit https://ipwho.is to see available format options");
-            Number(Servers, "Recent games to remember", null, General, "MaxRecentGames", 1, 30, 8);
-
-            StackPanel Client = Section(Body, "Roblox client");
 
             StackPanel Buttons = new StackPanel { Orientation = Orientation.Horizontal };
             Button Choose = new Button { Content = "Choose file..." };
@@ -853,7 +871,7 @@ namespace RBX_Alt_Manager.UI
                 "Every other Roblox window is made see-through, given focus for about a fifth of a second and pressed, then put back as it was, " +
                 "with the window you were using back in front. That only happens after you have left the keyboard and mouse alone for 3 seconds (or, if you never stop, when a window has gone 17 minutes without input), and never while a full-screen program is in front. " +
                 "The key presses count as using the PC, so while a Roblox window gets them Windows will not lock, turn the screen off or sleep on its own.",
-                General, AntiAfk.SettingKey, Enabled => { AntiAfk.LoadSetting(); ShowState(); });
+                General, AntiAfk.SettingKey, Enabled => { AntiAfk.LoadSetting(); ShowStatus(); });
 
             Every = Number(Rows, "Press every (minutes)", $"Roblox kicks after 20 minutes, so anything up to {AntiAfk.MaxMinutes} works.", General, AntiAfk.MinutesKey, AntiAfk.MinMinutes, AntiAfk.MaxMinutes, AntiAfk.DefaultMinutes,
                 Value => AntiAfk.LoadSetting());
@@ -868,7 +886,7 @@ namespace RBX_Alt_Manager.UI
             };
             Row(Rows, "Key to press", "The camera uses the left and right arrow keys. Jump uses the space bar.", Key);
 
-            Script = Toggle(Rows, "Let Account Control keep its accounts awake", "Needs the Hive.lua from \"Get Hive.lua\" (Account Control page, Settings tab; turn on \"Show Account Control\" on the General tab to see that page) made by this version or later. Accounts with an older copy get the key press instead.",
+            Script = Toggle(Rows, "Let Account Control keep its accounts awake", "Needs the Hive.lua from \"Get Hive.lua\" (Account Control page, Settings tab) made by this version or later. Accounts with an older copy get the key press instead.",
                 General, AntiAfk.UseScriptKey, Enabled => AntiAfk.LoadSetting());
             Script.IsChecked = !General.Has(AntiAfk.UseScriptKey) || General.Get<bool>(AntiAfk.UseScriptKey);
 
@@ -882,58 +900,63 @@ namespace RBX_Alt_Manager.UI
                 State.Visibility = Visibility.Visible;
             }
 
-            void ShowState()
-            {
-                bool Active = On.IsChecked == true;
-
-                Every.IsEnabled = Key.IsEnabled = Script.IsEnabled = Now.IsEnabled = Active;
-                ShowStatus();
-            }
-
             AntiAfk.StatusChanged += () => Dispatcher.BeginInvoke(new Action(ShowStatus)); // this page lives as long as the app
 
-            ShowState();
+            ShowStatus();
+
+            bool Active() => On.IsChecked == true;
+
+            ShowWhen(Every, Active);
+            ShowWhen(Key, Active);
+            ShowWhen(Script, () => Active() && AccountControlUsed);
+            ShowWhen(Now, Active);
         }
 
         private void BuildWindowLayout(StackPanel Layout)
         {
-            string[] Names = { "Off", "Grid: fill each row", "Fit all on screen" };
-            ComboBox Mode = new ComboBox { Width = 180, ItemsSource = Names, SelectedIndex = (int)WindowArranger.Mode };
+            string[] Names = { "Off", "Remember positions", "Grid: fill each row", "Fit all on screen" };
 
-            Row(Layout, "Layout", "Grid keeps the size below and puts as many windows in a row as fit, then starts the next row. Fit all shrinks every window so they all fit on the screen together.", Mode);
+            // The second one is a setting of its own (WatcherControl.RememberPositions): a layout decides where windows go when both are on
+            int Now() => WindowArranger.Mode switch { WindowLayoutMode.Grid => 2, WindowLayoutMode.Fit => 3, _ => WatcherControl.RememberPositions ? 1 : 0 };
 
-            NumberBox Width = Number(Layout, "Window width", "Used by Grid.", General, "WindowLayoutWidth", 100, 10000, WindowArranger.DefaultWidth);
-            NumberBox Height = Number(Layout, "Window height", "Used by Grid.", General, "WindowLayoutHeight", 100, 10000, WindowArranger.DefaultHeight);
+            ComboBox Mode = new ComboBox { Width = 180, ItemsSource = Names, SelectedIndex = Now() };
 
-            int Count = Math.Max(1, WindowArranger.Screens().Count);
-            NumberBox Screen = Number(Layout, "Screen", Count == 1 ? "Screen 1 is your main screen." : $"1 is your main screen; the other {Count - 1} are numbered left to right.", General, "WindowLayoutScreen", 1, Math.Max(Count, 1), 1);
+            Row(Layout, "Layout", "Remember positions puts each account's window back where it last was. Grid gives every window the same size and puts as many in a row as fit, then starts the next row. Fit all shrinks them so they all fit on the screen together.", Mode);
+
+            NumberBox Width = Number(Layout, "Window width", null, General, "WindowLayoutWidth", 100, 10000, WindowArranger.DefaultWidth);
+            NumberBox Height = Number(Layout, "Window height", null, General, "WindowLayoutHeight", 100, 10000, WindowArranger.DefaultHeight);
+
+            NumberBox Screen = Number(Layout, "Screen", "1 is your main screen; the others are numbered left to right.", General, "WindowLayoutScreen", 1, Math.Max(WindowArranger.Screens().Count, WindowArranger.ScreenNumber), 1);
             NumberBox Gap = Number(Layout, "Gap between windows (pixels)", null, General, "WindowLayoutGap", 0, 200, 0);
 
             Button Arrange = new Button { Content = "Arrange now" };
             Arrange.Click += (s, e) => WindowArranger.ArrangeAll();
             Row(Layout, "Open windows", "Puts every Roblox window that is already open into the layout.", Arrange);
 
-            void ShowState()
+            ShowWhen(Width, () => WindowArranger.Mode == WindowLayoutMode.Grid);
+            ShowWhen(Height, () => WindowArranger.Mode == WindowLayoutMode.Grid);
+            ShowWhen(Screen, () =>
             {
-                WindowLayoutMode Current = WindowArranger.Mode;
+                int Count = WindowArranger.Screens().Count; // one can be plugged in at any time
 
-                Width.IsEnabled = Height.IsEnabled = Current == WindowLayoutMode.Grid;
-                Screen.IsEnabled = Gap.IsEnabled = Arrange.IsEnabled = Current != WindowLayoutMode.Off;
-            }
+                if (Count > Screen.Maximum) Screen.Maximum = Count;
+
+                return WindowArranger.Enabled && Count > 1;
+            });
+            ShowWhen(Gap, () => WindowArranger.Enabled);
+            ShowWhen(Arrange, () => WindowArranger.Enabled);
 
             Mode.SelectionChanged += (s, e) =>
             {
                 bool WasOff = !WindowArranger.Enabled;
 
-                General.Set("WindowLayout", ((WindowLayoutMode)Math.Max(0, Mode.SelectedIndex)).ToString());
-                AccountManager.SaveSettings();
+                General.Set("WindowLayout", (Mode.SelectedIndex switch { 2 => WindowLayoutMode.Grid, 3 => WindowLayoutMode.Fit, _ => WindowLayoutMode.Off }).ToString());
+                WatcherControl.RememberPositions = Mode.SelectedIndex == 1; // saves both
 
                 if (WasOff && WindowArranger.Enabled) WindowArranger.Reset();
 
-                ShowState();
+                ShowWhatApplies();
             };
-
-            ShowState();
         }
 
         private void BuildHotkeys(StackPanel Body)
@@ -1086,6 +1109,9 @@ namespace RBX_Alt_Manager.UI
                 // One line for how it is set up, and what is still missing
                 PhoneControl.LookTrusted(out bool Trusted, out string Name, out string Why, out _);
 
+                ShowRow(Add, Known || Phones.Count > 0);
+                ShowRow(Scripts, Known || Phones.Count > 0);
+
                 Setup.Content = Known ? "Change..." : "Set up...";
                 SetupHint.Text = !Known ? "A few questions, then your phone scans a code. Takes a minute or two." :
                     (Anywhere ? "Anywhere, with Tailscale" : "Home Wi-Fi only") +
@@ -1211,7 +1237,7 @@ namespace RBX_Alt_Manager.UI
             CheckBox[] Kinds =
             {
                 Toggle(Rows, "An account crashes", null, AccountManager.Alerts, ClientAlerts.CrashKey, On => ClientAlerts.LoadSetting()),
-                Toggle(Rows, "An account is disconnected", "Kicked, connection lost, idle too long or the server closed. Told about 30 seconds later, and only while the Roblox Watcher is on (Watcher tab; turn on \"Show advanced settings\" on the General tab to see it).", AccountManager.Alerts, ClientAlerts.DisconnectKey, On => ClientAlerts.LoadSetting()),
+                Toggle(Rows, "An account is disconnected", "Kicked, connection lost, idle too long or the server closed. Told about 30 seconds later, and only while the Roblox Watcher is on (Watcher tab).", AccountManager.Alerts, ClientAlerts.DisconnectKey, On => ClientAlerts.LoadSetting()),
                 Toggle(Rows, "The manager closes or restarts an account", "By the Watcher, or by Performance Mode when it uses too much memory.", AccountManager.Alerts, ClientAlerts.ClosedKey, On => ClientAlerts.LoadSetting()),
                 Toggle(Rows, "An account is signed out", "Roblox no longer accepts its cookie, so it needs to sign in again.", AccountManager.Alerts, ClientAlerts.SignedOutKey, On => ClientAlerts.LoadSetting())
             };
@@ -1244,9 +1270,7 @@ namespace RBX_Alt_Manager.UI
             {
                 bool Has = ClientAlerts.HasWebhook;
 
-                Watch.IsEnabled = Has;
-                WatchAfter.IsEnabled = Has && Watch.IsChecked == true;
-                WatchTest.IsEnabled = Has && Watch.IsChecked == true && !WatchTesting;
+                WatchTest.IsEnabled = !WatchTesting;
                 WatchState.Text = WatchTesting ? "Sending..." : PcWatch.Status;
                 WatchState.Visibility = Visibility.Visible;
 
@@ -1256,10 +1280,16 @@ namespace RBX_Alt_Manager.UI
                 Test.IsEnabled = Has && !Testing;
                 Remove.IsEnabled = !Testing && AccountManager.Alerts.Has(ClientAlerts.WebhookKey);
 
-                foreach (CheckBox Kind in Kinds) Kind.IsEnabled = Has;
+                ShowWhatApplies();
             }
 
             Refresh = Show;
+
+            // Nothing to choose until there is somewhere to send it
+            foreach (CheckBox Kind in Kinds) ShowWhen(Kind, () => ClientAlerts.HasWebhook);
+            ShowWhen(Watch, () => ClientAlerts.HasWebhook);
+            ShowWhen(WatchAfter, () => ClientAlerts.HasWebhook && Watch.IsChecked == true);
+            ShowWhen(WatchTest, () => ClientAlerts.HasWebhook && Watch.IsChecked == true);
 
             Set.Click += (s, e) =>
             {
@@ -1303,6 +1333,7 @@ namespace RBX_Alt_Manager.UI
                 try
                 {
                     Enabled.IsChecked = WatcherControl.SetEnabled(Enabled.IsChecked == true);
+                    ShowWhatApplies();
                 }
                 catch (Exception x)
                 {
@@ -1311,23 +1342,12 @@ namespace RBX_Alt_Manager.UI
                     MessageBox.Show($"Could not start the watcher.\n\n{x.Message}", "Roblox Watcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             };
-            Row(Main, "Enable Roblox Watcher", "Looks for open Roblox clients and reads the log each one writes. Everything below needs it to be on.", Enabled);
-
-            NumberBox Scan = NumberBoxFor(1, 600, WatcherControl.ScanIntervalSeconds);
-            Scan.ValueChanged += (s, e) => WatcherControl.SetScanInterval((int)Scan.Value);
-            Row(Main, "Scan interval (seconds)", "How often to look for new Roblox clients.", Scan);
-
-            NumberBox Read = NumberBoxFor(50, 3000, WatcherControl.ReadIntervalMs);
-            Read.ValueChanged += (s, e) => WatcherControl.SetReadInterval((int)Read.Value);
-            Row(Main, "Read interval (ms)", "How often each client's log is read.", Read);
+            Row(Main, "Enable Roblox Watcher", "Reads the log of every open Roblox. The rules for closing one, rejoining after a lost connection and Discord alerts about disconnects need it.", Enabled);
 
             StackPanel Close = Section(Body, "Close Roblox when");
 
             Toggle(Close, "The beta home menu is detected", "Closes a client that has dropped out of the game to Roblox's home screen.", Watcher, "ExitOnBeta");
-            Toggle(Close, "Verify the closing signal", "Games can print anything to Roblox's logs, including the text used to detect the home menu. This checks that the signal is real.", Watcher, "VerifyDataModel",
-                On => ClientWatcher.VerifyDataModel = On);
-
-            Toggle(Close, "There is no connection to the server", "Closes a client that was kicked, lost its connection or never got into a game, once that has lasted longer than the time below.", Watcher, "ExitIfNoConnection", On =>
+            CheckBox NoConnection = Toggle(Close, "There is no connection to the server", "Closes a client that was kicked, lost its connection or never got into a game, once that has lasted for the time you set.", Watcher, "ExitIfNoConnection", On =>
             {
                 if (On && !Watcher.Has("NoConnectionTimeout")) // the timeout only counts once it has been saved
                 {
@@ -1335,21 +1355,22 @@ namespace RBX_Alt_Manager.UI
                     AccountManager.SaveSettings();
                 }
             });
-            Number(Close, "Disconnected for (seconds)", "A client that was in a game always gets at least 30 seconds, so a teleport is never mistaken for a lost connection.", Watcher, "NoConnectionTimeout", 10, 3600, 60);
-            Toggle(Close, "Rejoin after that", "Launches the account again, if it was in a game and has \"Rejoin if Roblox Crashes\" ticked (right-click it). Roblox also disconnects an account that is opened on another device: rejoining would then disconnect that device, up to 3 times in 15 minutes.", Watcher, "RejoinAfterNoConnection");
+            NumberBox After = Number(Close, "Disconnected for (seconds)", "A client that was in a game always gets at least 30 seconds, so a teleport is never mistaken for a lost connection.", Watcher, "NoConnectionTimeout", 10, 3600, 60);
+            CheckBox Rejoin = Toggle(Close, "Rejoin after that", "Launches the account again, if it was in a game and has \"Rejoin if Roblox Crashes\" ticked (right-click it). Roblox also disconnects an account that is opened on another device: rejoining would then disconnect that device, up to 3 times in 15 minutes.", Watcher, "RejoinAfterNoConnection");
 
-            Toggle(Close, "Its memory is too low", "A client using very little memory has usually crashed or frozen.", Watcher, "CloseRbxMemory", On => ClientWatcher.CloseIfMemoryLow = On);
-            Number(Close, "Less than (MB)", null, Watcher, "MemoryLowValue", 20, 1000, 200, Value => ClientWatcher.LeastMemoryMB = (int)Value);
+            ShowWhen(After, () => NoConnection.IsChecked == true);
+            ShowWhen(Rejoin, () => NoConnection.IsChecked == true);
 
-            Toggle(Close, "Its window title is wrong", "Closes a client whose window title is not the text below.", Watcher, "CloseRbxWindowTitle", On => ClientWatcher.CloseIfWindowTitle = On);
-            Text(Close, "Expected window title", null, Watcher, "ExpectedWindowTitle", 180, Value => ClientWatcher.RightTitle = Value, WhenDone: true); // half a title would be the wrong one for every client
+            CheckBox LowMemory = Toggle(Close, "Its memory is too low", "A client using very little memory has usually crashed or frozen.", Watcher, "CloseRbxMemory", On => ClientWatcher.CloseIfMemoryLow = On);
+            ShowWhen(Number(Close, "Less than (MB)", null, Watcher, "MemoryLowValue", 20, 1000, 200, Value => ClientWatcher.LeastMemoryMB = (int)Value), () => LowMemory.IsChecked == true);
 
             StackPanel Other = Section(Body, "Other");
 
             Toggle(Other, "Ignore clients that were already open", "Clients that were running before the account manager started are left alone.", Watcher, "IgnoreExistingProcesses",
                 On => ClientWatcher.IgnoreExistingProcesses = On);
-            Toggle(Other, "Save window positions", "Remembers where each account's Roblox window was and puts it back there next time. Needs the Roblox Watcher to be on. Minimized windows are not recorded. Not used while a window layout is on (Settings, Launching).", Watcher, "SaveWindowPositions",
-                On => ClientWatcher.RememberWindowPositions = On);
+
+            ShowCardWhen(Close, () => WatcherControl.Enabled);
+            ShowCardWhen(Other, () => WatcherControl.Enabled);
         }
 
         /// <summary>Roblox's own log and cache files: on the General tab, since everyone may need to clear the cache, watcher or not.</summary>
@@ -1378,12 +1399,11 @@ namespace RBX_Alt_Manager.UI
             ClearCache.Click += (s, e) => RunClear(ClearCache, "Clear Roblox cache", () => MainWindow.ConfirmClearCache(false), RobloxCache.ClearCache, "cache files");
             Row(Rows, "Roblox cache", "Frees disk space, can fix games that load broken textures or sounds, and may improve performance slightly.", ClearCache);
 
-            Toggle(Rows, "Tell me when the cache is large", "Shows a card in the sidebar offering to clear the cache once it grows past the size below.", General, "CacheWarning", On =>
+            Toggle(Rows, "Tell me when the cache is large", "Shows a card in the sidebar offering to clear the cache once it is over 2 GB.", General, "CacheWarning", On =>
             {
                 if (On) MainWindow.Instance?.CheckCacheSize();
                 else MainWindow.Instance?.HideCacheNotice();
             });
-            Number(Rows, "Large means more than (MB)", null, General, "CacheWarningMB", 256, 102400, 2048);
         }
 
         /// <summary>Asks, then runs a clear on a background thread and says what it freed.</summary>
@@ -1423,7 +1443,7 @@ namespace RBX_Alt_Manager.UI
         {
             StackPanel Mode = Section(Body, "Developer");
 
-            Toggle(Mode, "Developer mode", "Adds a Developer menu to the account list's right-click menu.", Developer, "DevMode");
+            Toggle(Mode, "Developer mode", "Adds a Developer menu to the account list's right-click menu, and opening any address with an account's browser.", Developer, "DevMode");
 
             StackPanel Launch = Section(Body, "Launch options", "These last until the account manager is closed.");
 
@@ -1516,6 +1536,27 @@ namespace RBX_Alt_Manager.UI
             Line.Visibility = Rows[Rows.IndexOf(Line) - 1].Visibility = Shown ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        /// <summary>Shows a setting only while it can do something. Not for a card's first setting.</summary>
+        private void ShowWhen(FrameworkElement Control, Func<bool> Applies) => Apply(() => ShowRow(Control, Applies()));
+
+        /// <summary>The same for a whole card, with its title.</summary>
+        private void ShowCardWhen(StackPanel Rows, Func<bool> Applies) => Apply(() =>
+        {
+            Border Card = (Border)Rows.Parent;
+            UIElementCollection All = ((StackPanel)Card.Parent).Children;
+
+            Card.Visibility = Applies() ? Visibility.Visible : Visibility.Collapsed;
+
+            for (int i = All.IndexOf(Card) - 1; i >= 0 && All[i] is TextBlock Words; i--) Words.Visibility = Card.Visibility;
+        });
+
+        private void Apply(Action Show)
+        {
+            (Applying ??= new List<Action>()).Add(Show);
+
+            Show();
+        }
+
         // The theme gives a check box room for a caption; a bare one in a row has none.
         private static CheckBox Switch(bool On) => new CheckBox { IsChecked = On, MinWidth = 0, Padding = new Thickness(0) };
 
@@ -1532,6 +1573,7 @@ namespace RBX_Alt_Manager.UI
                 AccountManager.SaveSettings();
 
                 Changed?.Invoke(On);
+                ShowWhatApplies();
             };
 
             Row(Rows, Title, About, Box);
@@ -1544,6 +1586,15 @@ namespace RBX_Alt_Manager.UI
         /// <summary>A whole-number setting. A saved value outside the range is shown clamped but only rewritten when it is changed here.</summary>
         private NumberBox Number(StackPanel Rows, string Title, string About, SettingsGroup Store, string Key, decimal Minimum, decimal Maximum, decimal Fallback, Action<decimal> Changed = null)
         {
+            NumberBox Box = NumberFor(Store, Key, Minimum, Maximum, Fallback, Changed);
+
+            Row(Rows, Title, About, Box);
+
+            return Box;
+        }
+
+        private NumberBox NumberFor(SettingsGroup Store, string Key, decimal Minimum, decimal Maximum, decimal Fallback, Action<decimal> Changed = null)
+        {
             decimal Saved = decimal.TryParse(Store.Get(Key), NumberStyles.Float, CultureInfo.InvariantCulture, out decimal Parsed) ? Parsed : Fallback;
 
             NumberBox Box = NumberBoxFor(Minimum, Maximum, Saved);
@@ -1554,9 +1605,8 @@ namespace RBX_Alt_Manager.UI
                 AccountManager.SaveSettings();
 
                 Changed?.Invoke(Box.Value);
+                ShowWhatApplies();
             };
-
-            Row(Rows, Title, About, Box);
 
             return Box;
         }

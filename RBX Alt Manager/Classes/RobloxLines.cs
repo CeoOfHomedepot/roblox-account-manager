@@ -9,7 +9,7 @@ namespace RBX_Alt_Manager.Classes
     /// the seconds since the start, a thread and a number, then its tag: "2026-01-01T00:00:00.000Z,1.000000,9e08,6 [FLog::Network] ...".
     ///
     /// Joining and disconnecting only count right behind that start. The others are found anywhere in a line, so a game can
-    /// imitate them by printing the text: that is what "Verify the closing signal" is for.
+    /// imitate them by printing the text: that is why the closing signal is verified.
     /// </summary>
     internal static partial class RobloxLines
     {

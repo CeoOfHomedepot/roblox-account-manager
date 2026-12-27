@@ -56,6 +56,7 @@ namespace RBX_Alt_Manager.UI
             S("OnDisconnect", "Function", "a function that ends it", "Calls function(Account) when an account's client is gone."),
             S("OnReady", "Function", "a function that ends it", "Calls function(Account) when an account's script calls Hive:SetReady()."),
             S("Every", "Seconds, Function", "a function that ends it", "Calls the function again and again, with that long in between."),
+            S("Time", "When", "a time: Year, Month, Day, Hour, Minute, Second, MonthName, DayName, Unix", "Now. Or a date, Time({ Year = 2027, Month = 1, Day = 1 }), or the time that many seconds after 1970."),
             S("Wait", "Seconds", "how long it really was", "Pauses the script. Without a number it is a very short pause."),
             S("wait", "Seconds", "how long it really was", "Pauses the script. Without a number it is a very short pause."),
             S("Stop", "", null, "Ends this script."),
@@ -117,9 +118,9 @@ namespace RBX_Alt_Manager.UI
             S("math.rad", "Degrees", "radians", null),
 
             S("os.clock", "", "seconds", "How long the app has been using the processor, with fractions: good for timing."),
-            S("os.date", "Format, Time", "text or table", "os.date(\"%H:%M:%S\") is the time now. \"*t\" gives a table with year, month, day, hour ..."),
+            S("os.date", "Format, Time", "text or table", "os.date(\"%H:%M:%S\") is the time now in UTC; Time() has that of your PC. \"*t\" gives a table with year, month, day, hour ..."),
             S("os.difftime", "Later, Earlier", "seconds", null),
-            S("os.time", "Table", "seconds since 1970", "Now, or the moment the table (year, month, day ...) describes."),
+            S("os.time", "Table", "seconds since 1970", "Now, or the moment the table (year, month, day ...) describes, in UTC."),
 
             S("bit32.band", "...", "number", "Bitwise and."),
             S("bit32.bor", "...", "number", "Bitwise or."),
@@ -146,8 +147,28 @@ namespace RBX_Alt_Manager.UI
             .Where(Each => Each.Name.StartsWith("string.") && Each.Parameters.Length > 0 && Each.Parameters[0] == "Text")
             .ToDictionary(Each => Each.Name.Substring(7), Each => new LuaSignature("Text:" + Each.Name.Substring(7), Each.Parameters.Skip(1).ToArray(), Each.Returns, Each.About));
 
+        /// <summary>What a time has: Time():Add(...)</summary>
+        public static readonly LuaSignature AddToTime = S("Time:Add", "Steps", "another time", "Time():Add({ Days = 3 }) is in three days, { Days = -3 } was three days ago. Also Years, Months, Weeks, Hours, Minutes and Seconds.");
+
         /// <summary>A function the editor knows by its full name (GetAccounts, string.format), or null.</summary>
         public static LuaSignature Named(string Name) => Known.TryGetValue(Name, out LuaSignature Found) ? Found : null;
+
+        // A call of Time or Add, with what is in its brackets
+        private const string InBrackets = @"[ \t]*\((?>[^()]|\([^()]*\))*\)";
+
+        /// <summary>
+        /// Whether what stands before a dot or a colon is a time: Time(...), a name the script gives one (Name = Time(...)
+        /// or Name = Other:Add(...)), or :Add(...) of those.
+        /// </summary>
+        public static bool IsTime(string Text, string Before)
+        {
+            if (Text.Length > LongestScanned) return false;
+
+            Match Whole = Regex.Match(Before, @"(?<![\w.:])(?:Time" + InBrackets + @"|(?<Name>[A-Za-z_]\w*))(?::Add" + InBrackets + @")*$");
+
+            return Whole.Success && (!Whole.Groups["Name"].Success ||
+                Regex.IsMatch(Text, @"(?<![\w.:])" + Whole.Groups["Name"].Value + @"[ \t]*=[ \t]*(?:Time[ \t]*\(|\w+:Add[ \t]*\(\{)"));
+        }
 
         /// <summary>As written after a colon: an account's function first, then a text one.</summary>
         public static LuaSignature Method(string Name) =>
@@ -258,6 +279,13 @@ namespace RBX_Alt_Manager.UI
             }
 
             NameStart = Start;
+
+            if (Name.EndsWith(":Add"))
+            {
+                int Line = Text.LastIndexOf('\n', Math.Max(0, End - 1)) + 1;
+
+                return IsTime(Text, Text.Substring(Line, End - 4 - Line)) ? AddToTime : null;
+            }
 
             if (Name.Length > 1 && Name[0] == ':') return Method(Name.Substring(1)); // ("text"):sub(
             if (Name.Length == 0 || !(char.IsLetter(Name[0]) || Name[0] == '_')) return null;

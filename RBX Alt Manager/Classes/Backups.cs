@@ -502,6 +502,8 @@ namespace RBX_Alt_Manager.Classes
             foreach ((string Section, string Key) in new[] { ("AccountControl", "AllowExternalConnections"), ("AccountControl", "ConnectionSalt"), ("AccountControl", "StartOnLaunch"), ("General", "CustomClientSettings"), ("General", "UseProxies"), ("General", "IPApiLink"), ("General", PhoneApi.ScriptsKey), ("General", UserCount.IdKey), ("General", UserCount.SettingKey) })
                 Merged.Group(Section).Set(Key, Now.Group(Section).Get(Key));
 
+            Merged.Group("General").Set(Welcome.SettingKey, "false"); // whoever has a backup is not new
+
             SettingsGroup Alerts = Merged.Group("Alerts");
 
             Alerts.Set(ClientAlerts.WebhookKey, ClientAlerts.ParseWebhook(Alerts.Get(PlainWebhookKey)) is Uri Webhook ? ClientAlerts.Protect(Webhook) : null);

@@ -32,8 +32,7 @@ namespace RBX_Alt_Manager.UI
         private bool ShowGroups;
         private bool ShowCards; // the list is drawn as cards, or as the table
         private string GroupShown; // the group picked in the filter; null shows every group
-        private bool ShowingHidden; // the tab that is open: the accounts that were hidden (see HiddenAccounts), or all the others
-        private AccountGroup MenuGroup; // the group whose header the context menu was opened on, if it was opened on one
+        private bool ShowingHidden; // the Hidden tab is open: the accounts that were hidden (see HiddenAccounts). For the other tabs see ShowingTab
         private bool FillingGroupFilter, DeselectingUnseen;
         private int RefreshPending, RecentPending;
 
@@ -57,10 +56,8 @@ namespace RBX_Alt_Manager.UI
             HideUsernamesBox.IsChecked = AccountManager.State.HideUsernames;
             ApplyHideUsernames();
 
-            DeveloperMenu.Visibility = AccountManager.Developer.Get<bool>("DevMode") ? Visibility.Visible : Visibility.Collapsed;
-
-            PresenceTimer = new DispatcherTimer(DispatcherPriority.Background);
-            PresenceTimer.Tick += async (s, e) => { ApplyPresenceUpdateRate(); await AskPresence(); };
+            PresenceTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(5) };
+            PresenceTimer.Tick += async (s, e) => await AskPresence();
 
             // Presence is only fetched for the rows on screen, a moment after scrolling stops.
             PresenceSettle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3.5) };
@@ -75,8 +72,10 @@ namespace RBX_Alt_Manager.UI
 
             RebuildView();
             InitializeLaunchCard();
+            InitializeWelcome();
+            ShowTabs();
 
-            Undo.Fits = Gone => Gone.All(OnThisTab); // the other tab never lets on what was on this one
+            Undo.Fits = Gone => Gone.All(Row => HiddenAccounts.IsHidden(Row) == ShowingHidden); // the Hidden tab and the others never let on what was on one another
             Undo.Undone += Back => Ui.Post(() => SelectAgain(Back)); // after the refresh that is already on its way
 
             Loaded += OnLoaded;
@@ -90,28 +89,19 @@ namespace RBX_Alt_Manager.UI
             AccountManager.AccountsChanged += QueueRefresh;
             AccountManager.RecentGamesChanged += QueueRecentGames;
             AccountGroups.Changed += GroupCollapseChanged;
+            AccountTabs.Changed += ShowTabs;
+            WelcomeLoaded();
 
+            ShowTabs();
             CatchUp();
             ShowRecentGames();
+            ShowRecentFollows();
             LaunchCardLoaded();
 
-            ApplyPresenceUpdateRate();
             PresenceTimer.Start();
 
             PresenceSettle.Interval = TimeSpan.FromSeconds(1.5);
             PresenceSettle.Start();
-        }
-
-        /// <summary>
-        /// Takes up "Presence refresh (minutes)" from Settings. Read when the page is shown and at every refresh, so a change
-        /// applies without a restart; Settings may also call it straight after a change. Setting the same interval again
-        /// leaves the timer's countdown alone.
-        /// </summary>
-        public void ApplyPresenceUpdateRate()
-        {
-            TimeSpan Rate = TimeSpan.FromMinutes(Math.Max(1, AccountManager.General.Get<int>("PresenceUpdateRate")));
-
-            if (PresenceTimer.Interval != Rate) PresenceTimer.Interval = Rate; // a new interval starts the countdown again
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -119,8 +109,11 @@ namespace RBX_Alt_Manager.UI
             AccountManager.AccountsChanged -= QueueRefresh;
             AccountManager.RecentGamesChanged -= QueueRecentGames;
             AccountGroups.Changed -= GroupCollapseChanged;
+            AccountTabs.Changed -= ShowTabs;
+            EndTabDrag();
 
             LaunchCardUnloaded();
+            WelcomeUnloaded();
 
             PresenceTimer.Stop();
             PresenceSettle.Stop();
@@ -219,12 +212,11 @@ namespace RBX_Alt_Manager.UI
         {
             string Search = SearchBox.Text.Trim();
             string Group = GroupShown;
-            bool Hidden = ShowingHidden;
 
             List<Account> Wanted = new List<Account>();
 
             foreach (Account Row in ViewSource.ToArray()) // a copy: the manager may change the list on another thread
-                if (Row != null && HiddenAccounts.IsHidden(Row) == Hidden && (Group == null || GroupOf(Row) == Group) && (Search.Length == 0 || Matches(Row, Search)))
+                if (OnThisTab(Row) && (Group == null || GroupOf(Row) == Group) && (Search.Length == 0 || Matches(Row, Search)))
                     Wanted.Add(Row);
 
             HashSet<Account> Want = new HashSet<Account>(Wanted, ReferenceEqualityComparer.Instance);
@@ -376,27 +368,7 @@ namespace RBX_Alt_Manager.UI
 
         #region Tabs
 
-        // The list is two lists in one: the Accounts tab holds everything that is not hidden, the Hidden tab the rest.
-        // What is on the other tab is treated as not there at all: it is not counted, searched, offered in the group filter or selected.
-
-        private bool OnThisTab(Account Row) => Row != null && HiddenAccounts.IsHidden(Row) == ShowingHidden;
-
-        private void Tab_Checked(object sender, RoutedEventArgs e)
-        {
-            bool Hidden = ReferenceEquals(sender, HiddenTab);
-
-            if (View == null || Hidden == ShowingHidden) return; // the first tab is ticked while the page is still being built
-
-            ShowingHidden = Hidden;
-            GroupShown = null;
-
-            AccountsView.SelectedItems.Clear(); // nothing stays selected that is no longer on screen
-
-            ApplyViewSettings();
-            UpdateGroupFilter();
-            UpdateSummary();
-            Undo.Refresh();
-        }
+        // The tabs themselves are in AccountsPage.Tabs.cs.
 
         // The group whose header was clicked, or null when the click was on an account or on nothing.
         private static AccountGroup GroupHeaderAt(object Source)
@@ -409,9 +381,6 @@ namespace RBX_Alt_Manager.UI
             return ((Current as GroupItem)?.DataContext as CollectionViewGroup)?.Name as AccountGroup;
         }
 
-        // The groups "Hide Group" acts on: the one whose header was right-clicked, otherwise those of the selected accounts.
-        private List<string> MenuGroups() => MenuGroup != null ? new List<string> { MenuGroup.Name } : Selected.Select(GroupOf).Distinct().ToList();
-
         private void HideAccount_Click(object sender, RoutedEventArgs e)
         {
             List<Account> Targets = Selected.ToList();
@@ -422,14 +391,108 @@ namespace RBX_Alt_Manager.UI
             else HiddenAccounts.Hide(Targets);
         }
 
-        private void HideGroup_Click(object sender, RoutedEventArgs e)
+        #endregion
+
+        #region List and group menus
+
+        private void ListMenu_Click(object sender, RoutedEventArgs e)
         {
-            List<string> Names = MenuGroups();
+            ContextMenu Menu = ListMenu();
 
-            if (Names.Count == 0) return;
+            Menu.PlacementTarget = ListMenuButton;
+            Menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            Menu.IsOpen = true;
+        }
 
-            if (ShowingHidden) HiddenAccounts.UnhideGroups(Names);
-            else HiddenAccounts.HideGroups(Names);
+        private ContextMenu ListMenu()
+        {
+            ContextMenu Menu = new ContextMenu();
+
+            AddItem(Menu, "Sort Alphabetically...", SortAlphabetically);
+            Menu.Items.Add(new Separator());
+            if (Selected.Count > 0) AddGroupActions(Menu, Selected.Select(GroupOf).Distinct().ToArray()); // a heading can't be reached with the keyboard, and there is none with groups off
+            AddGroupItems(Menu);
+
+            return Menu;
+        }
+
+        /// <summary>The menu of a group's heading. The accounts under it have the list's own menu.</summary>
+        private ContextMenu GroupMenu(AccountGroup Group)
+        {
+            ContextMenu Menu = new ContextMenu { PlacementTarget = AccountsView };
+
+            AddGroupActions(Menu, Group.Name);
+            Menu.Items.Add(new Separator());
+            AddGroupItems(Menu);
+
+            return Menu;
+        }
+
+        private void AddGroupActions(ContextMenu Menu, params string[] Names)
+        {
+            // An underscore in a menu header marks an access key, so one in a group's name is doubled to show as itself.
+            string Which = Names.Length > 1 ? $"the {Names.Length} Groups of the Selected Accounts" : $"Group \"{GroupTitleConverter.Title(Names[0]).Replace("_", "__")}\"";
+
+            AddItem(Menu, $"{(ShowingHidden ? "Unhide" : "Hide")} {Which}", () =>
+            {
+                if (ShowingHidden) HiddenAccounts.UnhideGroups(Names);
+                else HiddenAccounts.HideGroups(Names);
+            }).ToolTip = ShowingHidden ? "Puts every account of the group back on the main list" : "Moves the whole group to the Hidden tab, with any account added to it later";
+
+            if (Names.Length == 1) AddItem(Menu, $"Rename {Which}...", () => RenameGroup(Names[0]));
+
+            FillMoveToTab(AddItem(Menu, $"Move {Which} to Tab", null), MovedWith(Names));
+        }
+
+        private void RenameGroup(string Old)
+        {
+            string Now = Old.Length == 0 ? "Default" : Old; // what accounts without a group are listed under
+            string New = InputDialog.Ask("New name of the group", "Rename Group", Now, AcceptLabel: "Rename")?.Trim();
+
+            if (string.IsNullOrEmpty(New) || New == Now) return;
+
+            string There = AccountGroups.Find(New, new[] { Old }); // by what it is called: "farm" and "001 Farm" are the group Farm too
+
+            if (There == null && AccountGroups.IsDefault(New) && !AccountGroups.IsDefault(Old)) There = New = "Default"; // always there, also without an account in it
+
+            if (There != null)
+            {
+                string Title = GroupTitleConverter.Title(There);
+
+                if (MessageBox.Show($"There already is a group \"{Title}\". Move every account of \"{Now}\" into it?" +
+                    (HiddenAccounts.IsGroupHidden(There) && !HiddenAccounts.IsGroupHidden(Old) ? "\n\nThat group is hidden, so they move to the Hidden tab."
+                        : !ShowingHidden && AccountTabs.Of(There) != AccountTabs.Of(Old) ? $"\n\nThat group is on the tab \"{AccountTabs.TitleOf(AccountTabs.Of(There))}\", so they move there." : ""),
+                    "Rename Group", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+                AccountGroups.Merge(Old, There);
+                return;
+            }
+
+            if (GroupShown == Old) GroupShown = New; // the filter stays on it
+
+            AccountGroups.Rename(Old, New);
+        }
+
+        private void AddGroupItems(ContextMenu Menu)
+        {
+            MenuItem Shown = AddItem(Menu, "Show Groups", ToggleGroups);
+
+            Shown.IsCheckable = true;
+            Shown.IsChecked = ShowGroups;
+
+            AddItem(Menu, "Collapse All Groups", () => SetAllGroupsCollapsed(true)).IsEnabled = ShowGroups;
+            AddItem(Menu, "Expand All Groups", () => SetAllGroupsCollapsed(false)).IsEnabled = ShowGroups;
+            AddItem(Menu, "How groups work", GroupsHelp);
+        }
+
+        private static MenuItem AddItem(ContextMenu Menu, string Header, Action Run)
+        {
+            MenuItem Item = new MenuItem { Header = Header };
+
+            if (Run != null) Item.Click += (s, e) => Run();
+            Menu.Items.Add(Item);
+
+            return Item;
         }
 
         #endregion
@@ -540,9 +603,6 @@ namespace RBX_Alt_Manager.UI
             catch (InvalidOperationException) { } // the list changed on another thread mid-read
         }
 
-        private void CollapseAllGroups_Click(object sender, RoutedEventArgs e) => SetAllGroupsCollapsed(true);
-        private void ExpandAllGroups_Click(object sender, RoutedEventArgs e) => SetAllGroupsCollapsed(false);
-
         #endregion
 
         // With usernames hidden only what is shown can be found
@@ -570,10 +630,13 @@ namespace RBX_Alt_Manager.UI
             SignInBannerText.Text = Waiting == 1 ? "1 account is not signed in yet." : $"{Waiting} accounts are not signed in yet.";
 
             EmptyState.Visibility = Shown == 0 ? Visibility.Visible : Visibility.Collapsed;
-            EmptyTitle.Text = Total > 0 ? "No matching accounts" : ShowingHidden ? "Nothing is hidden" : ViewSource.Count == 0 ? "No accounts yet" : "No accounts here";
+            EmptyTitle.Text = Total > 0 ? "No matching accounts" : ShowingHidden ? "Nothing is hidden" : ShowingTab != null ? "This tab is empty" : ViewSource.Count == 0 ? "No accounts yet" : "No accounts here";
             EmptyHint.Text = Total > 0 ? (GroupShown != null && SearchBox.Text.Trim().Length == 0 ? "This group is empty." : "Nothing matches the search.")
                 : ShowingHidden ? "Right-click an account or a group's name and choose Hide to keep it off the main list."
+                : ShowingTab != null ? "On another tab, right-click an account or a group's name and choose Move to Tab."
                 : "Add one with the button above, or drop a cookie here.";
+
+            ShowWelcome();
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -738,28 +801,26 @@ namespace RBX_Alt_Manager.UI
 
         private void AccountsView_ContextMenuOpening(object sender, ContextMenuEventArgs e)
         {
-            MenuGroup = ShowGroups ? GroupHeaderAt(e.OriginalSource) : null;
+            if (ShowGroups && GroupHeaderAt(e.OriginalSource) is AccountGroup Group)
+            {
+                e.Handled = true; // the list's own menu stays closed
 
-            List<string> Groups = MenuGroups();
-
-            // An underscore in a menu header marks an access key, so one in a group's name is doubled to show as itself.
-            string Named = Groups.Count == 1 ? $" \"{GroupTitleConverter.Title(Groups[0]).Replace("_", "__")}\"" : "";
+                GroupMenu(Group).IsOpen = true;
+                return;
+            }
 
             HideAccountItem.Header = (ShowingHidden ? "Unhide " : "Hide ") + (Selected.Count > 1 ? $"{Selected.Count} Accounts" : "Account");
             HideAccountItem.IsEnabled = Selected.Count > 0;
             HideAccountItem.ToolTip = ShowingHidden ? "Puts the selected accounts back on the main list" : "Moves the selected accounts to the Hidden tab, off this list";
 
-            HideGroupItem.Header = (ShowingHidden ? "Unhide " : "Hide ") + (Groups.Count > 1 ? $"{Groups.Count} Groups" : "Group" + Named);
-            HideGroupItem.IsEnabled = Groups.Count > 0;
-            HideGroupItem.ToolTip = ShowingHidden ? "Puts every account of the group back on the main list" : "Moves the whole group to the Hidden tab, with any account added to it later";
-
             FillRejoinItems();
+            FillMoveToTab(MoveToTabItem, Selected.ToList());
 
-            ToggleGroupsItem.IsChecked = ShowGroups;
-            CollapseAllGroupsItem.IsEnabled = ExpandAllGroupsItem.IsEnabled = ShowGroups;
+            // Read each time: the page is kept between visits, so what was turned on in Settings shows without a restart
+            Visibility Developer = AccountManager.Developer.Get<bool>("DevMode") ? Visibility.Visible : Visibility.Collapsed;
 
-            // Read each time: the page is kept between visits, so Developer mode turned on in Settings shows without a restart.
-            DeveloperMenu.Visibility = AccountManager.Developer.Get<bool>("DevMode") ? Visibility.Visible : Visibility.Collapsed;
+            DeveloperMenu.Visibility = BrowserUrlItem.Visibility = BrowserScriptItem.Visibility = Developer;
+            AddToControlItem.Visibility = AccountManager.General.Get<bool>(AccountManager.ShowAccountControlKey) || HiveServer.Running ? Visibility.Visible : Visibility.Collapsed;
         }
 
         #endregion
@@ -1242,14 +1303,20 @@ namespace RBX_Alt_Manager.UI
         // Every account on this tab that is waiting for it. The other tab's are left alone: a sign-in window shows the account's name.
         private void SignInAll_Click(object sender, RoutedEventArgs e) => ReloginDialog.Open(AccountManager.ListedAccounts.Where(Account => OnThisTab(Account) && Account.NeedsLogin).ToList());
 
-        private void AddMenu_Click(object sender, RoutedEventArgs e)
+        private void AddMenu_Click(object sender, RoutedEventArgs e) => OpenAddMenu(AddMenuButton);
+
+        private async void AddFromOriginal_Click(object sender, RoutedEventArgs e) => await LegacyImport.Run();
+
+        private void OpenAddMenu(Button Under)
         {
             ContextMenu Menu = AddMenuButton.ContextMenu;
 
-            Menu.PlacementTarget = AddMenuButton;
+            Menu.PlacementTarget = Under;
             Menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
             Menu.IsOpen = true;
         }
+
+        private async void Transfer_Click(object sender, RoutedEventArgs e) => await LegacyImport.Run();
 
         private async void AddUserPass_Click(object sender, RoutedEventArgs e)
         {
@@ -1442,7 +1509,7 @@ namespace RBX_Alt_Manager.UI
             }
         }
 
-        private void SortAlphabetically_Click(object sender, RoutedEventArgs e)
+        private static void SortAlphabetically()
         {
             if (MessageBox.Show("Sort every account by name? This replaces the order you arranged them in.", MessageBox.DefaultCaption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 AccountManager.SortAccountsAlphabetically();
@@ -1472,6 +1539,35 @@ namespace RBX_Alt_Manager.UI
 
                 ShowRecentGames();
             });
+        }
+
+        private void ShowRecentFollows()
+        {
+            string Typed = AccountManager.State.FollowUser; // replacing the list must not wipe what is in the box
+
+            FollowBox.ItemsSource = AccountManager.State.RecentFollows.ToList(); // a new list each time, so its names are drawn anew: "Hide usernames" may have changed
+
+            KeepFollowText(Typed);
+        }
+
+        // Nothing stays picked: after typing over a picked name, picking that same name again would otherwise change nothing
+        private void FollowBox_DropDownOpened(object sender, EventArgs e) => ShowRecentFollows();
+
+        // The wheel scrolls the page: a closed list would replace the typed name with the next one in it
+        private void FollowBox_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            if (FollowBox.IsDropDownOpen) return;
+
+            e.Handled = true;
+            (FollowBox.Parent as UIElement)?.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent, Source = FollowBox });
+        }
+
+        private void KeepFollowText(string Typed)
+        {
+            FollowBox.SelectedIndex = -1;
+
+            AccountManager.State.FollowUser = Typed;
+            FollowBox.Text = Typed;
         }
 
         // Later: the click that gave the box the focus is still being handled, and would put the caret where it was
@@ -1589,7 +1685,6 @@ namespace RBX_Alt_Manager.UI
         private void CopyUsername_Click(object sender, RoutedEventArgs e) => CopyLines(Each => Each.Username);
         private void CopyUserId_Click(object sender, RoutedEventArgs e) => CopyLines(Each => Each.RobloxId.ToString());
         private void CopyProfile_Click(object sender, RoutedEventArgs e) => CopyLines(Each => $"https://www.roblox.com/users/{Each.RobloxId}/profile");
-        private void CopyGroup_Click(object sender, RoutedEventArgs e) => CopyLines(Each => Each.Group);
 
         // Secret: these can sign in to the account, so Windows must not keep them in its clipboard history
         private void CopyPassword_Click(object sender, RoutedEventArgs e) => CopyLines(Each => Each.Password, Secret: true);
@@ -1604,17 +1699,41 @@ namespace RBX_Alt_Manager.UI
             string Name = InputDialog.Ask("Group name (empty for the default group)", "Move Account to Group", Moving[0].Group)?.Trim();
 
             if (Name == null) return;
-            if (Name.Length == 0) Name = "Default";
+            if (Name.Length == 0) Name = AccountGroups.Find("Default") ?? "Default";
+
+            // Into the group there is by that name, also when it is typed with other capitals or a number in front
+            string There = AccountGroups.Find(Name);
+
+            if (There == null && AccountGroups.IsDefault(Name)) There = Name = "Default"; // always there, on the Accounts tab
+
+            AccountTab Goes = AccountTabs.Of(There ?? Moving[0].Group);
+
+            if (There != null && !ShowingHidden && Goes != ShowingTab && !HiddenAccounts.IsGroupHidden(There)
+                && MessageBox.Show($"The group \"{GroupTitleConverter.Title(There)}\" is on the tab \"{AccountTabs.TitleOf(Goes)}\", so {(Moving.Count == 1 ? "the account moves" : "the accounts move")} there. Go on?",
+                    "Move Account to Group", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            // All of that group was chosen, and its name typed another way (a number in front, to change the order): it is renamed
+            if (There != null && There != Name && AccountGroups.Find(Name, new[] { There }) == null
+                && !AccountManager.AccountsAndRemoved().Any(Row => Row != null && GroupOf(Row) == There && !Moving.Contains(Row)))
+            {
+                AccountGroups.Rename(There, Name);
+                There = Name;
+            }
+
+            Name = There ?? Name;
+
+            if (There == null) HiddenAccounts.ForgetGone(); // a new group does not start out hidden because an old one was
 
             foreach (Account Each in Moving) Each.Group = Name;
 
+            if (There == null) AccountTabs.GroupMade(Name, Goes);
             if (ShowingHidden) HiddenAccounts.KeepHidden(Moving); // they may have been hidden with the group they just left
 
             AccountManager.RaiseAccountsChanged();
             AccountManager.RequestSave();
         }
 
-        private void ToggleGroups_Click(object sender, RoutedEventArgs e)
+        private void ToggleGroups()
         {
             ShowGroups = !ShowGroups;
 
@@ -1626,15 +1745,15 @@ namespace RBX_Alt_Manager.UI
             DeselectUnseen();
         }
 
-        private void GroupsHelp_Click(object sender, RoutedEventArgs e) => MessageBox.Show(
+        private static void GroupsHelp() => MessageBox.Show(
             "Order: groups are sorted by name. Put a number in front to choose the order yourself, such as \"001 Apple\" or \"1Apple\". The number is not shown.\n\n" +
             "Moving: drag accounts onto a group, or onto an account that is in it.\n\n" +
+            "Renaming: right-click a group's name and choose Rename Group. Scripts and web links of your own that use the old name need the new one.\n\n" +
             "Collapsing: click a group's name to fold it up or open it. It stays that way after a restart.\n\n" +
-            "Hiding: right-click a group and choose Hide Group to move all of it to the Hidden tab, for example before you share your screen. Unhide on that tab brings it back.",
+            "Names: two groups can't have the same name, also on different tabs. Capitals and the number in front don't count.\n\n" +
+            "Tabs: make one with the + above the list. Right-click accounts or a group's name and choose Move to Tab. A group is on one tab: accounts moved without the rest of theirs go into a group named after the tab.\n\n" +
+            "Hiding: right-click a group's name and choose Hide Group to move all of it to the Hidden tab, for example before you share your screen. Unhide on that tab brings it back.",
             "Groups", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-        private void About_Click(object sender, RoutedEventArgs e) =>
-            MessageBox.Show("Flam's Account Manager. Copyright © CeoOfHomedepot 2026. Free to use, all rights reserved.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void CheckHealth_Click(object sender, RoutedEventArgs e)
         {
@@ -1774,8 +1893,6 @@ namespace RBX_Alt_Manager.UI
                 MessageBox.Show(Given.Length == 0 ? "Roblox gave no launch ticket, so nothing was copied. Check that the account is still signed in." : $"Copied {Given.Length} of {Asking.Count} launch tickets. Roblox gave none for the others: check that they are still signed in.",
                     MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-
-        private void PerformanceOpen_Click(object sender, RoutedEventArgs e) => MainWindow.Instance.Navigate(AppPage.Performance);
 
         private void AddToControl_Click(object sender, RoutedEventArgs e)
         {

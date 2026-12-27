@@ -357,21 +357,21 @@ namespace RBX_Alt_Manager.Classes
 
             if (RobloxLines.IsHome(Line) && WentHome(Before)) return true;
 
-            if (Paused && ClientWatcher.VerifyDataModel && RobloxLines.IsSurfaceStop(Line)) Model = null;
+            if (Paused && RobloxLines.IsSurfaceStop(Line)) Model = null;
 
             return false;
         }
 
         /// <summary>
-        /// The log says that Roblox went back to its home menu. A game can print that text as well, so with "Verify the closing
-        /// signal" it only counts when Roblox paused or left the game right before it. The first line of a read has nothing
+        /// The log says that Roblox went back to its home menu. A game can print that text as well, so it
+        /// only counts when Roblox paused or left the game right before it. The first line of a read has nothing
         /// before it to check, and counts as it is. An old one closes nothing: it can be in another game since. True when the client was closed for it.
         /// </summary>
         private bool WentHome(string Before)
         {
             Tell($": the log says it went to the home menu (game paused: {Paused})");
 
-            if (ClientWatcher.VerifyDataModel && Before.Length > 0)
+            if (Before.Length > 0)
             {
                 if (!Paused && (Model == null || RobloxLines.LeftModel(Before) != Model)) return false;
 

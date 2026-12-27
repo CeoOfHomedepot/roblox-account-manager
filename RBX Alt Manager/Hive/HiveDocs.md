@@ -348,7 +348,7 @@ Hive:SetReady()
 ## Hive:Release(Account: string?): boolean
 ### Frees an account this one holds, or every one it holds when no name is given. Its Roblox is closed
 
-### Launches that scripts ask for go one at a time, with the same pause between them as the app's own launches ("Launch delay" on the Settings page), so several accounts never start Roblox in the same second
+### Launches that scripts ask for go one at a time, with the same pause between them as the app's own launches ("Wait between accounts" in Settings, Launching), so several accounts never start Roblox in the same second
 
 ## Hive:GetAccounts(): table
 ### Every account that takes part can read this list, the group, alias and description of each account included, so do not keep anything private in the alias or description of an account that takes part
@@ -748,6 +748,28 @@ if Servers and #Servers > 0 then
 end
 ```
 
+# The date and time
+
+## Hive:Time(When: (number | table)?): table
+### The date and time by the clock of your PC: a table with Year, Month, Day, Hour (0 to 23), Minute, Second, MonthName ("December"), DayName ("Saturday") and Unix. Printed, it reads `2026-12-26 04:36:11`
+### Unix is the Unix time: the seconds since 1 January 1970. It is the same number everywhere in the world, so use it to save a time, send it to another account, or see how long there is between two times
+* `Hive:Time()` is now
+* `Hive:Time({ Year = 2027, Month = 1, Day = 1 })` is that date. Bigger parts that you leave out are today's and smaller ones start at their lowest: `Hive:Time({ Hour = 18 })` is today at 18:00:00
+* `Hive:Time(1798277771)` is the moment with that Unix time
+* `Time:Add({ Days = 3 })` gives the time that much later, and with a minus the past: `{ Days = -3 }`. It takes Years, Months, Weeks, Days, Hours, Minutes and Seconds, also several at once. A month after 31 January is the last day of February
+### The table is a picture of that moment: call Hive:Time again for the time now. A date that does not exist, such as 30 February, is an error. It goes from the year 1400 to 9999
+```lua
+local Now = Hive:Time()
+Hive:Log('Today is', Now.DayName, Now.Day, Now.MonthName, Now.Year)
+
+local Tomorrow = Now:Add({ Days = 1 })
+local LastWeek = Now:Add({ Weeks = -1 })
+
+local NewYear = Hive:Time({ Year = Now.Year + 1 })
+Hive:Log('Hours until the new year:', math.floor((NewYear.Unix - Now.Unix) / 3600))
+```
+
+
 # Script errors
 
 The errors of all accounts' scripts are red lines in the Output tab; tick Errors in its filter to see only those. The same error is
@@ -934,7 +956,7 @@ end
 ### One account by its username, or nil
 
 ## Launch(Account: account, PlaceId: number, JobId: string?): (boolean, string?)
-### Launches an account into a place, as the Join button does, and waits until Roblox has been started. An account is a username or an account from GetAccounts. Returns true, or false and the reason. An account whose Roblox is just being closed (it was freed a moment ago) is not launched. Launches go one at a time with your "Launch delay" setting between them, so a loop over many accounts paces itself
+### Launches an account into a place, as the Join button does, and waits until Roblox has been started. An account is a username or an account from GetAccounts. Returns true, or false and the reason. An account whose Roblox is just being closed (it was freed a moment ago) is not launched. Launches go one at a time with your "Wait between accounts" setting between them, so a loop over many accounts paces itself
 ### A launch that worked only means Roblox was started. Use WaitForConnection to know the account really got in
 
 ## Close(Accounts: account | list): number
@@ -992,6 +1014,22 @@ end)
 Every(60, function()
 	print(#GetAccounts({ Connected = true }) .. " accounts are in")
 end)
+```
+
+## Time(When: (number | table)?): table
+### The date and time by the clock of your PC. It works like `Hive:Time`, which scripts in Roblox have: `Time()` is now, `Time({ Year = 2027, Month = 1, Day = 1 })` a date, `Time(1798277771)` a Unix time, and `:Add` goes to the future or the past
+### It gives Year, Month, Day, Hour, Minute, Second, MonthName, DayName and Unix, the seconds since 1 January 1970. `os.date` and `os.time({ ... })` go by UTC here, not by the time of your PC
+```lua
+local Now = Time()
+print(Now, Now.DayName, Now.Unix)
+
+print("In three days:", Now:Add({ Days = 3 }))
+print("Two hours ago:", Now:Add({ Hours = -2 }))
+
+-- Waits until 18:00, today or else tomorrow
+local Start = Time({ Hour = 18 })
+if Start.Unix <= Now.Unix then Start = Start:Add({ Days = 1 }) end
+Wait(Start.Unix - Now.Unix)
 ```
 
 ## Wait(Seconds: number): number and Stop()

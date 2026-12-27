@@ -41,253 +41,262 @@
         </DockPanel>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="12" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
+            <StackPanel>
+                <!-- What most people come here for. The rest folds out below it. -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="40" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
 
-                <StackPanel>
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock Text="CPU" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" />
-
-                            <DockPanel Style="{StaticResource Row}">
-                                <ComboBox x:Name="PriorityBox" DockPanel.Dock="Right" Width="170" ToolTipService.ShowDuration="20000"
-                                          ToolTip="How Windows ranks this instance when programs compete for the CPU.&#x0a;Idle only runs when nothing else needs the CPU.">
-                                    <ComboBoxItem Content="Idle (lowest)" />
-                                    <ComboBoxItem Content="Below normal" />
-                                    <ComboBoxItem Content="Normal" />
-                                    <ComboBoxItem Content="Above normal" />
-                                    <ComboBoxItem Content="High" />
-                                </ComboBox>
-                                <TextBlock Text="Priority" Style="{StaticResource FieldLabel}" />
-                            </DockPanel>
-
-                            <DockPanel Style="{StaticResource Row}">
-                                <TextBlock DockPanel.Dock="Right" Text="%" Style="{StaticResource Unit}" />
-                                <ui:NumberBox x:Name="CapNumber" DockPanel.Dock="Right" Width="76" Minimum="1" Maximum="100"
-                                              IsEnabled="{Binding IsChecked, ElementName=CapBox}" />
-                                <CheckBox x:Name="CapBox" Content="Limit CPU use to"
-                                          ToolTip="A hard ceiling on how much CPU this instance may use.&#x0a;The percentage is of the whole CPU (all cores together), not of one core.&#x0a;This also lowers its frame rate. Too low a value can make it lag out of the game." />
-                            </DockPanel>
-
-                            <DockPanel Style="{StaticResource Row}">
-                                <ComboBox x:Name="PowerBox" DockPanel.Dock="Right" Width="170" ToolTipService.ShowDuration="20000"
-                                          ToolTip="Let Windows decide: Windows slows an instance down by itself when its window is minimized or hidden and silent.&#x0a;Efficiency mode: background work. Lower clock speeds, efficiency cores where the CPU has them,&#x0a;and its requests for a faster system timer are ignored.&#x0a;Full speed: never slowed down or moved to efficiency cores, even when minimized. For the account you play on.">
-                                    <ComboBoxItem Content="Let Windows decide" />
-                                    <ComboBoxItem Content="Efficiency mode" />
-                                    <ComboBoxItem Content="Full speed" />
-                                </ComboBox>
-                                <TextBlock Text="Windows power" Style="{StaticResource FieldLabel}" />
-                            </DockPanel>
-
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="CoresBox" Content="Only run on these cores:"
-                                          ToolTip="Keeps this instance on the chosen cores, leaving the others free for your main account and other programs." />
-                            </DockPanel>
-
-                            <Button x:Name="CoresButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="28,0,0,4"
-                                    IsEnabled="{Binding IsChecked, ElementName=CoresBox}" Click="CoresButton_Click"
-                                    ToolTip="Click to tick the cores this instance may use.">
-                                <DockPanel>
-                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Glyph}" Text="&#xE70D;" FontSize="11" Margin="8,0,0,0" />
-                                    <TextBlock x:Name="CoresSummary" TextTrimming="CharacterEllipsis" />
+                            <StackPanel>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <TextBlock DockPanel.Dock="Right" Text="%" Style="{StaticResource Unit}" />
+                                    <ui:NumberBox x:Name="CapNumber" DockPanel.Dock="Right" Width="76" Minimum="1" Maximum="100"
+                                                  IsEnabled="{Binding IsChecked, ElementName=CapBox}" />
+                                    <CheckBox x:Name="CapBox" Content="Limit CPU use to"
+                                              ToolTip="A hard ceiling on how much CPU this instance may use.&#x0a;The percentage is of the whole CPU (all cores together), not of one core.&#x0a;This also lowers its frame rate. Too low a value can make it lag out of the game." />
                                 </DockPanel>
-                            </Button>
 
-                            <!-- The tick boxes inside are only created the first time the list is opened. -->
-                            <Popup x:Name="CoresPopup" PlacementTarget="{Binding ElementName=CoresButton}" Placement="Bottom" VerticalOffset="4"
-                                   StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" Closed="CoresPopup_Closed">
-                                <Border x:Name="CoresPanel" Padding="10,6" CornerRadius="8" BorderThickness="1"
-                                        Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
-                                        BorderBrush="{DynamicResource SurfaceStrokeColorFlyoutBrush}">
-                                    <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                        <StackPanel>
-                                            <CheckBox x:Name="AllCoresBox" Content="All cores" Click="AllCores_Click" />
-                                            <Border Style="{StaticResource Divider}" Margin="0,4,0,4" />
-                                            <UniformGrid x:Name="CoresGrid" Columns="4" />
-                                        </StackPanel>
-                                    </ScrollViewer>
-                                </Border>
-                            </Popup>
-                        </StackPanel>
-                    </Border>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <TextBlock DockPanel.Dock="Right" Text="FPS" Style="{StaticResource Unit}" />
+                                    <ui:NumberBox x:Name="FpsNumber" DockPanel.Dock="Right" Width="76" Minimum="1" Maximum="1000"
+                                                  IsEnabled="{Binding IsChecked, ElementName=FpsBox}" />
+                                    <CheckBox x:Name="FpsBox" Content="Limit frame rate to"
+                                              ToolTip="Sets Roblox's own frame rate cap just before launching this account, and puts yours back once it has started.&#x0a;The cap stays on while you use the window, until the account is launched again.&#x0a;If the account also has a live FPS limit (Performance card), the lower number counts." />
+                                </DockPanel>
 
-                    <Border Style="{StaticResource Card}" Margin="0,12,0,0">
-                        <StackPanel>
-                            <TextBlock Text="Other" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" />
+                                <DockPanel Style="{StaticResource Row}">
+                                    <TextBlock DockPanel.Dock="Right" Text="sec" Style="{StaticResource Unit}" />
+                                    <ui:NumberBox x:Name="TrimNumber" DockPanel.Dock="Right" Width="76" Minimum="5" Maximum="3600"
+                                                  IsEnabled="{Binding IsChecked, ElementName=TrimBox}" />
+                                    <CheckBox x:Name="TrimBox" Content="Free unused RAM every"
+                                              ToolTip="Regularly moves memory the instance is not using out of RAM.&#x0a;It is read back when needed, so very short intervals cause stutter." />
+                                </DockPanel>
+                            </StackPanel>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="DiskBox" Content="Low disk priority"
-                                          ToolTip="Lets other programs read and write the disk first." />
-                            </DockPanel>
+                            <StackPanel Grid.Column="2">
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="LowGraphicsBox" Content="Lowest graphics quality"
+                                              ToolTip="Roblox reads its graphics settings once, while starting.&#x0a;The manager writes the lowest quality just before launching this account,&#x0a;and puts your own setting back once it has started." />
+                                </DockPanel>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <ComboBox x:Name="GpuBox" DockPanel.Dock="Right" Width="170" ToolTipService.ShowDuration="20000"
-                                          ToolTip="How the graphics card ranks this instance's work against other programs.&#x0a;Low lets everything else go first. High puts it ahead of other programs, for the account you play on.">
-                                    <ComboBoxItem Content="Low" />
-                                    <ComboBoxItem Content="Normal" />
-                                    <ComboBoxItem Content="Above normal" />
-                                    <ComboBoxItem Content="High" />
-                                </ComboBox>
-                                <TextBlock Text="Graphics card (GPU) priority" Style="{StaticResource FieldLabel}" />
-                            </DockPanel>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="MuteBox" Content="Mute this instance"
+                                              ToolTip="Mutes it in the Windows volume mixer. Takes effect once Roblox has played its first sound." />
+                                </DockPanel>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="MuteBox" Content="Mute this instance"
-                                          ToolTip="Mutes it in the Windows volume mixer. Takes effect once Roblox has played its first sound." />
-                            </DockPanel>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="MinimizeBox" Content="Minimize the window"
+                                              ToolTip="A minimized Roblox window draws almost nothing, which frees the graphics card.&#x0a;Works together with a window size (More options): the window opens at that size when you restore it.&#x0a;The window is changed once, when limits first apply, so you can still restore it yourself." />
+                                </DockPanel>
+                            </StackPanel>
+                        </Grid>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="PauseBox" Content="Pause limits while the window is in use"
-                                          ToolTip="Lifts the limits while this instance's window is the one you are using, and puts them back when you switch away.&#x0a;Boosts (priority above normal, full speed, GPU priority above normal) stay on." />
-                            </DockPanel>
+                        <TextBlock Text="The frame rate and graphics quality change the next time the account launches." Style="{StaticResource Hint}" Margin="0,6,0,0" />
+                    </StackPanel>
+                </Border>
 
-                            <DockPanel Style="{StaticResource Row}" ToolTipService.ShowDuration="20000"
-                                       ToolTip="Gives a new instance time to load and join the game at full speed.">
-                                <TextBlock DockPanel.Dock="Right" Text="sec" Style="{StaticResource Unit}" />
-                                <ui:NumberBox x:Name="DelayNumber" DockPanel.Dock="Right" Width="76" Minimum="0" Maximum="600" />
-                                <TextBlock Text="Wait after launch before limiting" Style="{StaticResource FieldLabel}" />
-                            </DockPanel>
-                        </StackPanel>
-                    </Border>
+                <ToggleButton x:Name="MoreToggle" Style="{StaticResource MoreToggle}" Margin="-6,10,0,0" Click="MoreToggle_Click" />
 
-                    <Border Style="{StaticResource Card}" Margin="0,12,0,0">
-                        <StackPanel>
-                            <TextBlock Text="Roblox FastFlags" Style="{StaticResource SectionTitle}" Margin="0,0,0,2" />
-                            <TextBlock Text="Only flags Roblox still accepts. Set when Roblox launches." Style="{StaticResource Hint}" Margin="0,0,0,2" />
+                <Grid Margin="0,8,0,0" Visibility="{Binding IsChecked, ElementName=MoreToggle, Converter={StaticResource BoolToVisibility}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="AntiAliasingBox" Content="Turn off anti-aliasing"
-                                          ToolTip="Draws each pixel once instead of several times to smooth edges.&#x0a;Edges look more jagged; the graphics card does much less work.&#x0a;Flag: FIntDebugForceMSAASamples = 1" />
-                            </DockPanel>
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="CPU" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" />
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <ComboBox x:Name="TextureQualityBox" DockPanel.Dock="Right" Width="120"
-                                          IsEnabled="{Binding IsChecked, ElementName=TexturesBox}">
-                                    <ComboBoxItem Content="Lowest" />
-                                    <ComboBoxItem Content="Low" />
-                                    <ComboBoxItem Content="Medium" />
-                                    <ComboBoxItem Content="High" />
-                                </ComboBox>
-                                <CheckBox x:Name="TexturesBox" Content="Lower texture quality to"
-                                          ToolTip="Loads smaller textures, which saves graphics memory and RAM.&#x0a;Flags: DFFlagTextureQualityOverrideEnabled, DFIntTextureQualityOverride" />
-                            </DockPanel>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <ComboBox x:Name="PriorityBox" DockPanel.Dock="Right" Width="170" ToolTipService.ShowDuration="20000"
+                                              ToolTip="How Windows ranks this instance when programs compete for the CPU.&#x0a;Idle only runs when nothing else needs the CPU.">
+                                        <ComboBoxItem Content="Idle (lowest)" />
+                                        <ComboBoxItem Content="Below normal" />
+                                        <ComboBoxItem Content="Normal" />
+                                        <ComboBoxItem Content="Above normal" />
+                                        <ComboBoxItem Content="High" />
+                                    </ComboBox>
+                                    <TextBlock Text="Priority" Style="{StaticResource FieldLabel}" />
+                                </DockPanel>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="GrassBox" Content="Remove grass"
-                                          ToolTip="Stops Roblox drawing grass on terrain.&#x0a;Flags: FIntFRMMinGrassDistance = 0, FIntFRMMaxGrassDistance = 0" />
-                            </DockPanel>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <ComboBox x:Name="PowerBox" DockPanel.Dock="Right" Width="170" ToolTipService.ShowDuration="20000"
+                                              ToolTip="Let Windows decide: Windows slows an instance down by itself when its window is minimized or hidden and silent.&#x0a;Efficiency mode: background work. Lower clock speeds, efficiency cores where the CPU has them,&#x0a;and its requests for a faster system timer are ignored.&#x0a;Full speed: never slowed down or moved to efficiency cores, even when minimized. For the account you play on.">
+                                        <ComboBoxItem Content="Let Windows decide" />
+                                        <ComboBoxItem Content="Efficiency mode" />
+                                        <ComboBoxItem Content="Full speed" />
+                                    </ComboBox>
+                                    <TextBlock Text="Windows power" Style="{StaticResource FieldLabel}" />
+                                </DockPanel>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="LightingBox" Content="Pause lighting updates"
-                                          ToolTip="Stops Roblox rebuilding its lighting as things move, which saves CPU.&#x0a;Caves, buildings and night scenes can turn very dark or black, so leave it off unless you don't mind that.&#x0a;Flag: DFFlagDebugPauseVoxelizer" />
-                            </DockPanel>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="CoresBox" Content="Only run on these cores:"
+                                              ToolTip="Keeps this instance on the chosen cores, leaving the others free for your main account and other programs." />
+                                </DockPanel>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <ComboBox x:Name="ApiBox" DockPanel.Dock="Right" Width="120" ToolTipService.ShowDuration="20000"
-                                          ToolTip="The graphics API Roblox draws with. Automatic lets Roblox choose.&#x0a;Vulkan is much faster on some PCs and crashes on others (for example when minimized),&#x0a;so try a change on one account first.&#x0a;Flags: FFlagDebugGraphicsPreferD3D11, FFlagDebugGraphicsPreferVulkan, FFlagDebugGraphicsPreferOpenGL">
-                                    <ComboBoxItem Content="Automatic" />
-                                    <ComboBoxItem Content="Direct3D 11" />
-                                    <ComboBoxItem Content="Vulkan" />
-                                    <ComboBoxItem Content="OpenGL" />
-                                </ComboBox>
-                                <TextBlock Text="Graphics API" Style="{StaticResource FieldLabel}" />
-                            </DockPanel>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+                                <Button x:Name="CoresButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="28,0,0,4"
+                                        IsEnabled="{Binding IsChecked, ElementName=CoresBox}" Click="CoresButton_Click"
+                                        ToolTip="Click to tick the cores this instance may use.">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Glyph}" Text="&#xE70D;" FontSize="11" Margin="8,0,0,0" />
+                                        <TextBlock x:Name="CoresSummary" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </Button>
 
-                <StackPanel Grid.Column="2">
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock Text="Memory" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" />
+                                <!-- The tick boxes inside are only created the first time the list is opened. -->
+                                <Popup x:Name="CoresPopup" PlacementTarget="{Binding ElementName=CoresButton}" Placement="Bottom" VerticalOffset="4"
+                                       StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" Closed="CoresPopup_Closed">
+                                    <Border x:Name="CoresPanel" Padding="10,6" CornerRadius="8" BorderThickness="1"
+                                            Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
+                                            BorderBrush="{DynamicResource SurfaceStrokeColorFlyoutBrush}">
+                                        <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                            <StackPanel>
+                                                <CheckBox x:Name="AllCoresBox" Content="All cores" Click="AllCores_Click" />
+                                                <Border Style="{StaticResource Divider}" Margin="0,4,0,4" />
+                                                <UniformGrid x:Name="CoresGrid" Columns="4" />
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                    </Border>
+                                </Popup>
+                            </StackPanel>
+                        </Border>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <TextBlock DockPanel.Dock="Right" Text="sec" Style="{StaticResource Unit}" />
-                                <ui:NumberBox x:Name="TrimNumber" DockPanel.Dock="Right" Width="76" Minimum="5" Maximum="3600"
-                                              IsEnabled="{Binding IsChecked, ElementName=TrimBox}" />
-                                <CheckBox x:Name="TrimBox" Content="Free unused RAM every"
-                                          ToolTip="Regularly moves memory the instance is not using out of RAM.&#x0a;It is read back when needed, so very short intervals cause stutter." />
-                            </DockPanel>
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Other" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" />
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="MemoryPriorityBox" Content="Low memory priority (its RAM is reclaimed first)"
-                                          ToolTip="When Windows runs short of RAM it takes memory from this instance before your other programs." />
-                            </DockPanel>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="DiskBox" Content="Low disk priority"
+                                              ToolTip="Lets other programs read and write the disk first." />
+                                </DockPanel>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <TextBlock DockPanel.Dock="Right" Text="MB" Style="{StaticResource Unit}" />
-                                <ui:NumberBox x:Name="RestartNumber" DockPanel.Dock="Right" Width="76" Minimum="300" Maximum="65536" Increment="100"
-                                              IsEnabled="{Binding IsChecked, ElementName=RestartBox}" />
-                                <CheckBox x:Name="RestartBox" Content="Restart and rejoin above"
-                                          ToolTip="Roblox's memory use grows over hours. When this instance's committed memory passes the value it is closed&#x0a;and the account rejoins the same place. Only works for instances launched since the manager was opened." />
-                            </DockPanel>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <ComboBox x:Name="GpuBox" DockPanel.Dock="Right" Width="170" ToolTipService.ShowDuration="20000"
+                                              ToolTip="How the graphics card ranks this instance's work against other programs.&#x0a;Low lets everything else go first. High puts it ahead of other programs, for the account you play on.">
+                                        <ComboBoxItem Content="Low" />
+                                        <ComboBoxItem Content="Normal" />
+                                        <ComboBoxItem Content="Above normal" />
+                                        <ComboBoxItem Content="High" />
+                                    </ComboBox>
+                                    <TextBlock Text="Graphics card (GPU) priority" Style="{StaticResource FieldLabel}" />
+                                </DockPanel>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <TextBlock DockPanel.Dock="Right" Text="MB" Style="{StaticResource Unit}" />
-                                <ui:NumberBox x:Name="HardNumber" DockPanel.Dock="Right" Width="76" Minimum="512" Maximum="65536" Increment="100"
-                                              IsEnabled="{Binding IsChecked, ElementName=HardBox}" />
-                                <CheckBox x:Name="HardBox" Content="Hard limit (crashes if exceeded)"
-                                          ToolTip="A ceiling Windows enforces on the instance's committed memory.&#x0a;Roblox crashes when it reaches it, so only use this as a last-resort safety net." />
-                            </DockPanel>
-                        </StackPanel>
-                    </Border>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="PauseBox" Content="Pause limits while the window is in use"
+                                              ToolTip="Lifts the limits while this instance's window is the one you are using, and puts them back when you switch away.&#x0a;Boosts (priority above normal, full speed, GPU priority above normal) stay on." />
+                                </DockPanel>
 
-                    <Border Style="{StaticResource Card}" Margin="0,12,0,0">
-                        <StackPanel>
-                            <TextBlock Text="Window and graphics" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" />
+                                <DockPanel Style="{StaticResource Row}" ToolTipService.ShowDuration="20000"
+                                           ToolTip="Gives a new instance time to load and join the game at full speed.">
+                                    <TextBlock DockPanel.Dock="Right" Text="sec" Style="{StaticResource Unit}" />
+                                    <ui:NumberBox x:Name="DelayNumber" DockPanel.Dock="Right" Width="76" Minimum="0" Maximum="600" />
+                                    <TextBlock Text="Wait after launch before limiting" Style="{StaticResource FieldLabel}" />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="MinimizeBox" Content="Minimize the window"
-                                          ToolTip="A minimized Roblox window draws almost nothing, which frees the graphics card.&#x0a;Works together with the size below: the window opens at that size when you restore it.&#x0a;The window is changed once, when limits first apply, so you can still restore it yourself." />
-                            </DockPanel>
+                    <StackPanel Grid.Column="2">
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Memory" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" />
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <ComboBox x:Name="SizeBox" DockPanel.Dock="Right" Width="170" SelectionChanged="SizeBox_SelectionChanged" ToolTipService.ShowDuration="20000"
-                                          ToolTip="A smaller window draws fewer pixels, which frees the graphics card.&#x0a;Full size fills the screen the window is on. Medium is 1280 x 720.&#x0a;Smallest is the smallest size Windows and Roblox allow.&#x0a;The window is changed once, when limits first apply, so you can still resize it yourself.">
-                                    <ComboBoxItem Content="Leave as it is" />
-                                    <ComboBoxItem Content="Full size" />
-                                    <ComboBoxItem Content="Medium (1280 x 720)" />
-                                    <ComboBoxItem Content="Smallest possible" />
-                                    <ComboBoxItem Content="Custom..." />
-                                </ComboBox>
-                                <TextBlock Text="Window size" Style="{StaticResource FieldLabel}" />
-                            </DockPanel>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="MemoryPriorityBox" Content="Low memory priority (its RAM is reclaimed first)"
+                                              ToolTip="When Windows runs short of RAM it takes memory from this instance before your other programs." />
+                                </DockPanel>
 
-                            <DockPanel x:Name="SizeRow" Style="{StaticResource Row}">
-                                <ui:NumberBox x:Name="HeightNumber" DockPanel.Dock="Right" Width="76" Minimum="120" Maximum="4320" Increment="10" />
-                                <TextBlock DockPanel.Dock="Right" Text="x" Style="{StaticResource FieldLabel}" Margin="8,0" />
-                                <ui:NumberBox x:Name="WidthNumber" DockPanel.Dock="Right" Width="76" Minimum="160" Maximum="7680" Increment="10" />
-                                <TextBlock Text="Custom size (width x height)" Style="{StaticResource FieldLabel}" />
-                            </DockPanel>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <TextBlock DockPanel.Dock="Right" Text="MB" Style="{StaticResource Unit}" />
+                                    <ui:NumberBox x:Name="RestartNumber" DockPanel.Dock="Right" Width="76" Minimum="300" Maximum="65536" Increment="100"
+                                                  IsEnabled="{Binding IsChecked, ElementName=RestartBox}" />
+                                    <CheckBox x:Name="RestartBox" Content="Restart and rejoin above"
+                                              ToolTip="Roblox's memory use grows over hours. When this instance's committed memory passes the value it is closed&#x0a;and the account rejoins the same place. Only works for instances launched since the manager was opened." />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
 
-                            <TextBlock Text="Not used while a window layout is on in Settings: the layout decides the size." Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Window" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" />
 
-                            <Border Style="{StaticResource Divider}" Margin="0,8,0,8" />
+                                <DockPanel Style="{StaticResource Row}">
+                                    <ComboBox x:Name="SizeBox" DockPanel.Dock="Right" Width="170" SelectionChanged="SizeBox_SelectionChanged" ToolTipService.ShowDuration="20000"
+                                              ToolTip="A smaller window draws fewer pixels, which frees the graphics card.&#x0a;Full size fills the screen the window is on. Medium is 1280 x 720.&#x0a;Smallest is the smallest size Windows and Roblox allow.&#x0a;The window is changed once, when limits first apply, so you can still resize it yourself.">
+                                        <ComboBoxItem Content="Leave as it is" />
+                                        <ComboBoxItem Content="Full size" />
+                                        <ComboBoxItem Content="Medium (1280 x 720)" />
+                                        <ComboBoxItem Content="Smallest possible" />
+                                        <ComboBoxItem Content="Custom..." />
+                                    </ComboBox>
+                                    <TextBlock Text="Window size" Style="{StaticResource FieldLabel}" />
+                                </DockPanel>
 
-                            <TextBlock Text="Set when Roblox launches" Style="{StaticResource Hint}" Margin="0,0,0,2" />
+                                <DockPanel x:Name="SizeRow" Style="{StaticResource Row}">
+                                    <ui:NumberBox x:Name="HeightNumber" DockPanel.Dock="Right" Width="76" Minimum="120" Maximum="4320" Increment="10" />
+                                    <TextBlock DockPanel.Dock="Right" Text="x" Style="{StaticResource FieldLabel}" Margin="8,0" />
+                                    <ui:NumberBox x:Name="WidthNumber" DockPanel.Dock="Right" Width="76" Minimum="160" Maximum="7680" Increment="10" />
+                                    <TextBlock Text="Custom size (width x height)" Style="{StaticResource FieldLabel}" />
+                                </DockPanel>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="LowGraphicsBox" Content="Lowest graphics quality"
-                                          ToolTip="Roblox reads its graphics settings once, while starting.&#x0a;The manager writes the lowest quality just before launching this account,&#x0a;and puts your own setting back once it has started." />
-                            </DockPanel>
+                                <TextBlock Text="Not used with the Grid or Fit all window layout in Settings: the layout decides the size." Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Border>
 
-                            <DockPanel Style="{StaticResource Row}">
-                                <TextBlock DockPanel.Dock="Right" Text="FPS" Style="{StaticResource Unit}" />
-                                <ui:NumberBox x:Name="FpsNumber" DockPanel.Dock="Right" Width="76" Minimum="1" Maximum="1000"
-                                              IsEnabled="{Binding IsChecked, ElementName=FpsBox}" />
-                                <CheckBox x:Name="FpsBox" Content="Limit frame rate to"
-                                          ToolTip="Sets Roblox's own frame rate cap just before launching this account, and puts yours back once it has started.&#x0a;The cap stays on while you use the window, until the account is launched again.&#x0a;If the account also has a live FPS limit (Performance card), the lower number counts." />
-                            </DockPanel>
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Roblox FastFlags" Style="{StaticResource SectionTitle}" Margin="0,0,0,2" />
+                                <TextBlock Text="Only flags Roblox still accepts. Set when Roblox launches." Style="{StaticResource Hint}" Margin="0,0,0,2" />
 
-                            <TextBlock Text="Takes effect the next time the account launches." Style="{StaticResource Hint}" Margin="0,4,0,0" />
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </Grid>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="AntiAliasingBox" Content="Turn off anti-aliasing"
+                                              ToolTip="Draws each pixel once instead of several times to smooth edges.&#x0a;Edges look more jagged; the graphics card does much less work.&#x0a;Flag: FIntDebugForceMSAASamples = 1" />
+                                </DockPanel>
+
+                                <DockPanel Style="{StaticResource Row}">
+                                    <ComboBox x:Name="TextureQualityBox" DockPanel.Dock="Right" Width="120"
+                                              IsEnabled="{Binding IsChecked, ElementName=TexturesBox}">
+                                        <ComboBoxItem Content="Lowest" />
+                                        <ComboBoxItem Content="Low" />
+                                        <ComboBoxItem Content="Medium" />
+                                        <ComboBoxItem Content="High" />
+                                    </ComboBox>
+                                    <CheckBox x:Name="TexturesBox" Content="Lower texture quality to"
+                                              ToolTip="Loads smaller textures, which saves graphics memory and RAM.&#x0a;Flags: DFFlagTextureQualityOverrideEnabled, DFIntTextureQualityOverride" />
+                                </DockPanel>
+
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="GrassBox" Content="Remove grass"
+                                              ToolTip="Stops Roblox drawing grass on terrain.&#x0a;Flags: FIntFRMMinGrassDistance = 0, FIntFRMMaxGrassDistance = 0" />
+                                </DockPanel>
+
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="LightingBox" Content="Pause lighting updates"
+                                              ToolTip="Stops Roblox rebuilding its lighting as things move, which saves CPU.&#x0a;Caves, buildings and night scenes can turn very dark or black, so leave it off unless you don't mind that.&#x0a;Flag: DFFlagDebugPauseVoxelizer" />
+                                </DockPanel>
+
+                                <DockPanel Style="{StaticResource Row}">
+                                    <ComboBox x:Name="ApiBox" DockPanel.Dock="Right" Width="120" ToolTipService.ShowDuration="20000"
+                                              ToolTip="The graphics API Roblox draws with. Automatic lets Roblox choose.&#x0a;Vulkan is much faster on some PCs and crashes on others (for example when minimized),&#x0a;so try a change on one account first.&#x0a;Flags: FFlagDebugGraphicsPreferD3D11, FFlagDebugGraphicsPreferVulkan, FFlagDebugGraphicsPreferOpenGL">
+                                        <ComboBoxItem Content="Automatic" />
+                                        <ComboBoxItem Content="Direct3D 11" />
+                                        <ComboBoxItem Content="Vulkan" />
+                                        <ComboBoxItem Content="OpenGL" />
+                                    </ComboBox>
+                                    <TextBlock Text="Graphics API" Style="{StaticResource FieldLabel}" />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
         </ScrollViewer>
     </DockPanel>
 </Window>

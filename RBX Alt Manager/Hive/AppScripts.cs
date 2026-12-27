@@ -609,6 +609,7 @@ end
             Add("SetAlias", SetAlias);
 
             RegisterEvents(Add);
+            RegisterTime(Add);
 
             Lua.Globals["wait"] = Lua.Globals["Wait"];
         }

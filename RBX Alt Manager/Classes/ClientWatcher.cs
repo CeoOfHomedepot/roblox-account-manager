@@ -12,9 +12,9 @@ namespace RBX_Alt_Manager.Classes
     internal static class ClientWatcher
     {
         // Set from the Watcher's settings (WatcherControl, SettingsPage)
-        public static bool VerifyDataModel = true, IgnoreExistingProcesses = true, CloseIfMemoryLow, CloseIfWindowTitle, RememberWindowPositions;
+        public static bool IgnoreExistingProcesses = true, CloseIfMemoryLow, RememberWindowPositions;
+        public static bool OnlyPositions; // the watcher is off: windows' places are remembered, nothing is closed or read
         public static int LeastMemoryMB = 200;
-        public static string RightTitle = "Roblox";
 
         /// <summary>The clients that are looked after, by process id. Only under <see cref="Sync"/>: the scan adds on the interface thread, clients take themselves out on others.</summary>
         public static readonly Dictionary<int, WatchedClient> Watched = new Dictionary<int, WatchedClient>();
@@ -46,15 +46,11 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>A client younger than this may still be starting: it has little memory, and no title or place of its own yet.</summary>
         private static readonly TimeSpan StartingFor = TimeSpan.FromSeconds(30);
 
-        /// <summary>One look at every open Roblox: closes those that break the memory or title rule, remembers window positions and starts watching new ones. Interface thread.</summary>
+        /// <summary>One look at every open Roblox: closes those that break the memory rule, remembers window positions and starts watching new ones. Interface thread.</summary>
         public static void LookAtAll()
         {
             IntPtr Front = Win32.WindowInFront();
             HashSet<int> Open = new HashSet<int>();
-
-            string Expected = RightTitle?.Trim() ?? string.Empty;
-
-            if (LastTitle != Expected) { TitleCountsFrom = LastTitle == null ? 0 : Environment.TickCount64 + 30_000; LastTitle = Expected; }
 
             foreach (Process Client in RobloxClients.Shared()) // not OpenShared: a watched one is kept
             {
@@ -72,11 +68,6 @@ namespace RBX_Alt_Manager.Classes
 
             if (!Asking && AskedSlowly.Values.Any(Each => Each.Line == null && Each.Times < 3)) AskSlowly();
         }
-
-        // The title is taken over with every key pressed in Settings: half of one must not close anybody's game, so a changed one
-        // counts after half a minute
-        private static string LastTitle;
-        private static long TitleCountsFrom; // Environment.TickCount64
 
         // Command lines Windows would not give, by process id, and how often WMI was asked. Interface thread
         private static readonly Dictionary<int, (string Line, int Times)> AskedSlowly = new Dictionary<int, (string Line, int Times)>();
@@ -129,10 +120,10 @@ namespace RBX_Alt_Manager.Classes
             // Roblox runs a helper process next to the game, and closing that one gets the player kicked (error 268)
             if (!RobloxBackground.IsGameClient(Pid, CommandLine)) return false;
 
-            if ((CloseIfMemoryLow || CloseIfWindowTitle) && PlayingFor(Client, Pid) > StartingFor
-                && BrokenRule(Client, Pid, Window) is string Reason && !InFront(Window, Pid, Win32.WindowInFront()) && Close(Client, Pid, Reason)) return false;
+            if (!OnlyPositions && CloseIfMemoryLow && PlayingFor(Client, Pid) > StartingFor
+                && TooLittleMemory(Client, Pid) is string Reason && !InFront(Window, Pid, Win32.WindowInFront()) && Close(Client, Pid, Reason)) return false;
 
-            if (RememberWindowPositions && DateTime.Now - Client.StartTime > StartingFor)
+            if (RememberWindowPositions && !WindowArranger.Enabled && DateTime.Now - Client.StartTime > StartingFor)
                 try
                 {
                     string Tracker = RobloxBackground.TrackerOf(Pid, CommandLine);
@@ -142,7 +133,7 @@ namespace RBX_Alt_Manager.Classes
                 }
                 catch (Exception) { } // only the window's place, and it is looked at again in a few seconds
 
-            return StartWatching(Client, Pid);
+            return !OnlyPositions && StartWatching(Client, Pid);
         }
 
         private static bool InFront(IntPtr Window, int Pid, IntPtr Front) => Front != IntPtr.Zero && (Window == Front || Win32.IsOf(Front, Pid));
@@ -150,26 +141,7 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>How long it has had its game. A background process can have been running for hours before a launch was handed to it.</summary>
         private static TimeSpan PlayingFor(Process Client, int Pid) => DateTime.Now - (RobloxBackground.AdoptedAt(Pid) ?? Client.StartTime);
 
-        /// <summary>Why the user's rules say this client has to be closed, or null.</summary>
-        private static string BrokenRule(Process Client, int Pid, IntPtr Window)
-        {
-            if (CloseIfMemoryLow && TooLittleMemory(Client, Pid) is string Low) return Low;
-
-            if (!CloseIfWindowTitle || Environment.TickCount64 < TitleCountsFrom) return null;
-
-            string Title = Client.MainWindowTitle;
-
-            if (!IsWrongTitle(Window, Title)) return null;
-
-            Program.Logger.Info($"Roblox {Pid} has the window title \"{Title}\" instead of \"{RightTitle}\"");
-
-            return "Window title isn't the expected one"; // the user is told this, so without the title: it can hold a username
-        }
-
-        /// <summary>Not without a window, as it may still be opening, nor while no title is set to compare with. A blank around either can't be seen, so it doesn't count.</summary>
-        private static bool IsWrongTitle(IntPtr Window, string Title) =>
-            Window != IntPtr.Zero && RightTitle?.Trim() is { Length: > 0 } Expected && (Title ?? string.Empty).Trim() != Expected && !WindowNames.IsOurs(Window, Title);
-
+        /// <summary>Why the user's memory rule says this client has to be closed, or null.</summary>
         private static string TooLittleMemory(Process Client, int Pid)
         {
             // Performance Mode empties the memory of a limited client on purpose: only the most it had lately says anything
@@ -226,7 +198,7 @@ namespace RBX_Alt_Manager.Classes
         }
 
         /// <summary>
-        /// Saves where the account's Roblox window is, for "Save window positions". Minimized windows (Performance Mode
+        /// Saves where the account's Roblox window is, for the "Remember positions" window layout. Minimized windows (Performance Mode
         /// minimizes background clients; Windows parks them at -32000) and windows on no screen are skipped, so a client
         /// is never put back off-screen. The accounts file is only written when the position actually changed.
         /// </summary>

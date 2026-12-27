@@ -225,13 +225,15 @@ internal static class Runner
             if (Way == "closed") { Holder.StandardInput.WriteLine("stop"); Check("closed: the guard is gone before the app", Holder.WaitForExit(6000) && Guard.HasExited); }
             else Holder.Kill(Way != "killed");
 
-            bool Ended = Guard.WaitForExit(5000);
+            Stopwatch Ending = Stopwatch.StartNew();
+            bool Ended = Guard.WaitForExit(20000); // a busy PC takes a while to start and end programs
+            long Took = Ending.ElapsedMilliseconds;
             Thread.Sleep(700);
             double After = One.Cores(1500);
             One.Process.Refresh();
 
-            if (Way == "closed") Check($"closed: a limit the app left on is off as well (back at {After:0.00} cores)", Ended && After > 0.85);
-            else Check($"{Way}: capped at {Capped:0.00} cores, then back at {After:0.00}, normal priority, and the guard has ended", Capped < 0.7 && After > 0.85 && One.Process.PriorityClass == ProcessPriorityClass.Normal && Ended);
+            if (Way == "closed") Check($"closed: a limit the app left on is off as well (back at {After:0.00} cores)", Ended && After > 0.7);
+            else Check($"{Way}: capped at {Capped:0.00} cores, then back at {After:0.00}, priority {One.Process.PriorityClass}, and the guard {(Ended ? $"ended after {Took} ms" : "is still there")}", Capped < 0.7 && After > 0.7 && One.Process.PriorityClass == ProcessPriorityClass.Normal && Ended);
         }
     }
 

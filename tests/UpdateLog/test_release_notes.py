@@ -85,6 +85,14 @@ class Notes(unittest.TestCase):
             self.assertEqual(tool("v1"), "### Café\n- **+** **Ünï “x”** - ok…\n\n### Other\n- Third\n")
             self.assertEqual(tool(""), "- Third\n")
 
+            # Two lines of work: what is out through the second one is not news either
+            git("checkout", "-q", "-b", "out", "v1")
+            git("commit", "-q", "--allow-empty", "-m", "Out: already")
+            git("checkout", "-q", "-b", "next")
+            git("commit", "-q", "--allow-empty", "-m", "New: thing")
+            self.assertEqual(tool("v1", "out"), "### New\n- Thing\n")
+            self.assertEqual(tool("v1"), "### Out\n- Already\n\n### New\n- Thing\n")
+
 
 if __name__ == "__main__":
     unittest.main()

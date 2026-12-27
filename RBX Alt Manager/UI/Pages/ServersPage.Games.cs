@@ -175,9 +175,27 @@ namespace RBX_Alt_Manager.UI
         {
             if (!(ItemAt<ThumbTile>(e.OriginalSource) is ThumbTile Tile)) return;
 
+            if (PickingGame)
+            {
+                ((AccountsPage)MainWindow.Instance.ShowPage(AppPage.Accounts)).GamePicked(Tile.TargetId);
+                return;
+            }
+
             // A server or private server picked for the last place would otherwise go with the new one.
             AccountManager.State.PlaceId = Tile.TargetId.ToString();
             AccountManager.State.JobId = string.Empty;
+        }
+
+        private bool PickingGame; // for the welcome, until the page is left
+
+        /// <summary>For the welcome: shows the most played games. A click on any game goes back to the Accounts page with it.</summary>
+        internal void PickGame()
+        {
+            PickingGame = true;
+            Tabs.SelectedItem = TabGames;
+            GameSearchBox.Clear();
+
+            GameSearch_Click(this, null);
         }
 
         #endregion
@@ -231,7 +249,8 @@ namespace RBX_Alt_Manager.UI
                 GamesNext = Next;
                 // The most-played list is one page: its request takes no page token, so "Load more" only fetched the same games again.
                 GamesMoreButton.Visibility = GamesTerm.Length == 0 || string.IsNullOrEmpty(Next) || Found.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-                GamesStatus.Text = GamesTerm.Length == 0 ? $"The {Plural(Games.Count, "game")} with the most players right now" : $"{Plural(Games.Count, "game")} for \"{GamesTerm}\"";
+                GamesStatus.Text = (GamesTerm.Length == 0 ? $"The {Plural(Games.Count, "game")} with the most players right now" : $"{Plural(Games.Count, "game")} for \"{GamesTerm}\"")
+                    + (PickingGame ? "  ·  Click a game to choose it" : string.Empty);
 
                 _ = TileImages.Load(Games.ToList(), TileImages.GameIcons, ThumbPixels, Work.Token); // all of them: this cancelled any earlier pictures still loading (those already shown are skipped)
             }

@@ -4,6 +4,22 @@
              xmlns:app="clr-namespace:RBX_Alt_Manager"
              xmlns:ui="clr-namespace:RBX_Alt_Manager.UI">
     <UserControl.Resources>
+        <!-- A tab the user made: its name, and an X that is dimmed until the mouse is over it -->
+        <DataTemplate x:Key="OwnTabContent">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding}" MaxWidth="150" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <Button x:Name="Close" Style="{StaticResource IconButton}" Width="20" Height="20" Margin="4,0,-7,0" Opacity="0.55" Focusable="False"
+                        Click="DeleteTab_Click" AutomationProperties.Name="Delete tab" ToolTip="Delete this tab. Its accounts go back to the Accounts tab.">
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE711;" FontSize="9" />
+                </Button>
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="Close" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Close" Property="Opacity" Value="1" />
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
         <!--
             The card layout of the account list; the table is the list's own GridView. ApplyLayout in the code swaps the list
             between the two. A card is one cell of the panel below: the account's headshot, display name, alias and a single button.
@@ -154,7 +170,9 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid Margin="24,18,24,18">
+    <!-- Somebody new, without an account yet, sees the welcome here instead of the page (see AccountsPage.Welcome.cs) -->
+    <Grid x:Name="PageRoot">
+    <Grid x:Name="Everyday" Margin="24,18,24,18">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" MinWidth="320" />
             <ColumnDefinition Width="20" />
@@ -184,7 +202,11 @@
                         <MenuItem Header="From user:pass list..." Click="AddUserPass_Click" />
                         <MenuItem Header="From cookies..." Click="AddCookies_Click" />
                         <MenuItem Header="From an export (JSON)..." Click="ImportExport_Click" ToolTip="Read back a .json file saved with Export, with each account's alias, description and group" />
+                        <MenuItem Header="From the original Roblox Account Manager..." Click="AddFromOriginal_Click" ToolTip="Finds it on this PC and copies its accounts, still signed in" />
                         <MenuItem Header="Custom (URL + JavaScript)..." Click="AddCustom_Click" ToolTip="Hold Shift to open several browsers at once" />
+                        <Separator />
+                        <MenuItem Header="From the original Roblox Account Manager..." Click="Transfer_Click"
+                                  ToolTip="Copies every account with its cookie, so they are signed in straight away, along with aliases, descriptions, groups and saved passwords" />
                     </ContextMenu>
                 </Button.ContextMenu>
             </Button>
@@ -214,10 +236,12 @@
 
         <!-- Account list -->
         <DockPanel Grid.Row="1">
-        <!-- Which accounts the list holds: the everyday ones, or the ones that were hidden from it (see HiddenAccounts) -->
-        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" LastChildFill="False">
+        <!-- Which accounts the list holds: the everyday ones, those on a tab the user made (AccountsPage.Tabs.cs), or the ones that were hidden (see HiddenAccounts) -->
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
             <!-- How the list is drawn: a card for every account, or the table with a row for each. Which one is ticked is set in the code. -->
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                <Button x:Name="ListMenuButton" Style="{StaticResource IconButton}" Content="&#xE8CB;" Margin="0,0,4,0" Click="ListMenu_Click"
+                        AutomationProperties.Name="Sort and groups" ToolTip="Sort the accounts, and show, fold up or open their groups" />
                 <RadioButton x:Name="CardsButton" Style="{StaticResource IconButton}" Content="&#xECA5;" Margin="0,0,4,0" Checked="Layout_Checked"
                              AutomationProperties.Name="Show accounts as cards"
                              ToolTip="Cards: each account with its avatar, display name and alias, and a button to join with it" />
@@ -225,11 +249,16 @@
                              AutomationProperties.Name="Show accounts as a table"
                              ToolTip="Table: one compact row per account, with its description and when it was last used" />
             </StackPanel>
-            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+            <WrapPanel x:Name="TabStrip" Background="Transparent" PreviewMouseMove="TabStrip_PreviewMouseMove"
+                       PreviewMouseLeftButtonUp="TabStrip_PreviewMouseLeftButtonUp" LostMouseCapture="TabStrip_LostMouseCapture">
                 <RadioButton x:Name="AccountsTab" Style="{StaticResource ViewTab}" Content="Accounts" IsChecked="True" Checked="Tab_Checked" />
                 <RadioButton x:Name="HiddenTab" Style="{StaticResource ViewTab}" Content="Hidden" Checked="Tab_Checked"
                              ToolTip="The accounts and groups you have hidden from the main list.&#x0a;Right-click an account or a group's name and choose Hide to move it here." />
-            </StackPanel>
+                <Button x:Name="AddTabButton" Style="{StaticResource IconButton}" Click="AddTab_Click" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="New tab">
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE710;" FontSize="12" />
+                </Button>
+                <Button x:Name="FoldTabsButton" Style="{StaticResource IconButton}" Width="24" Click="FoldTabs_Click" />
+            </WrapPanel>
         </DockPanel>
 
         <!-- Shown while imported accounts are waiting for their owner to sign in -->
@@ -325,46 +354,34 @@
                                 <MenuItem Header="Cookie" Click="CopySecurityToken_Click" ToolTip="The .ROBLOSECURITY cookie. Anyone who has it can use the account, so only paste it where you trust." />
                                 <MenuItem Header="Profile link" Click="CopyProfile_Click" />
                                 <MenuItem Header="User ID" Click="CopyUserId_Click" />
-                                <MenuItem Header="Group" Click="CopyGroup_Click" />
                             </MenuItem>
                             <MenuItem Header="Account Utilities..." Click="Utilities_Click" />
                             <MenuItem Header="Move to Group..." Click="MoveToGroup_Click" />
+                            <!-- The tabs are listed as the menu opens -->
+                            <MenuItem x:Name="MoveToTabItem" Header="Move to Tab" />
+                            <MenuItem x:Name="AutoRejoinItem" Header="Rejoin if Roblox Crashes" IsCheckable="True" Click="AutoRejoin_Click"
+                                      ToolTip="When the account's Roblox crashes, launches it again after a few seconds, at most 3 times in 15 minutes: into the same server, or another one of the same game if that one has closed or is full. Not after a lost connection, unless that is turned on too (Settings, Watcher). Never after you close it yourself." />
                             <Separator />
-                            <!-- Both read "Unhide ..." on the Hidden tab; the headers are set as the menu opens -->
+                            <!-- Reads "Unhide ..." on the Hidden tab; the header is set as the menu opens -->
                             <MenuItem x:Name="HideAccountItem" Header="Hide Account" Click="HideAccount_Click" />
                             <MenuItem Header="Remove Account" Click="Remove_Click" />
                             <Separator />
                             <MenuItem Header="More">
-                                <MenuItem Header="Add Account" Click="Add_Click" />
-                                <MenuItem x:Name="HideGroupItem" Header="Hide Group" Click="HideGroup_Click" />
                                 <MenuItem Header="Open Browser">
                                     <MenuItem Header="Roblox home" Click="OpenBrowser_Click" />
-                                    <MenuItem Header="URL..." Click="OpenBrowserUrl_Click" />
-                                    <MenuItem Header="URL + JavaScript..." Click="OpenBrowserUrlScript_Click" />
                                     <MenuItem Header="Join Group..." Click="OpenBrowserJoinGroup_Click" />
+                                    <MenuItem x:Name="BrowserUrlItem" Header="URL..." Click="OpenBrowserUrl_Click" />
+                                    <MenuItem x:Name="BrowserScriptItem" Header="URL + JavaScript..." Click="OpenBrowserUrlScript_Click" />
                                 </MenuItem>
-                                <MenuItem Header="Groups">
-                                    <MenuItem x:Name="ToggleGroupsItem" Header="Show Groups" IsCheckable="True" Click="ToggleGroups_Click" />
-                                    <MenuItem x:Name="CollapseAllGroupsItem" Header="Collapse All Groups" Click="CollapseAllGroups_Click" />
-                                    <MenuItem x:Name="ExpandAllGroupsItem" Header="Expand All Groups" Click="ExpandAllGroups_Click" />
-                                    <MenuItem Header="How groups work" Click="GroupsHelp_Click" />
-                                </MenuItem>
-                                <MenuItem x:Name="AutoRejoinItem" Header="Rejoin if Roblox Crashes" IsCheckable="True" Click="AutoRejoin_Click"
-                                          ToolTip="When the account's Roblox crashes, launches it again after a few seconds, at most 3 times in 15 minutes: into the same server, or another one of the same game if that one has closed or is full. Not after a lost connection, unless that is turned on too (Settings, Watcher, shown with &quot;Show advanced settings&quot;). Never after you close it yourself." />
-                                <!-- Turning it on or off and its settings are on the Performance page and the card beside this list -->
-                                <MenuItem Header="Open Performance Mode" Click="PerformanceOpen_Click" />
                                 <MenuItem Header="Playtime..." Click="Playtime_Click" ToolTip="How long the selected accounts played today, in the last 7 days and in total. With none selected: every account on this tab that has played." />
-                                <MenuItem Header="Add to Account Control" Click="AddToControl_Click" />
+                                <MenuItem x:Name="AddToControlItem" Header="Add to Account Control" Click="AddToControl_Click" />
                                 <Separator />
                                 <MenuItem Header="Quick Log In..." Click="QuickLogIn_Click" />
-                                <MenuItem Header="Dump Details" Click="DumpDetails_Click" />
-                                <MenuItem Header="Sort Alphabetically" Click="SortAlphabetically_Click" />
                                 <MenuItem x:Name="DeveloperMenu" Header="Developer">
                                     <MenuItem Header="View Fields" Click="ViewFields_Click" />
                                     <MenuItem Header="Get Authentication Ticket" Click="CopyAuthTicket_Click" />
+                                    <MenuItem Header="Dump Details" Click="DumpDetails_Click" />
                                 </MenuItem>
-                                <Separator />
-                                <MenuItem Header="About" Click="About_Click" />
                             </MenuItem>
                         </ContextMenu>
                     </ListView.ContextMenu>
@@ -390,7 +407,7 @@
 
         <!-- Launch and selection -->
         <ScrollViewer Grid.Column="2" Grid.Row="1" Grid.RowSpan="2" VerticalScrollBarVisibility="Auto" Focusable="False">
-            <StackPanel>
+            <StackPanel x:Name="SideCards">
                 <!-- A launch that is running, or how the last one went. Only there while there is something to say. -->
                 <Border Style="{StaticResource Card}" Margin="0,0,0,12" DataContext="{x:Static app:AccountManager.Progress}"
                         Visibility="{Binding Visible, Converter={StaticResource BoolToVisibility}}">
@@ -459,28 +476,8 @@
                             <Button x:Name="JoinButton" Content="Join" Style="{StaticResource AccentWideButton}" Margin="0,12,0,0" Click="Join_Click"
                                     ToolTip="Launches every selected account, one after another" />
                             <TextBlock x:Name="LinkNote" Style="{StaticResource Hint}" Margin="0,8,0,0" Visibility="Collapsed" />
-                            <ToggleButton x:Name="MoreLaunchToggle" Margin="-6,10,0,0" HorizontalAlignment="Left" Checked="MoreLaunchToggle_Changed" Unchecked="MoreLaunchToggle_Changed"
-                                          AutomationProperties.Name="More launch options" ToolTip="A server, a friend, a user to follow and other ways to join">
-                                <ToggleButton.Template>
-                                    <ControlTemplate TargetType="ToggleButton">
-                                        <Border x:Name="Back" Background="Transparent" CornerRadius="{DynamicResource Ram.Control.CornerRadius}" Padding="6,4">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock x:Name="Arrow" Style="{StaticResource Glyph}" Text="&#xE76C;" FontSize="10" Width="12" Margin="0,1,6,0"
-                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                <TextBlock Text="More options" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                            </StackPanel>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsChecked" Value="True">
-                                                <Setter TargetName="Arrow" Property="Text" Value="&#xE70D;" />
-                                            </Trigger>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Back" Property="Background" Value="{DynamicResource Ram.List.Hover}" />
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </ToggleButton.Template>
-                            </ToggleButton>
+                            <ToggleButton x:Name="MoreLaunchToggle" Style="{StaticResource MoreToggle}" Margin="-6,10,0,0" Checked="MoreLaunchToggle_Changed" Unchecked="MoreLaunchToggle_Changed"
+                                          AutomationProperties.Name="More launch options" ToolTip="A server, a friend, a user to follow and other ways to join" />
                             <StackPanel x:Name="MoreLaunchPanel" Margin="0,4,0,0"
                                         Visibility="{Binding IsChecked, ElementName=MoreLaunchToggle, Converter={StaticResource BoolToVisibility}}">
                                 <TextBlock Text="Job ID" Style="{StaticResource Hint}" Margin="0,4,0,4" />
@@ -494,6 +491,9 @@
                                              DataObject.Pasting="LaunchBox_Pasting"
                                              ToolTip="Job ID is a unique ID assigned to every Roblox server.&#x0a;A private server link also works here." />
                                 </DockPanel>
+                                <CheckBox Content="Shuffle to the emptiest server" IsChecked="{Binding EmptiestServer}" Margin="0,10,0,0"
+                                          Visibility="{Binding ShuffleJobId, Converter={StaticResource BoolToVisibility}}"
+                                          ToolTip="Shuffle joins the server with the fewest players instead of a random one." />
                                 <CheckBox Content="Keep accounts in the same server" IsChecked="{Binding SameServer}" Margin="0,10,0,0"
                                           ToolTip="When several accounts are launched and the Job ID is empty, one public server with room for all of them is picked first.&#x0a;Without this each account lands wherever Roblox puts it." />
                                 <Grid Margin="0,12,0,0">
@@ -510,7 +510,16 @@
                                 <TextBlock Text="Follow a user" Style="{StaticResource Hint}" Margin="0,12,0,4" />
                                 <DockPanel>
                                     <Button x:Name="FollowButton" DockPanel.Dock="Right" Content="Follow" Margin="8,0,0,0" Click="Follow_Click" ToolTip="Follows a user into their game." />
-                                    <TextBox Text="{Binding FollowUser, UpdateSourceTrigger=PropertyChanged}" />
+                                    <ComboBox x:Name="FollowBox" IsEditable="True" HorizontalAlignment="Stretch" IsTextSearchEnabled="False" MaxDropDownHeight="400"
+                                              Text="{Binding FollowUser, UpdateSourceTrigger=PropertyChanged}" DropDownOpened="FollowBox_DropDownOpened" PreviewMouseWheel="FollowBox_PreviewMouseWheel"
+                                              AutomationProperties.Name="User to follow"
+                                              ToolTip="Type a username. The list holds the last 8 users you followed, newest first.">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={x:Static ui:HideNamesConverter.Instance}}" TextTrimming="CharacterEllipsis" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
                                 </DockPanel>
                             </StackPanel>
                         </StackPanel>
@@ -613,5 +622,6 @@
                 <ui:PerformanceCard x:Name="PerformanceCard" Margin="0,12,0,0" />
             </StackPanel>
         </ScrollViewer>
+    </Grid>
     </Grid>
 </UserControl>

@@ -183,6 +183,10 @@ namespace RBX_Alt_Manager.UI
             if (e.PropertyName == nameof(LaunchState.JobId) || e.PropertyName == nameof(LaunchState.FollowUser)
                 || e.PropertyName == nameof(LaunchState.ShuffleJobId) || e.PropertyName == nameof(LaunchState.SameServer))
                 Ui.Post(() => { if (IsLoaded) ShowMoreLaunchOptions(); });
+            else if (e.PropertyName == nameof(LaunchState.RecentFollows))
+                Ui.Post(() => { if (IsLoaded) ShowRecentFollows(); });
+            else if (e.PropertyName == nameof(LaunchState.PlaceId))
+                Ui.Post(() => { WelcomeSettle.Stop(); if (IsLoaded && WelcomePage != null) WelcomeSettle.Start(); });
 
             if (e.PropertyName != nameof(LaunchState.PlaceId) && e.PropertyName != nameof(LaunchState.PlaceName) && e.PropertyName != nameof(LaunchState.JobId) && e.PropertyName != nameof(LaunchState.ShuffleJobId)) return;
 

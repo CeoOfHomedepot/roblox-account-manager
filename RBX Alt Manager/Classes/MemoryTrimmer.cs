@@ -13,7 +13,6 @@ namespace RBX_Alt_Manager.Classes
     /// The manager spends most of its life in the background next to Roblox clients that want the RAM more.
     /// Once none of its windows has been in the foreground for a little while, the working set is released;
     /// Windows pages back in whatever is touched afterwards, so the cost is a brief hitch on return.
-    /// Turn it off with TrimMemoryWhenIdle=false under [General] in RAMSettings.ini.
     /// </summary>
     internal static class MemoryTrimmer
     {
@@ -35,12 +34,6 @@ namespace RBX_Alt_Manager.Classes
             Checker = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(CheckIntervalMs) };
             Checker.Tick += (s, e) => Check();
             Checker.Start();
-        }
-
-        public static void Stop()
-        {
-            Checker?.Stop();
-            Checker = null;
         }
 
         private static void Check()

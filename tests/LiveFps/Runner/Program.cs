@@ -70,6 +70,7 @@ internal static class Runner
         string Work = Path.Combine(Path.GetTempPath(), "RAMLiveFpsTest-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Work);
         Environment.CurrentDirectory = Work;
+        OwnName();
         File.WriteAllText("RAMSettings.ini", "[General]\r\nShowPresence=false\r\nDisableImages=true\r\nCacheWarning=false\r\n");
         BasicConfigurator.Configure(LogManager.GetRepository(typeof(AccountManager).Assembly), Log);
 
@@ -92,6 +93,7 @@ internal static class Runner
             }
 
             Timing();
+            Counting();
             OneClient(false);
             OneClient(true);
             LetRunning();
@@ -180,7 +182,7 @@ internal static class Runner
 
         double Ms = Stopwatch.Frequency / 1000.0;
 
-        foreach ((int Fps, int Own, double Run, double Period) in new[] { (5, 60, 11.67, 200.0), (1, 60, 11.67, 1000), (30, 60, 11.67, 33.33), (59, 60, 11.67, 16.95), (10, 240, 8, 200), (1, 240, 8, 1000), (1, 15, 46.67, 1000), (14, 15, 46.67, 71.43) })
+        foreach ((int Fps, int Own, double Run, double Period) in new[] { (5, 60, 11.67, 200.0), (1, 60, 11.67, 1000), (30, 60, 11.67, 33.33), (59, 60, 11.67, 16.95), (10, 144, 8, 100), (10, 240, 8, 200), (1, 240, 8, 1000), (1, 15, 46.67, 1000), (14, 15, 46.67, 71.43) })
         {
             object Each = New(Fps, Own);
             Check($"{Fps} of {Own} FPS: runs {L(Each, "Run") / Ms:0.0} of {L(Each, "Period") / Ms:0.0} ms", Math.Abs(L(Each, "Run") / Ms - Run) < 0.1 && Math.Abs(L(Each, "Period") / Ms - Period) < 0.1);
@@ -206,15 +208,69 @@ internal static class Runner
         {
             Now = L(C, "Next") + (long)(Late.NextDouble() * 3 * Ms);
             if ((bool)F(C, "Paused")) { Call(CycleType, "Resuming", C, Now); ResumedAt = Now; Longest = Math.Max(Longest, Now - PausedAt); Runs++; }
-            else { Call(CycleType, "Pausing", C, Now); PausedAt = Now; if (i > 0) Shortest = Math.Min(Shortest, Now - ResumedAt); }
+            else { Call(CycleType, "Pausing", C, Now, -1); PausedAt = Now; if (i > 0) Shortest = Math.Min(Shortest, Now - ResumedAt); }
         }
         double Rate = Runs / ((Now - Begin) / (double)Stopwatch.Frequency);
         Check($"late steps don't add up: {Rate:0.000} runs a second for 5", Math.Abs(Rate - 5) < 0.01);
         Check("and never shorten a run or stretch a pause past its period", Shortest >= L(C, "Run") && Longest < L(C, "Period") + 3 * Ms);
 
         long Slept = L(C, "Next") + 3600 * Stopwatch.Frequency; // the PC slept for an hour
-        Call(CycleType, (bool)F(C, "Paused") ? "Resuming" : "Pausing", C, Slept);
+        if ((bool)F(C, "Paused")) Call(CycleType, "Resuming", C, Slept); else Call(CycleType, "Pausing", C, Slept, -1);
         Check("after a sleep it goes on from now, without catching up", L(C, "Next") > Slept && L(C, "Next") <= Slept + L(C, "Period"));
+
+        // Where the frames are counted: a run draws none, one or two
+        foreach ((int Fps, int Own, double[] Chances) in new[] { (10, 144, new[] { 0.5, 0.5, 0 }), (10, 144, new[] { 0.1, 0.5, 0.4 }), (20, 60, new[] { 0.3, 0.6, 0.1 }), (5, 240, new[] { 0, 0, 1.0 }), (1, 60, new[] { 0.5, 0.4, 0.1 }) })
+        {
+            (double Got, double Most) = Counted(Fps, Own, Chances);
+            Check($"{Fps} of {Own} FPS, runs that draw {string.Join(" / ", Chances)} times 0 / 1 / 2 frames: {Got:0.00} FPS", Math.Abs(Got - Fps) < Fps * 0.03 && Most <= 1000);
+        }
+
+        foreach ((int Fps, int Own) in new[] { (10, 144), (10, 60), (30, 60), (5, 240) })
+        {
+            object Wrong = New(Fps, Own); // everything is counted three times
+            long At = 1000;
+            Call(CycleType, "Start", Wrong, At, 0.0);
+            for (int i = 0; i < 300; i++) { At = L(Wrong, "Next"); Call(CycleType, "Pausing", Wrong, At, 3); At = L(Wrong, "Next"); Call(CycleType, "Resuming", Wrong, At); }
+            double Per = 300 / ((At - 1000) / (double)Stopwatch.Frequency) / (1000 / (L(Wrong, "Period") / Ms));
+            Check($"{Fps} of {Own} FPS, counted three times too often: {Per:0%} of the runs by time", Per > 0.65);
+        }
+
+        foreach ((int Fps, double Run) in new[] { (10, 8.0), (30, 8.0), (45, 11.67) })
+        {
+            object Known = New(Fps, 60);
+            Call(CycleType, "Start", Known, 1000L, 0.0);
+            Call(CycleType, "Pausing", Known, L(Known, "Next"), 1);
+            long At = L(Known, "Next");
+            Call(CycleType, "Resuming", Known, At);
+            Check($"{Fps} of 60 FPS, counted: runs {(L(Known, "Next") - At) / Ms:0.0} ms", Math.Abs((L(Known, "Next") - At) / Ms - Run) < 0.1);
+        }
+
+        // It draws nothing for a while: short pauses, then no rush to make up for it
+        object Slow = New(10, 60);
+        long Clock = 1000;
+        Call(CycleType, "Start", Slow, Clock, 0.0);
+        for (int i = 0; i < 100; i++) { Clock = L(Slow, "Next"); Call(CycleType, "Pausing", Slow, Clock, 0); Clock = L(Slow, "Next"); Call(CycleType, "Resuming", Slow, Clock); }
+        long From = Clock;
+        for (int i = 0; i < 10; i++) { Clock = L(Slow, "Next"); Call(CycleType, "Pausing", Slow, Clock, 1); Clock = L(Slow, "Next"); Call(CycleType, "Resuming", Slow, Clock); }
+        Check($"after drawing nothing for a while it doesn't rush: 10 frames in {(Clock - From) / Ms:0} ms", (Clock - From) / Ms > 850);
+
+        static (double, double) Counted(int Fps, int Own, double[] Chances)
+        {
+            object C = New(Fps, Own);
+            Random Any = new Random(3);
+            long Now = 1000, Longest = 0;
+            int Frames = 0;
+            Call(CycleType, "Start", C, Now, 0.0);
+            for (int i = 0; i < 3000; i++)
+            {
+                double At = Any.NextDouble();
+                int Drawn = At < Chances[0] ? 0 : At < Chances[0] + Chances[1] ? 1 : 2;
+                Now = L(C, "Next"); Frames += Drawn; Call(CycleType, "Pausing", C, Now, Drawn);
+                Longest = Math.Max(Longest, L(C, "Next") - Now);
+                Now = L(C, "Next"); Call(CycleType, "Resuming", C, Now);
+            }
+            return (Frames / ((Now - 1000) / (double)Stopwatch.Frequency), Longest * 1000.0 / Stopwatch.Frequency);
+        }
 
         Call(CycleType, "Start", New(60, 60), 5L, 0.5);
         object Off = New(60, 60);
@@ -223,6 +279,67 @@ internal static class Runner
 
         static object New(int Fps, int Own) { object Each = Activator.CreateInstance(CycleType, true); Call(CycleType, "Set", Each, Fps, Own); return Each; }
         static long L(object Of, string Name) => (long)F(Of, Name);
+    }
+
+    /// <summary>Which of Windows' counters is taken for frames, on made-up ones.</summary>
+    private static void Counting()
+    {
+        Console.WriteLine("\nCounting frames");
+
+        Type Kind = Load("FrameCounter");
+        uint[][] Engines = null; // per engine: wait, signal, software
+        bool Fails = false;
+        Func<ulong[]> Cards = () => new[] { 7UL };
+        Func<ulong, uint, uint[], bool> Read = (Card, Node, Into) => { if (Fails) throw new InvalidOperationException("made up"); if (Node >= Engines.Length) return false; Engines[Node].CopyTo(Into, 0); return true; };
+        object Counter = null;
+        void Fresh(uint Start = 0) { Engines = new[] { new[] { Start, Start, Start }, new uint[3], new uint[3] }; Counter = Activator.CreateInstance(Kind, Any, null, new object[] { Cards, Read, null }, null); }
+        int Drawn(bool Freed = false) => (int)Call(Kind, "Drawn", Counter, Freed);
+        void Frame(uint Times = 1) { for (int i = 0; i < 3; i++) Engines[0][i] += Times; }
+
+        Fresh(uint.MaxValue - 15); // wraps around
+        int Known = 0, Right = 0;
+        for (int i = 0; i < 300; i++) { uint Now = (uint)(i % 3); Frame(Now); int Got = Drawn(); if (Got >= 0) { Known++; if (Got == Now) Right++; } }
+        Check($"0, 1 or 2 a run: right {Right} of {Known} times, known after 10 runs", Known >= 288 && Right == Known);
+
+        Check("a time at full speed doesn't count", Free() && Drawn() == 0);
+        bool Free() { Frame(500); return Drawn(true) == -1; }
+
+        Fresh();
+        for (int i = 0; i < 30; i++) { Frame(); Engines[1][1] += 2; Drawn(); } // loading: the copy engine is the busiest
+        for (int i = 0; i < 220; i++) { Frame(); if (i % 20 == 0) Engines[1][1]++; Drawn(); }
+        Frame();
+        Check("another engine that was busier while loading is left again", Drawn() == 1);
+
+        Fresh();
+        for (int i = 0; i < 100; i++) { Engines[0][0] += 2; Engines[0][1]++; Engines[0][2] += 2; Drawn(); }
+        Engines[0][0] += 2; Engines[0][1]++; Engines[0][2] += 2;
+        Check("of counters that move once and twice a frame, the first is taken", Drawn() == 1);
+
+        Fresh();
+        for (int i = 0; i < 250; i++) { if (i % 10 == 0) Frame(); Drawn(); }
+        Check("a very slow client is counted too", Drawn() == 0);
+
+        for (int i = 0; i < 60; i++) Drawn();
+        Check("one that draws nothing goes by time", Drawn() == -1);
+
+        Fresh();
+        for (int i = 0; i < 250; i++) { Frame(50); Drawn(); }
+        Check("something that can't be frames goes by time", Drawn() == -1);
+
+        Engines = Array.Empty<uint[]>();
+        Counter = Activator.CreateInstance(Kind, Any, null, new object[] { Cards, Read, null }, null);
+        for (int i = 0; i < 30; i++) Drawn();
+        Check("nothing to read goes by time", Drawn() == -1);
+
+        // Counting that fails right after the pause
+        using Game One = Game.Open(60, 3);
+        Fresh(); Fails = true;
+        Limit(One, 5);
+        lock (T.GetField("Gate", Any).GetValue(null)) Clients[One.Pid].GetType().GetField("Counter", Any).SetValue(Clients[One.Pid], Counter);
+        double Fps = One.Fps(1500);
+        Check($"counting fails: still limited, by time: {Fps:0.0} FPS", Working && Fps > 2 && Fps < 12 && (bool)F(Clients[One.Pid], "Uncounted"));
+        Remove(One);
+        Check("and it is never left paused", !IsPaused(One.Pid) && One.Fps(500) > 20);
     }
 
     private static void OneClient(bool Old)
@@ -829,9 +946,21 @@ internal static class Runner
 
     private static Process StartApp(string How, Game On, bool Old) => Process.Start(new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, ArgumentList = { AppDir, "app", How, On.Pid.ToString(), Old ? "old" : "new" } });
 
+    // Only one copy of the app on a PC limits Roblox. These copies agree on that among themselves, and not with the one the user may be playing with
+    private static void OwnName()
+    {
+        const string Kept = "RAMLiveFpsTestName"; // the copies started from here get it too
+
+        if (Environment.GetEnvironmentVariable(Kept) == null) Environment.SetEnvironmentVariable(Kept, "RAMLiveFpsTest-" + Guid.NewGuid().ToString("N"));
+
+        T.GetField("OnlyCopyName", Any).SetValue(null, Environment.GetEnvironmentVariable(Kept));
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static int AsApp(string[] Args)
     {
+        OwnName();
+
         string How = Args[2];
         using Process Target = Process.GetProcessById(int.Parse(Args[3]));
         Game One = new Game(Target.Id, Target.StartTime.ToUniversalTime());
@@ -847,7 +976,16 @@ internal static class Runner
         if (How == "hang") // exits, while a pause doesn't return
         {
             using ManualResetEventSlim Held = new ManualResetEventSlim();
-            new Thread(() => { lock (T.GetField("Gate", Any).GetValue(null)) { Held.Set(); Thread.Sleep(Timeout.Infinite); } }) { IsBackground = true }.Start();
+            new Thread(() =>
+            {
+                object Gate = T.GetField("Gate", Any).GetValue(null);
+
+                // It runs for a moment every second: hanging just then would leave it running, and there would be nothing to check
+                for (Monitor.Enter(Gate); !IsPaused(One.Pid); Monitor.Enter(Gate)) { Monitor.Exit(Gate); Thread.Sleep(20); }
+
+                Held.Set();
+                Thread.Sleep(Timeout.Infinite);
+            }) { IsBackground = true }.Start();
             Held.Wait();
             M.GetMethod("Shutdown").Invoke(null, null);
             Environment.Exit(0);

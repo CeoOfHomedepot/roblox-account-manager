@@ -584,7 +584,7 @@ namespace RBX_Alt_Manager.Hive
         private static DateTime LastLaunch = DateTime.MinValue; // only touched while holding LaunchGate
 
         // Launches asked for by scripts, and auto relaunches, go one at a time and with the same pause between them as the
-        // app's own launches ("Launch delay" in Settings). Several accounts starting Roblox in the same second get in each
+        // app's own launches ("Wait between accounts" in Settings). Several accounts starting Roblox in the same second get in each
         // other's way, and a line being served can grant several at once.
         internal static async Task<string> GatedJoin(Account Who, long Place, string Job, bool Follow, bool PrivateServer = false)
         {

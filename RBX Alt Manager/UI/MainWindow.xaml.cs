@@ -106,9 +106,10 @@ namespace RBX_Alt_Manager.UI
         #region Roblox cache
 
         private const string CacheSnoozeKey = "CacheWarningSnoozedUntil";
+        private const long LargeCache = 2L << 30; // 2 GB
         private bool CheckingCache;
 
-        /// <summary>Shows the cache card when the cache is over the size set in Settings, unless it is turned off or was put off with "Not now".</summary>
+        /// <summary>Shows the cache card when the cache is over 2 GB, unless it is turned off or was put off with "Not now".</summary>
         public async void CheckCacheSize()
         {
             if (CheckingCache || CacheNotice.Visibility == Visibility.Visible) return;
@@ -118,14 +119,12 @@ namespace RBX_Alt_Manager.UI
             if (!General.Get<bool>("CacheWarning")) return;
             if (DateTime.TryParse(General.Get(CacheSnoozeKey), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime Until) && DateTime.UtcNow < Until) return;
 
-            long Limit = (long)Math.Max(1, General.Get<double>("CacheWarningMB")) * 1024 * 1024;
-
             CheckingCache = true;
             try
             {
                 long Size = await System.Threading.Tasks.Task.Run(RobloxCache.MeasureCache);
 
-                if (Size < Limit) return;
+                if (Size < LargeCache) return;
 
                 CacheNoticeTitle.Text = "Roblox cache is large";
                 CacheNoticeText.Text = $"We've noticed your Roblox cache is {RobloxCache.FormatSize(Size)}, larger than normal. Clearing it frees space and may improve performance slightly. Would you like to clear it?";
@@ -246,7 +245,7 @@ namespace RBX_Alt_Manager.UI
                 Title = "Updated";
                 Text = $"You now have {(Updater.IsEarlyBuild ? "early version" : "version")} {Updater.Display(Updater.CurrentVersion)}.";
 
-                if (Updater.IsEarlyBuild) Action = "OK"; // the update log has no notes for an early version, so none are promised
+                if (Updater.IsEarlyBuild && Updater.EarlyLogEntry == null) Action = "OK"; // no notes, so none are promised
             }
 
             UpdateNotice.Visibility = Title == null ? Visibility.Collapsed : Visibility.Visible;
@@ -354,7 +353,7 @@ namespace RBX_Alt_Manager.UI
         {
             if (EarlyPausedShown) ((SettingsPage)ShowPage(AppPage.Settings)).Open("General", SettingsPage.EarlyCard);
             else if (Updater.NextStepLabel != null) await Updater.RunNextStepAsync();
-            else if (Updater.IsEarlyBuild && Updater.JustUpdated && Updater.State != UpdateState.Available) Updater.MarkLogSeen();
+            else if (Updater.IsEarlyBuild && Updater.EarlyLogEntry == null && Updater.JustUpdated && Updater.State != UpdateState.Available) Updater.MarkLogSeen();
             else UpdateLogDialog.Open();
         }
 

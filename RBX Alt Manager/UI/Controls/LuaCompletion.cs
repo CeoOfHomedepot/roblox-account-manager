@@ -45,6 +45,12 @@ namespace RBX_Alt_Manager.UI
             ("Ready", "true once its own script called Hive:SetReady()"), ("JobId", "The server it is in, while connected"), ("LockedBy", "The account that holds it, or \"\""),
         };
 
+        private static readonly (string Name, string About)[] TimeFields =
+        {
+            ("Year", "2026"), ("Month", "1 to 12"), ("Day", "1 to 31"), ("Hour", "0 to 23"), ("Minute", "0 to 59"), ("Second", "0 to 59"),
+            ("MonthName", "\"December\""), ("DayName", "\"Saturday\""), ("Unix", "Unix time: the seconds since 1 January 1970, the same everywhere"),
+        };
+
         private static readonly (string Name, string About)[] FilterKeys =
         {
             ("Group", "Group = \"Farmers\""), ("Username", "Username = \"name\""), ("Alias", "Alias = \"alias\""), ("Description", "Description = \"text it contains\""),
@@ -104,21 +110,22 @@ namespace RBX_Alt_Manager.UI
             IEnumerable<LuaSuggestion> Found;
 
             if (Joint == ':' && !Before.EndsWith("::"))
-                Found = AppFunctions.Where(Each => Each.Method).Select(Each => new LuaSuggestion(Each.Name, LuaSignatures.Method(Each.Name).Describe(), 1))
+                Found = LuaSignatures.IsTime(Document.Text, Before.Substring(0, Before.Length - 1)) ? new[] { new LuaSuggestion("Add", LuaSignatures.AddToTime.Describe()) } : AppFunctions.Where(Each => Each.Method).Select(Each => new LuaSuggestion(Each.Name, LuaSignatures.Method(Each.Name).Describe(), 1))
                     .Concat(Libraries["string"].Select(Each => new LuaSuggestion(Each, LuaSignatures.Named("string." + Each)?.Describe().Replace("string." + Each + "(Text, ", "Text:" + Each + "(").Replace("string." + Each + "(Text)", "Text:" + Each + "()") ?? $"On text: string.{Each}")));
             else if (Joint == '.' && !Before.EndsWith(".."))
             {
                 int End = Before.Length - 1, Begin = End;
+                bool IsTime = LuaSignatures.IsTime(Document.Text, Before.Substring(0, End));
 
                 while (Begin > 0 && IsWordPart(Before[Begin - 1])) Begin--;
 
                 string Owner = Before.Substring(Begin, End - Begin);
 
-                if (Owner.Length == 0 || char.IsDigit(Owner[0])) return null; // "1." is a number being typed
+                if (!IsTime && (Owner.Length == 0 || char.IsDigit(Owner[0]))) return null; // "1." is a number being typed
 
                 Found = Libraries.TryGetValue(Owner, out string[] Members)
                     ? Members.Select(Each => new LuaSuggestion(Each, LuaSignatures.Named($"{Owner}.{Each}")?.Describe() ?? $"{Owner}.{Each}"))
-                    : AccountFields.Select(Each => new LuaSuggestion(Each.Name, Each.About));
+                    : (IsTime ? TimeFields : AccountFields).Select(Each => new LuaSuggestion(Each.Name, Each.About));
             }
             else
             {

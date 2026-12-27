@@ -208,6 +208,7 @@ internal static partial class Runner
                     Reads++;
                 }
                 catch (IOException) { } catch (UnauthorizedAccessException) { }
+                finally { System.Threading.Thread.Sleep(1); } // or the file is never free on a slow PC, and nothing could ever replace it
         });
         for (int i = 0; i < 100; i++) Prepare(With(10 + i % 2, false));
         System.Threading.Volatile.Write(ref Done, true); Reader.Wait();

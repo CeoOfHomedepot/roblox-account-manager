@@ -25,6 +25,11 @@ check('an older message changes nothing', farm:Get('On') == false)
 G.Socket:Close()
 check('after a reconnect they come again', eventually(function() return farm:Get('On') == true end, 20))
 
+-- While the time limit is 0 nothing is sent, so the answer is always late: a real one was sometimes there first
+local send = gamma.Send
+function gamma:Send(command, payload)
+	if self.RequestTimeout > 0 then return send(self, command, payload) end
+end
 gamma.RequestTimeout = 0
 local late, slow = gamma:Settings('Late', { { Name = 'At', Default = 500, Max = 100 } })
 check('an answer that takes too long', late:Get('At') == 500 and type(slow) == 'string', slow)

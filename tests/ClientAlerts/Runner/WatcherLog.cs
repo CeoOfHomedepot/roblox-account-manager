@@ -102,11 +102,6 @@ internal static partial class Runner
         using (Followed Client = new Followed())
             Check("home menu: also in a later read: closed", Client.Read(Joined, Model("A1"), Other).Open && Client.Read(Home).Closed);
 
-        Option("VerifyDataModel", false);
-        Is("not verified, a game prints it: closed", true, Model("A1"), Other, Home);
-        Is("not verified, behind a game's own tag: closed", true, Model("A1"), Other, Printed);
-        Option("VerifyDataModel", true);
-
         AccountManager.Watcher.Set("ExitOnBeta", "false");
         Is("turned off: stays", false, Model("A1"), Leaving("A1"), Home);
         using (Followed Client = new Followed())

@@ -2007,6 +2007,175 @@ do -- Finding servers, and waiting for each other
     end
 end
 
+do -- The date and time, by the clock and time zone of this PC. Scripts under "In this app" have the same: AppScripts.Time.cs
+    local Months = { 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December' }
+    local DayNames = { 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday' } -- 1 January 1970 was a Thursday
+    local Parts, Steps = { 'Year', 'Month', 'Day', 'Hour', 'Minute', 'Second' }, { 'Years', 'Months', 'Weeks', 'Days', 'Hours', 'Minutes', 'Seconds' }
+    local Most = { Hour = 23, Minute = 59, Second = 59 }
+    local SecondsOfDay = 24 * 60 * 60
+
+    -- Roblox's own functions refuse what is outside these years
+    local function InRange(Function, ...)
+        local Fine, Result = pcall(Function, ...)
+
+        if not Fine then error('Time only goes from the year 1400 to 9999.', 0) end
+
+        return Result
+    end
+
+    local function FromUnix(Unix)
+        if not (Unix >= -17987443200 and Unix <= 253402300799) then error('Time only goes from the year 1400 to 9999.', 0) end
+
+        return DateTime.fromUnixTimestamp(Unix)
+    end
+
+    local function LocalOf(Unix) return InRange(function() return FromUnix(Unix):ToLocalTime() end) end
+
+    local function UtcOf(Shown)
+        return InRange(DateTime.fromUniversalTime, Shown.Year, Shown.Month, Shown.Day, Shown.Hour, Shown.Minute, Shown.Second).UnixTimestamp
+    end
+
+    -- What the clock of this PC shows, as seconds since 1970. Not with DateTime.fromLocalTime: that is an hour off in summer
+    -- (devforum.roblox.com/t/3548279). A time that is skipped when the clocks go forward counts as the one after it.
+    local function UnixOf(Shown)
+        local AsUtc = UtcOf(Shown)
+
+        local function Try(Near) -- with how far the clock is from UTC around then
+            Near = math.clamp(Near, -17987443200, 253402300799)
+
+            return AsUtc - (UtcOf(LocalOf(Near)) - Near)
+        end
+
+        local function Fits(Unix)
+            local There = LocalOf(Unix)
+
+            return There.Day == Shown.Day and There.Hour == Shown.Hour and There.Minute == Shown.Minute
+        end
+
+        local Before, After = Try(AsUtc - SecondsOfDay), Try(AsUtc + SecondsOfDay)
+        local Late, Early = math.max(Before, After), math.min(Before, After)
+
+        return (Late == Early or Fits(Late) or not Fits(Early)) and Late or Early
+    end
+
+    local function DaysIn(Year, Month)
+        if Month == 2 then return Year % 4 == 0 and (Year % 100 ~= 0 or Year % 400 == 0) and 29 or 28 end
+
+        return (Month == 4 or Month == 6 or Month == 9 or Month == 11) and 30 or 31
+    end
+
+    local function CheckNames(Given, Known, What)
+        for Name in pairs(Given) do
+            if not table.find(Known, Name) then
+                local Hint = What == 'Time' and table.find(Steps, Name) and (' To go to the future or the past: Hive:Time():Add({ %s = 1 }).'):format(Name) or ''
+
+                error(("%s does not know '%s'. It knows: %s.%s"):format(What, tostring(Name), table.concat(Known, ', '), Hint), 0)
+            end
+        end
+    end
+
+    local Moment = { __index = {} }
+
+    function Moment.__tostring(self)
+        local Shown = LocalOf(self.Unix)
+
+        return ('%04d-%02d-%02d %02d:%02d:%02d'):format(Shown.Year, Shown.Month, Shown.Day, Shown.Hour, Shown.Minute, Shown.Second)
+    end
+
+    local function At(Unix)
+        local Shown = LocalOf(Unix)
+        local Days = math.floor(InRange(DateTime.fromUniversalTime, Shown.Year, Shown.Month, Shown.Day).UnixTimestamp / SecondsOfDay)
+
+        return setmetatable({
+            Year = Shown.Year, Month = Shown.Month, Day = Shown.Day,
+            Hour = Shown.Hour, Minute = Shown.Minute, Second = Shown.Second,
+            MonthName = Months[Shown.Month], DayName = DayNames[Days % 7 + 1],
+            Unix = Unix,
+        }, Moment)
+    end
+
+    -- Another time, that much later, or earlier for what is below 0: Add({ Days = 3, Hours = -2 }). Years to Days go by the
+    -- calendar and keep the time of day, also over a change of the clocks. A day that the month does not have becomes its last one.
+    function Moment.__index.Add(self, By)
+        if typeof(self) ~= 'table' or typeof(self.Unix) ~= 'number' then error('Add is written on a time, with a colon: Hive:Time():Add({ Days = 3 }).', 0) end
+        if typeof(By) ~= 'table' then error('Add takes a table such as { Days = 3 }, or { Days = -3 } for the past.', 0) end
+
+        CheckNames(By, Steps, 'Add')
+
+        local function Step(Name, Whole)
+            local Value = By[Name]
+
+            if Value == nil then return 0 end
+            if typeof(Value) ~= 'number' or Value - Value ~= 0 then error(('Add: %s must be a number.'):format(Name), 0) end
+            if Whole and Value % 1 ~= 0 then error(('Add: %s must be a whole number.'):format(Name), 0) end
+
+            return Value
+        end
+
+        local ByMonths, ByDays = Step('Years', true) * 12 + Step('Months', true), Step('Weeks', true) * 7 + Step('Days', true)
+        local Seconds = math.floor(Step('Hours') * 3600 + Step('Minutes') * 60 + Step('Seconds') + 0.5)
+        local Unix = math.floor(self.Unix)
+
+        -- Only then: an hour that comes twice, when the clocks go back, would otherwise turn into the other one
+        if ByMonths ~= 0 or ByDays ~= 0 then
+            local Now = LocalOf(Unix)
+            local Month = Now.Year * 12 + Now.Month - 1 + ByMonths
+            local Year = math.floor(Month / 12)
+
+            Month = Month - Year * 12 + 1
+
+            -- The days are counted in UTC, where each has 24 hours
+            local Date = InRange(DateTime.fromUniversalTime, Year, Month, math.min(Now.Day, DaysIn(Year, Month)))
+
+            Date = FromUnix(Date.UnixTimestamp + ByDays * SecondsOfDay):ToUniversalTime()
+            Unix = UnixOf({ Year = Date.Year, Month = Date.Month, Day = Date.Day, Hour = Now.Hour, Minute = Now.Minute, Second = Now.Second })
+        end
+
+        return At(Unix + Seconds)
+    end
+
+    -- Hive:Time()                                    now
+    -- Hive:Time(1798277771)                          the moment that many seconds after 1 January 1970 (UTC)
+    -- Hive:Time({ Year = 2027, Month = 1, Day = 1 }) that date. What is left out before the first part given is today's, what
+    --                                                is left out after it is its lowest: Hive:Time({ Hour = 18 }) is today at 18:00:00
+    -- A table with those parts, MonthName, DayName and Unix (the seconds since 1970), and :Add for the future and the past.
+    function Hive:Time(When)
+        if When == nil then return At(DateTime.now().UnixTimestamp) end
+        if typeof(When) == 'number' then return At(math.floor(When)) end
+        if typeof(When) ~= 'table' then error('Time takes nothing, the seconds since 1970, or a table such as { Year = 2027, Month = 1, Day = 1 }.', 0) end
+
+        CheckNames(When, Parts, 'Time')
+
+        local Now, Values, Given = LocalOf(DateTime.now().UnixTimestamp), {}, false
+
+        for Index, Name in ipairs(Parts) do
+            local Value = When[Name]
+
+            Values[Name] = Now[Name]
+
+            if Value ~= nil then
+                if typeof(Value) ~= 'number' or Value % 1 ~= 0 then error(('Time: %s must be a whole number.'):format(Name), 0) end
+
+                Values[Name], Given = Value, true
+            elseif Given then
+                Values[Name] = Index <= 3 and 1 or 0
+            end
+        end
+
+        if Values.Year < 1400 or Values.Year > 9999 then error('Time only goes from the year 1400 to 9999.', 0) end
+
+        local Exists = Values.Month >= 1 and Values.Month <= 12 and Values.Day >= 1 and Values.Day <= DaysIn(Values.Year, Values.Month)
+
+        for Name, Highest in pairs(Most) do Exists = Exists and Values[Name] >= 0 and Values[Name] <= Highest end
+
+        if not Exists then
+            error(('Time: there is no %s-%s-%s %s:%s:%s.'):format(tostring(Values.Year), tostring(Values.Month), tostring(Values.Day), tostring(Values.Hour), tostring(Values.Minute), tostring(Values.Second)), 0)
+        end
+
+        return At(UnixOf(Values))
+    end
+end
+
 do -- Leaders and locks
     local Teams, Turns = {}, {} -- by name; by the ticket Account Control gave out
 

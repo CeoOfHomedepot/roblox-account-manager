@@ -1,0 +1,76 @@
+<UserControl x:Class="RBX_Alt_Manager.UI.WelcomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:RBX_Alt_Manager.UI">
+    <!-- What somebody new sees instead of an empty Accounts page (see Classes/Welcome.cs) -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel MaxWidth="600" Margin="24" VerticalAlignment="Center">
+            <Image x:Name="Logo" Width="52" Height="52" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
+            <TextBlock Text="Welcome to Flam's Account Manager" Style="{StaticResource PageTitle}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,14,0,4"
+                       AutomationProperties.HeadingLevel="Level1" />
+            <TextBlock Text="All your Roblox accounts in one place. You're three quick steps from your first game."
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,22" />
+
+            <!-- Only when the original is on this PC -->
+            <Border x:Name="TransferOffer" Style="{StaticResource Card}" BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" Margin="0,0,0,12" Visibility="Collapsed">
+                <DockPanel>
+                    <Button x:Name="TransferButton" DockPanel.Dock="Right" Content="Transfer my accounts" Style="{StaticResource AccentButton}" VerticalAlignment="Center" Margin="16,0,0,0" Click="Transfer_Click" />
+                    <StackPanel>
+                        <TextBlock Text="Coming from Roblox Account Manager?" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0"
+                                   Text="It is on this PC with saved accounts. Copy them here with their cookies, so they are signed in straight away, along with aliases, groups and saved passwords. The original is not changed. You can also do this later, with the arrow beside &quot;Add account&quot;." />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Padding="20,18">
+                <StackPanel>
+                    <DockPanel>
+                        <ui:StepBadge x:Name="AddBadge" DockPanel.Dock="Left" Number="1" Margin="0,2,14,0" />
+                        <Button x:Name="AddButton" DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Padding="16,8" VerticalAlignment="Center" Margin="16,0,0,0" Click="Add_Click"
+                                AutomationProperties.Name="Add account">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Glyph}" Text="&#xE710;" FontSize="12" Margin="0,0,8,0" />
+                                <TextBlock Text="Add account" />
+                            </StackPanel>
+                        </Button>
+                        <StackPanel>
+                            <TextBlock Text="Add your Roblox account" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Text="Sign in on Roblox's own page, as you always do." Style="{StaticResource Hint}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Border Style="{StaticResource Divider}" Margin="40,14,0,14" />
+
+                    <DockPanel>
+                        <ui:StepBadge DockPanel.Dock="Left" Number="2" Margin="0,2,14,0" />
+                        <StackPanel>
+                            <TextBlock Text="Choose a game" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Text="Paste a game's link, or pick one of the popular games." Style="{StaticResource Hint}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Border Style="{StaticResource Divider}" Margin="40,14,0,14" />
+
+                    <DockPanel>
+                        <ui:StepBadge DockPanel.Dock="Left" Number="3" Margin="0,2,14,0" />
+                        <StackPanel>
+                            <TextBlock Text="Press Join" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Text="Roblox opens in the game. Add more accounts and you can launch them together." Style="{StaticResource Hint}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+
+            <DockPanel Margin="4,14,4,0">
+                <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE72E;" FontSize="13" Margin="0,0,8,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <TextBlock Text="Your accounts are saved on this PC only, encrypted for your Windows user." Style="{StaticResource Hint}" VerticalAlignment="Center" />
+            </DockPanel>
+
+            <DockPanel Margin="0,18,0,0" LastChildFill="False">
+                <Button x:Name="MoreButton" DockPanel.Dock="Left" Content="Other ways to add accounts" Click="More_Click" ToolTip="From a user:pass list, cookies, an export or the original Roblox Account Manager" />
+                <Button x:Name="SkipButton" DockPanel.Dock="Right" Content="Skip" Click="Skip_Click" ToolTip="Go straight to the app. The welcome does not come back." />
+            </DockPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

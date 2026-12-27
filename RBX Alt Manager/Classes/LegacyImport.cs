@@ -29,6 +29,7 @@ namespace RBX_Alt_Manager.Classes
         private static readonly string[] ExeNames = { "Roblox Account Manager.exe", "RBX Alt Manager.exe" };
 
         private static bool Busy;
+        private static bool AskedFor; // the user has gone for it, so no question comes up by itself any more
 
         /// <summary>The parts of an account in the original's file that are copied.</summary>
         private sealed class ImportedAccount
@@ -47,51 +48,54 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>
         /// On the very first start with an empty list, looks for the original in the background and, only if a copy with
         /// account data is found, asks once whether to transfer its accounts and cookies. Nothing is shown otherwise.
+        /// While the welcome shows the offer it is not answered yet, and is made again at the next start (see <see cref="SetAnswered"/>).
         /// </summary>
         public static void OfferOnFirstRun()
         {
             if (AccountManager.ListedAccounts.Count > 0 || AccountManager.General.Get<bool>(OfferedSetting)) return;
 
-            AccountManager.General.Set(OfferedSetting, "true");
-            AccountManager.SaveSettings();
+            SetAnswered(true);
 
             _ = Run(FirstRun: true);
         }
 
+        /// <summary>Remembers whether the offer of the first start is over with, so it is not made again.</summary>
+        public static void SetAnswered(bool Answered)
+        {
+            AccountManager.General.Set(OfferedSetting, Answered ? "true" : "false");
+            AccountManager.SaveSettings();
+        }
+
         /// <summary>
         /// The whole flow: find the original, ask, copy the accounts with their cookies. Call on the interface thread.
-        /// FirstRun searches first and stays silent when nothing is found; otherwise (the Settings button) it asks first and offers a folder picker.
+        /// FirstRun searches first and stays silent when nothing is found; otherwise (the menu beside "Add account") it asks first and offers a folder picker.
+        /// Chosen: the folder the user has just agreed to, in the welcome; nothing is asked then.
         /// </summary>
-        public static async Task Run(bool FirstRun = false)
+        public static async Task Run(bool FirstRun = false, string Chosen = null)
         {
+            string Folder = Chosen;
+
+            // Not busy yet: this search takes a while, and somebody who asks for the transfer meanwhile must not be ignored
+            if (FirstRun)
+            {
+                Folder = await FindOriginal();
+
+                if (Folder == null || Welcome.Offer(Folder) || AskedFor) return; // the welcome has a button for it, which comes back here
+            }
+
             if (Busy) return;
 
-            Busy = true;
+            Busy = AskedFor = true;
 
             try
             {
-                string Folder;
-
-                if (FirstRun)
+                if (Chosen != null) Program.Logger.Info($"Transferring from the original Roblox Account Manager in {Folder}");
+                else if (FirstRun)
                 {
-                    List<string> Found = await Task.Run(FindInstalls);
-
-                    // A genuine copy of the original is required here, so a stray AccountData.json (for example an old copy of this app) does not trigger a prompt on first start.
-                    Folder = Found.FirstOrDefault(IsOriginal);
-
-                    if (Folder == null)
-                    {
-                        Program.Logger.Info("First start: no copy of the original Roblox Account Manager with accounts was found");
-
-                        return;
-                    }
-
-                    Program.Logger.Info($"First start: the original Roblox Account Manager was found in {Folder}");
-
                     if (!MessageBox.Ask(
                         "The original Roblox Account Manager is on this PC with saved accounts.\n\n" +
                         "Transferring copies every account with its cookie, so they are signed in here straight away, along with aliases, descriptions, groups, custom fields and saved passwords.\n\n" +
-                        "The original and its files are not changed. You can also do this later from Settings.",
+                        "The original and its files are not changed. You can also do this later on the Accounts page, with the arrow beside \"Add account\".",
                         Caption, "Transfer your accounts from Roblox Account Manager?", "Transfer my accounts", "Start fresh"))
                         return;
                 }
@@ -181,6 +185,28 @@ namespace RBX_Alt_Manager.Classes
         }
 
         #region Finding the original
+
+        /// <summary>
+        /// The search at the first start. A genuine copy of the original is required here, so a stray AccountData.json (for example
+        /// an old copy of this app) does not trigger a prompt. Null when there is none, or when it could not be looked for.
+        /// </summary>
+        private static async Task<string> FindOriginal()
+        {
+            try
+            {
+                string Folder = await Task.Run(() => FindInstalls().FirstOrDefault(IsOriginal));
+
+                Program.Logger.Info(Folder == null ? "First start: no copy of the original Roblox Account Manager with accounts was found" : $"First start: the original Roblox Account Manager was found in {Folder}");
+
+                return Folder;
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"First start: could not look for the original Roblox Account Manager: {x}");
+
+                return null;
+            }
+        }
 
         /// <summary>
         /// Folders that hold another account manager's AccountData.json: genuine copies of the original first, then most recently used first.

@@ -34,6 +34,9 @@
             </ListView>
         </Border>
 
-        <Button Grid.Row="3" Content="Close" MinWidth="96" Margin="0,14,0,0" HorizontalAlignment="Right" IsCancel="True" />
+        <DockPanel Grid.Row="3" Margin="0,14,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Left" Content="Reset all..." Click="Reset_Click" ToolTip="Deletes what was counted for every account" />
+            <Button DockPanel.Dock="Right" Content="Close" MinWidth="96" IsCancel="True" />
+        </DockPanel>
     </Grid>
 </Window>

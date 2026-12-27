@@ -309,7 +309,7 @@ internal static class Runner
         string Keys() => string.Join(",", Gathered().Cast<object>().Where(Each => Text(Each, "Kind") == "Page").Select(Each => Text(Each, "Detail")));
 
         Check("a hidden page is not listed: " + Names(), Names() == "Dashboard,Accounts,Servers,Performance,Settings,Logs" && Keys() == "Ctrl+1,Ctrl+2,Ctrl+3,Ctrl+4,Ctrl+5,Ctrl+6");
-        Check("nor the hidden Settings tabs", !Titles(Gathered(), "Settings").Contains("Roblox Watcher") && !Titles(Gathered(), "Settings").Contains("Developer"));
+        Check("nor the hidden Settings tab", Titles(Gathered(), "Settings").Contains("Roblox Watcher") && !Titles(Gathered(), "Settings").Contains("Developer"));
 
         Press(Shell, Key.D1, ModifierKeys.Control); Check("Ctrl+1", OnScreen is DashboardPage);
         Press(Shell, Key.D4, ModifierKeys.Control); Check("Ctrl+4", OnScreen is PerformancePage);
@@ -319,9 +319,9 @@ internal static class Runner
 
         Control(true);
         Check("shown, it has its number and the others move up: " + Names(), Names() == "Dashboard,Accounts,Servers,Performance,Account Control,Settings,Logs");
-        Check("the Developer tab goes with it", Titles(Gathered(), "Settings").Contains("Developer") && !Titles(Gathered(), "Settings").Contains("Roblox Watcher"));
+        Check("the Developer tab goes with it", Titles(Gathered(), "Settings").Contains("Developer"));
         AccountManager.General.Set("ShowAdvancedSettings", "true");
-        Check("advanced settings on: both tabs", Titles(Gathered(), "Settings").Contains("Developer") && Titles(Gathered(), "Settings").Contains("Roblox Watcher"));
+        Check("advanced settings on: also there", Titles(Gathered(), "Settings").Contains("Developer"));
         AccountManager.General.Set("ShowAdvancedSettings", "false");
         Press(Shell, Key.D7, ModifierKeys.Control); Check("Ctrl+7", OnScreen is LogsPage);
         Control(false);
@@ -871,7 +871,7 @@ internal static class Runner
             bool Chance(int Percent, string What) { if (Dice.Next(100) >= Percent) return false; Did.Add(What); return true; }
 
             if (Chance(30, "layout")) Part<RadioButton>(Page, Part<bool>(Page, "ShowCards") ? "TableButton" : "CardsButton").IsChecked = true;
-            if (Chance(20, "groups")) Do("ToggleGroups_Click", null, null);
+            if (Chance(20, "groups")) Do("ToggleGroups");
             if (Chance(25, "tab")) Part<RadioButton>(Page, Part<bool>(Page, "ShowingHidden") ? "AccountsTab" : "HiddenTab").IsChecked = true;
             if (Chance(20, "sort") && !Part<bool>(Page, "ShowCards")) Do("Header_Click", ((GridViewColumn)Part<GridViewColumn>(Page, "UsernameColumn")).Header, null);
             if (Chance(30, "search")) SearchBox.Text = new[] { "Level 1", "User1", "nobody", "" }[Dice.Next(4)];

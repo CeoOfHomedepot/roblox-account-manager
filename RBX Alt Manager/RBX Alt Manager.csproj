@@ -122,6 +122,8 @@
     <EmbeddedResource Include="Hive\HiveLoader.lua" LogicalName="HiveLoader.lua" />
     <EmbeddedResource Include="Hive\HiveDocs.md" LogicalName="HiveDocs.md" />
     <EmbeddedResource Include="log4.config" LogicalName="log4.config" />
+    <!-- What an early version changed since the public one, for the update log. Written and named by tools/early-build.ps1; no other build has it. -->
+    <EmbeddedResource Include="$(EarlyNotes)" LogicalName="EarlyNotes.md" Condition="'$(EarlyNotes)' != '' And '$(UpdateChannel)' == 'early'" />
     <!-- The page a paired phone opens (Classes/PhoneApi.cs). -->
     <EmbeddedResource Include="Resources\Phone.html" LogicalName="Phone.html" />
     <EmbeddedResource Include="Resources\Phone.webmanifest" LogicalName="Phone.webmanifest" />

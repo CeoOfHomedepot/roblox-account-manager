@@ -412,6 +412,7 @@ namespace RBX_Alt_Manager
             }
 
             PerformanceManager.Wake();
+            Welcome.RobloxStarted();
             This.Took("start");
 
             bool Followed = Started != null;

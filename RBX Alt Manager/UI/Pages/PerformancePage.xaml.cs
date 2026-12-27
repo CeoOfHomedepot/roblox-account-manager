@@ -659,7 +659,7 @@ namespace RBX_Alt_Manager.UI
             SetBrush(PresetColors.For(Preset));
 
             // What the account would get once ticked, so an account that is off still shows its settings.
-            PerformanceSettings Effective = Preset == PerformancePreset.Off ? Store.GetSettings(Owner.RobloxId) : Store.GetEffective(Owner.RobloxId, PerformanceManager.BackgroundRunning);
+            PerformanceSettings Effective = Preset == PerformancePreset.Off ? Store.GetSettingsWhenOn(Owner.RobloxId) : Store.GetEffective(Owner.RobloxId, PerformanceManager.BackgroundRunning);
             string SettingsKey = Preset == PerformancePreset.Off ? "off:" + Effective?.Signature() : Effective?.Signature();
             int? LiveFps = Store.GetLiveFps(Owner.RobloxId, out _);
 
@@ -696,7 +696,7 @@ namespace RBX_Alt_Manager.UI
 
             // An account that is off still says which settings it would use once ticked.
             Set(ref _Profile,
-                Preset == PerformancePreset.Off ? (Store.HasCustom(Owner.RobloxId) ? "Custom" : "Default")
+                Preset == PerformancePreset.Off ? PerformancePresets.Name(Store.GetPresetWhenOn(Owner.RobloxId))
                 : Store.IsMain(Owner.RobloxId) && Preset == PerformancePreset.Main ? "Main account"
                 : (Preset == PerformancePreset.Main || Preset == PerformancePreset.Background) && Store.IsAutomatic(Owner.RobloxId) ? PerformancePresets.Name(Preset) + " (auto)"
                 : PerformancePresets.Name(Preset), ProfileChanged);

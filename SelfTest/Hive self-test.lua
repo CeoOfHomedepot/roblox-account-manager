@@ -332,6 +332,22 @@ local function Looking()
 		return #Servers <= 5 and (#Servers == 0 or type(Servers[1].JobId) == 'string'), Servers
 	end, 160)
 
+	Test('Time, now and from its parts', function()
+		local Now = N:Time()
+		local Same = N:Time({ Year = Now.Year, Month = Now.Month, Day = Now.Day, Hour = Now.Hour, Minute = Now.Minute, Second = Now.Second })
+		return math.abs(Now.Unix - os.time()) <= 2 and tostring(Same) == tostring(Now) and Now.Hour == os.date('*t', Now.Unix).hour and Now.DayName == os.date('%A', Now.Unix), { Now, Same }
+	end)
+	Test('Time, future and past', function()
+		local Day = N:Time({ Year = 2027, Month = 1, Day = 31, Hour = 9 })
+		local Later, Earlier = Day:Add({ Months = 1 }), Day:Add({ Years = -60, Days = -31 })
+		return tostring(Later) == '2027-02-28 09:00:00' and tostring(Earlier) == '1966-12-31 09:00:00' and Day:Add({ Hours = -1.5 }).Unix == Day.Unix - 5400, { tostring(Later), tostring(Earlier) }
+	end)
+	Test('Time, in summer', function() -- Roblox's own DateTime.fromLocalTime is an hour off then
+		local Day = N:Time({ Year = 2027, Month = 7, Day = 1, Hour = 18 })
+		local Next = Day:Add({ Days = 1 })
+		return tostring(Day) == '2027-07-01 18:00:00' and os.date('*t', Day.Unix).hour == 18 and tostring(Next) == '2027-07-02 18:00:00', { tostring(Day), os.date('*t', Day.Unix).hour, tostring(Next) }
+	end)
+	Test('Time, a date that is not there', function() local Ok, Why = pcall(N.Time, N, { Year = 2027, Month = 2, Day = 30 }) return not Ok and type(Why) == 'string', Why end)
 	Test('GetScripts', function() local Names, Why = N:GetScripts() return type(Names) == 'table', Why end)
 	Test('Load of a script that is not there', function() local Ok, Why = N:Load('Hive self-test, not there') return Ok == false and type(Why) == 'string', Why end)
 end
