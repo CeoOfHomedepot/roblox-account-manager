@@ -104,6 +104,8 @@ namespace RBX_Alt_Manager
             if (!AccountManager.IsListed(this)) return Removed;
             if (NeedsLogin) return $"ERROR: {Username}: {NeedsLoginMessage}";
 
+            using IDisposable Counted = AccountManager.JoinUnderway(); // the app does not restart by itself meanwhile
+
             Join This = new Join
             {
                 Who = this, Destination = PlaceID, JobID = JobID ?? string.Empty, FollowUser = FollowUser, PrivateServer = JoinVIP, FromQueue = FromQueue, Quiet = Quiet, Stop = Stop,

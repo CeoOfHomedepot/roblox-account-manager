@@ -210,6 +210,7 @@ namespace RBX_Alt_Manager.UI
             }
 
             AddSetting("Appearance", "Themes, colours, fonts and pictures", "colors dark light", "Appearance");
+            if (EarlyAccess.Present) AddSetting(SettingsPage.EarlyCard, "Get the next update before it is released", "discord membership updates beta", "General", SettingsPage.EarlyCard);
             AddSetting("Back up or restore", "One encrypted file with your accounts and settings", "backup export password", "General", "Backup");
             AddSetting("Roblox versions", "Which version is used, and old ones to delete", "update downgrade", "Launching", "Roblox versions");
             AddSetting("Hotkeys", "Keys that work in any program", "shortcuts panic", "Alerts", "Hotkeys");

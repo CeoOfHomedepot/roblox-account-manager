@@ -1,12 +1,16 @@
 using RBX_Alt_Manager.Classes;
 using Sodium;
 using System;
+using System.Buffers;
+using System.Buffers.Text;
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 
 // Release keys and signatures for the app's updater. Private keys are only ever written to files, never printed.
+// A release is signed with the key in the RELEASE_SIGNING_KEY environment variable (the release workflow's secret). An early
+// version is signed with the early key, which is read from a file on the maintainer's PC and never from the environment.
 static class ReleaseSigner
 {
     static int Main(string[] Args)
@@ -16,12 +20,12 @@ static class ReleaseSigner
             switch (Args.Length > 0 ? Args[0] : "")
             {
                 case "keygen" when Args.Length == 2: return KeyGen(Args[1]);
-                case "sign" when Args.Length == 3: return Sign(Args[1], Version.Parse(Args[2]), false);
-                case "sign-test" when Args.Length == 3: return Sign(Args[1], Version.Parse(Args[2]), true);
+                case "sign" when Args.Length == 3: return Sign(Args[1], Version.Parse(Args[2]));
+                case "sign-early" when Args.Length == 4: return SignEarly(Args[1], Version.Parse(Args[2]), Args[3]);
                 case "verify" when Args.Length >= 3: return Verify(Args[1], Version.Parse(Args[2]), Args.Length > 3 ? Args[3] : null);
             }
 
-            Console.Error.WriteLine("Usage: keygen <folder> | sign <exe> <version> | sign-test <exe> <version> | verify <exe> <version> [<public key>]");
+            Console.Error.WriteLine("Usage: keygen <folder> | sign <exe> <version> | sign-early <exe> <version> <key file> | verify <exe> <version> [<public key>]");
             return 2;
         }
         catch (Exception x)
@@ -55,32 +59,61 @@ static class ReleaseSigner
         return 0;
     }
 
-    // "sign" is for releases (RELEASE_SIGNING_KEY, a key in TrustedKeys); "sign-test" for branch test builds (TEST_SIGNING_KEY, a key in TestKeys).
-    static int Sign(string Exe, Version Version, bool Test)
+    // For releases: the key is RELEASE_SIGNING_KEY, and must be one of TrustedKeys.
+    static int Sign(string Exe, Version Version)
     {
-        string Variable = Test ? "TEST_SIGNING_KEY" : "RELEASE_SIGNING_KEY";
-        string Key = Environment.GetEnvironmentVariable(Variable);
+        string Key = Environment.GetEnvironmentVariable("RELEASE_SIGNING_KEY");
 
-        if (string.IsNullOrWhiteSpace(Key)) throw new InvalidOperationException($"{Variable} is not set; refusing to publish an unsigned build");
+        if (string.IsNullOrWhiteSpace(Key)) throw new InvalidOperationException("RELEASE_SIGNING_KEY is not set; refusing to publish an unsigned build");
 
         byte[] Secret = Convert.FromBase64String(Key.Trim());
 
-        if (Secret.Length != 64) throw new InvalidOperationException($"{Variable} is not a 64-byte Ed25519 secret key");
+        try { return Sign(Exe, Version, Secret, UpdateSignature.TrustedKeys, "RELEASE_SIGNING_KEY", "TrustedKeys"); }
+        finally { Array.Clear(Secret); }
+    }
+
+    // For early versions: the key is the content of a file (as keygen writes one), and must be one of EarlyKeys.
+    // What was read is wiped from memory again, whether the signing worked or not.
+    static int SignEarly(string Exe, Version Version, string KeyFile)
+    {
+        if (Version.Revision < 1) throw new InvalidOperationException("an early version has four numbers and the fourth is at least 1; the app would refuse this one");
+
+        byte[] Text = File.ReadAllBytes(KeyFile), Secret = new byte[64];
+
+        try
+        {
+            // Decoded without ever making a string of the key, which could not be wiped
+            ReadOnlySpan<byte> Trimmed = Text.AsSpan().Trim(" \t\r\n"u8);
+
+            if (Base64.DecodeFromUtf8(Trimmed, Secret, out int Used, out int Written) != OperationStatus.Done || Used != Trimmed.Length || Written != 64)
+                throw new InvalidOperationException("the key file does not hold a 64-byte Ed25519 secret key as base64");
+
+            return Sign(Exe, Version, Secret, UpdateSignature.EarlyKeys, "the key in the file", "EarlyKeys");
+        }
+        finally
+        {
+            Array.Clear(Text);
+            Array.Clear(Secret);
+        }
+    }
+
+    static int Sign(string Exe, Version Version, byte[] Secret, string[] Expected, string Source, string List)
+    {
+        if (Secret.Length != 64) throw new InvalidOperationException($"{Source} is not a 64-byte Ed25519 secret key");
+
+        // Checked before anything is signed: a key the app does not expect for this kind of build signs nothing
+        string Public = Convert.ToBase64String(PublicKeyAuth.ExtractEd25519PublicKeyFromEd25519SecretKey(Secret));
+
+        if (Array.IndexOf(Expected, Public) < 0)
+            throw new InvalidOperationException($"{Source} is not one of the keys in UpdateSignature.{List}, so the app would refuse this build");
 
         string Hash = Sha256(Exe);
         string Signature = UpdateSignature.Sign(Version, Hash, Secret);
 
         // Never ship a signature the app would refuse
-        byte[] Public = PublicKeyAuth.ExtractEd25519PublicKeyFromEd25519SecretKey(Secret);
-        if (!UpdateSignature.Verify(Signature, Version, Hash, Convert.ToBase64String(Public))) throw new InvalidOperationException("the new signature does not verify");
-
-        string[] Expected = Test ? UpdateSignature.TestKeys : UpdateSignature.TrustedKeys;
-
-        if (Array.IndexOf(Expected, Convert.ToBase64String(Public)) < 0)
-            throw new InvalidOperationException($"{Variable} is not one of the keys in UpdateSignature.{(Test ? "TestKeys" : "TrustedKeys")}, so the app would refuse this build");
+        if (!UpdateSignature.Verify(Signature, Version, Hash, Expected)) throw new InvalidOperationException("the new signature does not verify");
 
         File.WriteAllText(Exe + UpdateSignature.AssetSuffix, Signature);
-        Array.Clear(Secret);
 
         Console.WriteLine($"Signed {Path.GetFileName(Exe)} version {Version} (sha256 {Hash})");
         return 0;

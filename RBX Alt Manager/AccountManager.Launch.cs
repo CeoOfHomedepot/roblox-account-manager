@@ -182,6 +182,26 @@ namespace RBX_Alt_Manager
             _ = Task.Run(() => RunLaunch(Targets, UserId, string.Empty, true, false, false, Username, Asked));
         }
 
+        private static int JoinsUnderway;
+
+        /// <summary>
+        /// An account is on its way into a game: a launch from the queue, a join from anywhere else, or one that was closed and is
+        /// about to be brought back (Performance Mode, a rejoin). The app must not restart by itself then.
+        /// </summary>
+        internal static bool Joining => Progress.Active || Volatile.Read(ref JoinsUnderway) > 0;
+
+        /// <summary>Counts as <see cref="Joining"/> until it is disposed.</summary>
+        internal static IDisposable JoinUnderway() => new Underway();
+
+        private sealed class Underway : IDisposable
+        {
+            private int Done;
+
+            public Underway() { Interlocked.Increment(ref JoinsUnderway); }
+
+            public void Dispose() { if (Interlocked.Exchange(ref Done, 1) == 0) Interlocked.Decrement(ref JoinsUnderway); }
+        }
+
         private static readonly object JoinGapLock = new object();
         private static readonly TimeSpan LongestBooking = TimeSpan.FromSeconds(10); // one start at a time books, so more is a clock that was set back
         private static DateTime LastRobloxStart = DateTime.MinValue; // UTC, under JoinGapLock

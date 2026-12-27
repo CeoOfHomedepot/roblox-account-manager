@@ -58,10 +58,10 @@ namespace RBX_Alt_Manager.UI
         }
 
         // The Developer tab holds the web server password that Account Control needs (so it is there while Account Control is
-        // shown or running) and the test-branch picker (so it is there once that is unlocked).
+        // shown or running).
         internal static bool TabShown(string Tab) =>
             (Tab != "Watcher" && Tab != "Developer") || General.Get<bool>(AccountManager.ShowAdvancedSettingsKey)
-            || (Tab == "Developer" && (General.Get<bool>(AccountManager.ShowAccountControlKey) || Hive.HiveServer.Running || Updater.TestBranchesUnlocked));
+            || (Tab == "Developer" && (General.Get<bool>(AccountManager.ShowAccountControlKey) || Hive.HiveServer.Running));
 
         /// <summary>Shows or hides the Watcher and Developer tabs. A new install starts without them, to keep Settings short.</summary>
         private void ShowAdvancedTabs()
@@ -214,6 +214,8 @@ namespace RBX_Alt_Manager.UI
             Toggle(App, "Low-memory browser windows", "Browser windows run without GPU acceleration, which uses roughly 20% less memory. Takes effect the next time the app starts.", General, "BrowserLowMemory");
 
             BuildUpdates(Section(Body, "Updates"));
+
+            if (EarlyAccess.Present) BuildEarly(Body); // a build without early access has no card (the answer never changes while the app runs)
         }
 
         private void BuildBackups(StackPanel Rows)
@@ -364,7 +366,7 @@ namespace RBX_Alt_Manager.UI
             // The update log is opened from the sidebar's "Update log" entry, which is always on screen.
             Button Check = new Button();
 
-            TextBlock State = Row(Updates, $"Version {Updater.Display(Updater.CurrentVersion)}" + (Updater.IsTestBuild ? $" (test build of {Updater.BuildBranch})" : string.Empty), string.Empty, Check);
+            TextBlock State = Row(Updates, $"Version {Updater.Display(Updater.CurrentVersion)}" + (Updater.IsEarlyBuild ? " (early version)" : string.Empty), string.Empty, Check);
 
             // The button is whatever the next step is: look for an update, install the one that was found, or restart into the one that is ready.
             void Show()
@@ -383,6 +385,126 @@ namespace RBX_Alt_Manager.UI
             };
 
             Updater.Changed += () => Ui.Post(Show); // the page is built once and kept, so this is subscribed once
+
+            Show();
+        }
+
+        /// <summary>The title of the "Early access" card. Quick search and the sidebar's notice open Settings at it by this name.</summary>
+        internal const string EarlyCard = "Early access";
+
+        /// <summary>Early access: one switch that signs in with Discord, and that can be turned off again.</summary>
+        private void BuildEarly(StackPanel Body)
+        {
+            StackPanel Rows = Section(Body, EarlyCard, "Get the next update before it is released. For members with an early access membership. The app learns only your Discord name and whether you have the membership. Nothing about your Roblox accounts is sent. One Discord account works in one copy of the app at a time.");
+
+            CheckBox On = Switch(false);
+            Button Step = new Button { Margin = new Thickness(0, 0, 12, 0) }; // "Cancel" while the browser is open, "Sign in again" when the session is over
+            StackPanel Both = new StackPanel { Orientation = Orientation.Horizontal };
+
+            Both.Children.Add(Step);
+            Both.Children.Add(On);
+
+            TextBlock State = Row(Rows, "Get updates early", string.Empty, Both);
+
+            Button SignOut = new Button { Content = "Sign out" };
+            TextBlock Who = Row(Rows, "Discord account", string.Empty, SignOut);
+
+            void Show()
+            {
+                bool Waiting = EarlyAccess.WaitingForBrowser, Busy = EarlyAccess.SigningIn, Paused = EarlyAccess.Paused;
+
+                On.IsChecked = EarlyAccess.Wanted || (Busy && !EarlyAccess.TurnedOffMeanwhile); // a sign-in that was started is the switch being turned on
+                On.IsEnabled = true;                                                            // it can always be turned off
+
+                State.Text = EarlyAccess.StatusText;
+                State.Visibility = Visibility.Visible;
+
+                Step.Content = Waiting ? "Cancel" : "Sign in again";
+                Step.Visibility = Waiting || Paused ? Visibility.Visible : Visibility.Collapsed;
+
+                // The name is asked for again every time: "hide usernames" may have been changed since
+                Who.Text = EarlyAccess.ShownName is string Name ? $"Signed in as {Name}." : "Signed in.";
+                Who.Visibility = Visibility.Visible;
+                ShowRow(SignOut, EarlyAccess.SignedIn);
+            }
+
+            // The sidebar's "Early access paused" has done its job once this card has really
+            // been on screen. While it is there, the membership is asked for more often, so that one that was just paid for shows up.
+            void Look(bool Moved)
+            {
+                if (!Rows.IsVisible || (!Moved && !EarlyAccess.PausedNotice)) return;
+
+                Dispatcher.BeginInvoke(new Action(() => // once it has been laid out
+                {
+                    if (!Rows.IsVisible || !((Body.Parent as FrameworkElement)?.Parent is ScrollViewer Scroller)) return;
+
+                    double Top = Rows.TranslatePoint(new Point(), Scroller).Y;
+
+                    if (Top >= Scroller.ViewportHeight || Top + Rows.ActualHeight <= 0) return;
+
+                    EarlyAccess.NoticeSeen();
+
+                    if (Moved) EarlyAccess.Look();
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+            }
+
+            On.Click += async (s, e) =>
+            {
+                if (On.IsChecked == true)
+                {
+                    // With nobody signed in this opens the browser and comes back when the sign-in is over, one way or the other
+                    if (!await EarlyAccess.TurnOnAsync()) { Show(); Warn(); } // the wish stayed off, so the switch goes back
+
+                    return;
+                }
+
+                if (EarlyAccess.SigningIn) EarlyAccess.CancelSignIn(); // while the server finishes it, the sign-in stays and only the wish is taken back
+
+                if (!EarlyAccess.Wanted) { Show(); return; }
+
+                if (MayLeave("Turn off early access?", "Turn off")) EarlyAccess.SetWanted(false);
+
+                Show();
+            };
+
+            // The Discord account is in use in another copy of the app: that one keeps it
+            void Warn()
+            {
+                if (EarlyAccess.TakeLinkedWarning() is string Text) MessageBox.Show(Text, "Discord account already linked", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+
+            // An early version only runs with early access. Once that is over anyway, there is nothing left to ask.
+            bool MayLeave(string Question, string Yes) => !Updater.IsEarlyBuild || Updater.GoingBack ||
+                MessageBox.Ask($"You're on early version {Updater.Display(Updater.CurrentVersion)}. The app then downloads the public version and restarts into it. Things the early version added may be missing afterwards.", EarlyCard, Question, Yes, "Cancel");
+
+            Step.Click += async (s, e) =>
+            {
+                if (EarlyAccess.WaitingForBrowser) EarlyAccess.CancelSignIn();
+                else if (EarlyAccess.Paused && !await EarlyAccess.SignInAsync()) Warn();
+            };
+
+            SignOut.Click += async (s, e) =>
+            {
+                if (!MayLeave("Sign out?", "Sign out")) return;
+
+                SignOut.IsEnabled = false; // the server gets a few seconds to hear about it
+
+                try { await EarlyAccess.SignOutAsync(); }
+                finally { SignOut.IsEnabled = true; Show(); }
+            };
+
+            // The page is built once and kept, so these are subscribed once
+            EarlyAccess.Changed += () => Ui.Post(() => { Show(); Look(false); });
+            Updater.Changed += () => Ui.Post(Show);
+
+            // Shown again: names may be hidden now
+            Loaded += (s, e) => Show();
+
+            // Left: a sentence about a sign-in that did not happen has been read. One set while another page is open waits for the next visit.
+            Unloaded += (s, e) => EarlyAccess.ForgetProblem();
+
+            Rows.IsVisibleChanged += (s, e) => Look(true);
+            AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((s, e) => Look(true)));
 
             Show();
         }
@@ -1303,10 +1425,6 @@ namespace RBX_Alt_Manager.UI
 
             Toggle(Mode, "Developer mode", "Adds a Developer menu to the account list's right-click menu.", Developer, "DevMode");
 
-            // Hidden from everyone but the maintainer: only shown with [Developer] TestBranches=true in RAMSettings.ini.
-            if (Updater.TestBranchesUnlocked)
-                BuildTestBranches(Section(Body, "Test branches", "Run the test build of a branch instead of the normal releases. Every push to a branch makes one within a few minutes. Pick master to go back."));
-
             StackPanel Launch = Section(Body, "Launch options", "These last until the account manager is closed.");
 
             CheckBox Teleport = Switch(AccountManager.IsTeleport);
@@ -1343,92 +1461,6 @@ namespace RBX_Alt_Manager.UI
             Toggle(Server, "Allow account modification methods", null, WebServer, "AllowAccountEditing");
             Toggle(Server, "Allow external connections", "Accept requests from other devices on your network, not just this PC.", WebServer, "AllowExternalConnections",
                 On => MessageBox.Show("Restart Flam's Account Manager to apply this.\n\nThe first time, Windows asks once for administrator permission to let the web server listen on its port; the app itself does not run as administrator.", "Flam's Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information));
-        }
-
-        /// <summary>The branch picker: master or any branch with a test build. Picking one downloads its build; it goes in when the app restarts.</summary>
-        private void BuildTestBranches(StackPanel Rows)
-        {
-            ComboBox Branch = new ComboBox { Width = 300, IsEnabled = false };
-            Button Refresh = new Button { Content = "Refresh", Margin = new Thickness(8, 0, 0, 0) };
-            StackPanel Controls = new StackPanel { Orientation = Orientation.Horizontal };
-            Controls.Children.Add(Branch);
-            Controls.Children.Add(Refresh);
-
-            string Running = Updater.IsTestBuild
-                ? $"Running the {Updater.BuildBranch} test build ({Updater.Display(Updater.CurrentVersion)}{(Updater.BuildCommit.Length >= 7 ? ", commit " + Updater.BuildCommit.Substring(0, 7) : string.Empty)})."
-                : $"Running version {Updater.Display(Updater.CurrentVersion)} from master.";
-
-            TextBlock Hint = Row(Rows, "Branch", Running, Controls);
-
-            Button Restart = new Button { Content = "Restart now", Visibility = Visibility.Collapsed };
-            TextBlock State = Row(Rows, "Status", string.Empty, Restart);
-
-            bool Filling = false;
-
-            void ShowState()
-            {
-                State.Text = Updater.StatusText;
-                State.Visibility = State.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-                Restart.Visibility = Updater.State == UpdateState.Ready ? Visibility.Visible : Visibility.Collapsed;
-            }
-
-            async System.Threading.Tasks.Task Fill()
-            {
-                Filling = true;
-                Branch.IsEnabled = Refresh.IsEnabled = false;
-                Branch.Items.Clear();
-
-                string Wanted = Updater.WantedTag;
-
-                Branch.Items.Add(new ComboBoxItem { Content = "master (normal releases)", Tag = string.Empty });
-
-                try
-                {
-                    foreach (ReleaseInfo Build in await Updater.GetTestBuildsAsync())
-                        Branch.Items.Add(new ComboBoxItem
-                        {
-                            Content = $"{(Build.Branch.Length > 0 ? Build.Branch : Build.Tag)}  ·  {Updater.Display(Build.Version)}  ·  {Build.Published:MMM d, HH:mm}",
-                            Tag = Build.Tag,
-                            ToolTip = Build.Commit.Length > 0 ? "Commit " + Build.Commit : null
-                        });
-
-                    Hint.Text = Running;
-                }
-                catch (Exception x) { Hint.Text = Running + " The list of branches could not be loaded: " + (x is UpdateException ? x.Message : "GitHub did not answer as expected."); }
-
-                ComboBoxItem Selected = null;
-
-                foreach (ComboBoxItem Item in Branch.Items)
-                    if ((string)Item.Tag == Wanted) Selected = Item;
-
-                if (Selected == null) // picked earlier, but its build is gone (the branch was deleted, or it is being rebuilt)
-                    Branch.Items.Add(Selected = new ComboBoxItem { Content = Wanted.Substring(Updater.TestTagPrefix.Length) + "  ·  no test build right now", Tag = Wanted });
-
-                Branch.SelectedItem = Selected;
-                Branch.IsEnabled = Refresh.IsEnabled = true;
-                Filling = false;
-            }
-
-            Branch.SelectionChanged += async (s, e) =>
-            {
-                if (Filling || !(Branch.SelectedItem is ComboBoxItem Item) || (string)Item.Tag == Updater.WantedTag) return;
-
-                try { await Updater.SwitchToAsync((string)Item.Tag); }
-                catch (Exception x)
-                {
-                    Program.Logger.Error($"Could not switch branch: {x}");
-                    State.Text = "The branch could not be switched: " + x.Message;
-                    State.Visibility = Visibility.Visible;
-                }
-            };
-
-            Refresh.Click += async (s, e) => await Fill();
-            Restart.Click += (s, e) => Updater.RestartToInstall();
-
-            Updater.Changed += () => Ui.Post(ShowState); // the page is built once and kept, so this is subscribed once
-
-            ShowState();
-            _ = Fill();
         }
 
         #endregion

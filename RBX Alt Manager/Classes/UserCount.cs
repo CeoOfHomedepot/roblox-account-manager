@@ -57,7 +57,7 @@ namespace RBX_Alt_Manager.Classes
         private static CancellationTokenSource Running;
 
         /// <summary>Only builds that came from a release count: a build from source would be counted as a user of a version nobody has.</summary>
-        internal static bool Available { get; set; } = Server.Length > 0 && Updater.IsReleaseBuild && !Updater.IsTestBuild;
+        internal static bool Available { get; set; } = Server.Length > 0 && Updater.IsReleaseBuild;
 
         /// <summary>Reads the setting and starts or stops counting. Call it on the thread that owns the settings, before they are saved.</summary>
         public static void Start()

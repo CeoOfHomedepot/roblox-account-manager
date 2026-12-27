@@ -40,6 +40,9 @@ namespace RBX_Alt_Manager
         /// <summary>Passed by the Windows start-up entry (Settings, "Run when Windows starts").</summary>
         public const string StartupFlag = "-startup";
 
+        /// <summary>Passed when the app restarted by itself while it was only an icon next to the clock: the window stays closed then as well.</summary>
+        public const string HiddenFlag = "-hidden";
+
         /// <summary>Set by a second copy of the app to have the running one bring its window forward.</summary>
 #if DEBUG
         private const string ShowRequestName = InstanceMutexName + "-show-debug"; // a Debug build runs next to the real app
@@ -156,7 +159,7 @@ namespace RBX_Alt_Manager
                 TrayIcon.Apply();
                 ListenForShowRequests();
 
-                if (TrayIcon.StartsHidden && Array.IndexOf(Arguments, StartupFlag) >= 0)
+                if (TrayIcon.StartsHidden && Array.IndexOf(Arguments, StartupFlag) >= 0 || TrayIcon.IsShowing && Array.IndexOf(Arguments, HiddenFlag) >= 0)
                 {
                     Logger.Info("Started next to the clock, without opening the window");
                     Window.StartHidden();

@@ -28,12 +28,13 @@ namespace RBX_Alt_Manager.Classes
         };
 
         /// <summary>
-        /// Accepted only for a branch test build (see Updater, "Branch test builds"), never for a normal release: its private
-        /// half is the TEST_SIGNING_KEY secret of the "test-builds" environment, which every branch but master may use.
+        /// Trusted only for an early version (see Updater and EarlyAccess): for what the early access server says about one,
+        /// and for the file downloaded from that server. Never for a release from GitHub, so a build signed with this key
+        /// cannot be passed off as a public release. Its private half stays on the maintainer's PC.
         /// </summary>
-        public static readonly string[] TestKeys =
+        public static readonly string[] EarlyKeys =
         {
-            "HgSkzaP7MmaMSZSFEKSrSv1yVbD6g+1fFFAMp4fyFoU=", // test key (GitHub Actions secret TEST_SIGNING_KEY)
+            "PU3xCU0yF6C4f7ZdJwXyZO2mFiiIh+HTSoZHtp4grZY=", // early key (offline)
         };
 
         /// <summary>

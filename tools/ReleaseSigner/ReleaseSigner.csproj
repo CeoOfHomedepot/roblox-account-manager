@@ -3,7 +3,8 @@
   <!--
     Makes the release keys and signs releases (see "RBX Alt Manager/Classes/UpdateSignature.cs").
       keygen FOLDER                    makes the release and backup key pairs
-      sign EXE VERSION                 signs with the key in the RELEASE_SIGNING_KEY environment variable
+      sign EXE VERSION                 signs a release with the key in the RELEASE_SIGNING_KEY environment variable
+      sign-early EXE VERSION KEYFILE   signs an early version with the early key, read from that file
       verify EXE VERSION [PUBLICKEY]   checks a signature
     Run with: dotnet run (project tools/ReleaseSigner), then the command.
   -->

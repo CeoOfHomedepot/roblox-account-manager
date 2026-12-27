@@ -213,7 +213,8 @@ internal static class Runner
         Check("a running copy is asked to show itself", Ask());
 
         T("Program").GetMethod("StopShowRequests", Any).Invoke(null, null);
-        Check("a closing copy can't be asked", !Ask());
+        // Windows keeps the signal for a few milliseconds after nobody waits for it any more, longer on a busy PC
+        Check("a closing copy can't be asked", Until(() => !Ask()));
 
         // Left signalled, it would run the wait without end
         using EventWaitHandle Foreign = new EventWaitHandle(true, EventResetMode.ManualReset, (string)T("Program").GetField("ShowRequestName", Any).GetRawConstantValue());

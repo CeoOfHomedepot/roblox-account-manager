@@ -1298,7 +1298,9 @@ namespace RBX_Alt_Manager.Classes
             int Pid = Running.Pid;
             DateTime Asked = DateTime.UtcNow;
 
-            _ = Task.Run(() => CloseAndRejoin(Pid, Owner, Join, Asked)); // the client gets seconds to close
+            IDisposable Underway = AccountManager.JoinUnderway(); // from here on it is closed until it is back
+
+            _ = Task.Run(async () => { using (Underway) await CloseAndRejoin(Pid, Owner, Join, Asked); }); // the client gets seconds to close
         }
 
         private static async Task CloseAndRejoin(int Pid, Account Owner, JoinInfo Join, DateTime Asked)

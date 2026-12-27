@@ -416,7 +416,18 @@ namespace RBX_Alt_Manager
             _ = Task.Run(Schedules.Start); // reads the launch presets
             _ = Task.Run(PhoneControl.Start); // off the interface's thread: it reads and decrypts a file; nothing more happens while it is off
 
-            if (AccountControl.Get<bool>("StartOnLaunch")) HiveServer.Start();
+            bool Once = AccountControl.Get<bool>(ControlOnceKey);
+
+            if (Once)
+            {
+                AccountControl.Remove(ControlOnceKey);
+                SaveSettings();
+            }
+
+            if (AccountControl.Get<bool>("StartOnLaunch"))
+                HiveServer.Start();
+            else if (Once)
+                HiveServer.Start(Quiet: true); // nobody may be there to close a message
 
 #if DEBUG
             AppScripts.RunTestScript();
@@ -436,6 +447,9 @@ namespace RBX_Alt_Manager
 
             return new RestClient(Options);
         }
+
+        /// <summary>Account Control was running when the app restarted by itself (Updater.RestartToInstall), so it starts again, once.</summary>
+        internal const string ControlOnceKey = "StartOnce";
 
         /// <summary>Saves everything and stops the background services. Called when the main window closes.</summary>
         public void Shutdown()

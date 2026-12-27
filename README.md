@@ -35,7 +35,7 @@ You are trusting this app with your Roblox accounts, so here is what it does wit
 - **Your accounts stay on your PC.** They are in `AccountData.json`, in the app's own folder. Windows encrypts the file (with a feature called DPAPI) so that only your Windows user on this PC can open it.
 - **Nobody collects them.** The app sends your cookies and passwords to Roblox and to nobody else. The one exception is yours to make: the [local web server](#for-people-who-write-scripts) can give cookies to your own programs, if you turn on that permission. There are no ads, and nothing follows what you do. The app does count how many people use it, without knowing who: see [What it connects to](#is-it-safe).
 - **You can keep passwords out of it.** Turn off **Save passwords** under **Settings > General**. The accounts stay signed in.
-- **The code is public.** Anyone can read what the app does. You may read it, but not copy it or build your own version: see [License and credits](#license-and-credits).
+- **The code is public, except for one part.** Anyone can read what the app does. Only the code that signs members in for [early access](#download-update-and-remove) is kept private; it does nothing unless you turn early access on. You may read it, but not copy it or build your own version: see [License and credits](#license-and-credits).
 - **Updates are checked.** The app only installs an update that carries this project's signature.
 
 **What it connects to**
@@ -46,7 +46,7 @@ You are trusting this app with your Roblox accounts, so here is what it does wit
 | GitHub | Looking for updates and downloading them |
 | ipwho.is | Finding a game server's region, when you look one up. It gets the server's address, not your account |
 | Discord | Only if you set up alerts, and only to your own webhook |
-| Our server (flams-cloud.workers.dev) | Counting how many people use the app. Every 10 to 14 minutes it gets a random number and the app's version, nothing about you or your accounts. Like any website, it sees the internet address the request comes from. Turn it off with **Settings > General > Count me in the number of people using the app**. And, only if you turn on the **This PC stops responding** alert, telling you when this PC is gone: for that it keeps your webhook's address and this PC's name, and turning the alert off erases both |
+| Our server (flams-cloud.workers.dev) | Counting how many people use the app. Every 10 to 14 minutes it gets a random number and the app's version, nothing about you or your accounts. Like any website, it sees the internet address the request comes from. Turn it off with **Settings > General > Count me in the number of people using the app**. If you turn on early access, it also checks your membership, and signing in sends another random number that stands for your PC. And, only if you turn on the **This PC stops responding** alert, telling you when this PC is gone: for that it keeps your webhook's address and this PC's name, and turning the alert off erases both |
 
 Sign-in windows use Microsoft Edge WebView2, which may contact Microsoft by itself. Phone control, the web server and Account Control accept connections from other devices or programs, but only once you turn them on.
 
@@ -59,7 +59,7 @@ Sign-in windows use Microsoft Edge WebView2, which may contact Microsoft by itse
 
 ### Check that your download is real
 
-Only download from this repository's [Releases](https://github.com/CeoOfHomedepot/roblox-account-manager/releases) page. From version 4.4.1 on, GitHub also keeps a signed record of each release, called an attestation. It proves that the exe was built by GitHub from the code here, and was not swapped or changed afterwards.
+Only download from this repository's [Releases](https://github.com/CeoOfHomedepot/roblox-account-manager/releases) page. From version 4.4.1 on, GitHub also keeps a signed record of each release, called an attestation. It proves that the exe was built by GitHub from the code here plus the private early access part, and was not swapped or changed afterwards. Which private part went in is noted in `tools/private-part.txt`.
 
 To check yours, install the [GitHub CLI](https://cli.github.com), sign in with `gh auth login`, and run this in the folder with your download:
 
@@ -257,11 +257,13 @@ The **Logs** page often shows the reason. Read what you copy from it first, and 
 
 **Update.** New versions download in the background and install when you exit the app, or at once with **Restart now**. The app checks each download before it installs it, and leaves your accounts and settings alone. **Update log** in the sidebar shows what changed. You can turn automatic updates off, or check by hand, under **Settings > General > Updates**.
 
+**Early access.** Members with the Early Access role on the Discord server can get the next version before everyone else. Turn on **Get updates early** under **Settings > General > Early access** and sign in with Discord. One Discord account works in one copy of the app at a time; to recognise your PC when you sign in again, the app sends a random number it made up for this. It sends nothing about your Roblox accounts. When the membership ends, the app goes back to the released version by itself.
+
 **Remove.** Close the app, then use **Settings > Apps > Installed apps** in Windows. Your accounts and settings stay in the app's folder in case you come back. To erase them too, delete that folder.
 
 ## For maintainers
 
-The [license](LICENSE) does not allow others to build the app. To build it, you need Windows and the .NET SDK version named in [`global.json`](global.json). Then run:
+The [license](LICENSE) does not allow others to build the app. To build it, you need Windows and the .NET SDK version named in [`global.json`](global.json). Early access is missing from such a build, because its code is not public. Then run:
 
 ```powershell
 dotnet publish "RBX Alt Manager/RBX Alt Manager.csproj" -c Release -o publish

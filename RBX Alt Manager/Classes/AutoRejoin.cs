@@ -93,6 +93,8 @@ namespace RBX_Alt_Manager.Classes
 
         private static async Task Rejoin(Account Owner, PerformanceManager.JoinInfo Last, DateTime EndedAt)
         {
+            using IDisposable Counted = AccountManager.JoinUnderway();
+
             try
             {
                 Task<UserWhereabouts> Asked = WhereIs(Owner); // only Roblox knows which server it ended up in, and only for a short while

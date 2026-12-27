@@ -28,12 +28,11 @@ namespace RBX_Alt_Manager.Classes
         public string Sha256;
         public string SignatureUrl; // "….exe.sig", see UpdateSignature
 
-        /// <summary>For a branch test build: its release tag ("test-feature-x") and branch. Empty for a normal release.</summary>
-        public string Tag = string.Empty;
-        public string Branch = string.Empty;
-        public string Commit = string.Empty;
+        /// <summary>An early version: it came from the early access server (see EarlyAccess), never from GitHub.</summary>
+        public bool IsEarly;
 
-        public bool IsTest => Tag.Length > 0;
+        /// <summary>An early version's signature, as the server gave it. A release has a file for it instead (<see cref="SignatureUrl"/>).</summary>
+        public string Signature;
     }
 
     /// <summary>The update log, and why it may be out of date.</summary>
@@ -64,6 +63,15 @@ namespace RBX_Alt_Manager.Classes
     public sealed class UpdateException : Exception
     {
         public UpdateException(string Message, Exception Inner = null) : base(Message, Inner) { }
+
+        /// <summary>The file itself is wrong (not what was signed), so fetching it again would end the same way.</summary>
+        internal bool Final;
+
+        /// <summary>Something on this PC stood in the way (the app's folder cannot be written to), so no other source would do better.</summary>
+        internal bool Local;
+
+        /// <summary>The early access server itself said that it does not hand this file out, so it was reached.</summary>
+        internal bool Answered;
     }
 
     /// <summary>
@@ -84,13 +92,11 @@ namespace RBX_Alt_Manager.Classes
     /// Only builds made by the release workflow replace themselves. A build made on a PC can check and show the
     /// update log, but is never overwritten.
     ///
-    /// Branch test builds (.github/workflows/test-build.yml): every push to a branch other than master is built as a
-    /// pre-release tagged "test-&lt;branch&gt;", signed with a separate test key. Ordinary copies never look at them
-    /// (/releases/latest and the update log skip pre-releases). Only a copy whose RAMSettings.ini has
-    /// [Developer] TestBranches=true shows the branch picker (Settings > Developer); the branch picked is
-    /// [Developer] TestBranch. Picking one is a "switch": its build is installed even when its version number is lower,
-    /// and picking master (or turning TestBranches off) switches back to the normal releases the same way.
-    /// The test key is only trusted for a build fetched as a test build, which only happens on such a copy.
+    /// Early versions (see EarlyAccess) are the one other thing that is installed. They come from the author's own server,
+    /// never from GitHub, and only to a copy whose user turned early access on and signed in. Their version is the public
+    /// one they were made after plus a fourth number (4.3.18.2), so they sort above that release and below the next. An
+    /// early version must be signed with the early key or a release key; a release from GitHub with a release key only.
+    /// Which of the two sources' builds is taken is decided in one place, <see cref="Choose"/>.
     /// </summary>
     public static class Updater
     {
@@ -104,6 +110,8 @@ namespace RBX_Alt_Manager.Classes
         private static readonly TimeSpan FirstCheckDelay = TimeSpan.FromSeconds(8); // start-up comes first
         private static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(30); // cheap: an unchanged answer does not count towards GitHub's limit (see GetAsync)
 
+        private static TimeSpan GoBackInterval = TimeSpan.FromMinutes(5); // while an early version is going back and its public version could not be had. The tests shorten it
+
         private const long MaxDownloadBytes = 300L * 1024 * 1024;
 
         #region What the interface shows
@@ -116,28 +124,52 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>One sentence about where things stand, for the interface.</summary>
         public static string StatusText { get; private set; } = string.Empty;
 
-        /// <summary>The newest release GitHub reported, when it is newer than this build.</summary>
+        /// <summary>The build on offer: the release or early version that would be installed next, when there is one.</summary>
         public static ReleaseInfo Latest { get; private set; }
 
         /// <summary>True the first time the app runs after it was updated, until the update log has been opened.</summary>
         public static bool JustUpdated { get; private set; }
 
-        public static Version CurrentVersion { get; } = Normalize(typeof(Updater).Assembly.GetName().Version);
+#if DEBUG
+        // Tests only (they load the Debug build): the early version the app runs as.
+        private static Version TestVersion = null;
+#endif
 
-        private static string BuildMetadata(string Key) => typeof(Updater).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        private static readonly Version OwnVersion = Normalize(typeof(Updater).Assembly.GetName().Version);
+
+        public static Version CurrentVersion
+        {
+            get
+            {
+#if DEBUG
+                if (TestVersion != null) return TestVersion;
+#endif
+                return OwnVersion;
+            }
+        }
+
+        internal static string BuildMetadata(string Key) => typeof(Updater).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(Attribute => Attribute.Key == Key)?.Value ?? string.Empty;
 
-        /// <summary>A branch test build, made by the test-build workflow and installed through the branch picker.</summary>
-        public static bool IsTestBuild { get; } = string.Equals(BuildMetadata("UpdateChannel"), "test", StringComparison.OrdinalIgnoreCase);
+        /// <summary>An early version: made for early access members and handed out by the early access server, not by GitHub.</summary>
+        public static bool IsEarlyBuild
+        {
+            get
+            {
+#if DEBUG
+                if (TestVersion != null) return true;
+#endif
+                return OwnEarly;
+            }
+        }
 
-        /// <summary>Builds made by the release (or test-build) workflow replace themselves; anything built on a PC does not.</summary>
-        public static bool IsReleaseBuild { get; } = IsTestBuild || string.Equals(BuildMetadata("UpdateChannel"), "release", StringComparison.OrdinalIgnoreCase);
+        private static readonly bool OwnEarly = string.Equals(BuildMetadata("UpdateChannel"), "early", StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>The test release this build came from ("test-feature-x"), empty for a normal release.</summary>
-        public static string BuildTag { get; } = IsTestBuild && IsValidTestTag(BuildMetadata("TestTag")) ? BuildMetadata("TestTag") : string.Empty;
+        /// <summary>Builds made by the release workflow, and early versions, replace themselves; anything else built on a PC does not.</summary>
+        public static bool IsReleaseBuild { get; } = OwnEarly || string.Equals(BuildMetadata("UpdateChannel"), "release", StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>The branch this test build was made from, empty for a normal release.</summary>
-        public static string BuildBranch { get; } = BuildTag.Length == 0 ? string.Empty : BuildMetadata("TestBranch").Length > 0 ? BuildMetadata("TestBranch") : BuildTag.Substring(TestTagPrefix.Length);
+        /// <summary>The public version an early version was made after: its first three numbers. On any other build, the version itself.</summary>
+        public static Version BaseVersion => new Version(CurrentVersion.Major, CurrentVersion.Minor, CurrentVersion.Build, 0);
 
         /// <summary>The commit this build was made from, when the workflow recorded it.</summary>
         public static string BuildCommit { get; } = BuildMetadata("Commit");
@@ -146,8 +178,26 @@ namespace RBX_Alt_Manager.Classes
         private static bool IsSingleFile { get; } = string.IsNullOrEmpty(typeof(Updater).Assembly.Location);
 #pragma warning restore IL3000
 
+#if DEBUG
+        // Tests only (they load the Debug build, which never replaces itself): a folder that takes the downloaded file and
+        // its record, so that downloading and its checks can be tried without touching the app that is installed on the PC.
+        private static string TestFolder = null;
+#endif
+
+        private static bool Testing
+        {
+            get
+            {
+#if DEBUG
+                return TestFolder != null;
+#else
+                return false;
+#endif
+            }
+        }
+
         /// <summary>Whether this build can replace itself with a newer one.</summary>
-        public static bool CanInstall => IsReleaseBuild && IsSingleFile && !string.IsNullOrEmpty(Environment.ProcessPath);
+        public static bool CanInstall => Testing || (IsReleaseBuild && IsSingleFile && !string.IsNullOrEmpty(Environment.ProcessPath));
 
         /// <summary>Whether new versions are downloaded and installed without being asked (Settings).</summary>
         public static bool Automatic => AccountManager.General == null || !AccountManager.General.Has("AutoUpdate") || AccountManager.General.Get<bool>("AutoUpdate");
@@ -155,9 +205,8 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>"4.0.12" for a version (the fourth number only when it is used).</summary>
         public static string Display(Version Version) => Version == null ? string.Empty : Version.Revision > 0 ? Version.ToString(4) : Version.ToString(3);
 
-        /// <summary>"version 4.1.12" for a release, "the feature/x test build (4.1.12.345)" for a test build.</summary>
-        private static string Describe(ReleaseInfo Release) =>
-            Release.IsTest ? $"the {(Release.Branch.Length > 0 ? Release.Branch : Release.Tag.Substring(TestTagPrefix.Length))} test build ({Display(Release.Version)})" : $"version {Display(Release.Version)}";
+        /// <summary>"version 4.1.12" for a release, "early version 4.1.12.3" for an early version.</summary>
+        private static string Describe(ReleaseInfo Release) => (Release.IsEarly ? "early version " : "version ") + Display(Release.Version);
 
         private static string Sentence(string Text) => Text.Length == 0 ? Text : char.ToUpperInvariant(Text[0]) + Text.Substring(1);
 
@@ -169,7 +218,7 @@ namespace RBX_Alt_Manager.Classes
             try { Changed?.Invoke(); } catch (Exception x) { Program.Logger.Error($"Updater: a listener failed: {x.Message}"); }
         }
 
-        /// <summary>"Version 4.1.12" or "The feature/x test build (…)" when one is downloaded and waiting to be installed, otherwise null.</summary>
+        /// <summary>"Version 4.1.12" or "Early version 4.1.12.3" when one is downloaded and waiting to be installed, otherwise null.</summary>
         public static string ReadyDescription => State == UpdateState.Ready && Staged != null ? Sentence(Describe(Staged)) : null;
 
         private static Version Notified; // every later check says it is ready again
@@ -177,11 +226,12 @@ namespace RBX_Alt_Manager.Classes
         private static void SetReady()
         {
             ReleaseInfo Ready = Staged;
-            string Text = $"{Sentence(Describe(Ready))} is ready. It installs when you exit the app.";
+            bool ByItself = GoesBackWith(Ready) && !FailedAtStart;
+            string Text = $"{Sentence(Describe(Ready))} is ready. " + (ByItself ? "The app restarts into it by itself." : "It installs when you exit the app.");
 
             Set(UpdateState.Ready, Text);
 
-            if (Ready.Version == Notified) return;
+            if (ByItself || Ready.Version == Notified) return; // the window says that itself (MainWindow.GoBackByItself)
 
             Notified = Ready.Version;
             RBX_Alt_Manager.UI.Notifier.Show("Update ready", () => Text);
@@ -205,94 +255,149 @@ namespace RBX_Alt_Manager.Classes
 
         #endregion
 
-        #region Branch test builds
+        #region Early versions
 
-        public const string TestTagPrefix = "test-";
+        private const int PublicWaitDays = 3;
 
-        /// <summary>A test release tag as the workflow makes them: "test-" and then letters, digits, '.', '_' or '-'.</summary>
-        public static bool IsValidTestTag(string Tag)
+        private static int EarlyAsked;  // early access was just turned on: its version is downloaded without waiting for "Install update"
+
+        // Early versions whose file was refused for good, as "version hash". Memory only, and only touched by the check that is running.
+        private static readonly HashSet<string> RefusedEarly = new HashSet<string>();
+
+        private static string RefusalKey(ReleaseInfo Build) => $"{Build.Version} {Build.Sha256?.ToUpperInvariant()}";
+
+        /// <summary>
+        /// This is an early version and early access is over here: turned off, signed out or without a membership. The app
+        /// then goes back to the public version by itself: the release this one was made after (<see cref="BaseVersion"/>),
+        /// or a newer one when there is one. It is downloaded also with automatic updates off, tried again at every check
+        /// until it is there, and then the app restarts into it (<see cref="MustRestart"/>).
+        /// </summary>
+        public static bool GoingBack => IsEarlyBuild && !EarlyAccess.Allowed;
+
+        /// <summary>
+        /// The public version to go back to is downloaded, so the app should now restart into it without being asked. Not in a
+        /// copy that was started again because an install failed: it would close and open for ever. There it goes in like any update.
+        /// </summary>
+        public static bool MustRestart => State == UpdateState.Ready && Staged is ReleaseInfo Waiting && GoesBackWith(Waiting) && !FailedAtStart;
+
+        /// <summary>The app goes back, but not by itself: see <see cref="MustRestart"/>.</summary>
+        public static bool GoesBackAtExit => FailedAtStart && GoingBack;
+
+        private static bool GoesBackWith(ReleaseInfo Waiting) => !Waiting.IsEarly && GoingBack;
+
+        /// <summary>
+        /// The wish, the sign-in or the membership changed (EarlyAccess). Nothing is decided here: a check looks
+        /// again, behind one that is running, and that check keeps or throws away what is downloaded and waiting.
+        /// It downloads only what the change asked for: with automatic updates off, never a public update that was waiting.
+        /// </summary>
+        /// <param name="TurnedOn">Early access was turned on, somebody signed in, or the membership arrived: an early version is fetched now.</param>
+        internal static void EarlyChanged(bool TurnedOn)
         {
-            if (string.IsNullOrEmpty(Tag) || Tag.Length <= TestTagPrefix.Length || Tag.Length > 120 || !Tag.StartsWith(TestTagPrefix, StringComparison.Ordinal)) return false;
+            if (TurnedOn) Volatile.Write(ref EarlyAsked, 1);
 
-            foreach (char C in Tag)
-                if (!(C is >= 'a' and <= 'z' || C is >= 'A' and <= 'Z' || C is >= '0' and <= '9' || C == '.' || C == '_' || C == '-')) return false;
-
-            return true;
+            _ = CheckAsync(false, false, true);
         }
 
-        /// <summary>The hidden switch that shows the branch picker: [Developer] TestBranches=true in RAMSettings.ini.</summary>
-        public static bool TestBranchesUnlocked
+        /// <summary>What GitHub said. Null where there is no such release or it could not be read.</summary>
+        internal sealed class PublicAnswer
         {
-            get
-            {
-                try { return AccountManager.Developer != null && AccountManager.Developer.Get<bool>("TestBranches"); }
-                catch { return false; } // anything but true/false
-            }
+            /// <summary>The latest release.</summary>
+            public ReleaseInfo Latest;
+
+            /// <summary>Only asked for while going back: the release the running early version was made after.</summary>
+            public ReleaseInfo Base;
         }
 
-        /// <summary>The test release that should be installed, or empty for the normal releases from master.</summary>
-        public static string WantedTag
+        internal sealed class UpdateChoice
         {
-            get
-            {
-                if (!TestBranchesUnlocked) return string.Empty;
+            /// <summary>The build to install, or null for none.</summary>
+            public ReleaseInfo Take;
 
-                string Tag = AccountManager.Developer.Get("TestBranch") ?? string.Empty;
+            /// <summary><see cref="Take"/> is the step back to the public version: the one build that may be lower than the running one.</summary>
+            public bool Switch;
 
-                return IsValidTestTag(Tag) ? Tag : string.Empty;
-            }
+            /// <summary>There is a newer public release, but it is held back for now so that it does not take a member off the next update.</summary>
+            public bool Waits;
+
+            /// <summary>The app is going back and the release to go back to could not be read. Nothing else happens.</summary>
+            public bool CannotGoBack;
         }
 
         /// <summary>
-        /// A test build started on a copy that never had the picker (the first one is installed by hand) unlocks it and
-        /// keeps its own branch, instead of switching itself straight back to master. Turning TestBranches off afterwards
-        /// is respected.
+        /// Which build to install, if any. Everything it goes by is handed in (no network, no clock, no settings), so it can
+        /// be tried on its own.
+        ///
+        ///   1. Going back (on an early version only): a newer public release does it by itself. Otherwise exactly the release
+        ///      this early version was made after, which is lower. If that one cannot be read, nothing happens.
+        ///   2. An early version counts when the server offered one that is newer than the running build.
+        ///   3. A public release counts when the latest one is newer than the running build.
+        ///   4. On a public build, the higher of the two is taken.
+        ///   5. On an early version, an early version wins. Without one, the public release is taken at once when early
+        ///      versions are not followed or the server said there is none (or no access). While they are followed and the
+        ///      server only has nothing newer, or could not be asked, the public release waits until it is three days old:
+        ///      a small public fix then does not pull members off the next update, and it heals by itself if no early
+        ///      version follows.
+        ///   6. Nothing lower is ever taken, except by rule 1.
         /// </summary>
-        private static void AdoptTestBuild()
+        private static UpdateChoice Choose(Version Running, bool RunningEarly, PublicAnswer Public, EarlyAnswer Early, bool Following, bool GoBack, DateTime Now)
         {
-            SettingsGroup Developer = AccountManager.Developer;
+            UpdateChoice Choice = new UpdateChoice();
 
-            if (BuildTag.Length == 0 || Developer == null || Developer.Has("TestBranches")) return;
+            ReleaseInfo NewPublic = Public?.Latest != null && !Public.Latest.IsEarly && Public.Latest.Version > Running ? Public.Latest : null;
+            ReleaseInfo NewEarly = Early != null && Early.Outcome == EarlyOutcome.Build && Early.Build != null && Early.Build.IsEarly && Early.Build.Version > Running ? Early.Build : null;
 
-            Developer.Set("TestBranches", "true", "Shows the branch picker in Settings > Developer (branch test builds)");
-            Developer.Set("TestBranch", BuildTag, "The branch test build to run (Settings > Developer); empty for the normal releases");
-            AccountManager.SaveSettings();
+            if (GoBack && RunningEarly)
+            {
+                Version Base = new Version(Running.Major, Running.Minor, Math.Max(Running.Build, 0), 0);
+
+                if (NewPublic != null) Choice.Take = NewPublic;
+                else if (Public?.Base != null && !Public.Base.IsEarly && Public.Base.Version == Base && Base < Running)
+                {
+                    Choice.Take = Public.Base;
+                    Choice.Switch = true;
+                }
+                else Choice.CannotGoBack = true;
+
+                return Choice;
+            }
+
+            if (!RunningEarly)
+            {
+                Choice.Take = NewEarly != null && (NewPublic == null || NewEarly.Version > NewPublic.Version) ? NewEarly : NewPublic;
+
+                return Choice;
+            }
+
+            if (NewEarly != null) Choice.Take = NewEarly;
+            else if (NewPublic != null)
+            {
+                bool NextMayFollow = Following && Early != null && (Early.Outcome == EarlyOutcome.Build || Early.Outcome == EarlyOutcome.Unknown);
+
+                if (!NextMayFollow || Now - NewPublic.Published >= TimeSpan.FromDays(PublicWaitDays)) Choice.Take = NewPublic;
+                else Choice.Waits = true;
+            }
+
+            return Choice;
         }
 
-        /// <summary>Picks the branch to run (empty for master) and starts installing its build straight away.</summary>
-        public static async Task SwitchToAsync(string Tag)
+        /// <summary>
+        /// The one rule for a build that is downloaded and waiting. An early version is not installed once early access is
+        /// over here: turned off, signed out or without a membership (<see cref="EarlyAccess.Allowed"/>). A step back to the
+        /// public version is not installed once early access is there again. Nothing else is thrown away.
+        /// Asked at start-up, at the start of every check, and once more just before a finished download is kept.
+        /// </summary>
+        private static bool StillWanted(bool Early, bool StepBack) => Early ? EarlyAccess.Allowed : !StepBack || !EarlyAccess.Allowed;
+
+        /// <summary>Whether what is downloaded and waiting may still go in. Going back may have fetched a newer release, so the version alone does not say it.</summary>
+        private static bool StagedStillWanted(ReleaseInfo Waiting) => StillWanted(Waiting.IsEarly, StagedForGoBack || Waiting.Version < CurrentVersion);
+
+        private static void DropUnwanted()
         {
-            if (!TestBranchesUnlocked) return;
+            if (Staged == null || StagedStillWanted(Staged)) return;
 
-            AccountManager.Developer.Set("TestBranch", IsValidTestTag(Tag) ? Tag : string.Empty, "The branch test build to run (Settings > Developer); empty for the normal releases");
-            AccountManager.SaveSettings();
+            DiscardStaged();
 
-            await CheckAsync(true).ConfigureAwait(false);
-        }
-
-        /// <summary>Every branch that has a test build right now, newest first. Throws an <see cref="UpdateException"/> when GitHub cannot be asked.</summary>
-        public static async Task<IReadOnlyList<ReleaseInfo>> GetTestBuildsAsync()
-        {
-            (HttpStatusCode Status, string Body, string _) = await GetAsync("/releases?per_page=100", null).ConfigureAwait(false);
-
-            if (Status == HttpStatusCode.NotFound) return Array.Empty<ReleaseInfo>();
-
-            return JArray.Parse(Body).OfType<JObject>().Select(Release => ParseTest(Release, null)).Where(Release => Release != null).OrderByDescending(Release => Release.Published).ToList();
-        }
-
-        private static string TestETag, TestETagFor;
-        private static ReleaseInfo TestSeen;
-
-        private static async Task<ReleaseInfo> FetchTestAsync(string Tag)
-        {
-            (HttpStatusCode Status, string Body, string ETag) = await GetAsync("/releases/tags/" + Uri.EscapeDataString(Tag), TestETagFor == Tag ? TestETag : null).ConfigureAwait(false);
-
-            if (Status == HttpStatusCode.NotModified && TestETagFor == Tag) return TestSeen;
-
-            TestETag = ETag;
-            TestETagFor = Tag;
-
-            return TestSeen = Status == HttpStatusCode.NotFound ? null : ParseTest(JObject.Parse(Body), Tag);
+            Set(UpdateState.Idle, string.Empty); // or "Restart now" would be left pointing at nothing
         }
 
         #endregion
@@ -300,20 +405,21 @@ namespace RBX_Alt_Manager.Classes
         #region Checking and downloading
 
         private static ReleaseInfo Staged; // downloaded, checked and waiting next to the exe
+        private static bool StagedForGoBack; // it was fetched to go back. Not saved: after a restart a waiting build is installed before settings are read
         private static Timer CheckTimer;
         private static int Busy;
         private static int InstallAgain;
-        private static bool InstallFailed;
+        private static int CheckAgain;
+        private static bool InstallFailed, FailedAtStart;
         private static string LatestETag;
         private static ReleaseInfo LatestSeen;
 
         /// <summary>Call once the main window is on screen: tidies up after an update and starts checking in the background.</summary>
         public static void Start()
         {
-            InstallFailed = Array.IndexOf(Environment.GetCommandLineArgs(), FailedFlag) >= 0;
+            InstallFailed = FailedAtStart = Array.IndexOf(Environment.GetCommandLineArgs(), FailedFlag) >= 0;
 
             NoteVersionSeen();
-            AdoptTestBuild();
 
             _ = Task.Run(BeginInBackground);
         }
@@ -322,7 +428,7 @@ namespace RBX_Alt_Manager.Classes
         {
             CleanUp();
 
-            if (Staged != null && Staged.Tag != WantedTag) DiscardStaged(); // downloaded for a branch that is no longer picked
+            DropUnwanted(); // e.g. an early version, and early access was turned off just before the app was closed
 
             if (InstallFailed)
             {
@@ -351,109 +457,246 @@ namespace RBX_Alt_Manager.Classes
             Old?.Dispose();
         }
 
+        private static int GoBackTries; // in a row that did not bring the public version
+
+        /// <summary>The public version to go back to could not be had: the next try comes sooner than usual, and then less and less often.</summary>
+        /// <param name="Hopeless">GitHub does not have it, or its file is wrong: nothing changes that within minutes.</param>
+        private static void SoonAgain(bool Hopeless)
+        {
+            TimeSpan Next = Hopeless ? CheckInterval : TimeSpan.FromTicks(Math.Min(CheckInterval.Ticks, GoBackInterval.Ticks << Math.Min(GoBackTries++, 8)));
+
+            try { CheckTimer?.Change(Next, CheckInterval); } catch (ObjectDisposedException) { } // replaced just now: the new one has its own time
+        }
+
         /// <summary>
-        /// Asks GitHub for the newest release. A newer one is downloaded straight away when updates are automatic or
-        /// <paramref name="Install"/> is set; otherwise it is only reported. Never throws: the outcome is in <see cref="State"/>.
+        /// Asks GitHub for the newest release and, while early versions are followed, the early access server for the next
+        /// early version. A newer build is downloaded straight away when updates are automatic or <paramref name="Install"/>
+        /// is set; otherwise it is only reported. Never throws: the outcome is in <see cref="State"/>.
         /// </summary>
-        /// <param name="Background">A timed check, not one the user asked for: with "Update automatically" off it only reports, even a branch switch.</param>
-        public static async Task CheckAsync(bool Install, bool Background = false)
+        /// <param name="Background">A timed check, not one the user asked for.</param>
+        public static Task CheckAsync(bool Install, bool Background = false) => CheckAsync(Install, Background, false);
+
+        /// <param name="Queued">Asked for by a change to early access: it waits for a check that is running and then runs, but is not a request to install.</param>
+        private static async Task CheckAsync(bool Install, bool Background, bool Queued)
         {
             if (Interlocked.Exchange(ref Busy, 1) == 1)
             {
-                if (!Install) return;
+                if (!Install && !Queued) return;
 
-                // E.g. a branch was picked during a background check: that check runs again once it is done. If it finished
+                // E.g. early access was turned on during a background check: that check runs again once it is done. If it finished
                 // in between, nobody would see the flag, so try once more to run now.
-                Volatile.Write(ref InstallAgain, 1);
+                Volatile.Write(ref (Install ? ref InstallAgain : ref CheckAgain), 1);
 
                 if (Interlocked.Exchange(ref Busy, 1) == 1) return;
 
-                Volatile.Write(ref InstallAgain, 0);
+                Volatile.Write(ref (Install ? ref InstallAgain : ref CheckAgain), 0);
             }
 
-            bool Quiet = false;
+            bool Quiet = false, Hopeless = false;
 
             try
             {
-                string Wanted = WantedTag;
-                bool Switching = Wanted != BuildTag;
+                // A change during this check is seen by the check that is queued behind it.
+                bool GoBack = GoingBack;
+                bool TakeEarly = Interlocked.Exchange(ref EarlyAsked, 0) == 1;
 
-                // A download for the branch (or master) that is no longer the one picked must not be installed.
-                if (Staged != null && Staged.Tag != Wanted) DiscardStaged();
+                DropUnwanted();
 
                 // A background check while an update is already on offer leaves the offer (and the sidebar card) as it is, instead of hiding it for the check.
                 Quiet = !Install && State == UpdateState.Available && Latest != null;
 
-                if (Staged == null && !Quiet) Set(UpdateState.Checking, Wanted.Length > 0 ? "Checking for a new test build..." : "Checking for updates...");
+                if (Staged == null && !Quiet) Set(UpdateState.Checking, "Checking for updates...");
 
-                ReleaseInfo Newest = Wanted.Length > 0 ? await FetchTestAsync(Wanted).ConfigureAwait(false) : await FetchLatestAsync().ConfigureAwait(false);
+                // Each source is asked in its own try: one failing never stops the other's answer from being used.
+                PublicAnswer Public = new PublicAnswer();
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo PublicProblem = null;
 
-                // Normally only a newer version is installed. Switching branch (or back to master) takes whatever that build is.
-                bool Take = Newest != null && (Newest.Version > CurrentVersion || (Switching && Newest.Version != CurrentVersion));
-
-                if (!Take)
+                try
                 {
-                    Latest = null;
+                    Public.Latest = await FetchLatestAsync().ConfigureAwait(false);
 
-                    if (Staged != null) SetReady(); // cannot be older than what is staged in practice, but never drop a checked download
-                    else if (Wanted.Length > 0) Set(UpdateState.UpToDate, Newest == null ? $"{Wanted.Substring(TestTagPrefix.Length)} has no test build yet. One is made a few minutes after each push." : $"You have the newest test build of {(Newest.Branch.Length > 0 ? Newest.Branch : BuildBranch)}.");
-                    else Set(UpdateState.UpToDate, Newest == null ? "No updates have been published yet." : "You have the latest version.");
-
-                    return;
+                    if (GoBack && (Public.Latest == null || Public.Latest.Version <= CurrentVersion))
+                        Public.Base = Public.Latest?.Version == BaseVersion ? Public.Latest : await FetchReleaseAsync(BaseVersion).ConfigureAwait(false);
                 }
+                catch (Exception x) { PublicProblem = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(x); }
 
-                Latest = Newest;
+                EarlyAnswer Early = await EarlyAccess.AskAsync().ConfigureAwait(false); // never throws, and asks nobody unless early versions are followed
 
-                if (Staged != null && Staged.Version >= Newest.Version)
+                GoBack &= GoingBack; // the membership may just have come back
+
+                DropUnwanted(); // and then what waits to go back must not be announced as an update first
+
+                // Early access was just turned on and the server could not be asked: the next check that can still fetches its version.
+                if (TakeEarly && Early.Outcome == EarlyOutcome.Unknown) Volatile.Write(ref EarlyAsked, 1);
+
+                // An early version whose file was refused for good is not fetched again until the server offers another. A check the user starts tries again.
+                if (Early.Outcome == EarlyOutcome.Build && Background && RefusedEarly.Contains(RefusalKey(Early.Build))) Early = new EarlyAnswer { Outcome = EarlyOutcome.Unknown };
+
+                while (true)
                 {
+                    // One "no" about the membership is not sure yet (EarlyAccess.Allowed), so it must not bring the public version
+                    // either. The app asks again a little later: a second "no" makes it go back, with a warning first.
+                    // Nor must a sign-in whose file another program holds right now, so that nobody could be asked.
+                    bool Member = IsEarlyBuild && EarlyAccess.Allowed;
+
+                    if (Member && (Early.Outcome == EarlyOutcome.Ended || Early.Outcome == EarlyOutcome.NotAsked)) Early = new EarlyAnswer { Outcome = EarlyOutcome.Unknown };
+
+                    UpdateChoice Choice = Choose(CurrentVersion, IsEarlyBuild, Public, Early, EarlyAccess.Following || Member, GoBack, DateTime.Now);
+                    ReleaseInfo Newest = Choice.Take;
+
+                    if (Choice.CannotGoBack)
+                    {
+                        if (PublicProblem != null) Program.Logger.Error($"Updater: {PublicProblem.SourceException}");
+
+                        Hopeless = PublicProblem == null; // GitHub answered, and has no such release
+
+                        if (Staged != null) SetReady();
+                        else Set(UpdateState.Failed, $"Can't go back to version {Display(BaseVersion)} right now. {(FailedAtStart && CheckTimer == null ? "Check for updates to try again." : "It is tried again by itself.")}");
+
+                        return;
+                    }
+
+                    if (Newest == null)
+                    {
+                        // An early version that was on offer is not one any more once early access is off, signed out or without one,
+                        // also while GitHub cannot be asked: "Install update" would have nothing to fetch.
+                        if (Staged == null && Latest != null && Latest.IsEarly && Early.Outcome != EarlyOutcome.Unknown && Early.Outcome != EarlyOutcome.Build)
+                        {
+                            Latest = null;
+
+                            Set(UpdateState.Idle, string.Empty);
+                        }
+
+                        // A source that could not be asked leaves its offer and a staged build as they were (see the catch below).
+                        PublicProblem?.Throw();
+
+                        if (Staged == null && Latest != null && Latest.IsEarly && Latest.Version > CurrentVersion && Early.Outcome == EarlyOutcome.Unknown)
+                        {
+                            Set(UpdateState.Available, $"{Sentence(Describe(Latest))} is available.");
+
+                            return;
+                        }
+
+                        Latest = null;
+
+                        if (Staged != null) SetReady(); // cannot be older than what is staged in practice, but never drop a checked download
+                        else if (IsEarlyBuild) Set(UpdateState.UpToDate, EarlyAccess.Following ? "You have the latest early version." : $"Early version {Display(CurrentVersion)} stays until the next release.");
+                        else Set(UpdateState.UpToDate, Public.Latest == null ? "No updates have been published yet." : "You have the latest version.");
+
+                        return;
+                    }
+
+                    Latest = Newest;
+
+                    if (Staged != null && Staged.Version >= Newest.Version)
+                    {
+                        if (GoBack && !Staged.IsEarly) // what is waiting already goes back, so it goes too once early access is there again
+                        {
+                            StagedForGoBack = true;
+
+                            EarlyAccess.NoteGoingBack(true);
+                        }
+
+                        SetReady();
+
+                        return;
+                    }
+
+                    if (!CanInstall)
+                    {
+                        Set(UpdateState.Available, $"{Sentence(Describe(Newest))} {(Newest.IsEarly ? "is available" : "has been released")}. This is a local build, so it does not replace itself.");
+
+                        return;
+                    }
+
+                    // With automatic updates off a check only reports. A build is then downloaded by "Install update", to go back,
+                    // or (an early version only) because early access was turned on or its membership arrived.
+                    if (!Install && !Automatic && !GoBack && !(TakeEarly && Newest.IsEarly))
+                    {
+                        Set(UpdateState.Available, $"{Sentence(Describe(Newest))} is available.");
+
+                        return;
+                    }
+
+                    try
+                    {
+                        if (!await DownloadAsync(Newest, KeysFor(Newest), Choice.Switch, GoBack).ConfigureAwait(false))
+                        {
+                            // Early access ended, or came back while the app was going back, while this came in. That change
+                            // asked for a check of its own, which says where things stand.
+                            Latest = null;
+
+                            Set(UpdateState.Idle, string.Empty);
+
+                            return;
+                        }
+                    }
+                    catch (Exception x) when (Newest.IsEarly && !(x is UpdateException { Local: true })) // a folder that cannot be written to is said as it is, like for a release
+                    {
+                        // An early version that cannot be had never stands in the way of a public release: the same check goes on
+                        // without it, by the same rules. What went wrong is shown on the Early access card, not as an update that failed.
+                        Program.Logger.Warn($"Updater: {Describe(Newest)} was not installed: {(x is UpdateException ? x.Message : x.GetType().Name + ": " + x.Message)}");
+
+                        if (x is UpdateException Refusal && Refusal.Final)
+                        {
+                            RefusedEarly.Add(RefusalKey(Newest));
+
+                            Latest = null; // not an offer any more: "Install update" would only fetch the same file
+                        }
+
+                        // Unless the server just said why: no membership, the session is over, or it has no such version any more
+                        // (the next check reads what it has now).
+                        if (!(x is UpdateException { Answered: true })) EarlyAccess.NoteDownloadFailed();
+
+                        Early = new EarlyAnswer { Outcome = EarlyAccess.HasAccess ? EarlyOutcome.Unknown : EarlyOutcome.Ended };
+
+                        continue;
+                    }
+
+                    InstallFailed = false;
+
+                    if (GoBack) EarlyAccess.NoteGoingBack(true);
+
                     SetReady();
+
                     return;
                 }
-
-                if (!CanInstall)
-                {
-                    Set(UpdateState.Available, $"{Sentence(Describe(Newest))} has been released. This is a local build, so it does not replace itself.");
-                    return;
-                }
-
-                // Picking a branch is the user asking for its build, so a switch does not wait for "Install update"
-                // (but a timed check with automatic updates off never downloads anything on its own).
-                if (!Install && !Automatic && !(Switching && !Background))
-                {
-                    Set(UpdateState.Available, $"{Sentence(Describe(Newest))} is available.");
-                    return;
-                }
-
-                await DownloadAsync(Newest).ConfigureAwait(false);
-
-                InstallFailed = false;
-
-                SetReady();
             }
             catch (Exception x)
             {
                 Program.Logger.Error($"Updater: {x}");
 
+                Hopeless = x is UpdateException { Final: true };
+
                 if (Staged != null) SetReady();
                 else if (!Quiet) Set(UpdateState.Failed, x is UpdateException ? x.Message : $"The update could not be downloaded: {x.Message}"); // a background check that failed keeps the offer it had
+                else if (State == UpdateState.Downloading) Set(Latest != null ? UpdateState.Available : UpdateState.Idle, Latest != null ? $"{Sentence(Describe(Latest))} is available." : string.Empty); // and is not left on "Downloading..."
             }
             finally
             {
                 Volatile.Write(ref Busy, 0);
 
-                if (Interlocked.Exchange(ref InstallAgain, 0) == 1) _ = CheckAsync(true);
+                bool Again = Interlocked.Exchange(ref InstallAgain, 0) == 1, Look = Interlocked.Exchange(ref CheckAgain, 0) == 1;
+
+                if (Again) _ = CheckAsync(true);
+                else if (Look) _ = CheckAsync(false, false, true);
+                else if (GoingBack && Staged == null) SoonAgain(Hopeless);
+                else GoBackTries = 0;
             }
         }
 
-        /// <summary>Throws away a checked download that is no longer wanted (another branch was picked since).</summary>
+        /// <summary>Throws away a checked download that is no longer wanted (see <see cref="StillWanted"/>).</summary>
         private static void DiscardStaged()
         {
-            Program.Logger.Info($"Updater: {Describe(Staged)} was downloaded but is no longer the build picked, so it is thrown away.");
+            Program.Logger.Info($"Updater: {Describe(Staged)} was downloaded but is no longer wanted, so it is thrown away.");
 
             Staged = null;
+            StagedForGoBack = false;
 
-            TryDelete(StagedPath(Environment.ProcessPath));
-            TryDelete(DownloadRecordPath);
+            TryDelete(StagedFile);
+            ForgetDownload();
+
+            EarlyAccess.NoteGoingBack(false);
         }
 
         private static async Task<ReleaseInfo> FetchLatestAsync()
@@ -467,12 +710,31 @@ namespace RBX_Alt_Manager.Classes
             return LatestSeen = Status == HttpStatusCode.NotFound ? null : Parse(JObject.Parse(Body)); // "not found" is how GitHub says there is no release yet
         }
 
-        private static async Task DownloadAsync(ReleaseInfo Release)
+        /// <summary>One public release by its version, to go back to. Null when GitHub has no release with exactly that version.</summary>
+        private static async Task<ReleaseInfo> FetchReleaseAsync(Version Wanted)
         {
-            if (string.IsNullOrEmpty(Release.DownloadUrl)) throw new UpdateException($"{Sentence(Describe(Release))} has no download attached to it yet.");
+            (HttpStatusCode Status, string Body, string _) = await GetAsync("/releases/tags/v" + Display(Wanted), null).ConfigureAwait(false);
 
-            string Target = StagedPath(Environment.ProcessPath);
+            ReleaseInfo Found = Status == HttpStatusCode.NotFound ? null : Parse(JObject.Parse(Body));
+
+            return Found?.Version == Wanted ? Found : null;
+        }
+
+        /// <param name="Keys">The keys that count for this build next to the release keys (see <see cref="KeysFor"/>).</param>
+        /// <param name="StepBack">Going back: the build is lower than this one, and the record says that it was asked for.</param>
+        /// <param name="GoBack">Fetched to go back, lower or not: it is not kept once early access is there again.</param>
+        /// <returns>False when the build came in whole but is no longer wanted (see <see cref="StillWanted"/>), so it was not kept.</returns>
+        private static async Task<bool> DownloadAsync(ReleaseInfo Release, string[] Keys, bool StepBack, bool GoBack)
+        {
+            if (!Release.IsEarly && string.IsNullOrEmpty(Release.DownloadUrl)) throw new UpdateException($"{Sentence(Describe(Release))} has no download attached to it yet.");
+
+            // An early version's size and checksum are known before the first byte: the server's answer was checked against the signature.
+            if (Release.IsEarly && (Release.Size < 1 || Release.Size > EarlyAccess.MaxBytes || string.IsNullOrEmpty(Release.Sha256)))
+                throw new UpdateException($"{Sentence(Describe(Release))} is not described the way an early version must be, so it was not downloaded.") { Final = true };
+
+            string Target = StagedFile;
             string Part = Target + ".part";
+            long Most = Release.IsEarly ? Release.Size : MaxDownloadBytes;
 
             Set(UpdateState.Downloading, $"Downloading {Describe(Release)}...");
 
@@ -481,17 +743,20 @@ namespace RBX_Alt_Manager.Classes
                 string Hash;
                 long Received = 0;
 
+                // An early version comes from the early access server (the address is made there, from the version alone); a release from GitHub.
                 using (CancellationTokenSource Limit = new CancellationTokenSource(TimeSpan.FromMinutes(15)))
-                using (HttpResponseMessage Response = await SendAsync(new HttpRequestMessage(HttpMethod.Get, Release.DownloadUrl), HttpCompletionOption.ResponseHeadersRead, Limit.Token).ConfigureAwait(false))
+                using (HttpResponseMessage Response = Release.IsEarly
+                    ? await EarlyAccess.OpenBuildAsync(Release.Version, Limit.Token).ConfigureAwait(false)
+                    : await SendAsync(new HttpRequestMessage(HttpMethod.Get, Release.DownloadUrl), HttpCompletionOption.ResponseHeadersRead, Limit.Token).ConfigureAwait(false))
                 {
-                    if (!Response.IsSuccessStatusCode) throw new UpdateException($"The download failed (GitHub answered {(int)Response.StatusCode}).");
+                    if (!Response.IsSuccessStatusCode) throw new UpdateException(Release.IsEarly ? "The early access server did not send the file." : $"The download failed (GitHub answered {(int)Response.StatusCode}).");
 
                     FileStream Output;
 
                     try { Output = new FileStream(Part, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true); }
                     catch (Exception x) when (x is UnauthorizedAccessException || x is IOException)
                     {
-                        throw new UpdateException("The update could not be saved: the app's folder cannot be written to. Move the app to a folder of your own, such as one on the desktop.", x);
+                        throw new UpdateException("The update could not be saved: the app's folder cannot be written to. Move the app to a folder of your own, such as one on the desktop.", x) { Local = true };
                     }
 
                     using (Output)
@@ -501,9 +766,10 @@ namespace RBX_Alt_Manager.Classes
                         byte[] Buffer = new byte[81920];
                         int Read, LastPercent = -1;
 
+                        // The bytes are counted here: what the answer's headers say about its length is not trusted.
                         while ((Read = await Input.ReadAsync(Buffer.AsMemory(), Limit.Token).ConfigureAwait(false)) > 0)
                         {
-                            if ((Received += Read) > MaxDownloadBytes) throw new UpdateException("The download is far larger than the app should be, so it was stopped.");
+                            if ((Received += Read) > Most) throw new UpdateException(Release.IsEarly ? "The download is larger than the early version should be, so it was stopped." : "The download is far larger than the app should be, so it was stopped.");
 
                             Hasher.AppendData(Buffer, 0, Read);
 
@@ -519,29 +785,40 @@ namespace RBX_Alt_Manager.Classes
                     }
                 }
 
-                // Three independent checks that what arrived is the release GitHub described, whole and unaltered.
+                // Three independent checks that what arrived is the build that was described, whole and unaltered.
                 if (Release.Size > 0 && Received != Release.Size)
                     throw new UpdateException("The download was incomplete. It will be tried again.");
 
                 if (!string.IsNullOrEmpty(Release.Sha256) && !string.Equals(Hash, Release.Sha256, StringComparison.OrdinalIgnoreCase))
-                    throw new UpdateException("The download did not match the checksum GitHub lists for it, so it was thrown away.");
+                    throw new UpdateException(Release.IsEarly ? "The download did not match the checksum the early access server lists for it, so it was thrown away." : "The download did not match the checksum GitHub lists for it, so it was thrown away.") { Final = true };
 
-                // The check that matters: signed with the release key, for this exact file and version. Without it, anyone who
-                // could change the releases on GitHub could send any program to every copy of the app.
-                if (!await IsSignedAsync(Release, Hash).ConfigureAwait(false))
-                    throw new UpdateException($"{Sentence(Describe(Release))} is not signed by the app's {(Release.IsTest ? "test" : "release")} key, so it was not installed.");
+                // The check that matters: signed with the right key, for this exact file and version. Without it, anyone who
+                // could change the releases on GitHub, or the early access server, could send any program to every copy of the app.
+                if (!await IsSignedAsync(Release, Hash, Keys).ConfigureAwait(false))
+                    throw new UpdateException($"{Sentence(Describe(Release))} is not signed by the app's {(Release.IsEarly ? "early access" : "release")} key, so it was not installed.") { Final = true };
 
                 if (VersionOf(Part) != Release.Version)
-                    throw new UpdateException($"The download is not version {Display(Release.Version)} of this app, so it was thrown away.");
+                    throw new UpdateException($"The download is not version {Display(Release.Version)} of this app, so it was thrown away.") { Final = true };
+
+                // Early access may have ended, or come back while the app was going back, while this came in.
+                if (!StillWanted(Release.IsEarly, StepBack || GoBack))
+                {
+                    Program.Logger.Info($"Updater: {Describe(Release)} was downloaded but is no longer wanted, so it is not kept.");
+
+                    return false;
+                }
 
                 File.Move(Part, Target, true);
 
-                // A switch to another branch (or back to master) may go to a lower version number; the record says it was asked for.
-                RememberDownload(Target, Hash, Release.Tag, Release.Version <= CurrentVersion);
+                // Going back is to a lower version number; the record says that this is meant.
+                RememberDownload(Target, Hash, Release.IsEarly, StepBack);
 
                 Staged = Release;
+                StagedForGoBack = GoBack;
 
                 Program.Logger.Info($"Updater: {Describe(Release)} is downloaded and will be installed when the app closes.");
+
+                return true;
             }
             catch (OperationCanceledException x) { throw new UpdateException("The download took too long and was stopped. It will be tried again.", x); }
             finally { TryDelete(Part); }
@@ -690,9 +967,21 @@ namespace RBX_Alt_Manager.Classes
         /// <summary>Downloads are only ever taken from this repository's own release files.</summary>
         private static string DownloadPrefix => TestFeed != null ? TestFeed + "/" : "https://github.com/" + Repository + "/releases/download/";
 
-        /// <summary>Downloads the release's .sig file and checks it against the downloaded exe's hash. No signature, no update.</summary>
-        private static async Task<bool> IsSignedAsync(ReleaseInfo Release, string Sha256Hex)
+        /// <summary>
+        /// Downloads the release's .sig file and checks it against the downloaded exe's hash. No signature, no update.
+        /// An early version's signature came with what the server said about it. <paramref name="Keys"/> count next to the release keys.
+        /// </summary>
+        private static async Task<bool> IsSignedAsync(ReleaseInfo Release, string Sha256Hex, string[] Keys)
         {
+            if (Release.IsEarly)
+            {
+                bool Signed = UpdateSignature.Verify(Release.Signature, Release.Version, Sha256Hex, Keys);
+
+                if (!Signed) Program.Logger.Warn($"Updater: the signature of {Describe(Release)} does not match");
+
+                return Signed;
+            }
+
             if (string.IsNullOrEmpty(Release.SignatureUrl))
             {
                 Program.Logger.Warn($"Updater: version {Display(Release.Version)} has no signature file");
@@ -708,8 +997,7 @@ namespace RBX_Alt_Manager.Classes
 
                 string Signature = await Response.Content.ReadAsStringAsync(Limit.Token).ConfigureAwait(false);
 
-                // The test key only counts for a build fetched as a branch test build, which only a copy with the branch picker unlocked asks for.
-                bool Valid = UpdateSignature.Verify(Signature, Release.Version, Sha256Hex, Release.IsTest ? TestFeedKeys.Concat(UpdateSignature.TestKeys).ToArray() : TestFeedKeys);
+                bool Valid = UpdateSignature.Verify(Signature, Release.Version, Sha256Hex, Keys);
 
                 if (!Valid) Program.Logger.Warn($"Updater: the signature of version {Display(Release.Version)} does not match");
 
@@ -721,6 +1009,12 @@ namespace RBX_Alt_Manager.Classes
                 return false;
             }
         }
+
+        /// <summary>
+        /// The keys that count for a build next to the release keys. The early key counts only for an early version, which
+        /// only ever comes from the early access server: a release from GitHub signed with it is refused.
+        /// </summary>
+        private static string[] KeysFor(ReleaseInfo Release) => Release.IsEarly ? EarlyAccess.Keys : TestFeedKeys;
 
         /// <summary>A test build pointed at a stand-in feed on this PC may also trust a test key, so updating can be tested end to end.</summary>
         private static string[] TestFeedKeys
@@ -734,10 +1028,13 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
+        internal static Func<HttpRequestMessage, HttpCompletionOption, CancellationToken, Task<HttpResponseMessage>> Send = // the tests answer in GitHub's place
+            (Request, Completion, Token) => Http.Client.SendAsync(Request, Completion, Token);
+
         private static async Task<HttpResponseMessage> SendAsync(HttpRequestMessage Request, HttpCompletionOption Completion, CancellationToken Token)
         {
             using (Request)
-                try { return await Http.Client.SendAsync(Request, Completion, Token).ConfigureAwait(false); }
+                try { return await Send(Request, Completion, Token).ConfigureAwait(false); }
                 catch (Exception x) when (x is HttpRequestException || (x is OperationCanceledException && !Token.IsCancellationRequested))
                 {
                     throw new UpdateException("GitHub could not be reached. Check your internet connection.", x);
@@ -793,38 +1090,6 @@ namespace RBX_Alt_Manager.Classes
             return Info;
         }
 
-        /// <summary>
-        /// Reads a branch test build: a pre-release tagged "test-…" whose notes carry "Version: x.y.z.w" and "Branch: name".
-        /// With <paramref name="Tag"/> set, only that one. Anything else is skipped.
-        /// </summary>
-        private static ReleaseInfo ParseTest(JObject Release, string Tag)
-        {
-            string Name = Release.Value<string>("tag_name") ?? string.Empty;
-
-            if (Release.Value<bool?>("draft") == true || Release.Value<bool?>("prerelease") != true || !IsValidTestTag(Name)) return null;
-            if (Tag != null && Name != Tag) return null;
-
-            string Body = Release.Value<string>("body") ?? string.Empty;
-            string Field(string Key) => Body.Split('\n').Select(Line => Line.Trim()).FirstOrDefault(Line => Line.StartsWith(Key + ":", StringComparison.OrdinalIgnoreCase))?.Substring(Key.Length + 1).Trim() ?? string.Empty;
-
-            if (!TryParseVersion(Field("Version"), out Version Parsed)) return null;
-
-            ReleaseInfo Info = new ReleaseInfo
-            {
-                Version = Parsed,
-                Tag = Name,
-                Branch = Field("Branch"),
-                Commit = Field("Commit"),
-                Title = Release.Value<string>("name"),
-                Notes = Body,
-                Published = Release.Value<DateTime?>("published_at")?.ToLocalTime() ?? DateTime.MinValue
-            };
-
-            ReadAssets(Release, Info, DownloadPrefix + Name + "/"); // only this release's own files
-
-            return Info;
-        }
-
         /// <summary>The exe, its checksum and its signature file, taken only from links that start with <paramref name="Prefix"/>.</summary>
         private static void ReadAssets(JObject Release, ReleaseInfo Info, string Prefix)
         {
@@ -866,10 +1131,29 @@ namespace RBX_Alt_Manager.Classes
         #region Installing
 
         private static bool RestartRequested;
+        private static string[] RestartFlags = Array.Empty<string>();
+
+        private static Func<ProcessStartInfo, bool> Launch = Info => // the tests start nothing
+        {
+            using (Process Started = Process.Start(Info))
+                return Started != null;
+        };
 
         private static string Sibling(string Exe, string Ending) => Path.Combine(Path.GetDirectoryName(Exe), Path.GetFileNameWithoutExtension(Exe) + Ending);
 
         private static string StagedPath(string Exe) => Sibling(Exe, ".update.exe");
+
+        /// <summary>Where this copy's downloaded update waits.</summary>
+        private static string StagedFile
+        {
+            get
+            {
+#if DEBUG
+                if (TestFolder != null) return Path.Combine(TestFolder, "Test.update.exe");
+#endif
+                return StagedPath(Environment.ProcessPath);
+            }
+        }
 
         private static string BackupPath(string Exe) => Sibling(Exe, ".backup.exe");
 
@@ -890,16 +1174,53 @@ namespace RBX_Alt_Manager.Classes
         }
 
         /// <summary>Closes the app; the downloaded version is installed and started in its place.</summary>
-        public static void RestartToInstall()
+        public static void RestartToInstall() => RestartToInstall(false);
+
+        /// <param name="ByItself">Nobody asked for it, so an app that is only an icon next to the clock should not open its window afterwards.</param>
+        public static void RestartToInstall(bool ByItself)
         {
-            if (Staged == null || MainWindow.Instance == null) return;
+            // The one rule, before the app is closed: InstallOnExit would throw an unwanted build away and start nothing.
+            DropUnwanted();
+
+            if (Staged == null) return;
+
+            // Nothing would start in the app's place, so it stays open
+            if (!IsOwnDownload(StagedFile))
+            {
+                Program.Logger.Error($"Updater: {Describe(Staged)} was downloaded, but its file is gone or was changed by another program.");
+
+                DiscardStaged();
+                Set(UpdateState.Failed, "The downloaded update was removed or changed by another program, such as an antivirus. It is downloaded again by itself.");
+
+                if (ByItself) SoonAgain(false);
+                else _ = CheckAsync(true);
+
+                return;
+            }
+
+            if (MainWindow.Instance == null) return;
+
+            bool Control = ByItself && Hive.HiveServer.Running && !AccountManager.AccountControl.Get<bool>("StartOnLaunch");
 
             RestartRequested = true;
+            RestartFlags = ByItself && !MainWindow.Instance.IsVisible ? HiddenFlags() : Array.Empty<string>();
+
+            if (Control) AccountManager.AccountControl.Set(AccountManager.ControlOnceKey, "true", "Account Control was running when the app restarted by itself; it starts once more"); // saved on the way out
 
             MainWindow.Instance.ExitApp();
 
-            if (!Program.Closed) RestartRequested = false; // closing was refused, so a later, ordinary close must not restart
+            if (Program.Closed) return;
+
+            RestartRequested = false; // closing was refused, so a later, ordinary close must not restart
+
+            if (Control) AccountManager.AccountControl.Remove(AccountManager.ControlOnceKey);
         }
+
+        // For versions that do not know HiddenFlag, the start-up entry's own does the same, where it changes nothing else: it
+        // counts only with its setting on, and it makes the exe's folder the one with the accounts and settings.
+        private static string[] HiddenFlags() =>
+            TrayIcon.StartsHidden && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(Program.DataFolder)), Path.GetDirectoryName(Environment.ProcessPath), StringComparison.OrdinalIgnoreCase)
+                ? new[] { Program.HiddenFlag, Program.StartupFlag } : new[] { Program.HiddenFlag };
 
         /// <summary>
         /// Step 1, on the way out: hands over to the downloaded copy, which installs itself once this process is gone.
@@ -907,14 +1228,57 @@ namespace RBX_Alt_Manager.Classes
         /// </summary>
         public static void InstallOnExit()
         {
+            if (HandOver()) Environment.Exit(0); // nothing may keep this process alive now: the other one is waiting for it to end
+        }
+
+        /// <summary>
+        /// Starts the installer. When that is not possible and the app was closed only to restart, this version is started again:
+        /// the app must never just be gone. It is then told that the install failed, so that it does not close by itself again.
+        /// </summary>
+        /// <returns>False when no other process was started.</returns>
+        private static bool HandOver()
+        {
+            bool Broken = false;
+
             try
             {
-                if (!CanInstall || Staged == null || !File.Exists(StagedPath(Environment.ProcessPath))) return;
-
-                if (StartInstaller(RestartRequested, ForwardedArguments()))
-                    Environment.Exit(0); // nothing may keep this process alive now: the installer is waiting for it to end
+                if (CanInstall && Staged != null)
+                {
+                    // The one rule, once more: a change to early access may still be waiting behind a check that was running.
+                    // The file and its record go too, or the next start would install it.
+                    if (!StagedStillWanted(Staged)) DiscardStaged();
+                    else if (StartInstaller(RestartRequested, Forwarded(Environment.GetCommandLineArgs().Skip(1)))) return true;
+                    else
+                    {
+                        Broken = true;
+                        Program.Logger.Error("Updater: the installer was not started: its file is gone or was changed by another program.");
+                    }
+                }
             }
-            catch (Exception x) { Program.Logger.Error($"Updater: could not start the installer: {x.Message}"); }
+            catch (Exception x)
+            {
+                Broken = true;
+                Program.Logger.Error($"Updater: could not start the installer: {x.Message}");
+            }
+
+            if (!RestartRequested) return false;
+
+            try
+            {
+                ProcessStartInfo Info = new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = false, WorkingDirectory = Program.DataFolder };
+
+                if (Broken) Info.ArgumentList.Add(FailedFlag);
+
+                foreach (string Argument in Forwarded(Environment.GetCommandLineArgs().Skip(1))) Info.ArgumentList.Add(Argument);
+
+                return Launch(Info);
+            }
+            catch (Exception x)
+            {
+                Program.Logger.Error($"Updater: the app could not be started again: {x.Message}");
+
+                return false;
+            }
         }
 
         /// <summary>
@@ -970,18 +1334,34 @@ namespace RBX_Alt_Manager.Classes
                 return Started != null;
         });
 
-        // Without -startup: after "Restart now" the new version opens its window, however this one was started
-        private static string[] ForwardedArguments() => Environment.GetCommandLineArgs().Skip(1).Where(Argument => Argument != FailedFlag && Argument != Program.StartupFlag).ToArray();
+        // Without -startup and -hidden: after "Restart now" the new version opens its window, however this one was started
+        private static string[] Forwarded(IEnumerable<string> Own) =>
+            Own.Where(Argument => Argument != FailedFlag && Argument != Program.StartupFlag && Argument != Program.HiddenFlag).Concat(RestartFlags).ToArray();
+
+#if UPDATE_TEST_FEED
+        private const string RecordName = "update-test.sha256"; // an updater test build runs next to the real app, and must not disturb its record
+#else
+        private const string RecordName = "update.sha256";
+#endif
 
         /// <summary>
         /// Where the hash of the update this app downloaded is kept: outside the app's folder, which may be Downloads,
         /// where a website could drop a fake "….update.exe" of its own.
         /// </summary>
-        private static string DownloadRecordPath => Path.Combine(LocalFiles.AppDataFolder, "update.sha256");
+        private static string DownloadRecordPath
+        {
+            get
+            {
+#if DEBUG
+                if (TestFolder != null) return Path.Combine(TestFolder, RecordName);
+#endif
+                return Path.Combine(LocalFiles.AppDataFolder, RecordName);
+            }
+        }
 
-        /// <summary>Lines: the hash, the staged file's path, the test tag it came from (empty for a release), and "switch" when it may be an older version.</summary>
-        private static void RememberDownload(string Staged, string Hash, string Tag, bool Switch) =>
-            File.WriteAllLines(DownloadRecordPath, new[] { Hash, Path.GetFullPath(Staged), Tag ?? string.Empty, Switch ? "switch" : string.Empty });
+        /// <summary>Lines: the hash, the staged file's path, "early" for an early version (empty for a release), and "switch" when it may be an older version.</summary>
+        private static void RememberDownload(string Staged, string Hash, bool Early, bool Switch) =>
+            File.WriteAllLines(DownloadRecordPath, new[] { Hash, Path.GetFullPath(Staged), Early ? "early" : string.Empty, Switch ? "switch" : string.Empty });
 
         private static string[] ReadRecord()
         {
@@ -989,9 +1369,23 @@ namespace RBX_Alt_Manager.Classes
             catch { return Array.Empty<string>(); }
         }
 
+        /// <summary>Whether the record is about this copy's staged file. Every copy of the app of one Windows user shares the record.</summary>
+        private static bool IsOwnRecord(string[] Record) => Record.Length >= 2 && string.Equals(Record[1], Path.GetFullPath(StagedFile), StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Whether the build this copy has waiting is an early version. Another copy's record says nothing about it.</summary>
+        private static bool RecordSaysEarly(string[] Record) => Record.Length >= 3 && Record[2] == "early" && IsOwnRecord(Record);
+
+        /// <summary>Deletes the record, unless it is another copy's: that copy's waiting update would be thrown away with it.</summary>
+        private static void ForgetDownload()
+        {
+            string[] Record = ReadRecord();
+
+            if (Record.Length < 2 || IsOwnRecord(Record)) TryDelete(DownloadRecordPath);
+        }
+
         /// <summary>
         /// Whether a staged download should be installed over this version: it is newer, or it is the exact file this app
-        /// downloaded for a switch of branch, which may be older. Runs before settings are read, so it uses only the record.
+        /// downloaded to go back, which is older. Runs before settings are read, so it uses only the record.
         /// </summary>
         private static bool MayInstall(string Download)
         {
@@ -1022,14 +1416,14 @@ namespace RBX_Alt_Manager.Classes
         private static bool StartInstaller(bool Relaunch, string[] Forward)
         {
             // Never run a "….update.exe" the app did not download itself; delete it instead, and a real update is downloaded again
-            if (!IsOwnDownload(StagedPath(Environment.ProcessPath)))
+            if (!IsOwnDownload(StagedFile))
             {
-                TryDelete(StagedPath(Environment.ProcessPath));
+                TryDelete(StagedFile);
 
                 return false;
             }
 
-            ProcessStartInfo Info = new ProcessStartInfo(StagedPath(Environment.ProcessPath))
+            ProcessStartInfo Info = new ProcessStartInfo(StagedFile)
             {
                 WorkingDirectory = Program.DataFolder // the data files live in the working directory, and the new version must find them
             };
@@ -1045,8 +1439,7 @@ namespace RBX_Alt_Manager.Classes
                 foreach (string Argument in Forward) Info.ArgumentList.Add(Argument);
             }
 
-            using (Process Installer = Process.Start(Info))
-                return Installer != null;
+            return Launch(Info);
         }
 
         /// <summary>
@@ -1143,9 +1536,9 @@ namespace RBX_Alt_Manager.Classes
         {
             string Exe = Environment.ProcessPath;
 
-            if (string.IsNullOrEmpty(Exe) || !IsSingleFile) return;
+            if (string.IsNullOrEmpty(Exe) || !(IsSingleFile || Testing)) return;
 
-            string Download = StagedPath(Exe);
+            string Download = StagedFile;
 
             TryDelete(Download + ".part");
 
@@ -1160,15 +1553,12 @@ namespace RBX_Alt_Manager.Classes
 
             if (Downloaded != null && CanInstall && !InstallFailed && MayInstall(Download))
             {
-                string[] Record = ReadRecord();
-                string Tag = Record.Length >= 3 && IsValidTestTag(Record[2]) ? Record[2] : string.Empty;
-
-                Staged = new ReleaseInfo { Version = Downloaded, Tag = Tag }; // still waiting; it goes in when the app closes
+                Staged = new ReleaseInfo { Version = Downloaded, IsEarly = RecordSaysEarly(ReadRecord()) }; // still waiting; it goes in when the app closes
                 Downloaded = null;
             }
 
-            // Nothing is waiting, so the record of the last download (which may allow a switch to an older version) has done its job.
-            if (Staged == null) TryDelete(DownloadRecordPath);
+            // Nothing is waiting, so the record of the last download (which may allow a step back to an older version) has done its job.
+            if (Staged == null) ForgetDownload();
 
             // The copy that did the installing may still be on its way out, and its file cannot be deleted until it is.
             for (int Tries = 20; Tries > 0 && !AllGone(); Tries--) Thread.Sleep(TimeSpan.FromSeconds(0.5));

@@ -79,11 +79,10 @@ namespace RBX_Alt_Manager.UI
 
             NavUpdateLog.ToolTip = $"What was added or changed in each version (you have {Updater.Display(Updater.CurrentVersion)})";
 
-            Updater.Changed += () => Ui.Post(() => { ShowUpdateNotice(); OfferRestartForUpdate(); });
+            FollowUpdates(); // before the updater starts
 
             AccountManager.Instance.OnWindowShown();
 
-            ShowUpdateNotice();
             Ui.Post(OfferToDeleteOldCopies);
 
             // The cache is measured shortly after start-up, then every half hour while the app is open.
@@ -91,6 +90,17 @@ namespace RBX_Alt_Manager.UI
             CacheTimer.Tick += (s, e2) => CheckCacheSize();
             CacheTimer.Start();
             Dispatcher.BeginInvoke(new Action(CheckCacheSize), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
+
+        /// <summary>From here on the window shows what the updater and early access say, and the membership is asked for by itself.</summary>
+        private void FollowUpdates()
+        {
+            Updater.Changed += () => Ui.Post(() => { GoBackByItself(); ShowUpdateNotice(); OfferRestartForUpdate(); });
+            EarlyAccess.Changed += () => Ui.Post(() => { GoBackByItself(); ShowUpdateNotice(); });
+
+            EarlyAccess.Watch();
+
+            ShowUpdateNotice();
         }
 
         #region Roblox cache
@@ -201,7 +211,27 @@ namespace RBX_Alt_Manager.UI
             string Title = null, Text = null, Action = Updater.NextStepLabel ?? "See what's new";
             string Version = Updater.Display(Updater.Latest?.Version);
 
-            if (Updater.State == UpdateState.Ready)
+            EarlyPausedShown = EarlyAccess.PausedNotice;
+
+            // Early versions stopped without the user asking for it. Said first, and only until Settings has shown why.
+            if (EarlyPausedShown)
+            {
+                Title = "Early access paused";
+                Text = "Open Settings to see why.";
+                Action = "Open Settings";
+            }
+            else if (GoingBack != null)
+            {
+                long Now = Environment.TickCount64, Left = (GoBackAt - Now + 999) / 1000;
+
+                Title = GoBackTitle;
+                Text = GoBackHeldUntil > Now
+                    ? $"The app restarts into the public version once launches are done and its other windows are closed, in {((GoBackHeldUntil - Now + 59_999) / 60_000 is > 1 and long Minutes ? $"{Minutes} minutes" : "a minute")} at the latest."
+                    : "The app restarts into the public version " + (Left > 90 ? $"in {(Left + 59) / 60} minutes." : Left > 0 ? $"in {Left} seconds." : "now.");
+
+                if (!EarlyAccess.SignedIn && !EarlyAccess.LeftByUser) Text += " Sign in again in Settings to stay.";
+            }
+            else if (Updater.State == UpdateState.Ready)
             {
                 Title = "Update ready";
                 Text = "It installs when you exit the app.";
@@ -209,12 +239,14 @@ namespace RBX_Alt_Manager.UI
             else if (Updater.State == UpdateState.Available)
             {
                 Title = "Update available";
-                Text = $"Version {Version} has been released.";
+                Text = Updater.Latest?.IsEarly == true ? $"Early version {Version} is available." : $"Version {Version} is available.";
             }
             else if (Updater.JustUpdated)
             {
                 Title = "Updated";
-                Text = $"You now have version {Updater.Display(Updater.CurrentVersion)}.";
+                Text = $"You now have {(Updater.IsEarlyBuild ? "early version" : "version")} {Updater.Display(Updater.CurrentVersion)}.";
+
+                if (Updater.IsEarlyBuild) Action = "OK"; // the update log has no notes for an early version, so none are promised
             }
 
             UpdateNotice.Visibility = Title == null ? Visibility.Collapsed : Visibility.Visible;
@@ -224,6 +256,73 @@ namespace RBX_Alt_Manager.UI
             UpdateNoticeTitle.Text = Title;
             UpdateNoticeText.Text = Text;
             UpdateNoticeAction.Content = Action;
+        }
+
+        private bool EarlyPausedShown; // the card is the "Early access paused" one, so its button opens Settings
+
+        private const int GoBackAfterMs = 60_000, GoBackAgainMs = 10 * 60_000;
+        private const int LaunchHoldsMs = 30 * 60_000, WindowHoldsMs = 10 * 60_000; // a message nobody is there to close must not keep the early version for ever
+
+        private System.Windows.Threading.DispatcherTimer GoingBack; // ticks while the app is about to restart into the public version
+        private long GoBackAt; // Environment.TickCount64
+        private long GoBackHeldUntil; // the time has come, but something is going on that it would cut off: until then at the latest. 0 when not
+
+        // Signed out by the server: the membership may well be there, for example when the same person signed in on one PC too many
+        private static string GoBackTitle => EarlyAccess.LeftByUser ? "Going back" : EarlyAccess.SignedIn ? "Early access has ended" : "Signed out of early access";
+
+        // Another window of the app: a dialog, or one that Roblox's sign-in is being typed into. Or the browser with Discord's.
+        private bool InUse => ComponentDispatcher.IsThreadModal || EarlyAccess.SigningIn || Application.Current.Windows.OfType<Window>().Any(Each => Each != this && Each.IsVisible);
+
+        /// <summary>
+        /// Early access is over and the public version is downloaded: the app restarts into it by itself, after a minute in
+        /// which the sidebar card counts down, or at once when the user just turned early access off. It waits for a launch or
+        /// an open window, but not for ever. When the membership comes back in that time, nothing happens after all.
+        /// </summary>
+        private void GoBackByItself()
+        {
+            if (!Updater.MustRestart)
+            {
+                GoingBack?.Stop();
+                GoingBack = null;
+
+                return;
+            }
+
+            if (GoingBack != null) return;
+
+            bool AtOnce = EarlyAccess.JustLeft; // later, when GitHub could not be reached at first, nobody expects it any more
+
+            GoBackAt = Environment.TickCount64 + (AtOnce ? 0 : GoBackAfterMs);
+            GoBackHeldUntil = 0;
+
+            GoingBack = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            GoingBack.Tick += (s, e) => GoBackTick();
+            GoingBack.Start();
+
+            if (!AtOnce) Notifier.Show(GoBackTitle, () => "The app restarts into the public version.");
+        }
+
+        private void GoBackTick()
+        {
+            if (!Updater.MustRestart) { GoBackByItself(); ShowUpdateNotice(); return; }
+
+            long Now = Environment.TickCount64;
+
+            GoBackHeldUntil = Now < GoBackAt ? 0 : AccountManager.Joining ? GoBackAt + LaunchHoldsMs : InUse ? GoBackAt + WindowHoldsMs : 0;
+
+            if (Now >= GoBackAt && GoBackHeldUntil <= Now)
+            {
+                GoingBack.Stop(); // closing may ask about something that is not saved
+
+                Updater.RestartToInstall(true);
+
+                if (Program.Closed || Exiting) return;
+
+                GoBackAt = Environment.TickCount64 + GoBackAgainMs; // the user kept the app open to save something
+                GoingBack?.Start();
+            }
+
+            ShowUpdateNotice();
         }
 
         private string RestartOfferedFor;
@@ -237,7 +336,7 @@ namespace RBX_Alt_Manager.UI
         {
             string Ready = Updater.ReadyDescription;
 
-            if (Ready == null || Ready == RestartOfferedFor || !IsVisible) return;
+            if (Ready == null || Ready == RestartOfferedFor || !IsVisible || Updater.MustRestart) return;
 
             RestartOfferedFor = Ready; // set first: the dialog pumps messages, so this can be called again while it is open
 
@@ -253,7 +352,9 @@ namespace RBX_Alt_Manager.UI
 
         private async void UpdateNoticeAction_Click(object sender, RoutedEventArgs e)
         {
-            if (Updater.NextStepLabel != null) await Updater.RunNextStepAsync();
+            if (EarlyPausedShown) ((SettingsPage)ShowPage(AppPage.Settings)).Open("General", SettingsPage.EarlyCard);
+            else if (Updater.NextStepLabel != null) await Updater.RunNextStepAsync();
+            else if (Updater.IsEarlyBuild && Updater.JustUpdated && Updater.State != UpdateState.Available) Updater.MarkLogSeen();
             else UpdateLogDialog.Open();
         }
 
@@ -455,6 +556,7 @@ namespace RBX_Alt_Manager.UI
             base.OnActivated(e);
 
             KeepKeyboardFocus();
+            EarlyAccess.Glance();
         }
 
         /// <summary>

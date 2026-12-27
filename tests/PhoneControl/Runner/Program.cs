@@ -606,14 +606,19 @@ internal static class Runner
         return (Subject, Encoding.ASCII.GetString(Buffer, 0, Read));
     }
 
-    // .NET keeps the signers in this Windows account's list of certificates: only those made here are taken out again
+    // .NET keeps the signers in the PC's list of certificates when it may (as administrator), else in this Windows account's:
+    // only those made here are taken out again. The PC's comes first, because the account's list shows those too but can't remove them
     private static void ForgetSigners()
     {
-        using System.Security.Cryptography.X509Certificates.X509Store Kept = new(System.Security.Cryptography.X509Certificates.StoreName.CertificateAuthority, System.Security.Cryptography.X509Certificates.StoreLocation.CurrentUser);
+        foreach (var Where in new[] { System.Security.Cryptography.X509Certificates.StoreLocation.LocalMachine, System.Security.Cryptography.X509Certificates.StoreLocation.CurrentUser })
+        {
+            using System.Security.Cryptography.X509Certificates.X509Store Kept = new(System.Security.Cryptography.X509Certificates.StoreName.CertificateAuthority, Where);
 
-        Kept.Open(System.Security.Cryptography.X509Certificates.OpenFlags.ReadWrite);
+            try { Kept.Open(System.Security.Cryptography.X509Certificates.OpenFlags.ReadWrite); }
+            catch (System.Security.Cryptography.CryptographicException) when (Where == System.Security.Cryptography.X509Certificates.StoreLocation.LocalMachine) { continue; } // not an administrator, so nothing was put there
 
-        foreach (System.Security.Cryptography.X509Certificates.X509Certificate2 Each in Kept.Certificates.Where(Each => MadeSigners.Contains(Each.Thumbprint)).ToList()) Kept.Remove(Each);
+            foreach (System.Security.Cryptography.X509Certificates.X509Certificate2 Each in Kept.Certificates.Where(Each => MadeSigners.Contains(Each.Thumbprint)).ToList()) Kept.Remove(Each);
+        }
     }
 
     private static object[] LookTrusted()
@@ -684,6 +689,12 @@ internal static class Runner
 
         try
         {
+            // While it is on the home network: with Anywhere, a PC without Tailscale has no address to pair a phone at
+            string Key = NewPhone() ?? string.Empty;
+
+            Check("a phone is paired before Tailscale comes into it", Key.Length > 0);
+            Pardon();
+
             TrustedPem = MakePem(TrustedName, DateTimeOffset.UtcNow.AddDays(80));
             TrustedProblem = "One step left";
             TrustedSwitch = true;
@@ -725,8 +736,6 @@ internal static class Runner
                 Control("EndPairing");
             }
             else Console.WriteLine("Skipped: the QR code's trusted name (no Tailscale on this PC)");
-
-            string Key = NewPhone() ?? string.Empty;
 
             Check("a phone's commands work by name, from the page at that name only", RawAs(Key, $"https://{TrustedName}:{Port}").StartsWith("HTTP/1.1 409") && RawAs(Key, $"https://127.0.0.1:{Port}").StartsWith("HTTP/1.1 403"));
 

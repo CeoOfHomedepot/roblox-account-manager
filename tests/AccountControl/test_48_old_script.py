@@ -86,7 +86,8 @@ async def main():
 
     base = f"ws://127.0.0.1:{PORT}/Hive?get=script&build=old"
     given = await ask(f"{base}&key={KEY}")
-    check("the newest script is handed over, whole", given.startswith(f"hive:script {BUILD}\n") and given.rstrip().endswith("end") and len(given) > 50000, given[:80])
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "RBX Alt Manager", "Hive", "Hive.lua"), encoding="utf-8-sig") as file: whole = file.read()
+    check("the newest script is handed over, whole", given.startswith(f"hive:script {BUILD}\n") and len(whole) > 50000 and "".join(given.splitlines()).endswith("".join(whole.splitlines())), given[:80])
     check("one that has it already is told so", await ask(f"ws://127.0.0.1:{PORT}/Hive?get=script&build={BUILD}&key={KEY}") == "hive:same")
 
     for what, address, options in (("without the key", base, {}), ("from a web page", f"{base}&key={KEY}", {"origin": "https://evil.example"})):
