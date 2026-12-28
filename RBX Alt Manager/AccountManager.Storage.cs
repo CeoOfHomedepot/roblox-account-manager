@@ -120,6 +120,8 @@ namespace RBX_Alt_Manager
                 else if (!LoadBackup(ref Loaded, ref Locked, ref WasPlain)) return false;
             }
 
+            else if (!AppLock.On && Locked == null && !UseLockedBackup(ref Loaded, ref WasPlain)) return false;
+
             if (Loaded.Count == 0 && Problem == null && Locked == null) TellIfLost(Data);
 
             lock (ListLock) ListedAccounts = Loaded;
@@ -145,13 +147,22 @@ namespace RBX_Alt_Manager
             // Not this list's, or the app could have opened it: see WriteFiles. Before the next step, which may open it
             if (!SavingBlocked && IsRefused(BackupPath)) BackupNotKept = true;
 
-            // The app was closed halfway through setting or changing its password: the backup opens without it or with the one before, and
-            // the key of automatic backups may still lie open
-            if (AppLock.On && !SavingBlocked && !BackupNotKept && Loaded.Count > 0 && IsLockedOtherwise(BackupPath)) SaveWithBackup();
+            // The app was closed halfway through setting or changing its password: the backup opens without it or with the one before
+            if (AppLock.On && !SavingBlocked && !BackupNotKept && Loaded.Count > 0 && IsLockedOtherwise(BackupPath))
+            {
+                BackupNotKept = MayHoldMore(BackupPath, Loaded); // then it is kept under another name first
+                SaveWithBackup();
+            }
+
+
+            // Never locked and used from now on: another program may have put a key of its own there, and would then be given a backup it can open
             if (AppLock.On && Backups.IsKeyOpen)
             {
-                Backups.PutKey(Backups.TakeKey());
+                Backups.DropKey();
                 SaveSettings();
+                Program.Logger.Warn("Automatic backups were turned off: their key was not locked with the app password");
+                MessageBox.Show("Automatic backups are turned off, because their key was not protected by your app password. This can happen when the app was closed while the password was being set. It can also mean that another program changed the settings.\n\nTo turn them on again, go to Settings > General > Backup and choose a new password for them.",
+                    MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
 
             // Older versions let every user of the PC open these. Not a file that could not be read: it may be another user's, who would be locked out
@@ -162,6 +173,66 @@ namespace RBX_Alt_Manager
             if (!SavingBlocked && File.Exists(SaveFilePath)) DeleteQuietly(SaveFilePath + ".tmp"); // may be without the app password
 
             PickValidAccount();
+
+            return true;
+        }
+
+        /// <summary>
+        /// Whether a backup may have something that this list does not: when the account file is an older one that somebody put back, the
+        /// backup is the newer of the two. After a password change that was cut short it is older and has the same accounts.
+        /// </summary>
+        private static bool MayHoldMore(string Path, List<Account> Than)
+        {
+            try
+            {
+                return File.GetLastWriteTimeUtc(Path) > File.GetLastWriteTimeUtc(SaveFilePath) || ReadAccounts(File.ReadAllBytes(Path), out _, out _) is not { } Found || Found.Exists(Old => !Than.Exists(Each => IsSame(Each, Old)));
+            }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { return true; }
+        }
+
+        /// <summary>
+        /// The accounts opened without a password, but their backup has one: removing the password was cut short, or another program put an
+        /// unlocked file there to be rid of it. Asks which to use, and keeps the other. False: the password question was cancelled.
+        /// </summary>
+        private static bool UseLockedBackup(ref List<Account> Loaded, ref bool WasPlain)
+        {
+            byte[] Data;
+
+            try { Data = ReadPatiently(BackupPath); }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { return true; }
+
+            if (!AppLock.IsLocked(Data)) return true;
+
+            BackupNotKept = true; // whatever is answered, this list must not simply take its place
+            Program.Logger.Warn("The account file has no app password, but its backup has one");
+
+            if (!MessageBox.Ask("Your account file opened without your app password, but its backup still has one.\n\nIf you just removed the password, this is fine: go on without it. If you did not, another program may have replaced your account file to get rid of the password. Open the backup then. The other file is kept either way.",
+                MessageBox.DefaultCaption, "Did you remove your app password?", "No, open the backup", "Yes, I removed it", MessageBoxIcon.Warning))
+            {
+                RefreshBackup = true; // after it was kept, or this would be asked at every start
+                RequestSave(true);
+
+                return true;
+            }
+
+            if (!AppLock.Ask(Data)) return false;
+
+            if (ReadAccounts(Data, out bool Plain, out string Problem) is not { } Found)
+            {
+                AppLock.Current = null;
+                MessageBox.Show($"The backup could not be opened, so the account file is used.\n\n{Problem}", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+                return true;
+            }
+
+            Loaded = Found;
+            WasPlain = Plain;
+            PlainAllowed = BackupNotKept = false;
+
+            try { Keep(SaveFilePath); }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { MainNotKept = true; }
+
+            RequestSave(true); // locked again
 
             return true;
         }
@@ -204,7 +275,9 @@ namespace RBX_Alt_Manager
                     return false;
                 }
 
-                Backups.PutKey(ForBackups);
+                // The new password is in the file by now: whatever goes wrong from here on, nobody may be told that it was not changed
+                try { Backups.PutKey(ForBackups); }
+                catch (Exception x) { Program.Logger.Error($"The key of automatic backups could not be locked again: {x}"); }
 
                 if (IsLockedOtherwise(BackupPath))
                     Problem = $"{Path.GetFileName(BackupPath)} could not be written, so it still {(Old == null ? "opens without a password" : "has the password from before")}. The app keeps trying. To be sure, delete that file.";
@@ -212,8 +285,8 @@ namespace RBX_Alt_Manager
 
             SaveSettings(); // the key of automatic backups is in there
 
-            if (New != null && Backups.IsSetUp && SaveProblems.Has(SettingsProblem))
-                Problem = (Problem == null ? "" : Problem + "\n\n") + "Your settings could not be saved, so the key of your automatic backups may still be readable. The reason is shown at the top of the window.";
+            if (Backups.IsSetUp && SaveProblems.Has(SettingsProblem))
+                Problem = (Problem == null ? "" : Problem + "\n\n") + "Your settings could not be saved, so automatic backups may stop working, or their key may still be readable. Turn them off and on again. The reason is shown at the top of the window.";
 
             if (New != null && OldCopies.Any())
             {
@@ -267,12 +340,20 @@ namespace RBX_Alt_Manager
             Plain = false;
             Problem = null;
 
+            bool HadPassword = AppLock.IsLocked(Data);
+
             try { Data = AppLock.Unwrap(Data); }
             catch (CryptographicException x) { Problem = x.Message; return null; }
 
             try { Json = ProtectedData.Unprotect(Data, Entropy, DataProtectionScope.CurrentUser); } // opens files saved for the whole PC as well
             catch (CryptographicException x)
             {
+                if (HadPassword)
+                {
+                    Problem = $"Your app password is right, but Windows could not decrypt what is inside ({x.Message.Trim()}). That happens after Windows was reinstalled or its password was reset by somebody else, or on another PC. If it does not go away, restore a backup you made in Settings, or sign in to your accounts again.";
+                    return null;
+                }
+
                 Json = Data;
                 Plain = true;
                 Problem = x.Message.Trim();

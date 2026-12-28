@@ -52,7 +52,7 @@ Sign-in windows use Microsoft Edge WebView2, which may contact Microsoft by itse
 
 **What it can't protect you from**
 
-- A harmful program running under your Windows user could open your accounts too, so be careful what else you run. An app password stops it from opening the account file, but not from reaching an app that is open and unlocked.
+- A harmful program running under your Windows user could open your accounts too, so be careful what else you run. An app password stops it from opening the account file, but not from reaching an app that is open and unlocked, or from changing the app or its settings and waiting for you to unlock it.
 - An account export is not encrypted. Delete it when you are done with it.
 - Roblox could act against accounts for how they are used. See [Will I get banned?](#can-i-really-play-several-accounts-at-once-will-i-get-banned)
 - No outside company has audited the app.
@@ -62,7 +62,7 @@ Sign-in windows use Microsoft Edge WebView2, which may contact Microsoft by itse
 This is optional. Under **Settings > General > Accounts**, choose **Set...** next to **App password**. The app then asks for it each time it starts, and the account file and its backup can't be opened without it. You can change or remove it in the same place.
 
 - **It can't be reset.** If you forget it, your accounts can only come back from a backup, which has its own password, or by signing in again. Make a backup first.
-- **It protects this app's files, not other copies.** Exported accounts, and the files of another account manager you moved from, still open without it.
+- **It protects this app's files, not other copies.** Exported accounts, the files of another account manager you moved from, older versions of the account file that Windows or a cloud drive kept, and the sign-in that Roblox itself saves on your PC all open without it. If you think somebody already has your cookies, sign out of all sessions on Roblox: a new app password does not help against that.
 - **Older versions can't open a locked file.** Remove the password before you go back to one.
 - Scheduled launches, alerts and phone control wait until you have entered it.
 

@@ -67,7 +67,10 @@ namespace RBX_Alt_Manager.Classes
 
         internal static byte[] KeyFor(string Password, byte[] Salt)
         {
-            byte[] Text = Encoding.UTF8.GetBytes(Password.Normalize(NormalizationForm.FormC)); // the same letters typed on another keyboard can be other bytes
+            try { Password = Password.Normalize(NormalizationForm.FormC); } // the same letters typed on another keyboard can be other bytes
+            catch (ArgumentException) { } // half a character, which has no other form
+
+            byte[] Text = Encoding.UTF8.GetBytes(Password);
 
             try { return PasswordHash.ArgonHashBinary(Text, Salt, ArgonPasses, ArgonMemory, KeyLength, PasswordHash.ArgonAlgorithm.Argon_2ID13); }
             finally { CryptographicOperations.ZeroMemory(Text); }
@@ -629,6 +632,14 @@ namespace RBX_Alt_Manager.Classes
             }
         }
 
+        /// <summary>Forgets the key, which turns automatic backups off. Interface thread; the caller saves the settings.</summary>
+        internal static void DropKey()
+        {
+            Saved.Set(EveryKey, nameof(Pace.Off));
+            Saved.Remove(KeyKey);
+            LoadSetting();
+        }
+
         /// <summary>Saves the key again, with the app password that is in use now. Interface thread; the caller saves the settings.</summary>
         internal static void PutKey(byte[] Sealed)
         {
@@ -691,6 +702,8 @@ namespace RBX_Alt_Manager.Classes
 
                 // An empty or unread list must never push the good backups out
                 if (AccountManager.SavingIsBlocked || AccountManager.AccountsSnapshot().Length == 0) return;
+
+                if (AppLock.On && !AppLock.IsLocked(Convert.FromHexString(Stored))) throw new CryptographicException("The key is not locked with the app password.");
 
                 Both = ProtectedData.Unprotect(AppLock.Unwrap(Convert.FromHexString(Stored)), Entropy, DataProtectionScope.CurrentUser);
                 Key = Both.AsSpan(SaltLength, KeyLength).ToArray();

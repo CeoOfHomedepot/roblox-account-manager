@@ -7,7 +7,8 @@ Tests for undoing the removal of accounts (AccountManager.Removal.cs, UI\Control
   .\run-tests.ps1 -NoBuild     skip the builds
 
 Faults.cs has the ways a save can go wrong (read-only, locked, damaged and missing files, many threads, the app killed while saving).
-AppPassword.cs has the optional app password; $env:RAM_TEST_ONLY_PASSWORD = "1" runs only that.
+AppPassword.cs has the optional app password; $env:RAM_TEST_ONLY_PASSWORD = "1" runs only that, "kills" only the kills while it changes.
+PasswordScreens.cs presses the real buttons in Settings: only with "screens", not in the full run.
 OldFiles.cs has account files of older versions: locked with a password, and without encryption.
 The number of kills is 25; $env:RAM_TEST_KILLS sets another.
 #>

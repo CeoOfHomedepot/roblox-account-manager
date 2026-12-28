@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -115,7 +116,7 @@ internal static partial class Runner
             {
                 Fresh("ABC"); Change(First, out _);
                 byte[] Bad = File.ReadAllBytes(Main_); Bad[At] ^= 1; File.WriteAllBytes(Main_, Bad);
-                Check($"damaged at {At}: the right password still gets the backup", Start(First) && Questions.Count == 1 && Order == "ABC" && !Blocked() && Is(Bak_, Bad));
+                Check($"damaged at {At}: the right password still gets the backup, after it was said", Start(First, First) && Questions.Count == 2 && Questions[1].Contains("only the backup") && Order == "ABC" && !Blocked() && Is(Bak_, Bad));
             }
 
             Fresh("ABC"); Change(First, out _); File.Delete(Main_); byte[] Declined = File.ReadAllBytes(Backup_);
@@ -166,12 +167,72 @@ internal static partial class Runner
             Check("the backup key is locked, also in the settings file", (bool)Call(LockType, "IsLocked", Convert.FromHexString(Saved())) && !File.ReadAllText("RAMSettings.ini").Contains(Convert.ToHexString(Key)));
             Check("and gone from the settings kept before a restore", File.ReadAllText("BeforeRestore/RAMSettings.ini") is string Text && !Text.Contains("Key=") && Text.Contains("A=1"));
             AccountManager.AppSettings.Group("Backup").Set("Key", Convert.ToHexString(Key));
-            Check("killed before the key was locked: the next start does it", Start(First) && (bool)Call(LockType, "IsLocked", Convert.FromHexString(Saved())) && !File.ReadAllText("RAMSettings.ini").Contains(Convert.ToHexString(Key)));
+            Check("a key that is not locked, perhaps another program's: never used, and it is told", Start(First) && Saved() == null && Asked.Any(Each => Each.Contains("Automatic backups are turned off")) && AccountManager.AppSettings.Group("Backup").Get("Every") == "Off" && !File.ReadAllText("RAMSettings.ini").Contains(Convert.ToHexString(Key)));
+            Change(null, out _); AccountManager.AppSettings.Group("Backup").Set("Key", Convert.ToHexString(Key)); Change(First, out _);
             Change(Second, out _);
             Check("the backup key survives a change", ((byte[])Call(Backups, "TakeKey"))?.SequenceEqual(Key) == true);
             Change(null, out _);
             Check("and is as it was after removing", Saved() == Convert.ToHexString(Key));
             AccountManager.AppSettings.Group("Backup").Remove("Key"); Directory.Delete("BeforeRestore", true);
+
+            // Neither the password nor the key made from it is anywhere on disk, in any form it could be written in
+            Fresh("ABC"); Change(First, out _); Listed.Add(Make("N", 9)); SaveNow(); AccountManager.SaveSettings(); Start("a wrong one", First);
+            byte[] TheKey = (byte[])LockNow.GetType().GetProperty("Key").GetValue(LockNow);
+            byte[][] Forms = { Encoding.UTF8.GetBytes(First), Encoding.Unicode.GetBytes(First), Encoding.UTF8.GetBytes(Convert.ToBase64String(Encoding.UTF8.GetBytes(First))), TheKey, Encoding.UTF8.GetBytes(Convert.ToHexString(TheKey)), Encoding.UTF8.GetBytes(Convert.ToBase64String(TheKey)) };
+            string[] Files = Directory.GetFiles(".", "*", SearchOption.AllDirectories);
+            Check($"the password and its key are in none of the {Files.Length} files, nor in the log", Files.Length > 2 && !Files.Any(Each => Forms.Any(Form => File.ReadAllBytes(Each).AsSpan().IndexOf(Form) >= 0)) && !Log.GetEvents().Any(Each => Each.RenderedMessage.Contains(First)));
+
+            // An older account file is put back: the newer backup must not be lost
+            Fresh("A"); Change(First, out _); byte[] Older = File.ReadAllBytes(Main_);
+            Listed.Add(Make("N", 9)); Change(Second, out _); byte[] Newer = File.ReadAllBytes(Backup_);
+            File.WriteAllBytes(Main_, Older);
+            Check("an older file with the password from before: the newer backup is kept", Start(First) && Order == "A" && Is(Old_, Newer));
+            Fresh("A"); Change(First, out _); Older = File.ReadAllBytes(Main_);
+            Listed.Add(Make("N", 9)); Change(null, out _); Newer = File.ReadAllBytes(Backup_);
+            File.WriteAllBytes(Main_, Older);
+            Check("the same, with a newer backup that has no password", Start(First) && Is(Old_, Newer) && IsLocked(Backup_));
+
+            // A change was cut short, and the old password is typed
+            Fresh("ABC"); Change(First, out _); byte[] Earlier = File.ReadAllBytes(Backup_);
+            Listed.Add(Make("N", 9)); Change(Second, out _); File.WriteAllBytes(Backup_, Earlier);
+            Check("the old password after a change that was cut short: it says so, and the new one still opens everything", Start(First, Second) && Questions.Count == 2 && Questions[1].Contains("enter the new one") && Order == "ABCN" && Asked.Count == 0);
+
+            // The password can't be checked, and Windows can't open what is inside
+            Fresh("ABC"); Change(First, out _); int Tries = 0;
+            object Normal = LockType.GetField("Prompt", Any).GetValue(null);
+            FieldInfo Slow = LockType.GetField("KeyMaker", Any); object Real_ = Slow.GetValue(null);
+            Slow.SetValue(null, (Func<string, byte[], byte[]>)((Password, Salt) => Tries++ == 0 ? throw new OutOfMemoryException("no memory") : ((Func<string, byte[], byte[]>)Real_)(Password, Salt)));
+            try { Check("no memory to check it: asked again instead of closing", Start(First, First) && Order == "ABC" && Questions.Count == 2 && Questions[1].Contains("could not be checked")); }
+            finally { Slow.SetValue(null, Real_); }
+
+            byte[] Foreign = (byte[])Call(LockType, "Wrap", RandomNumberGenerator.GetBytes(300));
+            File.WriteAllBytes(Main_, Foreign); File.WriteAllBytes(Backup_, Foreign);
+            Check("Windows can't decrypt it: the password is said to be right, and the file stays", Start(First) && Asked.Any(Each => Each.Contains("Your app password is right")) && Blocked() && Is(Main_, Foreign));
+
+            // Another program puts an unlocked list in the locked one's place
+            foreach (bool Trust in new[] { false, true })
+            {
+                Fresh("Z"); byte[] Planted = File.ReadAllBytes(Main_);
+                Fresh("ABC"); Change(First, out _); byte[] Real = File.ReadAllBytes(Backup_);
+                File.WriteAllBytes(Main_, Planted); Age();
+                SayNo = Trust; bool Up = Start(First); SayNo = false;
+
+                if (Trust)
+                {
+                    Listed.Add(Make("N", 9)); SaveNow();
+                    Check("an unlocked file in its place, kept: the locked backup is not lost", Up && Order == "ZN" && LockNow == null && Is(Old_, Real));
+                    Check("and it is not asked again", Start() && Asked.Count == 0 && Order == "ZN");
+                }
+                else
+                {
+                    SaveNow();
+                    Check("an unlocked file in its place: it is told, and the backup opens with the password", Up && Order == "ABC" && Asked.Any(Each => Each.Contains("opened without your app password")) && IsLocked(Main_) && Holds(Main_, "ABC"));
+                    Check("and the other file is kept", Is(Old_, Planted));
+                }
+            }
+
+            foreach (string Easy in new[] { "password", "Password123!", "11111111", "12345678", "roblox2026", "QWERTYUIOP" }) Check($"too easy: {Easy}", (bool)Call(LockType, "IsTooEasy", Easy));
+            foreach (string Fine in new[] { First, Second, "correct horse battery", "пароль и ключ" }) Check($"not too easy: {Fine}", !(bool)Call(LockType, "IsTooEasy", Fine));
 
             // Saved passwords that come in while saving them is off
             void Ask(bool Found) => Call(typeof(AccountManager), "AskToKeepPasswords", Found, "Test");

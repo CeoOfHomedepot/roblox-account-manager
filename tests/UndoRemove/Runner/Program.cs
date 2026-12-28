@@ -47,6 +47,7 @@ internal static partial class Runner
         };
 
         if (Args.Length == 3 && Args[1] == "-saver") return Saver(Args[2]);
+        if (Args.Length == 3 && Args[1] == "-password-saver") return PasswordSaver(Args[2]);
 
         return Run(AppDir, Args.Length > 1 ? Path.GetFullPath(Args[1]) : null);
     }
@@ -67,7 +68,8 @@ internal static partial class Runner
             AccountManager.LoadSettings();
             typeof(AccountManager).GetProperty("Instance").SetValue(null, Activator.CreateInstance(typeof(AccountManager), true));
 
-            bool OnlyPassword = Environment.GetEnvironmentVariable("RAM_TEST_ONLY_PASSWORD") == "1";
+            bool OnlyPassword = Environment.GetEnvironmentVariable("RAM_TEST_ONLY_PASSWORD") is "1" or "screens" or "kills", Whole = !OnlyPassword;
+            string Only = Environment.GetEnvironmentVariable("RAM_TEST_ONLY_PASSWORD");
 
             if (!OnlyPassword)
             {
@@ -88,7 +90,10 @@ internal static partial class Runner
             AppTheme.Apply(Ours);
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext()); // as while the app runs
             AnswerBoxes();
-            AppPassword();
+
+            if (Only is not ("screens" or "kills")) AppPassword();
+            if (Only == "screens") PasswordScreens(Ours, Picture); // a window of its own, so not in the same run as Bar
+            if (Whole || Only == "kills") PasswordKills(Environment.ProcessPath, AppDir, int.TryParse(Environment.GetEnvironmentVariable("RAM_TEST_KILLS"), out int Many) ? Many : 15);
 
             if (!OnlyPassword)
             {

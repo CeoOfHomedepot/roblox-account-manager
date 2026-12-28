@@ -32,7 +32,7 @@ For example:
 
 These are known limits, not vulnerabilities:
 
-- A harmful program that runs under your own Windows user can reach accounts while the app is open and unlocked, or at any time without an app password.
+- A harmful program that runs under your own Windows user can reach accounts while the app is open and unlocked, or at any time without an app password. With one, it can still replace the app or change its settings and wait for you to unlock it.
 - An account export is not encrypted.
 - Anything you allowed yourself, such as letting the local web server give out cookies.
 

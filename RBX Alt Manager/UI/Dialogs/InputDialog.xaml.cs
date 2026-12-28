@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace RBX_Alt_Manager.UI
 {
@@ -42,6 +43,16 @@ namespace RBX_Alt_Manager.UI
 
             if (Kind == InputKind.Line) Line.Text = Initial ?? string.Empty;
             if (Kind == InputKind.Block) Block.Text = Initial ?? string.Empty;
+
+            if (Kind == InputKind.Password)
+            {
+                // Nobody sees what is typed, and a new password typed twice with it on is accepted
+                void ShowCapsLock() => CapsLock.Visibility = Keyboard.IsKeyToggled(Key.CapsLock) ? Visibility.Visible : Visibility.Collapsed;
+
+                Activated += (s, e) => ShowCapsLock();
+                PreviewKeyDown += (s, e) => ShowCapsLock();
+                PreviewKeyUp += (s, e) => ShowCapsLock();
+            }
 
             Loaded += (s, e) =>
             {

@@ -235,7 +235,7 @@ namespace RBX_Alt_Manager.UI
         }
 
         /// <summary>Asks for a new password twice, because there is no way back from a mistyped one. Null: cancelled.</summary>
-        private static string NewPassword(string Question, string Caption, int Shortest)
+        private static string NewPassword(string Question, string Caption, int Shortest, bool RefuseEasy = false)
         {
             while (true)
             {
@@ -244,6 +244,10 @@ namespace RBX_Alt_Manager.UI
                 if (First == null) return null;
 
                 if (First.Length < Shortest) { MessageBox.Show($"Use at least {Shortest} characters.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); continue; }
+
+                if (RefuseEasy && First != First.Trim()) { MessageBox.Show("The password starts or ends with a space, which is easily forgotten. Leave it out.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); continue; }
+
+                if (RefuseEasy && AppLock.IsTooEasy(First)) { MessageBox.Show("That password is too easy to guess. A few words that don't belong together work well.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); continue; }
 
                 string Second = InputDialog.Ask("Type the password again.", Caption, Kind: InputKind.Password);
 
@@ -298,7 +302,7 @@ namespace RBX_Alt_Manager.UI
 
                     if (!Removing)
                     {
-                        string Password = NewPassword($"Choose an app password, at least {AppLock.MinPassword} characters.\n\nIt can't be reset. If you forget it, your accounts can only come back from a backup or by signing in again.", Caption, AppLock.MinPassword);
+                        string Password = NewPassword($"Choose an app password, at least {AppLock.MinPassword} characters. Use one that is hard to guess.\n\nIt can't be reset. If you forget it, your accounts can only come back from a backup or by signing in again.", Caption, AppLock.MinPassword, RefuseEasy: true);
 
                         if (Password == null) return;
 
@@ -307,7 +311,7 @@ namespace RBX_Alt_Manager.UI
 
                     bool Done = AccountManager.ChangeLock(New, out string Problem);
                     string Text = !Done ? "The app password was not changed." : Removing ? "The app password is removed. Your accounts are still encrypted for your Windows user."
-                        : $"The app password is {(Had ? "changed" : "set")}. The app asks for it the next time it starts.{(Had ? "" : "\n\nIt protects your accounts while the app is closed. While it is open, a harmful program on this PC could still reach them. Copies elsewhere are not protected by it: exported accounts, and the files of another account manager you moved from.")}";
+                        : $"The app password is {(Had ? "changed" : "set")}. The app asks for it the next time it starts.{(Had ? "" : "\n\nIt keeps your account file and its backup from being opened while the app is closed. A harmful program can still reach your accounts while the app is open, or change the app itself. Copies elsewhere are not protected: exported accounts, older versions of the file that Windows or a cloud drive kept, another account manager's files, and the sign-in Roblox itself saves.")}";
 
                     MessageBox.Show(Problem == null ? Text : $"{Text}\n\n{Problem}", Caption, MessageBoxButtons.OK, Problem == null ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
                 }

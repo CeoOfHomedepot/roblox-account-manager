@@ -9,6 +9,7 @@
 
         <TextBox x:Name="Line" />
         <PasswordBox x:Name="Secret" Visibility="Collapsed" />
+        <TextBlock x:Name="CapsLock" Text="Caps Lock is on" Style="{StaticResource Hint}" Margin="0,6,0,0" Visibility="Collapsed" />
         <TextBox x:Name="Block" Style="{StaticResource CodeBox}" Height="300" Visibility="Collapsed" />
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
