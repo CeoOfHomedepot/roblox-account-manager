@@ -65,7 +65,7 @@ namespace RBX_Alt_Manager.Classes
             return (Salt, KeyFor(Password, Salt));
         }
 
-        private static byte[] KeyFor(string Password, byte[] Salt)
+        internal static byte[] KeyFor(string Password, byte[] Salt)
         {
             byte[] Text = Encoding.UTF8.GetBytes(Password.Normalize(NormalizationForm.FormC)); // the same letters typed on another keyboard can be other bytes
 
@@ -595,7 +595,7 @@ namespace RBX_Alt_Manager.Classes
         {
             (byte[] Salt, byte[] Key) = NewKey(Password);
             byte[] Both = Salt.Concat(Key).ToArray();
-            string Stored = Convert.ToHexString(ProtectedData.Protect(Both, Entropy, DataProtectionScope.CurrentUser));
+            byte[] Sealed = ProtectedData.Protect(Both, Entropy, DataProtectionScope.CurrentUser);
 
             CryptographicOperations.ZeroMemory(Key);
             CryptographicOperations.ZeroMemory(Both);
@@ -603,10 +603,56 @@ namespace RBX_Alt_Manager.Classes
             Ui.Invoke(() =>
             {
                 Saved.Set(FolderKey, Path.GetFullPath(Into));
-                Saved.Set(KeyKey, Stored);
+                Saved.Set(KeyKey, Convert.ToHexString(AppLock.Wrap(Sealed))); // here: the app password can't change in between
                 Saved.Remove(LastKey);
                 SetPace(Pace);
             });
+        }
+
+        /// <summary>
+        /// The key of automatic backups as Windows encrypted it, without the app password around it. It opens every one of those backups, so
+        /// it must not lie next to a locked account file unlocked. Null when there is none or it can't be read. See AccountManager.ChangeLock.
+        /// </summary>
+        internal static byte[] TakeKey()
+        {
+            try { return Saved.Get(KeyKey) is { Length: > 0 } Stored ? AppLock.Unwrap(Convert.FromHexString(Stored)) : null; }
+            catch (Exception x) when (x is CryptographicException || x is FormatException) { return null; }
+        }
+
+        /// <summary>Whether there is a key that opens without the app password.</summary>
+        internal static bool IsKeyOpen
+        {
+            get
+            {
+                try { return Saved.Get(KeyKey) is { Length: > 0 } Stored && !AppLock.IsLocked(Convert.FromHexString(Stored)); }
+                catch (FormatException) { return false; }
+            }
+        }
+
+        /// <summary>Saves the key again, with the app password that is in use now. Interface thread; the caller saves the settings.</summary>
+        internal static void PutKey(byte[] Sealed)
+        {
+            if (Sealed != null)
+            {
+                Saved.Set(KeyKey, Convert.ToHexString(AppLock.Wrap(Sealed)));
+                LoadSetting();
+            }
+
+            if (!AppLock.On) return;
+
+            // The settings from before a restore are kept, and may hold the same key
+            string Kept = Path.Combine(Here("BeforeRestore"), SettingsFile);
+
+            try
+            {
+                if (!File.Exists(Kept)) return;
+
+                SettingsStore Before = SettingsStore.Open(Kept);
+
+                Before.Group(SettingsSection).Remove(KeyKey);
+                Before.SaveAs(Kept);
+            }
+            catch (Exception x) { Program.Logger.Warn($"The backup key could not be taken out of the settings kept from before a restore: {x.Message}"); }
         }
 
         /// <summary>Whether automatic backups have a folder and a password already.</summary>
@@ -646,7 +692,7 @@ namespace RBX_Alt_Manager.Classes
                 // An empty or unread list must never push the good backups out
                 if (AccountManager.SavingIsBlocked || AccountManager.AccountsSnapshot().Length == 0) return;
 
-                Both = ProtectedData.Unprotect(Convert.FromHexString(Stored), Entropy, DataProtectionScope.CurrentUser);
+                Both = ProtectedData.Unprotect(AppLock.Unwrap(Convert.FromHexString(Stored)), Entropy, DataProtectionScope.CurrentUser);
                 Key = Both.AsSpan(SaltLength, KeyLength).ToArray();
 
                 Directory.CreateDirectory(Into);

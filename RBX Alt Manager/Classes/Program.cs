@@ -148,7 +148,10 @@ namespace RBX_Alt_Manager
         /// <summary>Loads everything, shows the window and returns once the app has closed and all is saved.</summary>
         private static void RunWindow(Application App, string[] Arguments)
         {
-            if (AccountManager.Start())
+            ListenForShowRequests(); // before the app password is asked for: opening the app again brings that question forward
+
+            if (!AccountManager.Start()) StopShowRequests();
+            else
             {
                 MainWindow Window = new MainWindow();
 
@@ -157,7 +160,6 @@ namespace RBX_Alt_Manager
                 App.SessionEnding += (s, e) => { Window.Exiting = Window.SigningOut = true; PcWatch.WindowsEnding(); FrameThrottle.LetAllRun(60); }; // signing out must close the app, not hide it, and Windows asks every Roblox to close as well
 
                 TrayIcon.Apply();
-                ListenForShowRequests();
 
                 if (TrayIcon.StartsHidden && Array.IndexOf(Arguments, StartupFlag) >= 0 || TrayIcon.IsShowing && Array.IndexOf(Arguments, HiddenFlag) >= 0)
                 {
@@ -231,9 +233,16 @@ namespace RBX_Alt_Manager
 
                 if (!Ours) throw new InvalidOperationException("another program made the signal"); // left signalled, it would run this without end
 
-                ShowRequestWait = ThreadPool.RegisterWaitForSingleObject(ShowRequest, (State, TimedOut) => Ui.Post(() => MainWindow.Instance?.BringUp()), null, Timeout.Infinite, false);
+                ShowRequestWait = ThreadPool.RegisterWaitForSingleObject(ShowRequest, (State, TimedOut) => Ui.Post(BringForward), null, Timeout.Infinite, false);
             }
             catch (Exception x) { Logger.Error($"Opening the app a second time will not show this window: {x.Message}"); }
+        }
+
+        /// <summary>The window, or what is asked before there is one.</summary>
+        private static void BringForward()
+        {
+            if (MainWindow.Instance != null) MainWindow.Instance.BringUp();
+            else Application.Current?.Windows.OfType<Window>().LastOrDefault(Each => Each.IsVisible)?.Activate();
         }
 
         /// <summary>The app is closing: a copy opened from now on is told that it is still running.</summary>

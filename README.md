@@ -32,9 +32,9 @@ The app shows you these steps the first time you open it. That is all you need t
 
 You are trusting this app with your Roblox accounts, so here is what it does with them, and how to check.
 
-- **Your accounts stay on your PC.** They are in `AccountData.json`, in the app's own folder. Windows encrypts the file (with a feature called DPAPI) so that only your Windows user on this PC can open it.
+- **Your accounts stay on your PC.** They are in `AccountData.json`, in the app's own folder. Windows encrypts the file (with a feature called DPAPI) so that only your Windows user on this PC can open it. You can add an [app password](#set-an-app-password) on top of that.
 - **Nobody collects them.** The app sends your cookies and passwords to Roblox and to nobody else. The one exception is yours to make: the [local web server](#for-people-who-write-scripts) can give cookies to your own programs, if you turn on that permission. There are no ads, and nothing follows what you do. The app does count how many people use it, without knowing who: see [What it connects to](#is-it-safe).
-- **You can keep passwords out of it.** Turn off **Save passwords** under **Settings > General**. The accounts stay signed in.
+- **You can keep passwords out of it.** The app saves the password you sign in with only if **Save passwords** under **Settings > General** is on. It is off for new users; if you used the app before, your choice stays as it was. The accounts stay signed in either way.
 - **The code is public, except for one part.** Anyone can read what the app does. Only the code that signs members in for [early access](#download-update-and-remove) is kept private; it does nothing unless you turn early access on. You may read it, but not copy it or build your own version: see [License and credits](#license-and-credits).
 - **Updates are checked.** The app only installs an update that carries this project's signature.
 
@@ -52,10 +52,23 @@ Sign-in windows use Microsoft Edge WebView2, which may contact Microsoft by itse
 
 **What it can't protect you from**
 
-- A harmful program running under your Windows user could open your accounts too, so be careful what else you run.
+- A harmful program running under your Windows user could open your accounts too, so be careful what else you run. An app password stops it from opening the account file, but not from reaching an app that is open and unlocked.
 - An account export is not encrypted. Delete it when you are done with it.
 - Roblox could act against accounts for how they are used. See [Will I get banned?](#can-i-really-play-several-accounts-at-once-will-i-get-banned)
 - No outside company has audited the app.
+
+### Set an app password
+
+This is optional. Under **Settings > General > Accounts**, choose **Set...** next to **App password**. The app then asks for it each time it starts, and the account file and its backup can't be opened without it. You can change or remove it in the same place.
+
+- **It can't be reset.** If you forget it, your accounts can only come back from a backup, which has its own password, or by signing in again. Make a backup first.
+- **It protects this app's files, not other copies.** Exported accounts, and the files of another account manager you moved from, still open without it.
+- **Older versions can't open a locked file.** Remove the password before you go back to one.
+- Scheduled launches, alerts and phone control wait until you have entered it.
+
+### Report a security problem
+
+Please do not post it in public. [SECURITY.md](SECURITY.md) says how to report it privately.
 
 ### Check that your download is real
 

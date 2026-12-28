@@ -160,7 +160,9 @@ namespace RBX_Alt_Manager.UI
 
             StackPanel Accounts = Section(Body, "Accounts");
 
-            Toggle(Accounts, "Save passwords", "Keep the password when an account is added by logging in. Turned off, passwords are never saved.", General, "SavePasswords", On =>
+            BuildAppPassword(Accounts);
+
+            CheckBox KeepPasswords = Toggle(Accounts, "Save passwords", "Keep the password when an account is added by logging in. Turned off, passwords are never saved. Accounts stay signed in either way.", General, "SavePasswords", On =>
             {
                 if (On || !System.Linq.Enumerable.Any(AccountManager.AccountsAndRemoved(), account => !string.IsNullOrEmpty(account.Password))) return;
 
@@ -171,6 +173,8 @@ namespace RBX_Alt_Manager.UI
                     MessageBox.Show($"Deleted the saved password of {Cleared} account{(Cleared == 1 ? "" : "s")}.", "Save passwords", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             });
+            AccountManager.PasswordsAllowed += () => KeepPasswords.IsChecked = true; // the page is built once and kept
+
             Toggle(Accounts, "Refresh cookies automatically", "Keeps accounts signed in: every few days each account asks Roblox for a fresh sign-in cookie, without signing it out anywhere else. If Roblox ever stops offering this, accounts unused for 20 days are refreshed the old way, which signs them out of their other sessions. New cookies Roblox sends are always saved, with this on or off, so a cookie you copied or exported earlier may stop working after a while.", General, "AutoCookieRefresh",
                 On => AccountManager.Instance.SetCookieRefresh(On));
 
@@ -230,34 +234,107 @@ namespace RBX_Alt_Manager.UI
             if (EarlyAccess.Present) BuildEarly(Body); // a build without early access has no card (the answer never changes while the app runs)
         }
 
+        /// <summary>Asks for a new password twice, because there is no way back from a mistyped one. Null: cancelled.</summary>
+        private static string NewPassword(string Question, string Caption, int Shortest)
+        {
+            while (true)
+            {
+                string First = InputDialog.Ask(Question, Caption, Kind: InputKind.Password, AcceptLabel: "Next");
+
+                if (First == null) return null;
+
+                if (First.Length < Shortest) { MessageBox.Show($"Use at least {Shortest} characters.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); continue; }
+
+                string Second = InputDialog.Ask("Type the password again.", Caption, Kind: InputKind.Password);
+
+                if (Second == null) return null;
+                if (Second == First) return First;
+
+                MessageBox.Show("The two passwords are not the same.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        /// <summary>The optional password the app asks for when it starts: set, change or remove it.</summary>
+        private void BuildAppPassword(StackPanel Rows)
+        {
+            const string Caption = "App password";
+
+            Button Set = new Button(), Remove = new Button { Content = "Remove", Margin = new Thickness(8, 0, 0, 0) };
+            StackPanel Both = new StackPanel { Orientation = Orientation.Horizontal };
+
+            Both.Children.Add(Set);
+            Both.Children.Add(Remove);
+            Row(Rows, Caption, "Optional. The app asks for it each time it starts, and your account file can't be opened without it. Scheduled launches, alerts and phone control wait until you have entered it.", Both);
+
+            void Show()
+            {
+                Set.Content = AppLock.On ? "Change..." : "Set...";
+                Remove.Visibility = AppLock.On ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            // Whoever finds the app open must not be able to change or remove it
+            async Task<bool> KnowsIt()
+            {
+                for (string Question = "Enter your current app password."; ; Question = "That password is not right. Try again.")
+                {
+                    string Typed = InputDialog.Ask(Question, Caption, Kind: InputKind.Password, AcceptLabel: "Next");
+
+                    if (Typed == null) return false;
+                    if (await Task.Run(() => AppLock.IsRight(Typed))) return true;
+                }
+            }
+
+            async Task Change(bool Removing)
+            {
+                Set.IsEnabled = Remove.IsEnabled = false;
+
+                try
+                {
+                    bool Had = AppLock.On;
+
+                    if (Had && !await KnowsIt()) return;
+
+                    AppLock.Secret New = null;
+
+                    if (!Removing)
+                    {
+                        string Password = NewPassword($"Choose an app password, at least {AppLock.MinPassword} characters.\n\nIt can't be reset. If you forget it, your accounts can only come back from a backup or by signing in again.", Caption, AppLock.MinPassword);
+
+                        if (Password == null) return;
+
+                        New = await Task.Run(() => AppLock.Make(Password));
+                    }
+
+                    bool Done = AccountManager.ChangeLock(New, out string Problem);
+                    string Text = !Done ? "The app password was not changed." : Removing ? "The app password is removed. Your accounts are still encrypted for your Windows user."
+                        : $"The app password is {(Had ? "changed" : "set")}. The app asks for it the next time it starts.{(Had ? "" : "\n\nIt protects your accounts while the app is closed. While it is open, a harmful program on this PC could still reach them. Copies elsewhere are not protected by it: exported accounts, and the files of another account manager you moved from.")}";
+
+                    MessageBox.Show(Problem == null ? Text : $"{Text}\n\n{Problem}", Caption, MessageBoxButtons.OK, Problem == null ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                }
+                catch (Exception x)
+                {
+                    Program.Logger.Error($"The app password could not be changed: {x}");
+                    MessageBox.Show($"The app password could not be changed.\n\n{x.Message}", Caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally { Set.IsEnabled = Remove.IsEnabled = true; Show(); }
+            }
+
+            Set.Click += async (s, e) => await Change(false);
+            Remove.Click += async (s, e) => await Change(true);
+
+            Show();
+        }
+
         private void BuildBackups(StackPanel Rows)
         {
             const string Caption = "Backup", Filter = "Backup (*.fambackup)|*.fambackup";
             Button Save = new Button { Content = "Back up..." }, Load = new Button { Content = "Restore..." };
 
-            // Twice, because there is no way back from a mistyped one
-            string NewPassword()
-            {
-                while (true)
-                {
-                    string First = InputDialog.Ask($"Choose a password for the backup, at least {Backups.MinPassword} characters.\n\nWithout it nobody can open the backup, not even you. The file holds your accounts' sign-ins, so use one that is hard to guess.", Caption, Kind: InputKind.Password, AcceptLabel: "Next");
-
-                    if (First == null) return null;
-
-                    if (First.Length < Backups.MinPassword) { MessageBox.Show($"Use at least {Backups.MinPassword} characters.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); continue; }
-
-                    string Second = InputDialog.Ask("Type the password again.", Caption, Kind: InputKind.Password);
-
-                    if (Second == null) return null;
-                    if (Second == First) return First;
-
-                    MessageBox.Show("The two passwords are not the same.", Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-            }
+            string BackupPassword() => NewPassword($"Choose a password for the backup, at least {Backups.MinPassword} characters.\n\nWithout it nobody can open the backup, not even you. The file holds your accounts' sign-ins, so use one that is hard to guess.", Caption, Backups.MinPassword);
 
             Save.Click += async (s, e) =>
             {
-                string Password = NewPassword();
+                string Password = BackupPassword();
 
                 if (Password == null) return;
 
@@ -309,6 +386,9 @@ namespace RBX_Alt_Manager.UI
                         if (!MessageBox.Ask("Missing accounts are added, and accounts that are signed out here are signed in again. Nothing you have is replaced.\n\nOnly restore a backup you made yourself.", Caption, $"This backup has {Count} account{(Count == 1 ? "" : "s")}", "Restore", "Cancel")) return;
 
                         bool Files = Found.Files.Count > 0 && MessageBox.Ask("They replace the ones you have now, the next time the app starts. That includes scheduled launches, your Discord alerts, and Account Control scripts that run by themselves. Settings of the local web server stay as they are.", Caption, "Also bring back the settings, themes and scripts?", "Bring them back", "Accounts only") && await Task.Run(() => Backups.RestoreFilesNextStart(Found)) > 0;
+
+                        AccountManager.AskToKeepPasswords(Found.Accounts.Exists(Each => !string.IsNullOrEmpty(Each.Password)), Caption);
+
                         var (Added, SignedIn) = Backups.RestoreAccounts(Found);
 
                         MessageBox.Show($"Added {Added} account{(Added == 1 ? "" : "s")}" + (SignedIn > 0 ? $" and signed in {SignedIn} you already had" : "") + "." + (Files ? "\n\nExit the app and open it again to get your settings, themes and scripts back." : ""), Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -355,7 +435,7 @@ namespace RBX_Alt_Manager.UI
 
                 try
                 {
-                    string Password = NewPassword();
+                    string Password = BackupPassword();
 
                     if (Password == null) return;
 

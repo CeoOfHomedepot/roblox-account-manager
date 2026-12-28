@@ -67,25 +67,35 @@ internal static partial class Runner
             AccountManager.LoadSettings();
             typeof(AccountManager).GetProperty("Instance").SetValue(null, Activator.CreateInstance(typeof(AccountManager), true));
 
-            Exact();
-            Disk();
-            SaveFails();
-            Dropped();
-            NothingLeft();
-            AddedAgain();
-            ChangedMeanwhile();
-            Followers();
-            Progress();
-            ScriptTexts();
-            Busy();
+            bool OnlyPassword = Environment.GetEnvironmentVariable("RAM_TEST_ONLY_PASSWORD") == "1";
+
+            if (!OnlyPassword)
+            {
+                Exact();
+                Disk();
+                SaveFails();
+                Dropped();
+                NothingLeft();
+                AddedAgain();
+                ChangedMeanwhile();
+                Followers();
+                Progress();
+                ScriptTexts();
+                Busy();
+            }
 
             Application Ours = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             AppTheme.Apply(Ours);
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext()); // as while the app runs
             AnswerBoxes();
-            Faults(Environment.ProcessPath, AppDir);
-            OldFiles();
-            Bar(Ours, Picture);
+            AppPassword();
+
+            if (!OnlyPassword)
+            {
+                Faults(Environment.ProcessPath, AppDir);
+                OldFiles();
+                Bar(Ours, Picture);
+            }
 
             string[] Errors = Log.GetEvents().Where(Each => Each.Level >= log4net.Core.Level.Error && !Each.RenderedMessage.Contains("Failed to look up") && !Each.RenderedMessage.StartsWith("Health check of") && !Each.RenderedMessage.StartsWith("Failed to save accounts: System.")).Select(Each => Each.RenderedMessage).ToArray();
             Check("nothing went wrong in the app: " + string.Join(" | ", Errors), Errors.Length == 0);

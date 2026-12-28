@@ -65,13 +65,7 @@ namespace RBX_Alt_Manager
 
             PlainAllowed = File.Exists(NoEncryptionMarker);
             BackupFailedAt = null;
-
-            if (PlainAllowed)
-            {
-                Program.Logger.Warn("Accounts are saved without encryption: the NoEncryption file is there");
-                MessageBox.Show($"Your accounts are saved WITHOUT encryption, because the file \"{Path.GetFileName(NoEncryptionMarker)}\" is in the app's folder. Any program or person that can open AccountData.json can sign in to your accounts.\n\nTo encrypt them again, delete that file and restart the app.",
-                    MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
+            AppLock.Current = null;
 
             List<Account> Loaded = null;
             byte[] Data = null, Locked = null; // Locked: a file that was opened with its password
@@ -81,6 +75,25 @@ namespace RBX_Alt_Manager
 
             try { Data = ReadPatiently(SaveFilePath); }
             catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { Problem = x.Message; }
+
+            if (AppLock.IsLocked(Data))
+            {
+                PlainAllowed = false; // the app password was asked for later than that file, and nothing is saved without it
+
+                byte[] Backup = null;
+
+                try { Backup = ReadPatiently(BackupPath); }
+                catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { }
+
+                if (!AppLock.Ask(Data, Backup)) return false;
+            }
+
+            if (PlainAllowed)
+            {
+                Program.Logger.Warn("Accounts are saved without encryption: the NoEncryption file is there");
+                MessageBox.Show($"Your accounts are saved WITHOUT encryption, because the file \"{Path.GetFileName(NoEncryptionMarker)}\" is in the app's folder. Any program or person that can open AccountData.json can sign in to your accounts.\n\nTo encrypt them again, delete that file and restart the app.",
+                    MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
 
             if (Data?.Length > 0)
             {
@@ -132,13 +145,82 @@ namespace RBX_Alt_Manager
             // Not this list's, or the app could have opened it: see WriteFiles. Before the next step, which may open it
             if (!SavingBlocked && IsRefused(BackupPath)) BackupNotKept = true;
 
+            // The app was closed halfway through setting or changing its password: the backup opens without it or with the one before, and
+            // the key of automatic backups may still lie open
+            if (AppLock.On && !SavingBlocked && !BackupNotKept && Loaded.Count > 0 && IsLockedOtherwise(BackupPath)) SaveWithBackup();
+            if (AppLock.On && Backups.IsKeyOpen)
+            {
+                Backups.PutKey(Backups.TakeKey());
+                SaveSettings();
+            }
+
             // Older versions let every user of the PC open these. Not a file that could not be read: it may be another user's, who would be locked out
             foreach (string Each in OldCopies.Concat(SavingBlocked ? Array.Empty<string>() : new[] { SaveFilePath, BackupPath }).Where(File.Exists)) RestrictToCurrentUser(Each);
 
             // What a kill left behind while the backup was renewed or a copy was made
             if (!SavingBlocked) foreach (string Each in CopyKinds.SelectMany(CopyNames).Append(BackupPath)) DeleteQuietly(Each + ".tmp");
+            if (!SavingBlocked && File.Exists(SaveFilePath)) DeleteQuietly(SaveFilePath + ".tmp"); // may be without the app password
 
             PickValidAccount();
+
+            return true;
+        }
+
+        /// <summary>True for a file with something in it that is not locked as it should be now: with the app password in use, or not at all without one.</summary>
+        private static bool IsLockedOtherwise(string Path)
+        {
+            try { return File.Exists(Path) && File.ReadAllBytes(Path) is { Length: > 0 } Data && (AppLock.IsLocked(Data) ? !AppLock.IsOpen(Data) : AppLock.On); }
+            catch (Exception x) when (x is IOException || x is UnauthorizedAccessException) { return true; } // it can't be told, so nobody is told that it is safe
+        }
+
+        /// <summary>
+        /// Sets, changes or removes (null) the app password and writes the account file and its backup anew. False with a Problem when that
+        /// failed: the password is then what it was. Interface thread.
+        /// </summary>
+        /// <param name="Problem">Also after a change that worked, when something was left behind.</param>
+        internal static bool ChangeLock(AppLock.Secret New, out string Problem)
+        {
+            Problem = null;
+
+            lock (saveLock)
+            {
+                if (SavingBlocked) { Problem = "Your account file could not be read when the app started, so nothing is saved now."; return false; }
+                if (PlainAllowed) { Problem = $"The file \"{Path.GetFileName(NoEncryptionMarker)}\" in the app's folder turns encryption off. Delete it and restart the app first."; return false; }
+
+                AppLock.Secret Old = AppLock.Current;
+                byte[] ForBackups = Backups.TakeKey(); // with the old password, while it is still there
+
+                AppLock.Current = New;
+                LastWrittenHash = null; // the same accounts, but another file
+                SaveWithBackup();
+
+                if (SaveProblems.Has(SaveProblems.Accounts) && !OnlyBackupFailed)
+                {
+                    AppLock.Current = Old;
+                    LastWrittenHash = null;
+                    DeleteQuietly(SaveFilePath + ".tmp"); // locked the other way, or not at all
+                    Problem = "The account file could not be written. The reason is shown at the top of the window.";
+
+                    return false;
+                }
+
+                Backups.PutKey(ForBackups);
+
+                if (IsLockedOtherwise(BackupPath))
+                    Problem = $"{Path.GetFileName(BackupPath)} could not be written, so it still {(Old == null ? "opens without a password" : "has the password from before")}. The app keeps trying. To be sure, delete that file.";
+            }
+
+            SaveSettings(); // the key of automatic backups is in there
+
+            if (New != null && Backups.IsSetUp && SaveProblems.Has(SettingsProblem))
+                Problem = (Problem == null ? "" : Problem + "\n\n") + "Your settings could not be saved, so the key of your automatic backups may still be readable. The reason is shown at the top of the window.";
+
+            if (New != null && OldCopies.Any())
+            {
+                General.Remove(OldCopiesKept); // they open without the password: the next start asks about them again
+                Problem = (Problem == null ? "" : Problem + "\n\n") + "The app's folder also has older copies of your account file, which may open without this password. The app offers to delete them the next time it starts.";
+                SaveSettings();
+            }
 
             return true;
         }
@@ -184,6 +266,9 @@ namespace RBX_Alt_Manager
 
             Plain = false;
             Problem = null;
+
+            try { Data = AppLock.Unwrap(Data); }
+            catch (CryptographicException x) { Problem = x.Message; return null; }
 
             try { Json = ProtectedData.Unprotect(Data, Entropy, DataProtectionScope.CurrentUser); } // opens files saved for the whole PC as well
             catch (CryptographicException x)
@@ -302,11 +387,19 @@ namespace RBX_Alt_Manager
                 return true;
             }
 
-            bool Plain = false;
-            List<Account> Found = Data == null || IsLocked ? null : ReadAccounts(Data, out Plain, out _);
+            bool Plain = false, NeedsPassword = AppLock.IsLocked(Data) && !AppLock.IsOpen(Data);
+            List<Account> Found = Data == null || IsLocked || NeedsPassword ? null : ReadAccounts(Data, out Plain, out _);
 
             if (Says("No accounts were loaded but there is a backup file, would you like to load the backup file?"))
             {
+                if (NeedsPassword)
+                {
+                    if (!AppLock.Ask(Data)) return false;
+
+                    PlainAllowed = false;
+                    Found = ReadAccounts(Data, out Plain, out _);
+                }
+
                 if (Found?.Count > 0)
                 {
                     Loaded = Found;
@@ -318,6 +411,9 @@ namespace RBX_Alt_Manager
 
                 MessageBox.Show("Failed to load backup file!", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+
+            if (NeedsPassword)
+                MessageBox.Show("The backup is locked with your app password. It is left as it is, and kept when the app saves a new account list.\n\nThe app has no password now. You can set one again in Settings.", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
             BackupNotKept = Found == null || Found.Count > 0; // the list that is begun now would take its place sooner or later
 
@@ -482,6 +578,8 @@ namespace RBX_Alt_Manager
                     try { return Encoding.UTF8.GetString(Cryptography.Unlock(Data, CryptoHash.Hash(Password))); }
                     catch (Exception x) { MessageBox.Show($"Incorrect Password!\n\n{x.Message}", MessageBox.DefaultCaption, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
                 }
+
+            if (AppLock.IsLocked(Data) && (Data = AppLock.AskAndOpen(Data, "This account file is locked with an app password.\nEnter it to read the account list. The password is not kept.")) == null) return null;
 
             try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Data, Entropy, DataProtectionScope.CurrentUser)); }
             catch (CryptographicException)
@@ -669,7 +767,7 @@ namespace RBX_Alt_Manager
 
             byte[] SaveData = AccountsAsJson(out int Count);
 
-            bool Encrypt = !PlainAllowed || !File.Exists(NoEncryptionMarker);
+            bool Encrypt = AppLock.On || !PlainAllowed || !File.Exists(NoEncryptionMarker);
 
             byte[] Hash = SHA256.HashData(SaveData);
             FileInfo Current = new FileInfo(SaveFilePath);
@@ -684,7 +782,7 @@ namespace RBX_Alt_Manager
             // CurrentUser: only this Windows user can decrypt it (LocalMachine, used before, let every user of the PC do so).
             // Files saved the old way still load: Unprotect reads both.
             if (Encrypt)
-                Output = ProtectedData.Protect(SaveData, Entropy, DataProtectionScope.CurrentUser);
+                Output = AppLock.Wrap(ProtectedData.Protect(SaveData, Entropy, DataProtectionScope.CurrentUser)); // the app password goes around it, if there is one
             else
                 Output = SaveData;
 

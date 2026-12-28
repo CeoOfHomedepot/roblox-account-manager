@@ -146,7 +146,7 @@ EnableMultiRbx=true
 LaunchBatchSize=0
 LaunchBatchPause=30
 DisableAgingAlert=false
-SavePasswords=true
+SavePasswords=false
 # Visit https://ipwho.is to see available format options
 ServerRegionFormat=<city>, <countryCode>
 CacheWarning=true

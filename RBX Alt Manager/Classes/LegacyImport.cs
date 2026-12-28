@@ -142,6 +142,8 @@ namespace RBX_Alt_Manager.Classes
                     return;
                 }
 
+                AccountManager.AskToKeepPasswords(Accounts.Exists(Each => !string.IsNullOrEmpty(Each.TypedPassword)), Caption);
+
                 int Added = Add(Accounts, out int AlreadyHere, out int SignedIn, out int CookiesFilled, out List<string> Shortened);
                 string From = $"From: {Folder}";
 

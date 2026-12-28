@@ -107,9 +107,11 @@ namespace RBX_Alt_Manager
         private const string SettingsPath = "RAMSettings.ini";
 
         /// <summary>Saves RAMSettings.ini. When that fails the main window says so, and the settings stay as they are until the app closes.</summary>
+        private const string SettingsProblem = "your settings"; // as SaveProblems knows it
+
         public static void SaveSettings()
         {
-            const string What = "your settings";
+            const string What = SettingsProblem;
 
             try
             {
@@ -194,7 +196,7 @@ namespace RBX_Alt_Manager
             Number("LaunchBatchSize", 0); // 0 or 1: no batches
             Number("LaunchBatchPause", 30);
             Switch("DisableAgingAlert", false);
-            Switch("SavePasswords", true);
+            Switch("SavePasswords", UsedBefore); // somebody new chooses it; whoever had it keeps it
 
             // The comment is written every time: older versions saved one that points to another website
             const string RegionFormat = "ServerRegionFormat";
@@ -599,6 +601,24 @@ namespace RBX_Alt_Manager
         public static bool IsListed(Account Account)
         {
             lock (ListLock) return ListedAccounts.Contains(Account);
+        }
+
+        /// <summary>"Save passwords" was turned on somewhere else than in Settings.</summary>
+        public static event Action PasswordsAllowed;
+
+        /// <summary>
+        /// Accounts with saved passwords are about to come in while "Save passwords" is off, as it is for somebody new. Asks, so they are not
+        /// dropped without a word, and turns the setting on when they are to be kept. Interface thread.
+        /// </summary>
+        internal static void AskToKeepPasswords(bool SomeFound, string Caption)
+        {
+            if (!SomeFound || General.Get<bool>("SavePasswords")) return;
+
+            if (!MessageBox.Ask("Some of these accounts have a saved password, and Save passwords is turned off.\n\nAccounts that come with a sign-in stay signed in either way. The others need their password to sign in. Keeping the passwords turns the setting on.", Caption, "Keep the saved passwords too?", "Keep them", "Leave them out", PreferNo: true)) return;
+
+            General.Set("SavePasswords", "true");
+            SaveSettings();
+            PasswordsAllowed?.Invoke();
         }
 
         /// <summary>Clears every saved password (when "Save passwords" is turned off) and saves at once.</summary>
